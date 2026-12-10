@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { ForbiddenException } from '@nestjs/common';
 import { DealsService } from './deals.service';
 
 /**
@@ -8,6 +8,9 @@ import { DealsService } from './deals.service';
  * to the linked LEAD's `ownerIds`. Reading always honoured that; three write paths carried an older,
  * stricter copy of the rule that did not, so a co-sale could open a deal and then be refused on save
  * with "This is not your deal". These tests pin the one rule in place.
+ *
+ * Since the owner's 2026-12-10 rule that one rule is the shared sight (deals/deal-sight.ts on top of
+ * common/customer-sight.ts), and a refusal is a 403 with the shared words, not a 400.
  */
 
 const SALES = { id: 'u-anna', name: 'Anna', role: 'sales', activeRole: 'sales', employeeId: 'e-anna' } as never;
@@ -21,8 +24,13 @@ const DEAL = {
 
 function prismaMock(over: Record<string, any> = {}) {
   const base: any = {
-    booking: { findUnique: jest.fn().mockResolvedValue(DEAL), findFirst: jest.fn(), update: jest.fn() },
-    employee: { findFirst: jest.fn().mockResolvedValue({ id: 'e-anna' }) },
+    booking: { findUnique: jest.fn().mockResolvedValue(DEAL), findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
+    employee: {
+      findUnique: jest.fn().mockResolvedValue({ id: 'e-anna', teamId: null, position: 'sales' }),
+      findFirst: jest.fn().mockResolvedValue({ id: 'e-anna', teamId: null, position: 'sales' }),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    team: { findMany: jest.fn().mockResolvedValue([]) }, // Anna leads no team
     customerLead: { findUnique: jest.fn().mockResolvedValue({ ownerIds: ['e-anna'], closerIds: [] }), findMany: jest.fn().mockResolvedValue([]) },
     dealStage: { findUnique: jest.fn().mockResolvedValue({ key: 'open', isWon: false, isLost: false }) },
   };
@@ -58,7 +66,7 @@ describe('who may work a deal', () => {
   it('still refuses someone with no connection to the deal', async () => {
     const db = prismaMock();
     db.customerLead.findUnique.mockResolvedValue({ ownerIds: ['e-someone-else'], closerIds: [] });
-    await expect(access(make(db), SALES, DEAL)).rejects.toThrow(BadRequestException);
+    await expect(access(make(db), SALES, DEAL)).rejects.toThrow(ForbiddenException);
   });
 
   it('refuses when the deal has no lead to be assigned to', async () => {
@@ -67,6 +75,7 @@ describe('who may work a deal', () => {
 
   it('refuses a salesperson who has no employee record — nothing to match against', async () => {
     const db = prismaMock();
+    db.employee.findUnique.mockResolvedValue(null);
     db.employee.findFirst.mockResolvedValue(null);
     await expect(access(make(db), SALES, DEAL)).rejects.toThrow(/not your deal/);
   });

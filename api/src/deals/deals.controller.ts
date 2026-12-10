@@ -155,12 +155,16 @@ export class DealsController {
 
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() body: Record<string, unknown>) {
-    return this.service.create(user, body);
+    // `_system` is the server's own flag (Lead Registration creating a deal): it skips the agency
+    // gate and the customer check, so a request may not claim it.
+    const { _system: _ignored, ...dto } = body ?? {};
+    return this.service.create(user, dto);
   }
 
+  /** Customers to link to a deal: only those in the caller's sight (common/customer-sight.ts). */
   @Get('lead-search')
-  leadSearch(@Query('q') q?: string) {
-    return this.service.leadSearch(q ?? '');
+  leadSearch(@CurrentUser() user: RequestUser, @Query('q') q?: string) {
+    return this.service.leadSearch(user, q ?? '');
   }
 
   @Post('import-venio')

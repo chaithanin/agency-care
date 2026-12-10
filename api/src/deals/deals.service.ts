@@ -45,6 +45,10 @@ import {
   CandidateIndex, SellerLink, buildCandidateIndex, resolveSeller,
 } from './seller-link.rules';
 import { seenBy } from '../task/task-private.rules';
+import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight, leadSightWhere } from '../common/customer-sight';
+import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
+import { can } from '../common/role-access';
+import { assertDealInSight, assertMayAttach, dealSightWhere } from './deal-sight';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
@@ -75,15 +79,41 @@ export class DealsService {
     // The unit hold. Global in the app; optional so the bare unit tests need not supply it - see
     // `unitHolds()`, which builds one from the same database handle when it is absent.
     @Optional() private unitHold?: UnitHoldService,
+    // Who sees which customer (common/customer-sight.ts). Global in the app; optional so the bare
+    // unit tests need not supply it - see `sight`, which builds one from the same database handle.
+    @Optional() private sightService?: CustomerSightService,
   ) {}
 
   private unitHolds(): UnitHoldService {
     return this.unitHold ?? new UnitHoldService(this.prisma, this.realtime);
   }
 
+  private get sight(): CustomerSightService {
+    return (this.sightService ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /**
+   * Sees every deal: manager, admin, super_admin (owner, 2026-12-10). The closer ROLE used to be on
+   * this list, which opened every deal and customer in the company to every closer; a closer now
+   * reads the deals in their sight like anybody else (`dealsInSight`). What a closer may CHANGE on
+   * a deal they can see is kept - see `writesLikeManager`.
+   */
   private isManager(user: RequestUser) {
-    const roles = ['manager', 'super_admin', 'admin', 'closer'];
-    return roles.includes(user.role) || roles.includes(user.activeRole);
+    return workVisibility(user) === 'company';
+  }
+
+  /**
+   * The closer's write rights, kept (owner, 2026-12-10: keep the closer's right to write what they
+   * could write, on the deals they can see): restore a closed deal, convert to a Sold Deal, change
+   * the deal's seller or agency. Every caller first checks that the deal is in their sight.
+   */
+  private writesLikeManager(user: RequestUser) {
+    return this.isManager(user) || can(user, ['closer']);
+  }
+
+  /** The deals this person may see, as a `where` for an `AND`; `null` for a manager. */
+  private async dealsInSight(user: RequestUser): Promise<Record<string, unknown> | null> {
+    return dealSightWhere(this.prisma, await this.sight.sightFor(user));
   }
 
   // ── Multiple-assignee support ──────────────────────────────────────────
@@ -100,14 +130,6 @@ export class DealsService {
       select: { id: true },
     }).catch(() => []);
     return leads.map((l) => l.id);
-  }
-
-  /** OR-clause for "deals I can see": my sale/closer/creator, OR any lead I'm assigned to. */
-  private async visibleOr(userId: string): Promise<any[]> {
-    const or: any[] = [{ saleId: userId }, { closerId: userId }, { createdById: userId }];
-    const leadIds = await this.myAssignedLeadIds(userId);
-    if (leadIds.length) or.push({ leadId: { in: leadIds } });
-    return or;
   }
 
   /**
@@ -172,21 +194,17 @@ export class DealsService {
     return or;
   }
 
-  private async isLeadAssignee(userId: string, leadId: string | null): Promise<boolean> {
-    if (!leadId) return false;
-    const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
-    if (!emp) return false;
-    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { ownerIds: true, closerIds: true } }).catch(() => null);
-    if (!lead) return false;
-    return (lead.ownerIds ?? []).includes(emp.id) || (lead.closerIds ?? []).includes(emp.id);
-  }
-
-  /** Deny unless manager, the deal's sale/closer/creator, or an assignee of the linked lead. */
+  /**
+   * Deny (403) unless the deal is in this person's sight (deals/deal-sight.ts): a manager; the deal's
+   * sale, closer or creator; anyone whose customer it is (seller or closer on the linked customer,
+   * or on another deal of theirs); the leader set on the team of any of those. Reading and working
+   * a deal take the same rule - a co-sale who may open it may also save it.
+   */
   private async assertDealAccess(user: RequestUser, d: { saleId: string | null; closerId: string | null; createdById: string | null; leadId: string | null }) {
     if (this.isManager(user)) return;
+    // the deal names them: no sight read needed
     if (d.saleId === user.id || d.closerId === user.id || d.createdById === user.id) return;
-    if (await this.isLeadAssignee(user.id, d.leadId)) return;
-    throw new BadRequestException('This is not your deal');
+    await assertDealInSight(this.prisma, await this.sight.sightFor(user), d);
   }
 
   // ── Stages (ปรับเองได้) ────────────────────────────────────────────────
@@ -244,7 +262,9 @@ export class DealsService {
   async report(user: RequestUser, f: { period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string }) {
     const where: any = { deletedAt: null };
     const and: any[] = [];
-    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    // the deals in this person's sight (deals/deal-sight.ts); nothing for a manager
+    const inSight = await this.dealsInSight(user);
+    if (inSight) and.push(inSight);
     // Salesperson filter (Item 3): primary Sales OR co-sales (lead.ownerIds) — closer-only never matches.
     // owner/closer may be a comma-separated list (multi-select) → match ANY of the selected people.
     const ownerIds = (f.owner ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -500,7 +520,8 @@ export class DealsService {
   // ── ตัวเลือกฟิลเตอร์ (เฉพาะที่มีจริงบนบอร์ด) ──────────────────────────────
   async meta(user: RequestUser) {
     const where: any = { deletedAt: null };
-    if (!this.isManager(user)) where.OR = await this.visibleOr(user.id);
+    const inSight = await this.dealsInSight(user);
+    if (inSight) where.AND = [inSight];
     const deals = await this.prisma.booking.findMany({
       where,
       select: { saleId: true, closerId: true, agencyId: true, projectName: true, interestedProjects: true, labels: true },
@@ -566,9 +587,13 @@ export class DealsService {
     if (!phone && name.length < 2) return { alreadyLinked: false, suggestions: [] };
 
     // ดึงผู้สมัครแบบกว้าง ๆ แล้วให้คะแนนในโค้ด (เบอร์เก็บหลายรูปแบบ เทียบ digit-only ใน DB ตรง ๆ ไม่ได้)
+    // Only customers in this person's sight are suggested (owner, 2026-12-10): a suggestion shows a
+    // name and a phone, and linking one would hand them the customer.
+    const inSight = leadSightWhere(await this.sight.sightFor(user));
     const cands = await this.prisma.customerLead.findMany({
       where: {
         dataScope: { not: 'legacy' },
+        ...(inSight ? { AND: [inSight] } : {}),
         OR: [
           name.length >= 2 ? { name: { contains: name.split(/\s+/)[0], mode: 'insensitive' } } : {},
           d.agencyId ? { agencyId: d.agencyId } : {},
@@ -664,6 +689,9 @@ export class DealsService {
   async convertLeadToDeal(user: RequestUser, leadId: string, dto: Record<string, unknown> = {}) {
     const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId } });
     if (!lead) throw new NotFoundException('Lead not found');
+    // Only a customer in their sight (owner, 2026-12-10): a deal on any lead id would put that
+    // customer in their sight. Asked before the open-deal check, which names the existing deal.
+    if (!leadInSight(await this.sight.sightFor(user), lead)) throw new ForbiddenException(NOT_YOUR_CUSTOMER);
 
     // 1 Lead = 1 Active Deal — มีดีลที่ยังเปิดอยู่แล้วไม่สร้างซ้ำ (เว้นแต่สั่ง force)
     if (!dto.force) {
@@ -709,7 +737,7 @@ export class DealsService {
       isRepeat: repeat,
       sellingPrice: dto.sellingPrice ?? (lead as any).dealValue ?? undefined,
       stage: (dto.stage as string) || 'open',
-    });
+    }, { attachChecked: true }); // the customer was checked above, and the agency is the customer's
 
     // General Note (this cycle) → append to the shared per-lead note thread, don't overwrite anything
     const note = typeof dto.note === 'string' ? dto.note.trim() : '';
@@ -731,7 +759,18 @@ export class DealsService {
     return { dealId: created.id, bookingNo: created.bookingNo };
   }
 
-  async create(user: RequestUser, dto: Record<string, unknown>) {
+  /**
+   * `_system` in `dto` is the in-process flag Lead Registration sets (customer-lead.service.ts); the
+   * controller strips it from a request, so only the server can claim it. `attachChecked`: the
+   * caller has already checked the customer and agency against the sight (convertLeadToDeal).
+   */
+  async create(user: RequestUser, dto: Record<string, unknown>, opts: { attachChecked?: boolean } = {}) {
+    // A deal puts its customer and agency in the creator's sight, so a non-manager may create one
+    // only for a customer and an agency already in theirs (owner, 2026-12-10; deal-sight.ts).
+    if (!dto._system && !opts.attachChecked) {
+      const str0 = (v: unknown) => (v == null ? null : String(v).trim() || null);
+      await assertMayAttach(this.prisma, await this.sight.sightFor(user), { leadId: str0(dto.leadId), agencyId: str0(dto.agencyId) });
+    }
     // #5 — ต้องมีข้อมูล agency ครบก่อนสร้าง Booking (กติกาเดียวกับ Plan/Call/LINE/Visit)
     // _system: auto lead→deal linkage from Lead Registration must NOT be blocked by the agency gate
     if (dto.agencyId && !dto._system && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
@@ -1058,11 +1097,15 @@ export class DealsService {
   }
 
   // ── ค้นลูกค้า (CustomerLead) เพื่อผูกกับดีล ────────────────────────────────
-  async leadSearch(q: string) {
+  // Only the customers in this person's sight (owner, 2026-12-10): it returned any customer's name
+  // and phone to anyone who typed two letters, and picking one attached it to their deal.
+  async leadSearch(user: RequestUser, q: string) {
     const term = (q ?? '').trim();
     if (term.length < 2) return [];
+    const inSight = leadSightWhere(await this.sight.sightFor(user));
     const rows = await this.prisma.customerLead.findMany({
       where: {
+        ...(inSight ? { AND: [inSight] } : {}),
         OR: [
           { name: { contains: term, mode: 'insensitive' } },
           { firstName: { contains: term, mode: 'insensitive' } },
@@ -1219,7 +1262,9 @@ export class DealsService {
     const where: any = { deletedAt: null }; // ดีลที่ถูกลบไม่ขึ้นบอร์ดและไม่ถูกนับในยอด
     const and: any[] = [];
     // multi-assignee: a deal shows on every assigned Sales/Closer's board (via the linked lead's owner/closer lists)
-    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    // the deals in this person's sight (deals/deal-sight.ts); nothing for a manager
+    const inSight = await this.dealsInSight(user);
+    if (inSight) and.push(inSight);
     if (f.owner) and.push({ OR: await this.ownerOr(f.owner) }); // owner = sale หรือ closer
     if (f.saleId) where.saleId = f.saleId;
     if (f.closerId) where.closerId = f.closerId;
@@ -1538,7 +1583,9 @@ export class DealsService {
     const statusKeys = f.status === 'lost' ? lostKeys : f.status === 'all' ? [...wonKeys, ...lostKeys] : wonKeys;
     const where: any = { deletedAt: null, status: { in: statusKeys.length ? statusKeys : ['completed'] } };
     const and: any[] = [];
-    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    // the deals in this person's sight (deals/deal-sight.ts); nothing for a manager
+    const inSight = await this.dealsInSight(user);
+    if (inSight) and.push(inSight);
     if (f.owner) and.push({ OR: await this.ownerOr(f.owner) });
     if (f.agencyId) where.agencyId = f.agencyId;
     // Project (owner, 2026-10-02). A deal carries the unit's project and the projects the customer was
@@ -1732,9 +1779,13 @@ export class DealsService {
   }
 
   async restoreDeal(user: RequestUser, id: string) {
-    if (!this.isManager(user)) throw new NotFoundException('Only Management can restore deals');
-    const deal = await this.prisma.booking.findUnique({ where: { id }, select: { id: true } });
+    // A closer keeps the right to restore - on a deal in their sight (owner, 2026-12-10).
+    if (!this.writesLikeManager(user)) throw new NotFoundException('Only Management can restore deals');
+    const deal = await this.prisma.booking.findUnique({
+      where: { id }, select: { id: true, saleId: true, closerId: true, createdById: true, leadId: true },
+    });
     if (!deal) throw new NotFoundException('Deal not found');
+    await this.assertDealAccess(user, deal);
     const restored = await this.prisma.booking.update({
       where: { id },
       data: { status: 'open', stageChangedAt: new Date(), lostReason: null },
@@ -1755,10 +1806,20 @@ export class DealsService {
   async soldDealContext(user: RequestUser, id: string, agencyId?: string) {
     const deal = await this.prisma.booking.findUnique({ where: { id } });
     if (!deal || deal.deletedAt) throw new NotFoundException('Deal not found');
-    const [agencies, agents, units] = await Promise.all([
-      this.prisma.agency.findMany({ where: { status: 'active' }, select: { id: true, name: true, code: true }, orderBy: { name: 'asc' } }),
-      agencyId
-        ? this.prisma.agencyStaff.findMany({ where: { agencyId }, select: { id: true, name: true, phone: true, agencyId: true }, orderBy: { name: 'asc' } })
+    // The wizard shows the deal's customer, so it takes the deal's own read rule.
+    await this.assertDealAccess(user, deal);
+    // The agency dropdown: the agencies in this person's sight, plus the deal's own (owner,
+    // 2026-12-10) - it listed every active agency in the company. A manager still gets them all.
+    const inSight = agencySightWhere(await this.sight.sightFor(user));
+    const agencyWhere = inSight
+      ? { status: 'active', OR: [inSight, ...(deal.agencyId ? [{ id: deal.agencyId }] : [])] }
+      : { status: 'active' };
+    const agencies = await this.prisma.agency.findMany({ where: agencyWhere as never, select: { id: true, name: true, code: true }, orderBy: { name: 'asc' } });
+    // agents only of an agency that is offered, so the query string cannot open another agency's people
+    const agentsOf = agencyId && (agencyId === deal.agencyId || agencies.some((a) => a.id === agencyId)) ? agencyId : null;
+    const [agents, units] = await Promise.all([
+      agentsOf
+        ? this.prisma.agencyStaff.findMany({ where: { agencyId: agentsOf }, select: { id: true, name: true, phone: true, agencyId: true }, orderBy: { name: 'asc' } })
         : Promise.resolve([]),
       deal.projectName
         ? this.prisma.unit.findMany({
@@ -1802,9 +1863,17 @@ export class DealsService {
     const before = await this.prisma.booking.findUnique({ where: { id } });
     if (!before || before.deletedAt) throw new NotFoundException('Deal not found');
     // Deliberately NOT widened to co-sales: creating a sale stays with the deal's own salesperson,
-    // its closer, or a manager (the brief: an authorised approver confirms the sale).
-    if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
+    // its closer, or a manager (the brief: an authorised approver confirms the sale). The closer
+    // ROLE keeps it too, but only on a deal in their sight (owner, 2026-12-10).
+    const ownDeal = before.saleId === user.id || before.closerId === user.id || before.createdById === user.id;
+    if (!ownDeal && !this.writesLikeManager(user)) {
       throw new BadRequestException("Only this deal's salesperson, its closer or a manager can convert it to a Sold Deal.");
+    }
+    if (!ownDeal) await this.assertDealAccess(user, before);
+    // The agency the sale is credited to: one in their sight, or the deal's own - the wizard's
+    // dropdown offers exactly those (soldDealContext). Direct sales clear it below.
+    if (body.leadSource !== 'direct') {
+      await assertMayAttach(this.prisma, await this.sight.sightFor(user), { agencyId: body.agencyId ?? undefined }, { leadId: before.leadId, agencyId: before.agencyId });
     }
     if (before.soldAt) throw new BadRequestException(`This deal was already converted on ${before.soldAt.toISOString().slice(0, 10)}`);
 
@@ -2272,9 +2341,23 @@ export class DealsService {
     if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);
     if (dto.nextFollowUpAt !== undefined) set('nextFollowUpAt', dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null);
     // โอน/เปลี่ยนผู้รับผิดชอบ (เซลส์) และย้าย agency — เฉพาะ manager+ (เป็นการโอนกรรมสิทธิ์ดีล)
-    if (this.isManager(user)) {
+    // The closer role keeps this on a deal in their sight (asserted at the top of this method).
+    if (this.writesLikeManager(user)) {
       set('saleId', str(dto.saleId));
       set('agencyId', str(dto.agencyId));
+    }
+    // Being on a deal puts its customer and agency in your sight, so a non-manager may attach only a
+    // customer or an agency already in theirs (owner, 2026-12-10; deal-sight.ts `assertMayAttach`).
+    // Adding a person (closer, seller) stays open: that is how the owner gives somebody a deal.
+    if (changes.includes('leadId') || changes.includes('agencyId')) {
+      await assertMayAttach(
+        this.prisma, await this.sight.sightFor(user),
+        {
+          leadId: changes.includes('leadId') ? (data.leadId as string | null) : undefined,
+          agencyId: changes.includes('agencyId') ? (data.agencyId as string | null) : undefined,
+        },
+        { leadId: before.leadId, agencyId: before.agencyId },
+      );
     }
     // Commission PR 2: moving the deal to another agency re-fills the rate from the new agency — but only
     // while the rate is still the one the system filled in (or empty). A rate typed by hand is kept.

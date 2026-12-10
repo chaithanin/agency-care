@@ -11,7 +11,8 @@ import { ManagerReportService } from './manager-report.service';
  * targets.
  *
  * Managers and admins, and closers (who lead the sales teams and already set KPI targets). Never an
- * external agency login: it names customers, sellers and money.
+ * external agency login: it names customers, sellers and money. A closer reads their own report, or
+ * their team's when they are the leader set on a team (owner, 2026-12-10; the service's `reachFor`).
  *
  * A seller's targets are WRITTEN through the KPI routes (POST /kpi/target/:employeeId, POST
  * /kpi/target-bulk), which own the kpi_targets table; this controller reads them. A team's targets
@@ -38,13 +39,14 @@ export class ManagerReportController {
   /** The calls behind one phone-log figure: `?kind=all|outbound|missed`, a page at a time with `?skip=`. */
   @Get('call-log')
   callLog(
+    @CurrentUser() user: RequestUser,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('employeeId') employeeId?: string,
     @Query('kind') kind?: string,
     @Query('skip') skip?: string,
   ) {
-    return this.service.callLog({ from, to, employeeId: employeeId?.trim() || undefined, kind, skip });
+    return this.service.callLog(user, { from, to, employeeId: employeeId?.trim() || undefined, kind, skip });
   }
 
   /** The online leads of one channel or one seller, a page at a time with `?skip=`. */
@@ -65,8 +67,8 @@ export class ManagerReportController {
    * (work-ledger.rules.ts), `?employeeId=`, `?search=`, a page at a time with `?skip=`.
    */
   @Get('work')
-  work(@Query() q: Record<string, string | undefined>) {
-    return this.service.work({
+  work(@CurrentUser() user: RequestUser, @Query() q: Record<string, string | undefined>) {
+    return this.service.work(user, {
       from: q.from, to: q.to, employeeId: q.employeeId?.trim() || undefined, teamId: q.teamId?.trim() || undefined, agencyId: q.agencyId?.trim() || undefined,
       kind: q.kind, search: q.search, skip: q.skip, report: q.report,
     });
