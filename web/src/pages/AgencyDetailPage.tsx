@@ -43,6 +43,7 @@ import AgencyExpensesTab from '../components/agency/AgencyExpensesTab';
 import AgencyTasksTab from '../components/agency/AgencyTasksTab';
 import AgencyStaffTab from '../components/agency/AgencyStaffTab';
 import AgencyTagsEditor from '../components/agency/AgencyTagsEditor';
+import { AgencyNoteBanner, AgencyNoteChip, AgencyNoteDialog } from '../components/agency/AgencyNote';
 import AgencyCommissionTab from '../components/agency/AgencyCommissionTab';
 import AgencyBookingTab from '../components/agency/AgencyBookingTab';
 import AgencyCustomersBroughtTab from '../components/agency/AgencyCustomersBroughtTab';
@@ -221,6 +222,7 @@ export default function AgencyDetailPage() {
   const [a, setA] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [noteOpen, setNoteOpen] = useState(false);
   // `?tab=Booking` / `?tab=Mango Sales` — a report's number opens the agency on the tab that holds
   // the records behind it (owner, 2026-11-26: "when I click the number it opens the data").
   const [sp] = useSearchParams();
@@ -319,12 +321,17 @@ export default function AgencyDetailPage() {
         {a.status && <Chip size="small" color={statusColor(a.status)} label={statusLabel(a.status)} />}
         {/* the agency's tags, in front of its data and editable here (2026-11-26) */}
         <AgencyTagsEditor agencyId={String(id)} value={a.tags} onSaved={(next) => setA((x: any) => ({ ...x, tags: next }))} />
+        {/* the agency's note, in red (2026-12-10): added here, shown under the name */}
+        {!String(a.remark ?? '').trim() && <AgencyNoteChip onClick={() => setNoteOpen(true)} />}
         <Box sx={{ flexGrow: 1 }} />
         {/* this agency's own history first, all agencies one click away */}
         <PageHistoryButton />
         <Button variant="outlined" startIcon={<GridViewIcon />} onClick={() => navigate('/agency-matrix')}>Matrix</Button>
         <Button variant="contained" startIcon={<EditIcon />} onClick={() => navigate(`/agencies/${id}/form`)}>Edit</Button>
       </Stack>
+      <AgencyNoteBanner value={a.remark} onEdit={() => setNoteOpen(true)} />
+      <AgencyNoteDialog open={noteOpen} agencyId={String(id)} value={a.remark} onClose={() => setNoteOpen(false)}
+        onSaved={(next) => setA((x: any) => ({ ...x, remark: next }))} />
 
       <Grid container spacing={2}>
         <Grid item xs={12} md={8}>

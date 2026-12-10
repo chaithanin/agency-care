@@ -105,6 +105,15 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 - Whoever may open the agency may read it; another seller's customer shows as "Another seller's customer" with
   its dates only. "Customers brought" under History with us opens this tab.
 
+## Unreleased — Agency: adding a new tag works, and a note in red
+
+- **+ Tag / Edit tags** (agency page and agency card): a new tag is kept however it is entered: the new **Add**
+  button, Enter, or a comma. **Save** also keeps a word still being typed; before, a new word only became a
+  tag on Enter, and Save dropped it without saying so. Cancel puts the tags back as they were.
+- **+ Note** (new, beside the tags): the agency's note, shown in red at the top of the agency page and of its
+  card, with **Edit** and **Remove note**. It is the agency's existing Remark, so no new column. Who may change
+  it is the same as for editing the agency, and the change is in the agency's history.
+
 ## Unreleased — Office visits: a Pending visit says what it still needs
 
 - The status of an office visit that is not Completed now says what is missing, for example **Pending:
