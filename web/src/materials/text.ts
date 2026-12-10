@@ -48,6 +48,10 @@ const TH: Record<string, string> = {
   'admin.add': 'เพิ่ม', 'admin.closeIt': 'ปิดสิทธิ์', 'admin.items': 'สื่อที่เปิดให้เอเจนซี่เห็น', 'admin.visible': 'เปิดให้เห็น', 'admin.pricing': 'ราคา', 'admin.unitPrice': 'ราคา/หน่วย',
   'admin.priceIncl': 'ราคารวม VAT', 'admin.vatApplies': 'คิด VAT', 'admin.maxPer': 'สูงสุดต่อใบ', 'admin.lowAt': 'เหลือน้อยเมื่อ ≤', 'admin.warehouses': 'คลังของแต่ละโครงการ', 'admin.linkedProject': 'โครงการ',
   'admin.none': '— ไม่ผูก —', 'admin.approverL1': 'ผู้อนุมัติขั้น 1', 'admin.approverL2': 'ผู้อนุมัติขั้น 2 (การตลาด)', 'admin.finance': 'การเงิน',
+  'rep.title': 'รายงาน', 'rep.from': 'ตั้งแต่วันที่', 'rep.to': 'ถึงวันที่', 'rep.download': 'ดาวน์โหลด', 'rep.requests': 'ใบขอเบิก', 'rep.lines': 'รายการสื่อ', 'rep.payments': 'การชำระเงิน', 'rep.handovers': 'การส่งมอบ',
+  'rep.total': 'ใบขอเบิกในช่วงนี้', 'rep.billed': 'ยอดที่เรียกเก็บ (รวม VAT)', 'rep.paid': 'รับชำระแล้ว', 'rep.paymentStatus': 'สถานะการชำระ (ใบมีค่าใช้จ่าย)', 'rep.unpaid': 'ยังไม่ชำระ', 'rep.partial': 'ชำระบางส่วน', 'rep.settled': 'ชำระครบ',
+  'rep.byStage': 'จำนวนตามสถานะ', 'rep.open': 'งานค้างตอนนี้', 'rep.openNote': 'นับทุกใบที่ยังไม่จบ ไม่ขึ้นกับช่วงวันที่', 'rep.oldest': 'ค้างนานสุด', 'rep.days': 'วัน',
+  'rep.topItems': 'สื่อที่ถูกขอมากสุด', 'rep.topAgencies': 'เอเจนซี่ที่ขอมากสุด', 'rep.requestsCount': 'จำนวนใบ',
   'admin.l1Note': 'ขั้น 1 ใช้ผู้จัดการ Agency Support ที่ดูแลเอเจนซี่นั้นก่อน; รายการที่ตั้งตรงนี้ใช้เมื่อไม่มีผู้ดูแล',
 };
 
@@ -89,6 +93,10 @@ const EN: Record<string, string> = {
   'admin.add': 'Add', 'admin.closeIt': 'Close', 'admin.items': 'Materials agencies can see', 'admin.visible': 'Visible', 'admin.pricing': 'Pricing', 'admin.unitPrice': 'Unit price',
   'admin.priceIncl': 'Price includes VAT', 'admin.vatApplies': 'VAT applies', 'admin.maxPer': 'Max per request', 'admin.lowAt': 'Low when ≤', 'admin.warehouses': 'Warehouse of each project', 'admin.linkedProject': 'Project',
   'admin.none': '— not linked —', 'admin.approverL1': 'Level-1 approver', 'admin.approverL2': 'Level-2 approver (Marketing)', 'admin.finance': 'Finance',
+  'rep.title': 'Reports', 'rep.from': 'From', 'rep.to': 'To', 'rep.download': 'Download', 'rep.requests': 'requests', 'rep.lines': 'items', 'rep.payments': 'payments', 'rep.handovers': 'hand-overs',
+  'rep.total': 'Requests in this period', 'rep.billed': 'Billed (incl. VAT)', 'rep.paid': 'Received', 'rep.paymentStatus': 'Payment status (paid requests)', 'rep.unpaid': 'Unpaid', 'rep.partial': 'Part paid', 'rep.settled': 'Settled',
+  'rep.byStage': 'By status', 'rep.open': 'Open work now', 'rep.openNote': 'Every request not yet finished, whatever the dates', 'rep.oldest': 'oldest', 'rep.days': 'days',
+  'rep.topItems': 'Most requested materials', 'rep.topAgencies': 'Agencies asking most', 'rep.requestsCount': 'Requests',
   'admin.l1Note': 'Level 1 uses the Agency Support manager assigned to the agency first; entries here apply when there is none.',
 };
 

@@ -26,3 +26,14 @@ createdb agency_x && DATABASE_URL=postgresql://…/agency_x npx prisma db push  
 MATERIALS_PG_URL='postgresql://…/agency_x?connection_limit=1' npx jest --runInBand src/material-requisition src/booking-sync src/prisma
 ```
 They rebuild the P1 tables and delete their own `fx-…` rows. Never point them at a database you care about.
+
+## Reports (phase P8)
+
+`GET /api/marketing-requisitions-reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` — counts by stage, billed / paid /
+payment status, the open queue with the oldest waiting time, most requested items and agencies.
+`GET /api/marketing-requisitions-reports/export.xlsx?kind=requests|lines|payments|handovers&from=…&to=…` — one sheet.
+
+* Management and Finance only (everyone else: 403). Read-only; nothing is written.
+* At most 366 days and 20,000 rows per sheet (the sheet says so when it was cut).
+* Sums are taken by the database over exact decimals. Text somebody typed goes through `safeCell`
+  (a leading `= + - @` is quoted, control characters dropped), so no cell can run as a formula.

@@ -92,3 +92,24 @@ export const admin = {
   warehouses: () => api.get<AdminWarehouse[]>(`${A}/warehouses`).then((r) => r.data),
   linkWarehouse: (id: string, projectId: string | null) => api.put(`${A}/warehouses/${id}/project`, { projectId }).then((r) => r.data),
 };
+
+export interface ReportSummary {
+  from: string; to: string; total: number; byStage: Record<string, number>;
+  money: { billed: string; paid: string; unpaid: number; partial: number; settled: number } | null;
+  open: { stage: string; count: number; oldestDays: number }[];
+  topItems: { itemId: string; code: string | null; name: string; requested: number; approved: number; issued: number }[];
+  topAgencies: { agency: string; n: number }[];
+}
+export type ReportKind = 'requests' | 'lines' | 'payments' | 'handovers';
+const R = '/marketing-requisitions-reports';
+export const reports = {
+  summary: (from: string, to: string) => api.get<ReportSummary>(`${R}/summary`, { params: { from, to } }).then((r) => r.data),
+  download: async (kind: ReportKind, from: string, to: string) => {
+    const res = await api.get<Blob>(`${R}/export.xlsx`, { params: { kind, from, to }, responseType: 'blob' });
+    const url = URL.createObjectURL(res.data);
+    const a = document.createElement('a');
+    a.href = url; a.download = `requisitions-${kind}-${from}-to-${to}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
+};
