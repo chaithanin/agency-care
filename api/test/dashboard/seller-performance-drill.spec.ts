@@ -186,7 +186,8 @@ describe('the routes and the page', () => {
 
   it('both routes exist, under the controller\'s own roles', () => {
     expect(CTL).toContain("@Get('seller-plans')");
-    expect(CTL).toContain('this.service.sellerPlans(employeeId, bucket, from, to)');
+    // the caller is passed on: the lists are limited to their sight (owner, 2026-12-10)
+    expect(CTL).toContain('this.service.sellerPlans(employeeId, bucket, from, to, user)');
     expect(CTL).toContain("@Get('seller-agencies')");
     expect(CTL).toMatch(/@Roles\('admin', 'closer'\)\s*@Controller\('dashboard'\)/);
   });
