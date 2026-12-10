@@ -45,7 +45,8 @@ import TablePager from '../components/TablePager';
 import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
-import { isAboveSales } from '../auth/roleAccess';
+import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
+import ClearOldOverdueDialog from '../components/ClearOldOverdueDialog';
 import WrittenReport from '../components/WrittenReport';
 import StaffName from '../components/StaffName';
 import ChooseCallOrText from '../components/ChooseCallOrText';
@@ -148,6 +149,10 @@ export default function PlansPage() {
   const { t } = useT();
   const { user } = useAuth();
   const isManager = isAboveSales(user);
+  // "Clear old overdue..." - company-level sight only (manager, admin, super admin), the same three
+  // roles the server's work-visibility check names. `isManager` above also admits closers.
+  const canClearOverdue = can(user, ADMIN_ROLES);
+  const [clearOpen, setClearOpen] = useState(false);
   // ลบแผนได้เฉพาะ manager/super_admin/admin หรือ Agency Support Manager (position)
   const canDeletePlan = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '')
     || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
@@ -250,7 +255,8 @@ export default function PlansPage() {
   const [openAdd, setOpenAdd] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [dash, setDash] = useState<{ todayVisits: number; completedToday: number; todayFollowUp: number; overdueFollowUp: number; tomorrowFollowUp: number; overduePlans?: number } | null>(null);
-  useEffect(() => { api.get('/automation/dashboard').then((r) => setDash(r.data)).catch(() => {}); }, []);
+  const loadDash = () => { api.get('/automation/dashboard').then((r) => setDash(r.data)).catch(() => {}); };
+  useEffect(loadDash, []);
   const [form, setForm] = useState(blankPlanForm);
   // Unsaved-changes guard + draft for the Add Plan dialog
   const planFormDirty = JSON.stringify(form) !== JSON.stringify(blankPlanForm());
@@ -627,6 +633,11 @@ export default function PlansPage() {
               <Button size="small" variant="outlined" startIcon={<Download />} disabled={loading || !!loadError} onClick={exportPdfReport}>PDF</Button>
             </span>
           </Tooltip>
+          {canClearOverdue && (
+            <Button variant="outlined" color="warning" onClick={() => setClearOpen(true)}>
+              Clear old overdue…
+            </Button>
+          )}
           {isManager && (
             <Button variant="outlined" color="secondary" startIcon={<AddIcon />} onClick={() => setBulkOpen(true)}>
               Add Multiple Agencies
@@ -640,6 +651,10 @@ export default function PlansPage() {
           </Button>
         </Stack>
       </Stack>
+
+      {canClearOverdue && (
+        <ClearOldOverdueDialog open={clearOpen} onClose={() => setClearOpen(false)} onChanged={() => { loadDash(); loadPlans(); }} />
+      )}
 
       {/* ─── Activity Dashboard (WF14) ─── */}
       {dash && (
