@@ -156,15 +156,19 @@ export class CustomerSightService {
   }
 
   /** May this person open this agency? */
-  async canSeeAgency(user: RoleHolder & EmployeeHolder, agencyId: string): Promise<boolean> {
-    const s = await this.sightFor(user);
+  /**
+   * May this person open this agency? `deals: false` asks whether they may CHANGE it: being on one of
+   * its deals lets you open it, as for a customer, not edit it.
+   */
+  async canSeeAgency(user: RoleHolder & EmployeeHolder, agencyId: string, opts: { deals?: boolean } = {}): Promise<boolean> {
+    const s = await this.sightFor(user, opts);
     if (s.all) return true;
     const where = agencySightWhere(s);
     const hit = await this.prisma.agency.findFirst({ where: { AND: [{ id: agencyId }, where ?? {}] }, select: { id: true } });
     return !!hit;
   }
 
-  async assertAgency(user: RoleHolder & EmployeeHolder, agencyId: string): Promise<void> {
-    if (!(await this.canSeeAgency(user, agencyId))) throw new ForbiddenException(NOT_YOUR_AGENCY);
+  async assertAgency(user: RoleHolder & EmployeeHolder, agencyId: string, opts: { deals?: boolean } = {}): Promise<void> {
+    if (!(await this.canSeeAgency(user, agencyId, opts))) throw new ForbiddenException(NOT_YOUR_AGENCY);
   }
 }

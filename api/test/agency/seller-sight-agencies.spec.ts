@@ -125,6 +125,13 @@ describe('GET /agencies/:id and every :id route - one question, the shared sight
     await expect(svc.assertCanOpen('A4', ANN)).resolves.toBeUndefined();
   });
 
+  // The deal opens the agency, as it opens the customer; changing it takes being its seller (or team leader).
+  it('the agency of her deal is opened, not edited', async () => {
+    const svc = agencies(world()) as unknown as { assertCanEditAgency(id: string, u: unknown): Promise<void> };
+    await expect(svc.assertCanEditAgency('A1', ANN)).resolves.toBeUndefined();
+    await expect(svc.assertCanEditAgency('A4', ANN)).rejects.toThrow(/not yours/);
+  });
+
   it('a seller is refused a teammate\'s agency, with the shared sentence', async () => {
     const svc = agencies(world());
     await expect(svc.assertCanOpen('A2', ANN)).rejects.toThrow(ForbiddenException);

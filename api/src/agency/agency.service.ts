@@ -887,12 +887,14 @@ export class AgencyService {
   }
 
   /**
-   * Who may edit an agency (`PATCH :id`): whoever may open it - the same question as every other
-   * `:id` route, asked by {@link assertAgencyAccess}. Kept as its own name because tests stub it.
+   * Who may edit an agency (`PATCH :id`): managers, the seller it is assigned to, and the leader set
+   * on their team. Being on one of its deals opens it (assertAgencyAccess) but does not let you change
+   * it — the same line as for a customer. Kept as its own name because tests stub it.
    * Before 2026-12-10 the closer role edited every agency and a seller only their assigned ones.
    */
   private async assertCanEditAgency(agencyId: string, user?: RequestUser) {
-    await this.assertAgencyAccess(agencyId, user);
+    if (!user) return;
+    await this.sight.assertAgency(user, agencyId, { deals: false });
   }
 
   // HR-00046 — log a communication action (WhatsApp / LINE opened) → shows in the agency timeline
