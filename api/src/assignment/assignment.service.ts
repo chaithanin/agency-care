@@ -1,9 +1,10 @@
-import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { isAssignerPosition } from '../common/positions';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { AuditService } from '../audit/audit.service';
 import { auditAssignments } from './assignment-audit';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 @Injectable()
 export class AssignmentService {
@@ -11,9 +12,22 @@ export class AssignmentService {
     private prisma: PrismaService,
     private onboarding: AgencyOnboardingService,
     private audit: AuditService,
+    @Optional() private realtime?: RealtimeGateway,
   ) {}
 
   private readonly logger = new Logger(AssignmentService.name);
+
+  /**
+   * Tell open pages that who looks after an agency changed (2026-12-10).
+   *
+   * The agency list loads once and was never told: a seller given an agency kept showing as
+   * "Not assigned" on a list opened before the change, while the agency's own page - loaded later -
+   * named them. Same data, two ages; the owner read it as the list being wrong. The Master Agency
+   * list now reloads on this event.
+   */
+  private changed(agencyIds: string[]) {
+    this.realtime?.emitChange('agencies', { agencyIds: [...new Set(agencyIds)], reason: 'assignment' });
+  }
 
   /**
    * Who may give an agency to somebody else (owner, 2026-10-27).
@@ -109,6 +123,7 @@ export class AssignmentService {
     // one way to give an agency a seller that leaves no trace (owner, 2026-12-01).
     void auditAssignments(this.prisma, this.audit, userId, 'assign',
       items.filter((it) => it.agencyId && it.employeeId && assignedIds.includes(it.agencyId)), 'bulk_assign').catch(() => 0);
+    if (assignedIds.length) this.changed(assignedIds);
     return { assigned, ownersSet };
   }
 
@@ -142,6 +157,7 @@ export class AssignmentService {
     await this.onboarding.onSellerAssigned(agencyId, userId).catch((e) =>
       this.logger.warn(`onboarding onSellerAssigned(${agencyId}) failed: ${(e as Error).message}`),
     );
+    this.changed([agencyId]);
     return res;
   }
 
@@ -157,6 +173,7 @@ export class AssignmentService {
     void this.audit.log(userId ?? employeeId, 'unassign', 'agency', agencyId, {
       agencyName: agency?.name, employeeId, employeeName: employee?.name,
     });
+    this.changed([agencyId]);
     return { ok: true };
   }
 

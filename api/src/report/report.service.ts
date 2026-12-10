@@ -782,12 +782,16 @@ export class ReportService {
   // ── Report 4: Agency Activity Report (per-agency comprehensive summary) ───
   async agencyActivity(from: string, to: string, employeeId?: string) {
     const agencies = await this.prisma.agency.findMany({
-      where: employeeId ? { assignments: { some: { employeeId } } } : {},
+      // Current sellers only (2026-12-10). An ended assignment stays in the table with
+      // isActive = false, and this report read it as current: a seller who had handed an agency on
+      // was still listed against it, and "Assigned to" here disagreed with the agency's own page.
+      where: employeeId ? { assignments: { some: { employeeId, isActive: true } } } : {},
       // `profileData` stays: nine columns of this report are built out of it, below. Only the file
       // and photo lists go — AGENCY_FILES_OMIT, not AGENCY_BULK_OMIT.
       omit: AGENCY_FILES_OMIT,
       include: {
         assignments: {
+          where: { isActive: true },
           include: { employee: { select: { name: true, code: true } } },
           orderBy: { assignedAt: 'asc' },
           take: 5,

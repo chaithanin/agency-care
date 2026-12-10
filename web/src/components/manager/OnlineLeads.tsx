@@ -4,9 +4,14 @@ import { formatDateTime } from '../../utils/format';
 import { NOT_RECORDED, assignedText, leadBriefText, type LeadBrief } from '../../utils/leadBrief';
 import { LeadContacted, LeadDiscussed, LeadNext, LeadPipeline } from '../LeadBriefView';
 import { Paged, RowsTable, num, usePaged } from '../reportBlocks';
+import StaffName, { StaffNames, type StaffRef } from '../StaffName';
 
 /** `brief` is null when the server could not read the details: the list says so, and never "not contacted". */
-export type LeadRow = { id: string; name: string; phone?: string | null; channel: string | null; at: string; owners: string[]; brief?: LeadBrief | null };
+export type LeadRow = {
+  id: string; name: string; phone?: string | null; channel: string | null; at: string; owners: string[]; brief?: LeadBrief | null;
+  /** The owners with their ids, for their faces. */
+  faces?: StaffRef[];
+};
 
 const notContacted = (l: LeadRow) => !!l.brief && !l.brief.restricted && !l.brief.contact?.contacted;
 const fields = (l: LeadRow) => [l.name, l.phone, l.channel, ...l.owners, formatDateTime(l.at), ...leadBriefText(l.brief)];
@@ -55,7 +60,9 @@ export default function OnlineLeads({ channel, total, first, from, to, personId,
                 ) },
                 { label: 'Seller', render: (l) => (
                   <>
-                    {l.owners.join(', ') || 'No seller yet'}
+                    {l.faces?.length
+                      ? <StaffNames people={l.faces} size={22} />
+                      : l.owners.length ? l.owners.map((n) => <StaffName key={n} name={n} size={22} />) : 'No seller yet'}
                     {l.brief && l.owners.length > 0 && <Typography {...small}>{assignedText(l.brief.assigned)}</Typography>}
                   </>
                 ) },

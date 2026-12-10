@@ -23,7 +23,7 @@ function sourceFiles(dir: string): string[] {
 const files = sourceFiles(SRC).map((p) => ({ rel: path.relative(SRC, p).split(path.sep).join('/'), text: fs.readFileSync(p, 'utf8') }));
 
 // A raw send: goes out without asking any notification's switch.
-const RAW_SEND = /\.(createInApp|pushSmart|pushText|pushFlex|pushMessage|sendEmail|notifyEmployee|notifyEmployeeCard|sendToUser)\(|inAppNotification\.create(Many)?\(/;
+const RAW_SEND = /\.(createInApp|pushSmart|pushText|pushTextWithToken|pushFlex|pushMessage|sendEmail|notifyEmployee|notifyEmployeeCard|sendToUser)\(|inAppNotification\.create(Many)?\(/;
 
 // Files allowed to use the raw methods, and the switch(es) each must check. An empty list means the
 // file sends nothing on its own schedule — it is the delivery layer, or a send a person asked for
@@ -55,6 +55,7 @@ const ALLOWED: Record<string, { why: string; mustCheck: string[] }> = {
   'announcement/announcement.service.ts': { why: 'a person publishes an announcement', mustCheck: [] },
   'promotion-message/message.service.ts': { why: 'a person sends a promotion message', mustCheck: [] },
   'inbox/inbox.service.ts': { why: 'a person answers a LINE chat in the Unified Inbox', mustCheck: [] },
+  'line-account/line-account.service.ts': { why: 'a person answers a chat of another LINE account in the Unified Inbox (2026-12-10)', mustCheck: [] },
   'push/push.controller.ts': { why: "a person's own test push", mustCheck: [] },
   // `notification/notification.controller.ts` was here for the bell entry that `bind-line` wrote
   // ("confirmation of the person's own LINE link"). That route is gone — linking is

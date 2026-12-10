@@ -8,6 +8,7 @@ import { OnlineSaleService } from '../../src/online-sale/online-sale.service';
 import { TaskService } from '../../src/task/task.service';
 import { MetaWhatsAppService } from '../../src/integrations/meta/meta-whatsapp.service';
 import { MetaMessagingService } from '../../src/integrations/meta/meta-messaging.service';
+import { LineAccountService } from '../../src/line-account/line-account.service';
 import { MemoryDb } from './memory-db';
 
 /**
@@ -38,12 +39,16 @@ export const as = (id: string) => { const u = PEOPLE.user.find((x) => x.id === i
 export function world(seed: Record<string, Record<string, unknown>[]> = {}, opts: { scopes?: string[]; env?: Record<string, string>; ai?: boolean } = {}) {
   const db = new MemoryDb({ ...PEOPLE, ...seed });
   const prisma = db as any;
-  const sent = { line: [] as { to: string; text: string }[], notices: [] as { event: string; users: string[]; title: string; link?: string }[], changed: [] as (string | undefined)[] };
+  const sent = { line: [] as { to: string; text: string }[], lineFrom: [] as { token: string; to: string; text: string }[], notices: [] as { event: string; users: string[]; title: string; link?: string }[], changed: [] as (string | undefined)[] };
   const settled: Promise<unknown>[] = [];
   const audit = { log: (userId: string | undefined, action: string, entity: string, entityId?: string, metadata?: unknown) => { const p = db.auditLog.create({ data: { userId: userId ?? null, action, entity, entityId: entityId ?? null, metadata: metadata ?? null } }); settled.push(p); return p; } } as any;
   const outbox = { emit: async (event: string, users: string[], m: { title: string; link?: string }) => { sent.notices.push({ event, users, title: m.title, link: m.link }); return users.length; } } as any;
   const customers = { update: async (id: string, data: object) => db.customerLead.update({ where: { id }, data }) } as any;
-  const line = { enabled: true, token: 'line-token', fails: '', pushText: async (to: string, text: string) => { if (line.fails) return false; sent.line.push({ to, text }); return true; }, takeLastError: () => line.fails, getProfile: async () => null } as any;
+  const line = {
+    enabled: true, token: 'line-token', fails: '', pushText: async (to: string, text: string) => { if (line.fails) return false; sent.line.push({ to, text }); return true; }, takeLastError: () => line.fails, getProfile: async () => null,
+    getBotInfo: async () => ({ userId: `U${'0'.repeat(32)}`, displayName: 'Agency Care' }),
+    pushTextWithToken: async (token: string, to: string, text: string) => { if (line.fails) return false; sent.lineFrom.push({ token, to, text }); return true; },
+  } as any;
   const conn = {
     version: 'v25.0', profile: {} as Record<string, unknown>, templates: [] as unknown[],
     grantedScopes: async () => opts.scopes ?? ['pages_messaging', 'instagram_manage_messages'], systemToken: async () => 'system-token',
@@ -54,17 +59,18 @@ export function world(seed: Record<string, Record<string, unknown>[]> = {}, opts
   const notif = { createInAppFor: async (event: string, userId: string, title: string, _body: string, _type: string, link: string) => { sent.notices.push({ event, users: [userId], title, link }); } } as any;
   const config = { get: (k: string) => (opts.ai && k === 'GEMINI_API_KEY' ? 'ai-key' : undefined) } as any;
 
-  const intake = new InboxIntakeService(prisma, { emitChange: (_: string, meta?: { conversationId: string }) => sent.changed.push(meta?.conversationId) } as any, line);
+  const lineAccounts = new LineAccountService(prisma, audit, line);
+  const intake = new InboxIntakeService(prisma, { emitChange: (_: string, meta?: { conversationId: string }) => sent.changed.push(meta?.conversationId) } as any, line, lineAccounts);
   const tasks = new TaskService(prisma, config, {} as any, audit, {} as any, notif, {} as any);
   const wa = new MetaWhatsAppService(prisma, audit, conn, tasks, intake);
   const dm = new MetaMessagingService(prisma, conn, intake);
   const online = new OnlineSaleService(prisma, outbox, audit, customers);
-  const files = new InboxFileService(prisma, storage, line, wa, intake);
+  const files = new InboxFileService(prisma, storage, line, wa, intake, lineAccounts);
   const rio = new InboxRespondIoService(prisma, intake);
-  const inbox = new InboxService(prisma, config, audit, outbox, online, customers, tasks, line, conn, wa, dm, intake, files, rio);
+  const inbox = new InboxService(prisma, config, audit, outbox, online, customers, tasks, line, conn, wa, dm, intake, files, rio, lineAccounts);
   const board = new InboxBoardService(prisma, online, inbox, intake, rio);
   const history = new InboxHistoryService(prisma, online);
-  return { db, sent, line, conn, bytes, intake, rio, tasks, wa, dm, online, files, inbox, board, history, audit, settle: async () => { await Promise.all(settled); } };
+  return { db, sent, line, conn, bytes, intake, rio, tasks, wa, dm, online, files, inbox, board, history, audit, lineAccounts, settle: async () => { await Promise.all(settled); } };
 }
 
 const HOUR = 3600_000;

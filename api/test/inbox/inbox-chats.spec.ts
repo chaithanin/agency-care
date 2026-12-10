@@ -153,7 +153,8 @@ describe('the list and its filters', () => {
     const w = seed();
     const r = await w.inbox.list(ont, {});
     expect(r.counts).toEqual({
-      channels: { all: 8, line: 7, whatsapp: 1, [`whatsapp:${NUMBER}`]: 1 },
+      // each LINE account is counted as each WhatsApp number is (2026-12-10); 'line' is the main one
+      channels: { all: 8, line: 7, 'line:line': 7, whatsapp: 1, [`whatsapp:${NUMBER}`]: 1 },
       states: { waiting_us: 6, waiting_customer: 1, unassigned: 3, resolved: 1, blocked: 1 }, followUps: { overdue: 1, today: 0, tomorrow: 1, all: 2 },
     });
     expect((await w.inbox.list(ont, { channel: 'line' })).counts.states.waiting_us).toBe(5);

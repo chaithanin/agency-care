@@ -4,6 +4,7 @@ import { Box, Chip, Link, MenuItem, Stack, Table, TableBody, TableCell, TableHea
 import ChooseCallOrText from './ChooseCallOrText';
 import ReportMark, { reportMarkText, type ReportState } from './ReportMark';
 import SearchField, { NoMatchRow, useTextFilter } from './SearchField';
+import StaffName, { StaffNames, type StaffRef } from './StaffName';
 import WrittenReport from './WrittenReport';
 import { formatDate } from '../utils/format';
 import { phoneCards } from '../utils/phoneCards';
@@ -22,6 +23,8 @@ export interface ActivityPlanRow {
   agency: string;
   seller?: string | null;
   sellerId?: string | null;
+  /** Everyone whose activity it is, with their ids, for their faces; else the one `sellerId`. */
+  faces?: StaffRef[];
   /** The person called, texted or met. */
   recipient?: string | null;
   /** "Call Agency", "Text Agency", "We Visit the Agency Office" ... */
@@ -159,7 +162,11 @@ export default function ActivityPlanTable({ rows: given, onOpen, opens = () => t
                     ? <ChooseCallOrText planId={r.planId ?? r.id} sellerId={r.sellerId} onChosen={(v) => setChosen((c) => ({ ...c, [r.id]: v }))} />
                     : (r.type || '—')}
                 </TableCell>
-                {showSeller && <TableCell>{r.seller || '—'}</TableCell>}
+                {showSeller && (
+                  <TableCell>
+                    {r.faces?.length ? <StaffNames people={r.faces} size={22} /> : <StaffName name={r.seller || null} employeeId={r.sellerId} size={22} />}
+                  </TableCell>
+                )}
                 <TableCell>
                   <Stack direction={{ xs: 'row', sm: 'column' }} gap={0.5} alignItems="flex-start" flexWrap="wrap" useFlexGap>
                     {r.status && <Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status, 'plan')} />}

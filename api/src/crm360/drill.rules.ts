@@ -30,6 +30,8 @@ export interface DrillVisit {
   agency: string | null;
   leadId: string | null;
   pic: string;
+  /** The user ids of the people in `pic`, in its order, for their faces (2026-12-10). */
+  picIds?: string[];
   purpose: string;
   /** What was written about the visit (common/written-report.ts), cut at `DRILL_WRITTEN_MAX`. */
   written: string | null;

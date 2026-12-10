@@ -19,14 +19,19 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
 };
 const UNIQUE: Record<string, string[][]> = {
   inboxConversation: [['channel', 'accountId', 'contactId']], inboxMessage: [['externalId']], inboxFile: [['messageId']], inboxCard: [['pipelineId', 'subjectKey']],
-  waMessage: [['wamid']], task: [['sourceType', 'sourceId']],
+  waMessage: [['wamid']], task: [['sourceType', 'sourceId']], lineProfile: [['accountId', 'userId']],
 };
 const DEFAULTS: Record<string, () => Row> = {
   inboxConversation: () => ({
     name: null, pictureUrl: null, contactType: 'unknown', customerLeadId: null, agencyId: null, employeeId: null, assigneeId: null, status: 'open', resolvedAt: null, resolvedById: null,
-    reopenedAt: null, followUpAt: null, labels: [], blockedAt: null, deletedAt: null, lastInAt: null, lastText: null, lastDirection: 'in',
+    reopenedAt: null, followUpAt: null, labels: [], blockedAt: null, deletedAt: null, lastInAt: null, lastText: null, lastDirection: 'in', groupKind: null, leftAt: null,
   }),
-  inboxMessage: () => ({ externalId: null, type: 'text', text: null, status: null, sentById: null, raw: null }),
+  inboxMessage: () => ({ externalId: null, type: 'text', text: null, status: null, sentById: null, raw: null, senderId: null, senderName: null }),
+  lineAccount: () => ({
+    section: 'other', building: null, channelId: null, botUserId: null, botName: null, basicId: null, pictureUrl: null, secretCipher: null, tokenCipher: null, enabled: false,
+    lastCheckedAt: null, lastCheckOk: null, lastCheckMessage: null, lastEventAt: null, createdById: null, updatedById: null,
+  }),
+  lineProfile: () => ({ displayName: null, pictureUrl: null }),
   inboxCard: () => ({ customerLeadId: null, conversationId: null, stageAt: new Date() }),
   waMessage: () => ({ type: 'text', text: null, status: null, sentById: null, customerLeadId: null, raw: null }),
   customerLead: () => ({
@@ -152,7 +157,8 @@ export class MemoryDb {
       if (a.distinct) rows = rows.filter((r, i) => rows.findIndex((x) => a.distinct.every((k: string) => same(x[k], r[k]))) === i);
       return rows.slice(a.skip ?? 0, a.take === undefined ? undefined : (a.skip ?? 0) + a.take);
     };
-    const put = (row: Row, data: Row) => { for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v; row.updatedAt = new Date(); return row; };
+    // as in Prisma, an updatedAt that is written is the one kept
+    const put = (row: Row, data: Row) => { for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v; row.updatedAt = data.updatedAt ?? new Date(); return row; };
     const must = (a: Row) => { const row = find(a)[0]; if (!row) throw Object.assign(new Error(`No ${table} to change`), { code: 'P2025' }); return row; };
     return {
       findMany: async (a: Row = {}) => find(a).map((r) => this.shape(table, r, a)),

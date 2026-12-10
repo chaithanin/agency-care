@@ -68,7 +68,8 @@ describe('the eight totals that had no rounding at all', () => {
    * those two functions round per entry with `sumMoney` — asserted directly below.
    */
   const sites: [string[], string][] = [
-    [['agency', 'agency.service.ts'], 'splitValues(wonDeals)'],
+    // The agency page's total moved into agency-master.rules (2026-12-10), shared with the Master Agency list.
+    [['agency', 'agency-master.rules.ts'], 'const { salesValue, rentalValue, rentalDeals } = splitValues(deals);'],
     [['crm360', 'crm360.service.ts'], 'const openSplit = splitValues(openDealRows);'],
     [['crm360', 'crm360.service.ts'], 'const reservationValue = sumMoney('],
     [['crm360', 'crm360.service.ts'], 'const hrValue = sumMoney('],
