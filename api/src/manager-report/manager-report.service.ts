@@ -17,6 +17,7 @@ import { sumMoney } from '../common/money';
 import { Crm360Service } from '../crm360/crm360.service';
 import { ManagementService, MGMT_TASKS, peopleOn } from '../management/management.service';
 import { CLOSED_TASK_STATUSES, isTaskOverdue, overdueTaskWhere } from '../task/task-overdue.rules';
+import { AGENDA_TOPICS } from '../meetings/meeting-week.rules';
 import { seenBy } from '../task/task-private.rules';
 import {
   SELLER_ACTIVITY_BUCKETS, SellerActivityBucket, SellerActivitySplit, addToSplit, emptySplit, isDonePlan, isPlannedPlan,
@@ -422,6 +423,10 @@ export class ManagerReportService {
         select: {
           id: true, type: true, title: true, meetingDate: true, startTime: true, attendeeIds: true,
           _count: { select: { agendaItems: { where: { deletedAt: null } }, actionItems: { where: { deletedAt: null } } } },
+          // What was written (owner, 2026-12-10: "show here the meeting topics and text user
+          // inserted"): the agenda points with who added them, and the agenda and minutes text.
+          agenda: true, minutes: true,
+          agendaItems: { where: { deletedAt: null }, select: { text: true, topic: true, addedById: true }, orderBy: { createdAt: 'asc' }, take: 50 },
         },
         orderBy: [{ meetingDate: 'asc' }, { startTime: 'asc' }], take: 200,
       }).catch(reads.emptyOn('meetings')),
@@ -431,7 +436,7 @@ export class ManagerReportService {
       this.prisma.team.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }).catch(reads.emptyOn('the teams')),
       this.prisma.teamTarget.findMany({ where: { period } }).catch(reads.emptyOn('the team targets')),
       wholeMonth ? work : this.ledger.load(month),
-      this.mgmtCounts(one?.id, today, seenTasks).catch(reads.nullOn('management tasks')),
+      this.mgmtCounts(one?.id, today, seenTasks, instants).catch(reads.nullOn('management tasks')),
       one ? Promise.resolve([]) : this.management.team(seenTasks).catch(reads.emptyOn('the management team')),
       this.prisma.task.findMany({
         where: { AND: [MGMT_TASKS, seenTasks], status: { notIn: [...CLOSED_TASK_STATUSES] as never }, OR: [{ assignedToId: { in: personIds } }, { assigneeIds: { hasSome: personIds } }] },
@@ -445,6 +450,23 @@ export class ManagerReportService {
         orderBy: { createdAt: 'desc' }, take: 500,
       }).catch(reads.emptyOn('photo reports')),
     ]);
+
+    // ── tasks each person of the management team finished in the period ────────────────────────
+    const teamIds = (team as Array<{ employeeId: string }>).map((t) => t.employeeId).filter(Boolean);
+    const doneTasks = teamIds.length
+      ? await this.prisma.task.findMany({
+          where: { AND: [MGMT_TASKS, seenTasks], status: 'done', doneAt: instants, OR: [{ assignedToId: { in: teamIds } }, { assigneeIds: { hasSome: teamIds } }] },
+          select: { assignedToId: true, assigneeIds: true }, take: READ_GUARD,
+        }).catch(reads.emptyOn('the finished tasks'))
+      : [];
+    const doneBy = new Map<string, number>();
+    for (const t of doneTasks) for (const id of peopleOn(t)) doneBy.set(id, (doneBy.get(id) ?? 0) + 1);
+    // ── who added each meeting topic (a login id) ──────────────────────────────────────────────
+    const topicUserIds = [...new Set(meetings.flatMap((m) => m.agendaItems.map((a) => a.addedById)))];
+    const topicUsers = topicUserIds.length
+      ? new Map((await this.prisma.user.findMany({ where: { id: { in: topicUserIds } }, select: { id: true, name: true } })
+          .catch(reads.emptyOn('the meeting topics\' authors'))).map((u) => [u.id, u.name]))
+      : new Map<string, string>();
 
     // ── names for the ids the rows carry ───────────────────────────────────────────────────────
     const empName = new Map<string, string>([...work.people, ...sellers].map((e) => [e.id, e.name]));
@@ -813,10 +835,18 @@ export class ManagerReportService {
       marketing,
       sales,
       deals: dealsOut,
-      tasks: { ...(mgmtCounts ?? { open: 0, overdue: 0, waiting: 0, awaiting: 0 }), team },
+      tasks: {
+        ...(mgmtCounts ?? { open: 0, overdue: 0, waiting: 0, awaiting: 0, done: 0 }),
+        team: (team as Array<{ employeeId: string }>).map((t) => ({ ...t, done: doneBy.get(t.employeeId) ?? 0 })),
+      },
       meetings: meetings.map((m) => ({
         id: m.id, type: m.type, title: m.title, date: m.meetingDate.toISOString().slice(0, 10), time: m.startTime ?? null,
         attendees: m.attendeeIds.length, agendaItems: m._count.agendaItems, actionItems: m._count.actionItems,
+        agenda: m.agenda ?? null, minutes: m.minutes ?? null,
+        topics: m.agendaItems.map((a) => ({
+          text: a.text, topic: AGENDA_TOPICS.find((t) => t.key === a.topic)?.label ?? 'Other',
+          byId: a.addedById, byName: topicUsers.get(a.addedById) ?? 'Former staff member',
+        })),
       })),
       photos,
       sellers: sellerRows,
@@ -833,16 +863,19 @@ export class ManagerReportService {
   }
 
   /** The Management board's own four numbers: open, overdue, waiting, awaiting approval. */
-  private async mgmtCounts(employeeId: string | undefined, today: string, seen: Prisma.TaskWhereInput) {
+  private async mgmtCounts(employeeId: string | undefined, today: string, seen: Prisma.TaskWhereInput, period: { gte: Date; lt: Date }) {
     const base = { AND: [MGMT_TASKS, seen], ...(employeeId ? { OR: [{ assignedToId: employeeId }, { assigneeIds: { has: employeeId } }] } : {}) };
     const open = { status: { notIn: [...CLOSED_TASK_STATUSES] as never } };
-    const [openN, overdue, waiting, awaiting] = await Promise.all([
+    const [openN, overdue, waiting, awaiting, done] = await Promise.all([
       this.prisma.task.count({ where: { ...base, ...open } }),
       this.prisma.task.count({ where: { AND: [base, overdueTaskWhere(today)] } }),
       this.prisma.task.count({ where: { ...base, status: 'waiting' } }),
       this.prisma.task.count({ where: { ...base, status: 'submitted' } }),
+      // Done IN THE PERIOD (owner, 2026-12-10: "another report, DONE TASK"): marked done on one of
+      // the asked days - `doneAt`, stamped when a task is set to done (task.service).
+      this.prisma.task.count({ where: { ...base, status: 'done', doneAt: period } }),
     ]);
-    return { open: openN, overdue, waiting, awaiting };
+    return { open: openN, overdue, waiting, awaiting, done };
   }
 
   /**
