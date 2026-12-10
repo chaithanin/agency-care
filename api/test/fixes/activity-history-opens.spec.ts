@@ -79,7 +79,8 @@ describe('on screen', () => {
     const d = read('web', 'src', 'components', 'ActivityHistoryDrawer.tsx');
     expect(d).toContain('onClick={() => setOpened(r)}');
     expect(d).toContain("feedId={opened ? `au-${opened.id}` : null}");
-    expect(d).toContain('fallbackLink={opened ? linkOf(opened.entity, opened.entityId) : null}');
+    // with the deal's board (2026-12-08): an online deal opens on the Online Pipeline
+    expect(d).toContain('fallbackLink={opened ? linkOf(opened.entity, opened.entityId, opened.pipeline) : null}');
     // the inline link still goes straight to the record, without also opening the entry
     expect(d).toContain('onClick={(e) => { e.stopPropagation(); onClose(); }}');
   });

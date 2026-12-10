@@ -3125,6 +3125,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // ── Commission · PR 2 — the rate a deal was pre-filled with ──
     await this.ensureDealRatePrefill();
 
+    // ── Deal journey (owner, 2026-12-10) — the one step only a person can say ──
+    await this.ensureDealJourney();
+
     // ── Commission · PR 3 — the Cash Bonus line ──
     await this.$executeRawUnsafe(
       `ALTER TABLE "deal_commissions" ADD COLUMN IF NOT EXISTS "line_kind" TEXT NOT NULL DEFAULT 'commission'`,
@@ -4124,6 +4127,20 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * To undo: roll the container back — or
    *   ALTER TABLE "bookings" DROP COLUMN "commission_pct_prefill", DROP COLUMN "commission_pct_prefill_source";
    */
+  /**
+   * Where the customer stands that no record can show: still deciding, or planning to buy and
+   * waiting (owner, 2026-12-10). One nullable column; every existing deal reads NULL ("nobody has
+   * said"), and nothing is backfilled. See deals/journey.rules.ts.
+   *
+   * To undo: roll the container back - nothing else reads it. Or:
+   *   ALTER TABLE "bookings" DROP COLUMN "journey_status";
+   */
+  private async ensureDealJourney() {
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "journey_status" TEXT`)
+      .catch((e) => this.logger.warn(`bookings.journey_status: ${(e as Error).message}`));
+    this.logger.log('Deal journey column ready');
+  }
+
   private async ensureDealRatePrefill() {
     const stmts = [
       `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "commission_pct_prefill" DOUBLE PRECISION`,

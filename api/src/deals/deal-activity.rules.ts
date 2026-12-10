@@ -36,6 +36,13 @@ export interface ActivityEntry {
   byPhoto: string | null;
   /** `edits`: the first of them, when there are several. */
   since?: Date;
+  /**
+   * The pictures themselves rather than their file names (owner, 2026-12-10, 59.jpg: "Photo:
+   * Mr.Dylan-FL-...jpg"). `photos`: an office visit's public links. `photoRecordId`: a customer's
+   * photo, which is private and fetched with the viewer's login (`/customer-leads/records/:id/photo`).
+   */
+  photos?: string[];
+  photoRecordId?: string;
 }
 
 /** Ids turned into names. A lookup that finds nobody answers null, and the sentence does without. */

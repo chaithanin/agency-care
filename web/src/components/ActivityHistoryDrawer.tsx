@@ -45,8 +45,11 @@ type Scope = 'record' | 'page' | 'all';
 interface LogRow {
   id: string; action: string; entity: string; entityId: string | null; description: string;
   actor: { id: string; name: string } | null; createdAt: string;
+  /** For a deal: the board it is on, so "Open the record" goes there (GET /audit-logs). */
+  pipeline?: 'online' | 'sales';
 }
-interface Person { id: string; name: string }
+interface Person { id: string; name: string; former?: boolean }
+interface Account { id: string; name: string; isActive?: boolean }
 
 /** The drawer itself. Mounted by either button; reads the page it is opened on. */
 export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -60,6 +63,8 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
   const [search, setSearch] = useState('');
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [total, setTotal] = useState(0);
+  // the server could not carry every online deal and customer in one query: the oldest are left out
+  const [scopeCut, setScopeCut] = useState(false);
   const [error, setError] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -73,10 +78,16 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
     const t = setTimeout(() => setSearch(text.trim()), 400);
     return () => clearTimeout(t);
   }, [text]);
-  // Names for the person filter - the same id-and-name list every other picker uses.
+  /**
+   * Names for the person filter - every account, those who have left included and marked so
+   * (owner, 2026-12-08: a former colleague's work could not be picked). `/users/options` lists the
+   * active only; `GET /users` lists all, and is open to the same roles as this drawer.
+   */
   useEffect(() => {
     if (!open || people.length) return;
-    api.get<Person[]>('/users/options').then((r) => setPeople(Array.isArray(r.data) ? r.data : [])).catch(() => {});
+    api.get<Account[]>('/users')
+      .then((r) => setPeople(peopleOf(Array.isArray(r.data) ? r.data : [])))
+      .catch(() => {});
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const paramsAt = (offset: number) => historyParams({ scope, page, limit: PAGE_SIZE, offset, userId: person?.id, search });
@@ -85,8 +96,8 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
     if (!open) return;
     let alive = true;
     setRows(null); setError('');
-    api.get<{ logs: LogRow[]; total: number }>('/audit-logs', { params: paramsAt(0) })
-      .then((r) => { if (alive) { setRows(r.data.logs ?? []); setTotal(r.data.total ?? 0); } })
+    api.get<{ logs: LogRow[]; total: number; scopeCut?: boolean }>('/audit-logs', { params: paramsAt(0) })
+      .then((r) => { if (alive) { setRows(r.data.logs ?? []); setTotal(r.data.total ?? 0); setScopeCut(!!r.data.scopeCut); } })
       .catch((e) => { if (alive) setError(errMsg(e)); });
     return () => { alive = false; };
   }, [open, scope, loc.pathname, person?.id, search, retry]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -128,12 +139,12 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
         <Autocomplete
           size="small" sx={{ flex: 1, minWidth: 0 }}
           options={people} value={person} onChange={(_, v) => setPerson(v)}
-          getOptionLabel={(o) => o.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+          getOptionLabel={(o) => (o.former ? `${o.name} (former)` : o.name)} isOptionEqualToValue={(a, b) => a.id === b.id}
           renderInput={(p) => <TextField {...p} label="Person" placeholder="Everyone" />}
         />
         <TextField
           size="small" sx={{ flex: 1, minWidth: 0 }} label="Search" value={text} onChange={(e) => setText(e.target.value)}
-          placeholder="Name, record type or id"
+          placeholder="Customer, deal no., title or person"
           InputProps={{ startAdornment: <SearchRoundedIcon fontSize="small" sx={{ mr: 0.5, color: 'text.secondary' }} /> }}
         />
       </Stack>
@@ -145,9 +156,14 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
           <Typography variant="caption" color="text.secondary">
             {rows.length ? `Newest first · showing ${rows.length.toLocaleString()} of ${total.toLocaleString()} · times in Bangkok` : ''}
           </Typography>
+          {scopeCut && scope === 'page' && (
+            <Typography variant="caption" color="warning.main" component="p">
+              Covers the most recently active online deals and customers; the oldest are not included here. Search by name to find one.
+            </Typography>
+          )}
           {!rows.length && <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>Nothing recorded yet.</Typography>}
           {rows.map((r) => {
-            const to = linkOf(r.entity, r.entityId);
+            const to = linkOf(r.entity, r.entityId, r.pipeline);
             // Owner, 2026-12-05: "if we can click and open the activities ... the activity open and
             // we can communicate with the persons about this activity". The whole entry opens it.
             return (
@@ -190,11 +206,19 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
       {/* above the drawer; closing it leaves the drawer where it was */}
       <FeedDetailDialog
         feedId={opened ? `au-${opened.id}` : null}
-        fallbackLink={opened ? linkOf(opened.entity, opened.entityId) : null}
+        fallbackLink={opened ? linkOf(opened.entity, opened.entityId, opened.pipeline) : null}
         onClose={() => setOpened(null)}
       />
     </Drawer>
   );
+}
+
+/** The person picker's list: by name, those still here first, then those who have left. */
+function peopleOf(accounts: Account[]): Person[] {
+  return accounts
+    .filter((a) => a.id && a.name)
+    .map((a) => ({ id: a.id, name: a.name, former: a.isActive === false }))
+    .sort((a, b) => Number(!!a.former) - Number(!!b.former) || a.name.localeCompare(b.name));
 }
 
 /**

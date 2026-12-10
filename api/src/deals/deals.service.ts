@@ -1,6 +1,16 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { carryAfterRedate } from '../task/task-overdue.rules';
-import { parsePipeline, pipelineWhere } from './pipeline.rules';
+import { NOT_LEGACY, parsePipeline, pipelineWhere } from './pipeline.rules';
+import { dateCondition, needsActivity, needsLeadsCreated, parseDateOption } from './board-dates.rules';
+import { dealRowTerms, dealSearchSql, dealSearchWords } from './deal-search.rules';
+import { lastActivities, workedBetween } from './last-activity';
+import { byLastActivity } from './last-activity.rules';
+import { cardFollowUp, planOpen, type FollowUpSource } from './card-follow-up.rules';
+import { dueAtOf } from '../seller-follow-up/seller-follow-up.rules';
+import { leadSourceOf } from './lead-source.rules';
+import { respondIoHidden } from '../common/feature-flags';
+import { JOURNEY_VISIT_SELECT, loadJourneys } from './deal-journey';
+import { parseJourneyManual } from './journey.rules';
 import { photoUrls } from '../home/feed.rules';
 import { loadSellerReports } from './seller-report';
 import {
@@ -241,7 +251,7 @@ export class DealsService {
    * คอลัมน์: No. of Customer / Holding(reserve+booking) / Reservation / Open /
    *          1st-2nd-3rd Follow Up (นับจำนวนครั้งที่ติดตาม/คุยในดีล) / Missed(not_meet_closer+cancelled)
    */
-  async report(user: RequestUser, f: { period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string }) {
+  async report(user: RequestUser, f: { period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string; pipeline?: string }) {
     const where: any = { deletedAt: null };
     const and: any[] = [];
     if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
@@ -261,32 +271,21 @@ export class DealsService {
     }
     if (and.length) where.AND = and;
 
-    // Date range — SAME semantics as the Kanban board, so the report matches the filtered Lead Status view.
-    if (f.dateFrom || f.dateTo) {
-      const range: any = dayRangeFilter(f.dateFrom, f.dateTo) ?? {};
-      // Bangkok days (owner, 2026-11-19): `createdAt` and `stageChangedAt` are timestamps and take
-      // the instants; `bookingDate` and `expireDate` are `@db.Date` and keep the keys.
-      const instants: any = businessInstants(range) ?? {};
-      const dateField = f.dateField ?? 'created';
-      if (dateField === 'created') {
-        // "Created" = the linked Lead's created_at (deal without a lead falls back to its own createdAt).
-        const dLeadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: instants }, select: { id: true } })).map((l) => l.id);
-        (where.AND = where.AND ?? []).push({
-          OR: [
-            ...(dLeadIds.length ? [{ leadId: { in: dLeadIds } }] : []),
-            { AND: [{ leadId: null }, { createdAt: instants }] },
-          ],
-        });
-      } else {
-        const field = ({ deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[dateField] ?? 'createdAt';
-        where[field] = field === 'bookingDate' || field === 'expireDate' ? range : instants;
-      }
-    }
+    // Date range — the SAME function as the board (board-dates.rules.ts), so the report counts the
+    // deals the board beside it shows for the same "Show deals by".
+    await this.applyDateFilter(where, f);
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
-    (where as any).dataScope = { not: 'legacy' };
+    (where.AND = where.AND ?? []).push(NOT_LEGACY);
     const reportFloor = await this.startDateWhere();
     if (reportFloor) (where.AND = where.AND ?? []).push(reportFloor);
+    // The board it sits under, when it is one of the two (owner, 2026-11-30): the Online Pipeline's
+    // report counted the Sales board's deals too.
+    const reportPipeline = parsePipeline(f.pipeline);
+    if (reportPipeline !== 'all') {
+      const onlineLeadIds = (await this.prisma.customerLead.findMany({ where: { leadType: 'online' }, select: { id: true } })).map((l) => l.id);
+      where.AND.push(pipelineWhere(reportPipeline, onlineLeadIds)!);
+    }
     const reportRead = applyCap(
       await this.prisma.booking.findMany({ where, take: cappedTake(LIST_CAP.dealReport) }),
       LIST_CAP.dealReport,
@@ -452,32 +451,47 @@ export class DealsService {
    *   Booking holds only the scalar `leadId` with no relation to filter through, so the matching
    *   leads are looked up first. The nationality filter in `closedDeals` does the same.
    *
+   * · Everything else that is not on the deal row (owner, 2026-12-08, 65.jpg: "harry" found
+   *   nothing): the customer's CURRENT name - the card shows it, and the copy on the deal is never
+   *   renamed - their first and last name, phone and mobile by digits, the projects asked about, the
+   *   agency and the seller. One query per word in deal-search.rules.ts, answered as deal ids.
+   *
    * All of it lands in the `WHERE`, so a match on page nine is found; a filter applied in the
    * browser would only ever cover the page already loaded.
    */
   private async searchTerms(q: string): Promise<{ OR: Record<string, unknown>[] }[]> {
-    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const terms = dealSearchWords(q);
     return Promise.all(terms.map(async (t) => {
-      const [tagHits, leadIds] = await Promise.all([
+      const [tagHits, leadIds, dealIds] = await Promise.all([
         this.tags ? this.tags.searchLabels(t, 'deal').catch(() => [] as string[]) : Promise.resolve([] as string[]),
         this.leadIdsByEmail(t),
+        this.dealIdsElsewhere(t),
       ]);
       return {
         OR: [
-          { customerName: { contains: t, mode: 'insensitive' } },
-          { dealName: { contains: t, mode: 'insensitive' } },
-          { bookingNo: { contains: t, mode: 'insensitive' } },
-          { customerPhone: { contains: t } },
-          { projectName: { contains: t, mode: 'insensitive' } },
-          // The unit, as people refer to it: "A-1201" is the room, "A" the building, "12" the floor.
-          { unit: { contains: t, mode: 'insensitive' } },
-          { building: { contains: t, mode: 'insensitive' } },
-          { roomType: { contains: t, mode: 'insensitive' } },
+          ...dealRowTerms(t),
           ...(tagHits.length ? [{ labels: { hasSome: tagHits } }] : []),
           ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
+          ...(dealIds.length ? [{ id: { in: dealIds } }] : []),
         ] as Record<string, unknown>[],
       };
     }));
+  }
+
+  /**
+   * Deals one search word finds on their customer, agency or people (deal-search.rules.ts). A failed
+   * lookup finds nothing rather than failing the board: the deal's own columns are still searched.
+   */
+  private async dealIdsElsewhere(word: string): Promise<string[]> {
+    const query = dealSearchSql(word);
+    if (!query) return [];
+    try {
+      const rows = await this.prisma.$queryRawUnsafe<{ id: string }[]>(query.sql, ...query.params);
+      return (rows ?? []).map((r) => r.id);
+    } catch (e) {
+      this.logger.warn(`Deal search: the lookup beyond the deal row failed - ${(e as Error).message}`);
+      return [];
+    }
   }
 
   /**
@@ -696,7 +710,8 @@ export class DealsService {
     const created = await this.create(user, {
       dealName: (dto.dealName as string) || null, // blank by default — Sales enters a unique deal name
       customerName: lead.name,
-      customerPhone: lead.phone ?? undefined,
+      // the mobile when there is no phone, as Lead Registration's own deals do (customer-lead.service.ts)
+      customerPhone: lead.phone || lead.mobile || undefined,
       agencyId: lead.agencyId ?? undefined,
       projectName: (dto.projectName as string) ?? repeatProjects[0],
       interestedProjects: repeatProjects,
@@ -709,6 +724,11 @@ export class DealsService {
       isRepeat: repeat,
       sellingPrice: dto.sellingPrice ?? (lead as any).dealValue ?? undefined,
       stage: (dto.stage as string) || 'open',
+    }, {
+      // ONE row for the deal being made, saying it came from the customer: a second 'create' row
+      // here showed every converted deal twice in the Activity history (owner, 2026-12-08, 55.jpg).
+      after: { fromLead: lead.id, leadName: lead.name, repeat },
+      remark: repeat ? 'Customer Repeat — new cycle' : 'Converted from lead',
     });
 
     // General Note (this cycle) → append to the shared per-lead note thread, don't overwrite anything
@@ -724,14 +744,11 @@ export class DealsService {
       await this.prisma.customerLead.update({ where: { id: lead.id }, data: { primaryType: 'prospect' } }).catch(() => {});
     }
 
-    void this.audit.log(user.id, 'create', 'deal', created.id, {
-      after: { fromLead: lead.id, leadName: lead.name, repeat },
-      remark: repeat ? 'Customer Repeat — new cycle' : 'Converted from lead',
-    });
     return { dealId: created.id, bookingNo: created.bookingNo };
   }
 
-  async create(user: RequestUser, dto: Record<string, unknown>) {
+  /** `audit`: what the caller knows about where the deal came from, written on its one 'create' row. */
+  async create(user: RequestUser, dto: Record<string, unknown>, audit?: { after?: Record<string, unknown>; remark?: string }) {
     // #5 — ต้องมีข้อมูล agency ครบก่อนสร้าง Booking (กติกาเดียวกับ Plan/Call/LINE/Visit)
     // _system: auto lead→deal linkage from Lead Registration must NOT be blocked by the agency gate
     if (dto.agencyId && !dto._system && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
@@ -792,8 +809,8 @@ export class DealsService {
       },
     });
     void this.audit.log(user.id, 'create', 'deal', created.id, {
-      after: { stage: stageKey, customerName: created.customerName, bookingNo },
-      remark: 'Created new deal',
+      after: { stage: stageKey, customerName: created.customerName, bookingNo, ...(audit?.after ?? {}) },
+      remark: audit?.remark ?? 'Created new deal',
     });
     this.realtime.emitChange('deals', { id: created.id });
     return created;
@@ -1143,6 +1160,28 @@ export class DealsService {
     };
   }
 
+  /**
+   * "Show deals by" and its range, on the board and on its report - one function, so the two count
+   * the same deals (board-dates.rules.ts says what each option means). Bangkok days (owner,
+   * 2026-11-19): timestamps take the instants, the `@db.Date` columns keep the day keys.
+   * `cut`: a source of "worked on" had more rows in the range than are read.
+   */
+  private async applyDateFilter(where: any, f: { dateField?: string; dateFrom?: string; dateTo?: string }): Promise<{ cut: boolean }> {
+    if (!f.dateFrom && !f.dateTo) return { cut: false };
+    const range: any = dayRangeFilter(f.dateFrom, f.dateTo) ?? {};
+    const instants: any = businessInstants(range) ?? {};
+    const option = parseDateOption(f.dateField);
+    // Booking has only the scalar `leadId`, no relation to filter through, so the customers are found first.
+    const leadsCreated = needsLeadsCreated(option)
+      ? (await this.prisma.customerLead.findMany({ where: { createdAt: instants }, select: { id: true } })).map((l) => l.id)
+      : [];
+    const worked = needsActivity(option) ? await workedBetween(this.prisma, instants) : { dealsWorked: [], leadsWorked: [], cut: false };
+    const c = dateCondition(option, range, instants, { leadsCreated, dealsWorked: worked.dealsWorked, leadsWorked: worked.leadsWorked });
+    if (c.set) Object.assign(where, c.set);
+    if (c.and) (where.AND = where.AND ?? []).push(c.and);
+    return { cut: worked.cut };
+  }
+
   // ── Kanban board ───────────────────────────────────────────────────────
   /**
    * Who has to fix what, before the grace period runs out (owner, 2026-10-29).
@@ -1270,31 +1309,10 @@ export class DealsService {
       }
     }
 
-    // date range ตามชนิดวันที่ที่เลือก
-    if (f.dateFrom || f.dateTo) {
-      const range: any = dayRangeFilter(f.dateFrom, f.dateTo) ?? {};
-      // Bangkok days (owner, 2026-11-19): `createdAt` and `stageChangedAt` are timestamps and take
-      // the instants; `bookingDate` and `expireDate` are `@db.Date` and keep the keys.
-      const instants: any = businessInstants(range) ?? {};
-      const dateField = f.dateField ?? 'created';
-      if (dateField === 'created') {
-        // #9 — "Created" ต้องนับจากวันสร้าง Lead จริง (lead.created_at) ไม่ใช่ createdAt ของ deal
-        // Booking ไม่มี relation ไป CustomerLead (มีแค่ leadId) → หา leadId ในช่วงก่อน แล้ว fallback
-        // สำหรับ deal ที่ไม่มี lead ให้ใช้ createdAt ของ deal เอง (deal import เก็บวันสร้างจากชีต)
-        const leadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: instants }, select: { id: true } })).map((l) => l.id);
-        (where.AND = where.AND ?? []).push({
-          OR: [
-            ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
-            { AND: [{ leadId: null }, { createdAt: instants }] },
-          ],
-        });
-      } else {
-        const field = ({ deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[dateField] ?? 'createdAt';
-        where[field] = field === 'bookingDate' || field === 'expireDate' ? range : instants;
-      }
-    }
+    // date range ตามชนิดวันที่ที่เลือก — board-dates.rules.ts
+    const dated = await this.applyDateFilter(where, f);
 
-    (where as any).dataScope = { not: 'legacy' };
+    (where.AND = where.AND ?? []).push(NOT_LEGACY);
     // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้)
     const startFloor = await this.startDateWhere();
     if (startFloor) (where.AND = where.AND ?? []).push(startFloor);
@@ -1334,7 +1352,11 @@ export class DealsService {
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       leadIds.length ? this.prisma.customerLead.findMany({
         where: { id: { in: leadIds } },
-        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true, nationality: true, qualBudget: true },
+        select: {
+          id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true, nationality: true, qualBudget: true,
+          // the card's follow-up and where the customer came from
+          nextFollowUpAt: true, onlineChannel: true, dataSource: true,
+        },
       }) : [],
     ]);
     const leadMap = new Map(leads.map((l) => [l.id, l]));
@@ -1369,7 +1391,11 @@ export class DealsService {
     // and a missing model (an older client, a test fake) throws before there is a promise to catch.
     // The board without them is still the board; the board as a 500 is not.
     const dealIds = deals.map((d) => d.id);
-    type CardVisit = { id: string; visitAt: Date; bookingId: string | null; leadId: string | null; saleId: string | null; createdById: string; photos: unknown; result: string | null; note: string | null; feedback: string | null; status: string };
+    type CardVisit = {
+      id: string; visitAt: Date; bookingId: string | null; leadId: string | null; saleId: string | null; createdById: string; photos: unknown; result: string | null; note: string | null; feedback: string | null; status: string;
+      nextVisitDate: Date | null; nextVisitTime: string | null; nextPlanStatus: string | null;
+      meetingMode: string | null; visitType: string | null; visitProjectIds: string[]; projectId: string | null;
+    };
     let visits: CardVisit[] = [];
     try {
       visits = dealIds.length
@@ -1377,7 +1403,10 @@ export class DealsService {
             where: { deletedAt: null, OR: [{ bookingId: { in: dealIds } }, ...(leadIds.length ? [{ leadId: { in: leadIds } }] : [])] },
             orderBy: { visitAt: 'desc' },
             take: 3000,
-            select: { id: true, visitAt: true, bookingId: true, leadId: true, saleId: true, createdById: true, photos: true, result: true, note: true, feedback: true, status: true },
+            select: {
+              id: true, visitAt: true, bookingId: true, leadId: true, saleId: true, createdById: true, photos: true, result: true, note: true, feedback: true, status: true,
+              nextVisitDate: true, nextVisitTime: true, nextPlanStatus: true, ...JOURNEY_VISIT_SELECT,
+            },
           })
         : [];
     } catch (e) {
@@ -1413,6 +1442,53 @@ export class DealsService {
       const r = reports.get(d.id);
       return r ? { kind: r.kind, text: r.text, at: r.at, by: r.byId ? uName.get(r.byId) ?? null : null } : null;
     };
+
+    // When somebody last worked on each deal (last-activity.rules.ts): the card says it, and each
+    // column is ordered by it rather than by `updatedAt`, which the hourly reminder also moves.
+    const lastActivity = await lastActivities(this.prisma, deals).catch((e) => {
+      this.logger.warn(`Deal board: last activity unavailable — ${(e as Error).message}`);
+      return new Map();
+    });
+    // Seller follow-ups still open on the visits above, which ring until somebody reports
+    // (card-follow-up.rules.ts). Wrapped like the visits: extra information, never a 500.
+    let openSellerFollowUps: { originId: string; dueAt: Date }[] = [];
+    try {
+      openSellerFollowUps = visits.length
+        ? await this.prisma.sellerFollowUp.findMany({
+            where: { originType: 'office_visit', originId: { in: visits.map((v) => v.id) }, closedAt: null },
+            select: { originId: true, dueAt: true },
+          })
+        : [];
+    } catch (e) {
+      this.logger.warn(`Deal board: seller follow-ups unavailable — ${(e as Error).message}`);
+    }
+    const sellerDue = new Map<string, Date>(openSellerFollowUps.map((r) => [r.originId, r.dueAt]));
+    const closedStage = new Set(stages.filter((s) => s.isWon || s.isLost).map((s) => s.key));
+    const followUpOf = (d: (typeof deals)[number]) => {
+      const lead = d.leadId ? leadMap.get(d.leadId) : null;
+      const last = visitByDeal.get(d.id) ?? (d.leadId ? visitByLead.get(d.leadId) : undefined);
+      const mine = visits.filter((v) => v.bookingId === d.id || (d.leadId && v.leadId === d.leadId));
+      const candidates: { at: Date | null | undefined; source: FollowUpSource }[] = [
+        { at: d.nextFollowUpAt, source: 'deal' },
+        { at: lead?.nextFollowUpAt, source: 'customer' },
+        {
+          at: last?.nextVisitDate && planOpen(last.nextPlanStatus)
+            // a plan with a day and no time is owed by the end of that day, not from its first minute
+            ? dueAtOf(last.nextVisitDate, /^\d{2}:\d{2}$/.test(last.nextVisitTime ?? '') ? last.nextVisitTime! : '23:59')
+            : null,
+          source: 'visit',
+        },
+        ...mine.map((v) => ({ at: sellerDue.get(v.id), source: 'seller' as FollowUpSource })),
+      ];
+      return cardFollowUp(candidates, now, closedStage.has(d.status) || !!d.soldAt);
+    };
+    const showRespondIo = !respondIoHidden();
+    const journeys = await loadJourneys(
+      this.prisma, deals as never, (id) => leadMap.get(id)?.leadType, now, visits,
+    ).catch((e) => {
+      this.logger.warn(`Deal board: journeys unavailable — ${(e as Error).message}`);
+      return new Map();
+    });
 
     const card = (d: (typeof deals)[number]) => ({
       customerKind: customerKindOf(d),
@@ -1458,6 +1534,14 @@ export class DealsService {
       nextFollowUpAt: d.nextFollowUpAt,
       overdue: !!d.nextFollowUpAt && d.nextFollowUpAt < now,
       updatedAt: d.updatedAt,
+      /** The earliest open follow-up wherever it was written, and how late (card-follow-up.rules.ts). */
+      followUp: followUpOf(d),
+      /** When somebody last worked on it, and what that was (last-activity.rules.ts). */
+      lastActivity: lastActivity.get(d.id) ?? null,
+      /** Manual, automatic or imported, and the channel (lead-source.rules.ts). */
+      leadSource: leadSourceOf(d.leadId ? leadMap.get(d.leadId) : null, showRespondIo),
+      /** The furthest step of the customer's journey (journey.rules.ts). */
+      journey: journeys.get(d.id)?.current ?? null,
       // ── เชื่อมกับ Leads ──
       leadId: d.leadId ?? null,
       lead: d.leadId && leadMap.get(d.leadId)
@@ -1489,6 +1573,8 @@ export class DealsService {
       if (!byStage.has(d.status)) byStage.set(d.status, []);
       byStage.get(d.status)!.push(card(d));
     }
+    // Most recently worked on first (owner, 2026-12-10, 62.jpg).
+    for (const list of byStage.values()) list.sort(byLastActivity);
 
     const columns = stages.map((s) => {
       const list = byStage.get(s.key) ?? [];
@@ -1517,6 +1603,9 @@ export class DealsService {
       columns,
       orphans,
       ...(elsewhere ? { elsewhere } : {}),
+      // "Worked on" in this range named more deals or customers than are read (last-activity.ts):
+      // the page says the date filter may be missing some, rather than present a short board as whole.
+      ...(dated.cut ? { dateCut: true } : {}),
       // `truncated` means there is at least one more deal than these rows — never a count of how
       // many more. A figure presented as a total when it is not is the thing this guards against.
       truncated: read.truncated,
@@ -2068,7 +2157,8 @@ export class DealsService {
             select: { id: true, name: true, firstName: true, lastName: true, phone: true, mobile: true, email: true,
               primaryType: true, status: true, source: true, tags: true, ownerIds: true, closerIds: true,
               languageTag: true, nationality: true, qualBudget: true,
-              lastContactedAt: true, nextFollowUpAt: true, createdAt: true },
+              lastContactedAt: true, nextFollowUpAt: true, createdAt: true,
+              leadType: true, onlineChannel: true, dataSource: true },
           })
         : null,
     ]);
@@ -2165,6 +2255,9 @@ export class DealsService {
       leadRecords, // Tasks/Notes/Documents/Appointments ที่แชร์จาก lead
       // what the sellers wrote and everything that changed, in words: the top of the deal dialog
       activity: await loadDealActivity(this.prisma, d, seenTasks, stage),
+      // Where the customer stands (journey.rules.ts) and where they came from (lead-source.rules.ts).
+      journey: (await loadJourneys(this.prisma, [d], () => lead?.leadType, new Date()).catch(() => new Map())).get(d.id) ?? null,
+      leadSource: leadSourceOf(lead, !respondIoHidden()),
     };
   }
 
@@ -2212,6 +2305,8 @@ export class DealsService {
       }
     }
     set('objection', str(dto.objection));
+    // The journey step only a person can say (journey.rules.ts); anything else is refused, blank clears.
+    if (dto.journeyStatus !== undefined) set('journeyStatus', parseJourneyManual(str(dto.journeyStatus)));
     set('probabilityNote', str(dto.probabilityNote));
     set('customerPhone', str(dto.customerPhone));
     set('closerId', str(dto.closerId));
