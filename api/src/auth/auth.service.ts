@@ -82,6 +82,24 @@ export class AuthService {
     };
   }
 
+  /**
+   * A session for an account that proved who it is somewhere else (Booking single sign-on).
+   * The caller has already checked everything that matters — the ticket, that it was not used before,
+   * that the account is on and belongs to the agency in the ticket. This only issues the same tokens
+   * `login` does, and writes the same History row, so the account refreshes and expires like any other.
+   */
+  async startExternalSession(user: { id: string; email: string; name: string; role: UserRole; activeRole: UserRole; additionalRoles: string[] }, ip?: string) {
+    const tokens = await this.issueTokens({
+      sub: user.id, email: user.email, name: user.name, role: user.role, activeRole: user.activeRole,
+      additionalRoles: user.additionalRoles, deptCode: undefined,
+    });
+    await this.prisma.auditLog.create({ data: { userId: user.id, action: 'login', entity: 'user', entityId: user.id, ip } });
+    return {
+      ...tokens,
+      user: { id: user.id, email: user.email, name: user.name, role: user.role, activeRole: user.activeRole, additionalRoles: user.additionalRoles },
+    };
+  }
+
   async refresh(refreshToken: string) {
     try {
       const payload = await this.jwt.verifyAsync<JwtPayload>(refreshToken, {

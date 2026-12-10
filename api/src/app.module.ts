@@ -119,6 +119,7 @@ import { CompanyDocumentsModule } from './company-documents/company-documents.mo
 import { MeetingsModule } from './meetings/meetings.module';
 import { LegacyModule } from './legacy/legacy.module';
 import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
+import { BookingSyncModule } from './booking-sync/booking-sync.module';
 import { TagModule } from './tag/tag.module';
 import { ChatModule } from './chat/chat.module';
 import { RecordChatModule } from './record-chat/record-chat.module';
@@ -282,6 +283,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     InsightsModule,
     UnitRequestModule,
     BookingIntegrationModule,
+    BookingSyncModule,
     TagModule,
     ChatModule,
     RecordChatModule,
