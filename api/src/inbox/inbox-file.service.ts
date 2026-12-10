@@ -1,8 +1,10 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { LineService } from '../notification/line.service';
 import { MetaWhatsAppService } from '../integrations/meta/meta-whatsapp.service';
+import { LineAccountService } from '../line-account/line-account.service';
+import { isMainLine } from '../line-account/line-account.rules';
 import { InboxIntakeService } from './inbox-intake.service';
 import { fileNameOf, hasFile, isMetaFileUrl, isRespondIo, servedMime } from './inbox.rules';
 import { isRespondIoFileUrl } from './inbox-respondio.rules';
@@ -27,6 +29,7 @@ export class InboxFileService implements OnModuleInit {
     private readonly line: LineService,
     private readonly whatsapp: MetaWhatsAppService,
     private readonly intake: InboxIntakeService,
+    @Optional() private readonly lineAccounts?: LineAccountService,
   ) {}
 
   onModuleInit() {
@@ -76,8 +79,10 @@ export class InboxFileService implements OnModuleInit {
       return typeof id === 'string' ? this.whatsapp.download(id) : null;
     }
     if (m.channel === 'line') {
-      if (!this.line.enabled || typeof raw.id !== 'string' || !/^\d+$/.test(raw.id)) return null;
-      return this.get(`https://api-data.line.me/v2/bot/message/${raw.id}/content`, { Authorization: `Bearer ${this.line.token}` });
+      if (typeof raw.id !== 'string' || !/^\d+$/.test(raw.id)) return null;
+      // only the account the message was sent to can fetch its file (2026-12-10)
+      const token = isMainLine(m.accountId) ? (this.line.enabled ? this.line.token : null) : await this.lineAccounts?.tokenFor(m.accountId);
+      return token ? this.get(`https://api-data.line.me/v2/bot/message/${raw.id}/content`, { Authorization: `Bearer ${token}` }) : null;
     }
     const url = raw.attachments?.[0]?.payload?.url;
     return isMetaFileUrl(url) ? this.get(url) : null;

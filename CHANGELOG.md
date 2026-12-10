@@ -5,6 +5,23 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — More LINE official accounts, and their groups, in the Unified Inbox
+
+- **Settings → LINE accounts** (managers and administrators) connects LINE official accounts such as GTG
+  Agency Support, RentalGlobalTopGrop, Premiereresidence and each building's juristic office. A manager types
+  each account's channel secret and access token; they are kept encrypted and never shown again. **Check**
+  asks LINE whose token it is and whether its webhook points here. Each account has its own Webhook URL.
+- In the Unified Inbox each account has its own tab and count, with a section (Sales, Rental, Juristic,
+  Accounting, IT, HR, Online, Other; the main account is Sales), and the list filters by LINE section.
+  Answers, pictures and names go through the chat's own account; the LINE switch in Notification Center
+  stops these answers too.
+- LINE groups and chat rooms a connected account is added to are chats: each line says who wrote it, an
+  answer goes to the whole group, and a group the account has left can no longer be written to.
+- The staff bot no longer answers in groups, and its groups are not kept in the Inbox (decided 2026-12-10).
+- New tables `line_accounts`, `line_profiles`; new empty columns on the Inbox's chats and messages, made at
+  start-up (approved 2026-12-10). Nothing is seeded and no schedule writes. After a rollback the older version
+  answers in groups again and cannot answer the other accounts' chats.
+
 ## Unreleased — Agencies: the master list for management, and what each agency has done with us
 
 - **Agencies → All Agencies** is for managers and admins only (decided 2026-12-10). Everyone else has **My

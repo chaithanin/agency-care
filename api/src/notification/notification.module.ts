@@ -18,12 +18,14 @@ import { LineRichMenuModule } from '../line-rich-menu/line-rich-menu.module';
 import { AgencyLineBotService } from './agency-line-bot.service';
 import { AgencyOnboardingModule } from '../agency-onboarding/agency-onboarding.module';
 import { InboxIntakeModule } from '../inbox/inbox-intake.module';
+import { LineAccountModule } from '../line-account/line-account.module';
+import { LineOaWebhookController } from './line-oa-webhook.controller';
 
 // AgencyOnboardingModule: the 09:00 reminder reads the Onboarding page's own list. No cycle -
 // AgencyOnboardingService depends on Prisma and Audit only, and never on this module.
 @Module({
-  imports: [LineContactModule, LineRichMenuModule, AgencyOnboardingModule, InboxIntakeModule, JwtModule.register({})],
-  controllers: [NotificationController, LineWebhookController, TelegramWebhookController, WhatsAppWebhookController, WeComController],
+  imports: [LineContactModule, LineRichMenuModule, AgencyOnboardingModule, InboxIntakeModule, LineAccountModule, JwtModule.register({})],
+  controllers: [NotificationController, LineWebhookController, LineOaWebhookController, TelegramWebhookController, WhatsAppWebhookController, WeComController],
   providers: [NotificationService, SmartNotificationService, LineService, TelegramService, WhatsAppService, WeComService, MessagingService, PlanEscalationService, AgencyLineBotService],
   exports: [NotificationService, SmartNotificationService, LineService, TelegramService, WhatsAppService, WeComService, MessagingService, PlanEscalationService],
 })
