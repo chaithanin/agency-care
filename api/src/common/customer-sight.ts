@@ -95,8 +95,12 @@ export class CustomerSightService {
     private readonly visibility: WorkVisibilityService,
   ) {}
 
-  /** This person's sight. One employee lookup and one deal read for a seller; nothing for a manager. */
-  async sightFor(user: RoleHolder & EmployeeHolder): Promise<Sight> {
+  /**
+   * This person's sight. One employee lookup and one deal read for a seller; nothing for a manager.
+   * `deals: false` skips the deal read, for a caller that must not count deals (changing a customer
+   * takes being its seller, closer or team lead; being on its deal lets you open it, not change it).
+   */
+  async sightFor(user: RoleHolder & EmployeeHolder, opts: { deals?: boolean } = {}): Promise<Sight> {
     const level = await this.visibility.levelFor(user);
     if (level === 'company') return { all: true };
 
@@ -113,7 +117,7 @@ export class CustomerSightService {
       teamIds = me ? await this.visibility.teamIdsOf(me) : [];
     }
 
-    const deals = await this.prisma.booking.findMany({
+    const deals = opts.deals === false ? [] : await this.prisma.booking.findMany({
       where: {
         deletedAt: null,
         OR: [{ saleId: { in: userIds } }, { closerId: { in: userIds } }, { createdById: { in: userIds } }],

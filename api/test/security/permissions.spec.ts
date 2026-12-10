@@ -143,13 +143,28 @@ describe('CustomerLeadService — Lead record permissions', () => {
     await expect(assertLead(svc, 'L1', SALES)).resolves.toBeUndefined();
   });
 
-  it('lets a teammate (same team as lead) edit the lead', async () => {
+  // Owner, 2026-12-10: "only team leaders keep team access" (common/customer-sight.ts)
+  it('refuses an ordinary teammate (same team as lead) since 2026-12-10', async () => {
     const prisma = {
-      customerLead: { findUnique: jest.fn().mockResolvedValue({ ownerIds: ['e-other'], teamId: 't1' }) },
+      customerLead: { findUnique: jest.fn().mockResolvedValue({ id: 'L1', ownerIds: ['e-other'], teamId: 't1' }) },
       employee: { findFirst: jest.fn().mockResolvedValue({ id: 'e-sales', teamId: 't1' }), findMany: jest.fn().mockResolvedValue([]) },
     };
     const svc = make(prisma);
-    await expect(assertLead(svc, 'L1', SALES)).resolves.toBeUndefined();
+    await expect(assertLead(svc, 'L1', SALES)).rejects.toThrow();
+  });
+
+  it('lets the team lead (closer) edit their team\'s lead', async () => {
+    const prisma = {
+      customerLead: { findUnique: jest.fn().mockResolvedValue({ id: 'L1', ownerIds: ['e-other'], teamId: 't1' }) },
+      employee: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'e-lead', teamId: 't1' }),
+        findUnique: jest.fn().mockResolvedValue({ teamId: 't1' }),
+        findMany: jest.fn().mockResolvedValue([{ id: 'e-lead', userId: 'u-lead' }, { id: 'e-other', userId: 'u-other' }]),
+      },
+      team: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const svc = make(prisma);
+    await expect(assertLead(svc, 'L1', { id: 'u-lead', role: 'closer', activeRole: 'closer' })).resolves.toBeUndefined();
   });
 
   it('denies a sales user from another team', async () => {

@@ -40,10 +40,13 @@ function make(opts: { leads?: Lead[]; deals?: Deal[]; employees?: Emp[]; records
       findFirst: async ({ where }: { where: { userId?: string; id?: string } }) => (
         emps.find((e) => (where.userId ? e.userId === where.userId : e.id === where.id)) ?? null
       ),
-      findMany: async ({ where }: { where: { id: { in: string[] } } }) => (
-        emps.filter((e) => where.id.in.includes(e.id))
+      findUnique: async ({ where }: { where: { id: string } }) => emps.find((e) => e.id === where.id) ?? null,
+      // by id (names), or by team (a team lead's team, common/work-visibility.ts)
+      findMany: async ({ where }: { where: { id?: { in: string[] }; teamId?: { in: string[] } } }) => (
+        emps.filter((e) => (where.id ? where.id.in.includes(e.id) : !!e.teamId && !!where.teamId?.in.includes(e.teamId)))
       ),
     },
+    team: { findMany: async () => [] },
     booking: {
       findFirst: async ({ where }: { where: { leadId: string; OR: Record<string, string>[] } }) => (
         deals.find((d) => d.leadId === where.leadId && !d.deletedAt && where.OR.some((c) => {
@@ -141,19 +144,19 @@ describe('somebody with no connection at all', () => {
   it('is still refused, and told what the rule actually is', async () => {
     const { service } = make({ ...outsider, deals: [{ leadId: 'cust-1', closerId: 'u-someone-else' }] });
     await expect(service.createRecord('cust-1', 'u-x', { kind: 'conversation' }, sales('u-x')))
-      .rejects.toThrow(/or whose deal you are working on/);
+      .rejects.toThrow(/add you to its deal/);
   });
 
   it('is not let in by a deleted deal', async () => {
     const { service } = make({ ...outsider, deals: [{ leadId: 'cust-1', closerId: 'u-x', deletedAt: new Date() }] });
     await expect(service.createRecord('cust-1', 'u-x', { kind: 'conversation' }, sales('u-x')))
-      .rejects.toThrow(/or whose deal you are working on/);
+      .rejects.toThrow(/add you to its deal/);
   });
 
   it('is not let in by a deal belonging to a different customer', async () => {
     const { service } = make({ ...outsider, deals: [{ leadId: 'cust-2', closerId: 'u-x' }] });
     await expect(service.createRecord('cust-1', 'u-x', { kind: 'conversation' }, sales('u-x')))
-      .rejects.toThrow(/or whose deal you are working on/);
+      .rejects.toThrow(/add you to its deal/);
   });
 
   it('cannot edit a note somebody else wrote', async () => {
@@ -202,9 +205,13 @@ describe('the rules that did not change', () => {
     await expect(service.update('cust-1', { note: 'x' }, sales('u-nick'))).resolves.toBeDefined();
   });
 
-  it('a teammate can still do everything', async () => {
+  // Owner, 2026-12-10: "only team leaders keep team access" — an ordinary teammate no longer sees
+  // a colleague's customer; the team lead (closer) still does.
+  it('a teammate no longer may, unless they lead the team', async () => {
     const { service } = make(own);
-    await expect(service.update('cust-1', { note: 'x' }, sales('u-mate'))).resolves.toBeDefined();
+    await expect(service.update('cust-1', { note: 'x' }, sales('u-mate'))).rejects.toThrow(/owned by you or your team/);
+    const lead = { id: 'u-mate', role: 'closer', activeRole: 'closer' };
+    await expect(service.update('cust-1', { note: 'x' }, lead)).resolves.toBeDefined();
   });
 
   it('a manager is never asked any of this', async () => {

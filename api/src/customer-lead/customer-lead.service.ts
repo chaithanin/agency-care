@@ -827,7 +827,7 @@ export class CustomerLeadService {
       where: { id }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, leadType: true },
     });
     if (!lead) throw new NotFoundException('Lead not found');
-    const s = await this.sight.sightFor(user);
+    const s = await this.sight.sightFor(user, { deals: false });
     if (s.all) return true;
     // Online Sale (owner, 2026-10-27): online enquiries land in one place and somebody has to pass
     // each one to whoever will work it, which means editing a customer they do not own yet. Since
@@ -840,7 +840,7 @@ export class CustomerLeadService {
     // Their own (seller or closer), or — for a team lead only — their team's (owner, 2026-12-10:
     // "only team leaders keep team access"; ordinary teammates no longer see each other's). Being
     // on one of the customer's deals lets you open it and add to it, not change it: that is below.
-    return leadInSight({ ...s, dealLeadIds: [] }, lead);
+    return leadInSight(s, lead);
   }
 
   /** Built here rather than injected, so the many tests that construct this service still can. */
