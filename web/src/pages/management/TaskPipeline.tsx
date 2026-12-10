@@ -14,7 +14,11 @@ export interface PipelineColumn { key: string; label: string; total: number; lat
  * report filled, closing it needs a manager's approval, and a task that belongs to a request is closed
  * by the decision on that request. A card dropped on "Completed" would jump all three.
  */
-export default function TaskPipeline({ columns, query, onMore }: { columns: PipelineColumn[]; query: string; /** None: the server sends no more of a column than this. */ onMore?: () => void }) {
+export default function TaskPipeline({ columns, query, onMore, focus = [] }: {
+  columns: PipelineColumn[]; query: string;
+  /** None: the server sends no more of a column than this. */ onMore?: () => void;
+  /** The people picked or searched for: each card shows them first, in their colour. */ focus?: string[];
+}) {
   return (
     <Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Press a card to open the task and move it on: a report or an approval may be needed first.</Typography>
@@ -29,7 +33,7 @@ export default function TaskPipeline({ columns, query, onMore }: { columns: Pipe
                   <Typography sx={{ fontSize: 15, fontWeight: c.late ? 800 : 400, color: c.late ? LATE_TEXT : 'text.secondary' }}>{c.late ? `${c.late} delayed` : 'None delayed'}</Typography>
                 </Box>
                 <Stack spacing={1}>
-                  {c.rows.map((t) => <PipelineTask key={t.id} t={t} query={query} />)}
+                  {c.rows.map((t) => <PipelineTask key={t.id} t={t} query={query} focus={focus} />)}
                   {c.total === 0 && <Typography sx={{ p: 1.5, fontSize: 16 }} color="text.secondary">No tasks here.</Typography>}
                   {c.total > c.rows.length && !onMore && <Typography sx={{ p: 1, fontSize: 15 }} color="text.secondary">{c.total - c.rows.length} more: search, or choose a person, to see them.</Typography>}
                   {c.total > c.rows.length && onMore && (
@@ -45,11 +49,11 @@ export default function TaskPipeline({ columns, query, onMore }: { columns: Pipe
   );
 }
 
-function PipelineTask({ t, query }: { t: TaskRow; query: string }) {
+function PipelineTask({ t, query, focus }: { t: TaskRow; query: string; focus: string[] }) {
   const nav = useNavigate();
   const to = `/management/tasks/${t.id}`;
-  const people = peopleOf(t);
-  const words = t.lastWritten?.text || t.description;
+  const people = peopleOf(t, focus);
+  const words = t.theirLast?.text || t.lastWritten?.text || t.description;
   const about = aboutTask(t);
   return (
     <Paper onClick={() => nav(to)}

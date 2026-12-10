@@ -117,7 +117,7 @@ function Entry({ t, who, full = false }: { t: TaskRow; who?: { id: string; name:
   const short = `${who?.name.split(/\s+/)[0] ?? 'Nobody'}${people.length > 1 ? ` +${people.length - 1}` : ''}`;
   return (
     <ButtonBase onClick={() => nav(`/management/tasks/${t.id}`)} title={`${t.title} (${names || 'nobody'})`}
-      aria-label={`${t.title}. ${names || 'Nobody'}. ${statusOf(t.status).label}${late ? `, ${delayText(t.overdueDays)}` : ''}`}
+      aria-label={`${t.title}. ${t.category ? `${t.category.label}. ` : ''}${names || 'Nobody'}. ${statusOf(t.status).label}${late ? `, ${delayText(t.overdueDays)}` : ''}`}
       sx={{
         display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: 0.75, width: '100%', textAlign: 'left', p: full ? 1 : 0.5, borderRadius: '10px',
         bgcolor: personColor(who?.id), color: '#fff', '&:hover': { filter: 'brightness(1.08)' },
@@ -131,6 +131,7 @@ function Entry({ t, who, full = false }: { t: TaskRow; who?: { id: string; name:
         }}>{t.title}</Typography>
         <Typography sx={{ fontSize: full ? 15 : 13, lineHeight: 1.25, overflowWrap: 'anywhere' }}>{full ? names || 'Nobody' : short}</Typography>
         {full && about && <Typography sx={{ fontSize: 14, lineHeight: 1.3 }}>{about}</Typography>}
+        {t.category && <Kind label={t.category.label} size={full ? 13 : 11.5} />}
         {late && full && <Delay days={t.overdueDays} size={14} />}
         {full && !late && !done && <Typography sx={{ fontSize: 14 }}>{statusOf(t.status).label}</Typography>}
         {done && full && <Typography sx={{ fontSize: 14, fontWeight: 700 }}>Completed</Typography>}
@@ -141,6 +142,11 @@ function Entry({ t, who, full = false }: { t: TaskRow; who?: { id: string; name:
     </ButtonBase>
   );
 }
+
+/** What kind of work it is (owner, 2026-12-10, 72.jpg), from what the task records: api/src/management/task-category.rules.ts. */
+const Kind = ({ label, size }: { label: string; size: number }) => (
+  <Box component="span" sx={{ display: 'inline-block', mt: 0.25, mr: 0.5, px: 0.5, borderRadius: '5px', border: '1px solid #fff', color: '#fff', fontSize: size, fontWeight: 800, lineHeight: 1.4 }}>{label}</Box>
+);
 
 const Delay = ({ days, size }: { days: number; size: number }) => (
   <Box component="span" sx={{ display: 'inline-block', mt: 0.25, px: 0.5, borderRadius: '5px', bgcolor: '#fff', color: LATE, fontSize: size, fontWeight: 800 }}>{delayText(days)}</Box>

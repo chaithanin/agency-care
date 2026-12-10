@@ -3,6 +3,7 @@ import { CLOSED_LEAD_STATES } from '../customer-lead/lead-status';
 import { WORK_END_HOUR } from '../online-sale/online-sale.rules';
 import { businessDay, parseDayUTC } from '../common/day-range';
 import { respondIoHidden } from '../common/feature-flags';
+import { MAIN_LINE_ACCOUNT } from '../line-account/line-account.rules';
 
 /**
  * Unified Inbox (owner, 2026-12-08: "add a new function following this document, named Unified
@@ -22,8 +23,11 @@ export const CHANNEL_LABEL: Record<InboxChannel, string> = {
   whatsapp: 'WhatsApp', facebook: 'Facebook', instagram: 'Instagram', line: 'LINE', tiktok: 'TikTok', telegram: 'Telegram', webchat: 'Website chat', other: 'Other',
 };
 
-/** LINE has one official account, so its chats share one account id. */
-export const LINE_ACCOUNT = 'line';
+/**
+ * The main LINE account's chats share one account id. Each LINE account connected on Settings, LINE
+ * accounts (2026-12-10) has its own, `line:<its id>` (line-account.rules.ts).
+ */
+export const LINE_ACCOUNT = MAIN_LINE_ACCOUNT;
 
 /**
  * A chat held in respond.io has the account `respondio:<channel id>` and respond.io's contact id as its
@@ -189,19 +193,20 @@ export const likeText = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`;
 
 // ─── answering ───────────────────────────────────────────────────────────────────────────────
 
-export type ReplyBlock = 'blocked' | 'respondio' | 'off' | 'not_connected' | 'window';
+export type ReplyBlock = 'blocked' | 'respondio' | 'left' | 'off' | 'not_connected' | 'window';
 export const REPLY_HOURS = 24;
 
 /**
  * Whether a reply can go out now, and if not, why. WhatsApp, Facebook and Instagram take a free
  * answer only within 24 hours of the person's last message; LINE has no such limit. A chat from
- * respond.io is answered there.
+ * respond.io is answered there. A LINE group our account has left can no longer be written to.
  */
-export function replyState(chat: { channel: string; accountId: string; blockedAt: Date | null; lastInAt: Date | null }, channel: { connected: boolean; repliesOn: boolean }, now: Date):
+export function replyState(chat: { channel: string; accountId: string; blockedAt: Date | null; lastInAt: Date | null; leftAt?: Date | null }, channel: { connected: boolean; repliesOn: boolean }, now: Date):
   { can: boolean; why: ReplyBlock | null; until: Date | null } {
   const until = chat.channel === 'line' || !chat.lastInAt ? null : new Date(chat.lastInAt.getTime() + REPLY_HOURS * 3600_000);
   if (isRespondIo(chat)) return { can: false, why: chat.blockedAt ? 'blocked' : 'respondio', until: null };
   const why: ReplyBlock | null = chat.blockedAt ? 'blocked'
+    : chat.leftAt ? 'left'
     : !channel.connected ? 'not_connected'
     : !channel.repliesOn ? 'off'
     : chat.channel !== 'line' && (!until || until <= now) ? 'window' : null;

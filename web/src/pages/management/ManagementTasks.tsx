@@ -1,24 +1,16 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { useState } from 'react';
+import { Box, Button, Chip, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ViewListRoundedIcon from '@mui/icons-material/ViewListRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
-import { api, errMsg } from '../../api/client';
 import MgmtNav from './MgmtNav';
 import AssignTaskWizard from './AssignTaskWizard';
-import { BIG, type TaskRow } from './mgmt';
+import { BIG } from './mgmt';
 import EmptyState from '../../components/EmptyState';
-import LoadError from '../../components/LoadError';
-import { ListSkeleton } from '../../components/Skeletons';
-import TablePager from '../../components/TablePager';
-import { usePref } from '../../hooks/usePref';
-import { businessToday, monthRange } from '../../utils/today';
+import { businessToday } from '../../utils/today';
 import { useMgmtSearch } from './MgmtSearchBar';
 import StaffTasks from './StaffTasks';
-import TaskCalendar from './TaskCalendar';
-import TaskCard from './TaskCard';
-import TaskPeople, { type BoardPerson } from './TaskPeople';
-import TaskPipeline, { type PipelineColumn } from './TaskPipeline';
+import { CalendarView, ListView, PipelineView, type Params, type ViewProps } from './TaskBoardViews';
 
 const FILTERS = [
   { k: 'all', l: 'All tasks' },
@@ -35,7 +27,6 @@ const VIEWS = [
   { k: 'calendar', l: 'Calendar', icon: <CalendarMonthRoundedIcon /> },
   { k: 'pipeline', l: 'Pipeline', icon: <ViewKanbanRoundedIcon /> },
 ] as const;
-type Params = Record<string, string>;
 
 /**
  * All tasks, as a list, a calendar or a pipeline (owner, 2026-12-08). What is chosen - the words and
@@ -60,7 +51,7 @@ export default function ManagementTasks() {
   };
   const narrowed = on || filter !== 'all' || !!employee || picked.length > 0;
   const shared: ViewProps = {
-    params, reload: assigned, picked, onPick: (ids) => set({ people: ids.join(',') }),
+    base: '/management/board', params, reload: assigned, picked, onPick: (ids) => set({ people: ids.join(',') }),
     empty: (
       <Paper>
         {narrowed
@@ -112,84 +103,6 @@ export default function ManagementTasks() {
       </>)}
 
       <AssignTaskWizard open={open} onClose={() => setOpen(false)} onDone={() => setAssigned((n) => n + 1)} />
-    </Box>
-  );
-}
-
-interface ViewProps {
-  params: Params; reload: number; picked: string[]; onPick: (ids: string[]) => void; empty: ReactNode;
-}
-
-/** What is on screen stays, paler, while the next answer is on its way: typing does not flash the page. */
-function useBoard<T>(path: string, params: Params, reload: number) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(true);
-  const [again, setAgain] = useState(0);
-  const key = JSON.stringify(params);
-  useEffect(() => {
-    let live = true;
-    setBusy(true); setError('');
-    api.get<T>(path, { params: JSON.parse(key) })
-      .then((r) => { if (live) { setData(r.data); setBusy(false); } })
-      .catch((e) => { if (live) { setData(null); setError(errMsg(e)); setBusy(false); } });
-    return () => { live = false; };
-  }, [path, key, reload, again]);
-  return { data, error, busy, retry: () => setAgain((n) => n + 1) };
-}
-const paler = (busy: boolean) => ({ opacity: busy ? 0.6 : 1, transition: 'opacity .15s' });
-
-function ListView({ params, reload, picked, onPick, empty, query, page, onPage }: ViewProps & { query: string; page: number; onPage: (p: number) => void }) {
-  const [size, setSize] = usePref<number>('management.tasks.pageSize', 25);
-  const { data, error, busy, retry } = useBoard<{ total: number; page: number; people: BoardPerson[]; rows: TaskRow[] }>(
-    '/management/board', { ...params, page: String(page), pageSize: String(size) }, reload);
-  const top = useRef<HTMLDivElement>(null);
-  const go = (p: number) => { onPage(p); top.current?.scrollIntoView({ block: 'start' }); };
-  if (error) return <LoadError what="tasks" error={error} onRetry={retry} />;
-  if (!data) return <Paper><ListSkeleton rows={5} /></Paper>;
-  return (
-    <Box ref={top} aria-busy={busy} sx={{ scrollMarginTop: 80, ...paler(busy) }}>
-      <TaskPeople people={data.people} picked={picked} onPick={onPick} />
-      {data.total === 0 ? empty : (
-        <Stack spacing={1.5}>
-          <Typography sx={{ fontSize: BIG.body, fontWeight: 700 }} aria-live="polite">{data.total} task{data.total === 1 ? '' : 's'}, the most delayed first</Typography>
-          {data.rows.map((t) => <TaskCard key={t.id} t={t} query={query} />)}
-          <TablePager count={data.total} page={data.page} rowsPerPage={size} onPageChange={(_, p) => go(p)}
-            onRowsPerPageChange={(e) => { setSize(parseInt(e.target.value, 10)); go(0); }} />
-        </Stack>
-      )}
-    </Box>
-  );
-}
-
-function CalendarView({ params, reload, picked, onPick, month, onMonth }: ViewProps & { month: string; onMonth: (m: string) => void }) {
-  const shown = /^\d{4}-\d{2}$/.test(month) ? month : businessToday().slice(0, 7);
-  const days = monthRange(shown);
-  const { data, error, busy, retry } = useBoard<{ today: string; total: number; undated: number; people: BoardPerson[]; rows: TaskRow[] }>(
-    '/management/board/calendar', { ...params, start: days.from, end: days.to }, reload);
-  if (error) return <LoadError what="the calendar" error={error} onRetry={retry} />;
-  if (!data) return <Paper><ListSkeleton rows={6} /></Paper>;
-  return (
-    <Box aria-busy={busy} sx={paler(busy)}>
-      <TaskPeople people={data.people} picked={picked} onPick={onPick} />
-      {data.total > data.rows.length && (
-        <Alert severity="warning" sx={{ mb: 2, fontSize: 16 }}>The calendar shows {data.rows.length} of the {data.total} tasks of this month. Choose a person, a filter or fewer days to see the rest.</Alert>
-      )}
-      <TaskCalendar month={shown} onMonth={onMonth} rows={data.rows} total={data.total} undated={data.undated} today={data.today} picked={picked} />
-    </Box>
-  );
-}
-
-function PipelineView({ params, reload, picked, onPick, empty, query }: ViewProps & { query: string }) {
-  const [each, setEach] = useState(20);
-  const { data, error, busy, retry } = useBoard<{ total: number; people: BoardPerson[]; columns: PipelineColumn[] }>(
-    '/management/board/pipeline', { ...params, each: String(each) }, reload);
-  if (error) return <LoadError what="the pipeline" error={error} onRetry={retry} />;
-  if (!data) return <Paper><ListSkeleton rows={6} /></Paper>;
-  return (
-    <Box aria-busy={busy} sx={paler(busy)}>
-      <TaskPeople people={data.people} picked={picked} onPick={onPick} />
-      {data.total === 0 ? empty : <TaskPipeline columns={data.columns} query={query} onMore={each < 200 ? () => setEach((n) => Math.min(200, n + 40)) : undefined} />}
     </Box>
   );
 }

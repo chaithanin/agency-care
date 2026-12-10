@@ -11,13 +11,35 @@ export type Channel = 'whatsapp' | 'facebook' | 'instagram' | 'line' | 'tiktok' 
 export type InboxState = 'waiting_us' | 'waiting_customer' | 'unassigned' | 'resolved' | 'blocked';
 export type FollowUp = 'overdue' | 'today' | 'tomorrow' | 'all';
 
-/** `connected`: our own connection, the one we answer on. `respondIo`: chats from respond.io are in this tab. */
-export interface ChannelInfo { key: string; channel: Channel; label: string; connected: boolean; repliesOn: boolean; respondIo: boolean; note: string | null }
+/**
+ * `connected`: our own connection, the one we answer on. `respondIo`: chats from respond.io are in this tab.
+ * `section`: the section of a LINE account's tab (2026-12-10).
+ */
+export interface ChannelInfo { key: string; channel: Channel; label: string; connected: boolean; repliesOn: boolean; respondIo: boolean; note: string | null; section?: string | null }
 /** Messages of this channel reach the page, one way or the other. */
 export const arrives = (c: Pick<ChannelInfo, 'connected' | 'respondIo'>) => c.connected || c.respondIo;
-/** Channels that have chats and no working tab: their first chat came after the tabs were read. `all` and `whatsapp` are sums. */
+/**
+ * Channels that have chats and no working tab: their first chat came after the tabs were read. `all` and
+ * `whatsapp` are sums, and so is a channel beside its accounts' tabs; an account of a channel that has one
+ * tab for all of them (LINE, while the main account is its only one) is in that tab.
+ */
 export const withoutTab = (channels: ChannelInfo[], counts: Record<string, number>): string[] =>
-  Object.keys(counts).filter((key) => key !== 'all' && key !== 'whatsapp' && counts[key] > 0 && !channels.some((c) => c.key === key && arrives(c))).sort();
+  Object.keys(counts).filter((key) => {
+    if (key === 'all' || key === 'whatsapp' || !(counts[key] > 0)) return false;
+    if (channels.some((c) => c.key === key && arrives(c))) return false;
+    const [channel] = key.split(':');
+    if (key === channel) return !channels.some((c) => c.key.startsWith(`${channel}:`));
+    // the channel's one tab: its own count says whether it works
+    return channel === 'whatsapp' || !channels.some((c) => c.key === channel);
+  }).sort();
+
+/** The sections of the LINE accounts (2026-12-10), as api/src/line-account/line-account.rules.ts has them. */
+export const LINE_SECTIONS: [string, string][] = [
+  ['sales', 'Sales'], ['rental', 'Rental'], ['juristic', 'Juristic'], ['accounting', 'Accounting'], ['it', 'IT'], ['hr', 'HR'], ['online', 'Online'], ['other', 'Other'],
+];
+export const sectionLabel = (key: string | null | undefined) => LINE_SECTIONS.find(([k]) => k === key)?.[1] ?? null;
+/** Sections mean something once LINE has a tab for each of our accounts, that is once a second one is connected. */
+export const hasLineSections = (channels: ChannelInfo[]) => channels.some((c) => c.channel === 'line' && !!c.section);
 export interface Person { id: string; name: string; position: string | null; sells: boolean; opensInbox: boolean }
 export interface Setup { me: { employeeId: string | null; name: string | null }; channels: ChannelInfo[]; people: Person[]; labels: string[]; ai: boolean }
 
@@ -27,6 +49,8 @@ export interface ChatItem {
   assignee: { id: string | null; name: string; via: 'chat' | 'customer' } | null;
   status: 'open' | 'resolved'; waiting: 'us' | 'customer' | null; blocked: boolean; followUpOn: string | null; labels: string[];
   lastAt: string; lastInAt: string | null; lastText: string | null; lastDirection: string;
+  /** LINE: the section of the account it came to; a group or chat room; our account has left it */
+  section: string | null; group: 'group' | 'room' | null; left: boolean;
   tasks: { id: string; title: string; status: string; canOpen: boolean }[]; taskCount: number;
 }
 export interface ChatPage {
@@ -42,7 +66,7 @@ export interface ChatTask {
 }
 export interface OpenChat {
   chat: ChatItem & { accountLabel: string; phone: string | null; email: string | null; interest: string | null };
-  reply: { can: boolean; why: 'blocked' | 'respondio' | 'off' | 'not_connected' | 'window' | null; until: string | null; files: boolean; templates: boolean; max: number };
+  reply: { can: boolean; why: 'blocked' | 'respondio' | 'left' | 'off' | 'not_connected' | 'window' | null; until: string | null; files: boolean; templates: boolean; max: number };
   more: boolean; messages: ChatMessage[]; tasks: ChatTask[];
 }
 export interface Stage { id: string; name: string }
@@ -76,6 +100,7 @@ export function replyNotice(r: OpenChat['reply'], channel: Channel): string | nu
   switch (r.why) {
     case 'blocked': return 'This contact is blocked. Unblock them from the menu to write to them.';
     case 'respondio': return 'This chat is in respond.io. Answer the customer there; the answer then shows here. Notes, tasks and follow-ups work as in every chat.';
+    case 'left': return 'Our LINE account is no longer in this group, so nothing can be sent there. Add the account to the group again to write to it. You can still add a note.';
     case 'not_connected': return `This ${name} account is not connected, so nothing can be sent from here. You can still add a note.`;
     case 'off': return `Replies on ${name} are switched off on the server. You can still add a note.`;
     case 'window': return `More than 24 hours since their last message. ${channel === 'whatsapp' ? 'WhatsApp now takes only an approved template.' : `${name} does not allow a reply until they write again.`}`;

@@ -7,6 +7,7 @@ import { AppThemeProvider } from './theme/ThemeContext';
 import { ExportProvider } from './context/ExportContext';
 import Layout from './components/Layout';
 import PermissionGate from './components/PermissionGate';
+import DataNoticeGate from './components/DataNoticeGate';
 // Eager: pre-auth / public entry points — load instantly, no code-split.
 import LoginPage from './pages/LoginPage';
 import LineLinkPage from './pages/LineLinkPage';
@@ -84,6 +85,8 @@ const ManagementDashboard = lazy(() => import('./pages/management/ManagementDash
 const ManagementTasks = lazy(() => import('./pages/management/ManagementTasks'));
 const TaskDetailPage = lazy(() => import('./pages/management/TaskDetailPage'));
 const MyTasksPage = lazy(() => import('./pages/management/MyTasksPage'));
+const SalesTasksPage = lazy(() => import('./pages/management/SalesTasksPage'));
+const DailyReportPage = lazy(() => import('./pages/management/DailyReportPage'));
 const MgmtTeamPage = lazy(() => import('./pages/management/TeamPage'));
 // Company Documents and Meetings (owner, 2026-11-30) - open to every signed-in staff member, so
 // they are mounted in BOTH route branches below; writing is decided by the server.
@@ -148,6 +151,7 @@ const InboxPage = lazy(() => import('./pages/online-sale/InboxPage'));
 const SocialSettingsPage = lazy(() => import('./pages/social/SocialSettingsPage'));
 const ZohoConnectionPage = lazy(() => import('./pages/ZohoConnectionPage'));
 const MetaConnectionPage = lazy(() => import('./pages/MetaConnectionPage'));
+const LineAccountsPage = lazy(() => import('./pages/LineAccountsPage'));
 const MetaCampaignsPage = lazy(() => import('./pages/MetaCampaignsPage'));
 const MetaLeadsPage = lazy(() => import('./pages/MetaLeadsPage'));
 const WhatsAppInboxPage = lazy(() => import('./pages/WhatsAppInboxPage'));
@@ -208,6 +212,8 @@ export default function App() {
 
   return (
     <AppThemeProvider>
+      {/* The daily data-property warning: nothing below mounts until it is accepted (2026-12-10). */}
+      <DataNoticeGate>
       <PermissionGate>
       <ExportProvider>
       <Layout>
@@ -336,6 +342,8 @@ export default function App() {
             <Route path="/management" element={<ManagementDashboard />} />
             <Route path="/management/tasks" element={<ManagementTasks />} />
             <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
+            {/* the managers' day, printable (owner, 2026-12-10); the server lets management only */}
+            <Route path="/management/daily-report" element={<DailyReportPage />} />
             <Route path="/management/team" element={<MgmtTeamPage />} />
             <Route path="/management/my-tasks" element={<MyTasksPage />} />
             <Route path="/management/documents" element={<MgmtDocumentsPage />} />
@@ -407,6 +415,8 @@ export default function App() {
         <Route path="/modern-dashboard" element={<ModernDashboard />} />
         <Route path="/route" element={<RoutePage />} />
         <Route path="/tasks" element={<TasksPage />} />
+        {/* All tasks for the sales team (owner, 2026-12-10): everybody, for whom the server lets them see */}
+        <Route path="/management/sales-tasks" element={<SalesTasksPage />} />
         <Route path="/workflows" element={<WorkflowsPage />} />
         <Route path="/home" element={<HomePage />} />
         <Route path="/team" element={<TeamPage />} />
@@ -456,6 +466,7 @@ export default function App() {
         <Route path="/settings/integrations/social" element={<MarketingOnly><SocialSettingsPage /></MarketingOnly>} />
         <Route path="/settings/integrations/zoho" element={<ZohoConnectionPage />} />
         <Route path="/settings/integrations/meta" element={<MetaConnectionPage />} />
+        <Route path="/settings/integrations/line" element={<LineAccountsPage />} />
         <Route path="/marketing/campaigns" element={<MarketingOnly><MetaCampaignsPage /></MarketingOnly>} />
         <Route path="/marketing/leads" element={<MarketingOnly><MetaLeadsPage /></MarketingOnly>} />
         <Route path="/marketing/whatsapp" element={<MarketingOnly><WhatsAppInboxPage /></MarketingOnly>} />
@@ -487,6 +498,7 @@ export default function App() {
     </Layout>
       </ExportProvider>
       </PermissionGate>
+      </DataNoticeGate>
     </AppThemeProvider>
   );
 }

@@ -184,7 +184,10 @@ describe('no sales total was left adding raw prices', () => {
 
   it('the agency performance figure goes through the splitter', () => {
     const src = SRC('agency', 'agency.service.ts');
-    expect(src).toContain('const { salesValue, rentalValue, rentalDeals } = splitValues(wonDeals);');
+    // Since 2026-12-10 through agency-master.rules `wonDealFigures`, which the Master Agency list
+    // counts with too - the splitter is called there, once, for both.
+    expect(src).toContain('const won = wonDealFigures(await this.withProjectNames(wonDeals));');
+    expect(SRC('agency', 'agency-master.rules.ts')).toContain('const { salesValue, rentalValue, rentalDeals } = splitValues(deals);');
     expect(src).not.toContain('sumMoney(wonDeals.map((d) => (d.sellingPrice ?? 0) - (d.discount ?? 0)))');
   });
 
