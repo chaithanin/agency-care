@@ -171,9 +171,12 @@ export class AppointmentController {
         where: appt,
         orderBy: { startTime: 'asc' },
         include: {
-          agency: { select: { id: true, name: true, code: true } },
+          agency: { select: { id: true, name: true, code: true, phone: true } },
           sale: { select: { id: true, name: true } },
           closer: { select: { id: true, name: true } },
+          createdBy: { select: { id: true, name: true } },
+          // The meeting report, shown in full on the Overview list (owner, 2026-12-10).
+          report: { select: { purpose: true, attendees: true, result: true, nextAction: true, remarks: true, nextApptDate: true } },
         },
       }),
       // Site-visit plans for today ("+ Add Plan") — reflected on this dashboard too.
@@ -188,8 +191,11 @@ export class AppointmentController {
           ...(planAnd.length ? { AND: planAnd } : {}),
         },
         include: {
-          agency: { select: { id: true, name: true, code: true } },
+          agency: { select: { id: true, name: true, code: true, phone: true } },
           employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
+          // What was written about the activity (owner, 2026-12-10: "add full data of this
+          // activities texts and information" on the Overview list) - the report's own text.
+          report: { select: { summary: true, conversation: true, problems: true, actionPlan: true, interestLevel: true, nextVisitDate: true } },
         },
       }).catch(() => [] as any[]),
     ]);
@@ -208,6 +214,20 @@ export class AppointmentController {
       endTime: null,
       agency: p.agency,
       sale: p.employee?.user ? { id: p.employee.user.id, name: p.employee.user.name } : undefined,
+      // The plan's own words, shown in full on the Overview list. `planTime` is a bare "HH:MM"
+      // (Bangkok) - see the VisitPlan model - so it is sent as it is, never turned into an instant.
+      planTime: p.planTime ?? null,
+      planNote: p.note ?? null,
+      planPurposes: Array.isArray(p.purpose) ? p.purpose : [],
+      requestDetails: p.requestDetails ?? null,
+      priority: p.priority ?? null,
+      communicationType: p.communicationType ?? p.plannedCommunicationType ?? null,
+      outcome: p.outcome ?? null,
+      outcomeNote: p.outcomeNote ?? null,
+      cancelNote: p.checkinSkippedReason ?? null,
+      nextActionType: p.nextActionType ?? null,
+      nextActionAt: p.nextActionAt ?? null,
+      planReport: p.report ?? null,
     }));
 
     // fold plan statuses into the same buckets (done→completed, cancelled→cancelled, else pending)

@@ -109,6 +109,49 @@ function makeBKK(date: string, time: string) {
 function apptWho(a: { agency?: { name?: string } | null; customerName?: string | null; contactPerson?: string | null }) {
   return a.agency?.name ?? a.customerName ?? a.contactPerson ?? 'Direct customer';
 }
+/** A stored key read as words: "bring_customer" → "Bring customer". Text that is already words is left alone. */
+function humanKey(k?: string | null) {
+  if (!k) return '';
+  if (!/_/.test(k) && /[A-Z ]/.test(k)) return k;
+  const s = k.replace(/_/g, ' ').trim();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+/**
+ * Everything written about one Overview item, label by label, in the order it happened: what was
+ * planned, what was said, what came of it, what is next. Empty fields are left out rather than
+ * shown as dashes, so a short item stays short.
+ */
+function overviewDetailLines(a: Appointment): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  const add = (label: string, v?: string | null) => { const t = (v ?? '').trim(); if (t) out.push([label, t]); };
+  const day = (v?: string | null) => (v ? formatDate(v) : '');
+  if (a.sourceType === 'site_visit') {
+    add('Purpose', (a.planPurposes ?? []).map(humanKey).join(', '));
+    add('Call / text', humanKey(a.communicationType));
+    add('Request', a.requestDetails);
+    add('Note', a.planNote);
+    const r = a.planReport;
+    add('Summary', r?.summary);
+    add('Conversation', r?.conversation);
+    add('Problems', r?.problems);
+    add('Interest', humanKey(r?.interestLevel));
+    add('Outcome', [humanKey(a.outcome), a.outcomeNote].filter(Boolean).join(' - '));
+    add('Next plan', r?.actionPlan);
+    add('Next action', [humanKey(a.nextActionType), day(a.nextActionAt)].filter(Boolean).join(' · '));
+    add('Next visit', day(r?.nextVisitDate));
+    add('Cancel reason', a.cancelNote);
+  } else {
+    add('Purpose', a.purpose || a.report?.purpose);
+    add('Notes', a.notes);
+    add('Attendees', a.report?.attendees);
+    add('Result', a.report?.result);
+    add('Next action', a.report?.nextAction);
+    add('Next appointment', day(a.report?.nextApptDate));
+    add('Remarks', a.report?.remarks);
+    add('Cancel reason', a.cancelReason);
+  }
+  return out;
+}
 const GALLERY_MODES = ['marina_office', 'online_meeting', 'project_visit'];
 // `sale.id` is a User id on an appointment, but on a merged site-visit row whose employee has no
 // login the server falls back to the EMPLOYEE id — so a site-visit row's face is looked up by name.
@@ -201,6 +244,11 @@ interface Appointment {
   checkInAt?: string; checkOutAt?: string; cancelReason?: string;
   receptionName?: string; meetingRoomActual?: string;
   report?: { purpose?: string; attendees?: string; result?: string; nextAction?: string; topics?: string; promotions?: string; projects?: string; newLeads?: number; salesOpportunity?: string; interestScore?: number; nextApptDate?: string; remarks?: string };
+  // ── a visit plan merged into the Overview (sourceType 'site_visit') - the plan's own words ──
+  planTime?: string | null; planNote?: string | null; planPurposes?: string[]; requestDetails?: string | null;
+  priority?: string | null; communicationType?: string | null; outcome?: string | null; outcomeNote?: string | null;
+  cancelNote?: string | null; nextActionType?: string | null; nextActionAt?: string | null;
+  planReport?: { summary?: string | null; conversation?: string | null; problems?: string | null; actionPlan?: string | null; interestLevel?: string | null; nextVisitDate?: string | null } | null;
 }
 interface DashboardData {
   total: number; confirmed: number; pending: number; cancelled: number;
@@ -871,8 +919,8 @@ export default function AppointmentPage() {
                 value={ovTo || calRange.to} onChange={(e) => { setOvTo(e.target.value); if (!ovFrom) setOvFrom(calRange.from); }} inputProps={{ 'aria-label': 'Overview to date' }} />
               <Button size="small" onClick={() => { const t = toBKKDate(new Date()); setOvFrom(t); setOvTo(t); }}>Today</Button>
               <FormControl size="small" sx={{ minWidth: 180 }}>
-                <InputLabel>Sales</InputLabel>
-                <Select multiple displayEmpty value={ovSellers} label="Sales"
+                <InputLabel shrink>Sales</InputLabel>
+                <Select multiple displayEmpty notched value={ovSellers} label="Sales"
                   onChange={(e) => { const v = e.target.value as unknown as string[]; setOvSellers(typeof v === 'string' ? (v as string).split(',').filter(Boolean) : v); }}
                   renderValue={(sel) => {
                     const picked = sel as string[];
@@ -886,8 +934,8 @@ export default function AppointmentPage() {
               {/* Appointment.closerId is a user id and the booking form lets anyone be the closer,
                   so the whole roster is offered - the same list the form picks from. */}
               <FormControl size="small" sx={{ minWidth: 180 }}>
-                <InputLabel>Closer</InputLabel>
-                <Select multiple displayEmpty value={ovClosers} label="Closer"
+                <InputLabel shrink>Closer</InputLabel>
+                <Select multiple displayEmpty notched value={ovClosers} label="Closer"
                   onChange={(e) => { const v = e.target.value as unknown as string[]; setOvClosers(typeof v === 'string' ? (v as string).split(',').filter(Boolean) : v); }}
                   renderValue={(sel) => {
                     const picked = sel as string[];
@@ -980,21 +1028,48 @@ export default function AppointmentPage() {
                   <EmptyState title="No appointments today" message="Appointments booked for today will appear here." onCreate={openCreate} createLabel="New Appointment" />
                 ) : (
                   <Stack spacing={1.5}>
-                    {overviewItems.map(a => (
+                    {overviewItems.map(a => {
+                      // Owner, 2026-12-10: "add full data of this activities texts and information,
+                      // and make the profile picture bigger". Every line written about the activity
+                      // is shown in full (no clipping), and the people are shown with their faces.
+                      const isPlan = a.sourceType === 'site_visit';
+                      const start = isPlan ? (a.planTime ?? '') : fmtTime(a.startTime);
+                      const end = isPlan ? '' : fmtTime(a.endTime);
+                      const phone = a.contactPhone || a.agency?.phone;
+                      const lines = overviewDetailLines(a);
+                      return (
                       <Box key={a.id} display="flex" gap={2} alignItems="flex-start"
                         sx={{ p: 1.5, border: '1px solid #E2E8F0', borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }}
                         onClick={() => openRow(a)}>
-                        <Box sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', borderRadius: 1, px: 1.5, py: 0.75, minWidth: 90, textAlign: 'center', flexShrink: 0 }}>
-                          <Typography variant="body2" fontWeight={700}>{fmtTime(a.startTime)}</Typography>
-                          <Typography variant="caption">{fmtTime(a.endTime)}</Typography>
+                        <Box sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', borderRadius: 1, px: 1.5, py: 0.75, minWidth: 96, textAlign: 'center', flexShrink: 0 }}>
+                          <Typography variant="caption" display="block" fontWeight={600}>{a.apptDate ? formatDate(a.apptDate) : ''}</Typography>
+                          <Typography variant="body2" fontWeight={700}>{start || 'No time set'}</Typography>
+                          {end && <Typography variant="caption">{end}</Typography>}
                         </Box>
-                        <Box flex={1}>
-                          <Typography fontWeight={700}>{apptWho(a)}</Typography>
+                        <Box flex={1} minWidth={0}>
+                          <Typography fontWeight={700}>{apptWho(a)}{a.agency?.code ? ` (${a.agency.code})` : ''}</Typography>
                           <Typography variant="body2" color="text.secondary">
-                            {a.apptNo} · {MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType}
+                            {a.apptNo} · {categoryLabel(a)}
                             {a.meetingRoom && ` · ${a.meetingRoom}`}
+                            {a.contactPerson && ` · Contact: ${a.contactPerson}`}
+                            {phone && ` · ${phone}`}
+                            {isPlan && a.priority && a.priority !== 'medium' && ` · ${humanKey(a.priority)} priority`}
                           </Typography>
-                          {a.sale && <Typography variant="caption" color="text.secondary">Sales: <StaffName name={a.sale.name} userId={saleUserId(a)} inline variant="caption" size={18} />{a.closer && <> · Closer: <StaffName name={a.closer.name} userId={a.closer.id} inline variant="caption" size={18} /></>}</Typography>}
+                          <Stack direction="row" spacing={2.5} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+                            {a.sale && <StaffName name={a.sale.name} userId={saleUserId(a)} size={40} sub="Sales" bold />}
+                            {a.closer && <StaffName name={a.closer.name} userId={a.closer.id} size={40} sub="Closer" bold />}
+                            {a.createdBy && a.createdBy.id !== a.sale?.id && <StaffName name={a.createdBy.name} userId={a.createdBy.id} size={40} sub="Booked by" />}
+                          </Stack>
+                          {lines.length > 0 && (
+                            <Box component="dl" sx={{ m: 0, mt: 1, display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'max-content 1fr' }, columnGap: 1.5, rowGap: 0.25 }}>
+                              {lines.map(([label, text]) => (
+                                <Box key={label} sx={{ display: 'contents' }}>
+                                  <Typography component="dt" variant="body2" color="text.secondary" fontWeight={600}>{label}</Typography>
+                                  <Typography component="dd" variant="body2" sx={{ m: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</Typography>
+                                </Box>
+                              ))}
+                            </Box>
+                          )}
                         </Box>
                         <RowStatus a={a} />
                         {canDeleteAppt && a.sourceType !== 'site_visit' && (
@@ -1006,7 +1081,8 @@ export default function AppointmentPage() {
                           </Tooltip>
                         )}
                       </Box>
-                    ))}
+                      );
+                    })}
                   </Stack>
                 )}
               </Paper>
@@ -1072,10 +1148,11 @@ export default function AppointmentPage() {
                   sx={{ width: 140 }}
                 />
                 <FormControl size="small" sx={{ minWidth: 140 }}>
-                  <InputLabel>Sales</InputLabel>
+                  <InputLabel shrink>Sales</InputLabel>
                   <Select
                     multiple
                     displayEmpty
+                    notched
                     value={filterSellers}
                     label="Sales"
                     onChange={e => {
