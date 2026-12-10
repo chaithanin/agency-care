@@ -5,6 +5,26 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Seller faces on the reports, calls per seller, the day's activity on CRM 360
+
+- **Manager Report → Units sold** shows the seller and the closer, each with their face and named which is
+  which. The closer comes from our own deal for the room; Mango and Booking name none, so a room without one
+  says "Not recorded".
+- Every seller column of the **Manager Report** shows faces: calls, phone log, visits, by seller, agencies,
+  deals, photo reports and online leads. So do the visit lists that CRM 360 opens, "New agencies" included.
+- **Manager Report → Calls**: a card for each seller beside the figures shows calls, texts, the ones without
+  a report, calls planned and the phone log, and every number opens its calls. A **Source** icon shows where
+  the person on the line came from, and **Via** shows what the call or text was made on (LINE, WhatsApp,
+  Mobile ...). The section has its own From / To, and its search finds customers and salespeople.
+- **Manager Report → Visitors**: "Agencies we visited" sits beside "Agencies that visited us", with the
+  visits, the reports keyed in, the photos and who keyed them. The first box also shows who met each agency.
+- **CRM 360**: agency names in the agency lanes are bigger and bold. TOTAL VISITORS splits into agency +
+  customer, agency alone, walk-in and old customer, each opening its visits.
+- **CRM 360 → Activity of the day** (under Holding / Reservation): every seller's agency visits, calls,
+  texts, office visits, meetings and reports of one day, today unless another day is picked, with search and
+  a filter by type; each row opens its record. Managers only (`GET /api/dashboard/activity-day`). No new
+  table or setting.
+
 ## Unreleased — Online Leads: contacts, the wait for a seller, appointments and history
 
 - Every row of **Online Sale → Online Leads** says how many times we contacted the customer (calls, visits,
