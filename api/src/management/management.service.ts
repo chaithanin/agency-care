@@ -19,6 +19,7 @@ import { PR_TASK_TAG } from '../pr/pr-task-link.rules';
 import { AGENCY_REQUEST_TASK_TAG } from '../agency-request-task/agency-request-task.rules';
 import { EXPENSE_TASK_TAG } from '../expenses/expense-task-link.rules';
 import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
+import { ONBOARDING_TASK_TAG } from '../agency-onboarding/onboarding-work.rules';
 import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } from '../task/task-overdue.rules';
 import { allowedStatuses, canChangeTask, mayOpenTask } from '../task/task-edit.rules';
 import { TEAM_REQUEST_WHERE, isTeamRequestTask } from '../task/agency-team-request.rules';
@@ -59,6 +60,7 @@ export const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'follo
   EXPENSE_TASK_TAG, // a submitted expense claim (owner, 2026-11-30)
   LEAVE_TASK_TAG, // a new leave request (owner, 2026-11-30)
   AGENCY_REQUEST_TASK_TAG, // a submitted advertising or material request (owner, 2026-11-30)
+  ONBOARDING_TASK_TAG, // an onboarding's plan, and a question to its seller from its chat (owner, 2026-12-10)
 ];
 /**
  * The tasks on the board: those tags, and requests about an agency sent to staff (owner, 2026-12-08:

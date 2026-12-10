@@ -84,6 +84,8 @@ describe('which tasks are an agency\'s onboarding tasks', () => {
   it('the linked ones, and the unlinked ones approval used to raise', () => {
     expect(autoTaskWhere('ag1')).toEqual({
       type: 'auto',
+      // the plan task and a chat question carry the onboarding too, but by their source (2026-12-10)
+      sourceType: null,
       OR: [
         { onboardingId: 'ag1' },
         { agencyId: 'ag1', onboardingId: null, title: { startsWith: '[Onboarding]' } },
