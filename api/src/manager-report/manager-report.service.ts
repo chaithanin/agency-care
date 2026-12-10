@@ -24,8 +24,8 @@ import type { RoomRow } from '../work-ledger/room-sales.rules';
 import { byPerson, sumOf } from '../work-ledger/work-ledger.rules';
 import { WorkLedgerService, type ItemQuery } from '../work-ledger/work-ledger.service';
 import {
-  ALL_TEAMS, DealMove, MISSED_CALL_STATUSES, cleanTarget, dealMoveOf, eachDay, latestMovePerDeal, monthEndOf, monthOf,
-  monthStartOf, moveStands, targetAsOf, targetFigure, teamTarget,
+  ALL_TEAMS, DealMove, MISSED_CALL_STATUSES, callsBySeller, cleanTarget, contactSource, dealMoveOf, eachDay, latestMovePerDeal,
+  monthEndOf, monthOf, monthStartOf, moveStands, platformKey, targetAsOf, targetFigure, teamTarget,
 } from './manager-report.rules';
 
 /** The two Freya reports the Marketing Report links to (web/src/pages/MarketingReportPage.tsx). */
@@ -37,6 +37,7 @@ const FREYA_LINKS = [
 const PLAN_SELECT = {
   id: true, planDate: true, planTime: true, status: true, outcome: true, employeeId: true,
   workflowTemplate: true, actionType: true, communicationType: true, plannedCommunicationType: true,
+  communicationPlatform: true, communicationPlatformOther: true,
   employee: { select: { name: true } },
   agency: { select: { id: true, code: true, name: true } },
   attendees: { select: { employeeId: true } },
@@ -55,6 +56,12 @@ const planRowOf = (p: PlanPayload, talks: Map<string, string>, names: Map<string
   /** Everybody whose visit it is: the seller, and the colleagues who went along. */
   people: reportsFor(p.employeeId, p.attendees ?? []),
   seller: [p.employee?.name ?? names.get(p.employeeId) ?? '—', ...reportsFor(p.employeeId, p.attendees ?? []).filter((id) => id !== p.employeeId).map((id) => names.get(id))].filter(Boolean).join(', '),
+  /** The same people with their names, so each shows with their face (2026-12-10). */
+  faces: reportsFor(p.employeeId, p.attendees ?? []).map((id) => ({ employeeId: id, name: (id === p.employeeId ? p.employee?.name : null) ?? names.get(id) ?? '—' })),
+  /** What a call or a text was made on (LINE, Mobile ...); null on a visit, or when nobody recorded it. */
+  via: platformKey(p.communicationPlatform, p.communicationPlatformOther),
+  /** Check-in photos taken on the visit. */
+  photos: p.checkin?._count?.photos ?? 0,
   agencyId: p.agency?.id ?? null,
   agency: `${p.agency?.code ?? ''} ${p.agency?.name ?? ''}`.trim() || '—',
   type: planTypeLabel(p),
@@ -117,6 +124,8 @@ type OnlineLead = Prisma.CustomerLeadGetPayload<{ select: typeof LEAD_SELECT }>;
 const leadRow = (l: OnlineLead, empName: Map<string, string>, briefs: Map<string, LeadBrief> | null) => ({
   id: l.id, name: l.name, phone: l.phone || l.mobile || null, brief: briefs?.get(l.id) ?? null, channel: l.onlineChannel ?? null, at: l.createdAt.toISOString(),
   owners: l.ownerIds.map((id) => empName.get(id)).filter(Boolean) as string[],
+  /** The owners with their ids, for their faces (2026-12-10). */
+  faces: l.ownerIds.filter((id) => empName.has(id)).map((id) => ({ employeeId: id, name: empName.get(id)! })),
 });
 
 export type ManagerReportQuery = { from?: string; to?: string; employeeId?: string };
@@ -230,11 +239,12 @@ export class ManagerReportService {
     const [empIds, leadIds, agencyIds] = [idsOf((c) => c.employeeId), idsOf((c) => c.leadId), idsOf((c) => c.agencyId)];
     const [emps, leads, agencies] = await Promise.all([
       empIds.length ? this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('staff names')) : [],
-      leadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('call contacts')) : [],
+      leadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true, agencyId: true, leadType: true, onlineChannel: true } }).catch(reads.emptyOn('call contacts')) : [],
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('call contacts')) : [],
     ]);
     const empName = new Map(emps.map((e) => [e.id, e.name]));
     const leadName = new Map(leads.map((l) => [l.id, l.name]));
+    const leadOf = new Map(leads.map((l) => [l.id, l]));
     const agencyName = new Map(agencies.map((a) => [a.id, a.name]));
     return rows.map((c) => ({
       id: c.id,
@@ -247,6 +257,8 @@ export class ManagerReportService {
       durationSec: c.durationSec ?? null,
       leadId: c.leadId ?? null,
       agencyId: c.agencyId ?? null,
+      /** Where the customer or agency on the line came from: the icon beside the contact. */
+      source: contactSource(c, c.leadId ? leadOf.get(c.leadId) : null),
       campaign: !!c.campaignId,
       written: [c.summary?.trim(), c.followUp?.trim() && `Follow-up: ${c.followUp.trim()}`].filter(Boolean).join('\n') || null,
     }));
@@ -398,6 +410,15 @@ export class ManagerReportService {
         missed: callCount((g) => MISSED_CALL_STATUSES.includes(g.status)),
         rows: await this.describeCalls(callLog, reads),
       },
+      /** Each seller under their face, counted from the same plans and groups as the figures above. */
+      bySeller: callsBySeller(
+        {
+          done: callsDone.map((p) => ({ people: reportsFor(p.employeeId, p.attendees ?? []), reportComplete: !!p.report })),
+          texts: textsDone.map((p) => ({ people: reportsFor(p.employeeId, p.attendees ?? []), reportComplete: !!p.report })),
+          planned: plannedIn('call').map((p) => ({ people: reportsFor(p.employeeId, p.attendees ?? []), reportComplete: !!p.report })),
+        },
+        callGroups.map((g) => ({ employeeId: g.employeeId, direction: g.direction, status: g.status, count: g._count._all })),
+      ).map((r) => ({ ...r, name: empName.get(r.employeeId) ?? '—' })),
     };
 
     // ── photo reports: agency visits in the period that carry check-in photos ─────────────────
@@ -412,13 +433,13 @@ export class ManagerReportService {
     ]);
     const photoLeadName = new Map(photoLeads.map((l) => [l.id, l.name]));
     const photoUserName = new Map(photoUsers.map((u) => [u.id, u.name]));
-    const reportCards = new Map<string, { leadId: string; customer: string; by: string; date: string; at: string; recordIds: string[] }>();
+    const reportCards = new Map<string, { leadId: string; customer: string; by: string; byId: string | null; date: string; at: string; recordIds: string[] }>();
     for (const r of photoRecords) {
       const date = bangkokToday(r.createdAt); // the Bangkok day of that instant
       const k = `${r.customerLeadId}|${r.createdById ?? ''}|${date}`;
       const c = reportCards.get(k) ?? {
         leadId: r.customerLeadId, customer: photoLeadName.get(r.customerLeadId) ?? '—',
-        by: r.createdById ? (photoUserName.get(r.createdById) ?? '—') : '—', date, at: r.createdAt.toISOString(), recordIds: [],
+        by: r.createdById ? (photoUserName.get(r.createdById) ?? '—') : '—', byId: r.createdById ?? null, date, at: r.createdAt.toISOString(), recordIds: [],
       };
       c.recordIds.push(r.id);
       reportCards.set(k, c);
@@ -524,6 +545,10 @@ export class ManagerReportService {
         customer: d.customerName || '—', project: d.projectName || d.interestedProjects?.[0] || '—', room: d.unit || '—',
         units: d.unitCount ?? 1, value: dealValue(d), rental: isRental(d),
         seller: d.saleId ? (userName.get(d.saleId) ?? '—') : '—',
+        /** User ids, for the faces (2026-12-10); the closer is null when the deal names none. */
+        saleId: d.saleId ?? null,
+        closerId: d.closerId ?? null,
+        closer: d.closerId ? (userName.get(d.closerId) ?? null) : null,
         agencyId: d.agencyId ?? null, agency: d.agencyId ? (dealAgencyName.get(d.agencyId) ?? d.agentName ?? '—') : (d.agentName || null),
         leadId: d.leadId ?? null,
       }));
@@ -548,7 +573,8 @@ export class ManagerReportService {
     const mine = (r: RoomRow) => !one || (!!one.userId && r.userId === one.userId);
     const boardRow = (r: (typeof dealRows)[number], state: 'sold' | 'cancelled'): RoomRow => ({
       id: `${state}:${r.bookingId}`, state, date: bangkokToday(new Date(r.at)), project: r.project, room: r.room, building: null, roomNo: null,
-      size: work.rooms.findRoom.typed(r.project, r.room)?.size ?? null, type: null, value: r.value, userId: null, seller: r.seller, agencyId: r.agencyId, agency: r.agency,
+      size: work.rooms.findRoom.typed(r.project, r.room)?.size ?? null, type: null, value: r.value, userId: r.saleId, seller: r.seller,
+      closerUserId: r.closerId, closer: r.closer, agencyId: r.agencyId, agency: r.agency,
       customer: r.customer, number: null, source: 'board', bookingId: r.bookingId, url: null, again: false, units: r.units,
     });
     const soldRows = mangoOn ? work.rooms.sold.filter(mine) : dealRows.filter((r) => r.move === 'closed' && !r.rental).map((r) => boardRow(r, 'sold'));

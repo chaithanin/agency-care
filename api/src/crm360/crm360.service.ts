@@ -188,14 +188,20 @@ export class Crm360Service {
     const totalVisitors = visits.length;
     const agencyVisitors = visits.filter((v) => v.agencyId).length;
 
+    // Everybody the visit is assigned to, with a name, and their user ids in the same order: the
+    // names are the PIC cell, the ids put each face beside its name.
+    const picOf = (v: (typeof visits)[number]) => {
+      const ids = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : [])).filter((id) => !!uName.get(id));
+      return { ids, names: ids.map((id) => uName.get(id)!) };
+    };
+
     // The visits behind every figure (see drill.rules.ts): tagged at the line that counts them.
     const drill = new DrillTags();
     const refs = new Map<string, DrillVisit>();
     const ref = (v: (typeof visits)[number]): DrillVisit => {
       let r = refs.get(v.id);
       if (!r) {
-        const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
-        const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
+        const { names, ids } = picOf(v);
         const labels = purposeLabels(v.purpose);
         r = {
           id: v.id, date: v.visitAt, customer: v.customerName, status: v.status,
@@ -203,6 +209,7 @@ export class Crm360Service {
           agency: v.agencyId ? (aName.get(v.agencyId) ?? null) : ((v.newAgencyName ?? '').trim() || null),
           leadId: v.leadId ?? null,
           pic: names.length ? names.join(', ') : '—',
+          picIds: ids,
           purpose: labels.length ? labels.join(', ') : '—',
           written: shortWritten(officeVisitWritten(v), DRILL_WRITTEN_MAX),
           ...officeVisitProgress(v),
@@ -498,12 +505,12 @@ export class Crm360Service {
     // activity-rows.ts for why an aggregate row could not carry them). Each row is pushed at the
     // line that counts its visit into the card figure, so a lane's rows are exactly its count.
     const activityRow = (v: (typeof visits)[number]): ActivityRow => {
-      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
-      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
+      const { names, ids } = picOf(v);
       const labels = purposeLabels(v.purpose);
       return {
         id: v.id,
         pic: names.length ? names.join(', ') : '—',
+        picIds: ids,
         agency: v.agencyId ? (aName.get(v.agencyId) ?? '—') : ((v.newAgencyName ?? '').trim() || null),
         agent: agentOf(v, staffName, apptContact),
         customerName: v.customerName ?? null,

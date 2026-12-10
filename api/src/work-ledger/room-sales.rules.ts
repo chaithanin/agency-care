@@ -22,6 +22,12 @@ export interface RoomRow {
   size: number | null; type: string | null; value: number | null;
   /** The seller's account, when the name is one of our people. */
   userId: string | null; seller: string;
+  /**
+   * The closer on our own deal for this room (2026-12-10: "show the seller and the closer, which is
+   * which"). Mango and Booking name no closer, so it is known only when the room has our deal and the
+   * deal names one; null otherwise, and the page says it was not recorded.
+   */
+  closerUserId: string | null; closer: string | null;
   agencyId: string | null; agency: string | null;
   customer: string | null; number: string | null;
   source: 'mango' | 'booking' | 'board';
