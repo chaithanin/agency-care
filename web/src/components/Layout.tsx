@@ -95,6 +95,7 @@ import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
 import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
 import { seesOnlineSale } from '../auth/onlineSaleAccess';
+import { seesAgencyInbox } from '../auth/agencyInboxAccess';
 import { seesSpecialTasks } from '../auth/specialTaskAccess';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
@@ -350,6 +351,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'agencies', label: 'Agency', items: [
       { to: '/agencies', label: 'Agencies', icon: <StorefrontRoundedIcon /> },
+      // the chats with agencies, out of the Unified Inbox (owner, 2026-12-10); whose chats: the server's rule
+      { to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon /> },
       { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
       { to: '/agency-approvals', label: 'Agency Approvals', icon: <HowToRegRoundedIcon /> },
       { to: '/agency-transfers', label: 'Agency Transfers', icon: <SwapHorizRoundedIcon /> },
@@ -465,6 +468,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
     { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
+    // the chats of their own agencies (owner, 2026-12-10). Read-only, support and agency logins share this menu
+    { to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon />, hidden: !seesAgencyInbox(user) },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
     // One entry for Bookings, Holding and Sold Deals (owner, 2026-11-20). A seller sees the

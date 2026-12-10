@@ -14,6 +14,7 @@ import LineLinkPage from './pages/LineLinkPage';
 import { MarketingOnly } from './auth/marketingAccess';
 // Online Sale (owner, 2026-11-27): Online Sale staff and managers
 import { OnlineSaleOnly } from './auth/onlineSaleAccess';
+import { AgencyInboxOnly } from './auth/agencyInboxAccess';
 
 // Route-level code-splitting (#20): every page below loads on demand, so the initial
 // bundle no longer ships all ~85 pages. Each becomes its own async chunk.
@@ -479,6 +480,8 @@ export default function App() {
         <Route path="/online-sale" element={<OnlineSaleOnly><OnlineLeadsPage /></OnlineSaleOnly>} />
         <Route path="/online-sale/dashboard" element={<OnlineSaleOnly><OnlineDashboardPage /></OnlineSaleOnly>} />
         <Route path="/online-sale/inbox" element={<OnlineSaleOnly><InboxPage /></OnlineSaleOnly>} />
+        {/* The chats with agencies, for the agencies' sellers and managers (owner, 2026-12-10) */}
+        <Route path="/agency-inbox" element={<AgencyInboxOnly><InboxPage key="agency" space="agency" /></AgencyInboxOnly>} />
         {/* The online deals' own board (owner, 2026-11-30) - the Sales team's Leads no longer show them. */}
         <Route path="/online-sale/pipeline" element={<OnlineSaleOnly><DealsPage key="online" pipeline="online" /></OnlineSaleOnly>} />
         <Route path="/notifications" element={<NotificationsPage />} />
