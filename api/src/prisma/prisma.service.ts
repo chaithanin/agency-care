@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
+import { MATERIALS_REQUISITION_ENV, MATERIALS_REQUISITION_UP, materialsMigrationEnabled } from './materials-requisition.migration';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
@@ -531,6 +532,25 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * Additive only. To undo: DROP TABLE "wa_messages";
    */
   /** Marketing Center phase 3 (2026-11-27): budgets, ad drafts, and the two-step approval of both. */
+  /**
+   * Marketing Materials Requisition (P1) — additive database changes, see
+   * materials-requisition.migration.ts for what they are and why they wait for a switch.
+   *
+   * Does nothing unless MATERIALS_REQUISITION_MIGRATE=1, so deploying this code changes no
+   * production schema. A failing step is logged as a warning (which `runMigrations` collects, so
+   * the migration job reports it and stops the deploy) and does not stop the other steps.
+   */
+  private async ensureMaterialsRequisition() {
+    if (!materialsMigrationEnabled()) {
+      this.logger.log(`Materials requisition database changes not applied (${MATERIALS_REQUISITION_ENV} is not set)`);
+      return;
+    }
+    for (const step of MATERIALS_REQUISITION_UP) {
+      await this.$executeRawUnsafe(step.sql).catch((e) => this.logger.warn(`materials requisition — ${step.what}: ${(e as Error).message}`));
+    }
+    this.logger.log('Materials requisition database changes applied');
+  }
+
   private async ensureMarketingPlan() {
     const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`${what}: ${(e as Error).message}`));
     await run(
@@ -1132,6 +1152,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureInbox();
     await this.ensureLineAccounts();
     await this.ensureMarketingPlan();
+    await this.ensureMaterialsRequisition();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม

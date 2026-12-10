@@ -6941,3 +6941,143 @@ model DataNoticeAcceptance {
   @@index([noticeDate])
   @@map("data_notice_acceptances")
 }
+
+// ════════════════════════════════════════════════════════════════
+// Marketing Materials Requisition — P1 (additive). Design: docs/materials-requisition-design.md
+// in the Booking repository. Created by api/src/prisma/materials-requisition.migration.ts, and only
+// when MATERIALS_REQUISITION_MIGRATE=1. Nothing reads these tables until a later phase does.
+//
+// Plain id columns, no @relation: like the stock tables they sit beside, and so that nothing here
+// adds a back-relation to a model that is read on every request. The foreign keys are in the SQL.
+// The new COLUMNS on users / projects / posm_items / stock_locations / material_requests /
+// stock_distributions are deliberately NOT modelled yet (see the migration file for why).
+// ════════════════════════════════════════════════════════════════
+
+model MaterialRequestItem {
+  id             String  @id
+  requestId      String  @map("request_id")
+  itemId         String  @map("item_id")
+  code           String
+  name           String
+  unit           String
+  pricingType    String  @map("pricing_type") // FREE | PAID
+  unitPriceExVat Decimal @default(0) @map("unit_price_ex_vat") @db.Decimal(14, 2)
+  vatApplicable  Boolean @default(true) @map("vat_applicable")
+  requestedQty   Int     @map("requested_qty")
+  approvedQty    Int?    @map("approved_qty")
+  issuedQty      Int     @default(0) @map("issued_qty")
+  lineExVat      Decimal @default(0) @map("line_ex_vat") @db.Decimal(14, 2)
+  lineVat        Decimal @default(0) @map("line_vat") @db.Decimal(14, 2)
+
+  @@unique([requestId, itemId], map: "material_request_items_request_item_key")
+  @@index([requestId])
+  @@map("material_request_items")
+}
+
+/// Append-only (a database trigger refuses UPDATE and DELETE).
+model MaterialRequestApproval {
+  id         String   @id
+  requestId  String   @map("request_id")
+  round      Int
+  level      Int      @db.SmallInt // 1 | 2
+  action     String // approve | reject | return
+  byUserId   String   @map("by_user_id")
+  byName     String   @map("by_name")
+  note       String?
+  qtyChanges Json?    @map("qty_changes")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([requestId, round, level], map: "material_request_approvals_request_idx")
+  @@map("material_request_approvals")
+}
+
+/// Who may approve at level 1 / level 2 and who records payments. Rows are closed, never deleted.
+model MaterialRoleAssignment {
+  id            String    @id
+  roleKey       String    @map("role_key") // approver_l1 | approver_l2 | finance
+  userId        String    @map("user_id")
+  agencyId      String?   @map("agency_id")
+  projectId     String?   @map("project_id")
+  isActive      Boolean   @default(true) @map("is_active")
+  createdBy     String    @map("created_by")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  deactivatedBy String?   @map("deactivated_by")
+  deactivatedAt DateTime? @map("deactivated_at")
+
+  @@index([roleKey, isActive, agencyId, projectId], map: "material_role_assignments_lookup_idx")
+  @@map("material_role_assignments")
+}
+
+/// Append-only. A refund is a new row with a negative amount.
+model MaterialRequestPayment {
+  id                   String   @id
+  requestId            String   @map("request_id")
+  kind                 String // payment | refund
+  amount               Decimal  @db.Decimal(14, 2)
+  method               String?
+  reference            String?
+  paidAt               DateTime @map("paid_at")
+  evidenceAttachmentId String?  @map("evidence_attachment_id")
+  note                 String?
+  idempotencyKey       String?  @map("idempotency_key")
+  recordedById         String   @map("recorded_by_id")
+  recordedByName       String   @map("recorded_by_name")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  @@index([requestId])
+  @@map("material_request_payments")
+}
+
+/// One physical hand-over of part or all of a request. The ledger rows it caused point back here
+/// (stock_transactions.ref_type = 'mr_issue', ref_id = this id). Append-only.
+model MaterialRequestIssue {
+  id             String   @id
+  requestId      String   @map("request_id")
+  locationId     String   @map("location_id")
+  lines          Json // [{ itemId, qty }]
+  idempotencyKey String   @map("idempotency_key")
+  note           String?
+  issuedById     String   @map("issued_by_id")
+  issuedByName   String   @map("issued_by_name")
+  issuedAt       DateTime @default(now()) @map("issued_at")
+
+  @@unique([requestId, idempotencyKey], map: "material_request_issues_idem_key")
+  @@index([requestId])
+  @@map("material_request_issues")
+}
+
+model MaterialSetting {
+  key       String   @id
+  value     String
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @default(now()) @map("updated_at")
+
+  @@map("material_settings")
+}
+
+model BookingSyncRun {
+  id          String    @id
+  kind        String // projects | agency_users
+  startedAt   DateTime  @default(now()) @map("started_at")
+  finishedAt  DateTime? @map("finished_at")
+  status      String    @default("running") // running | ok | failed
+  fetched     Int       @default(0)
+  created     Int       @default(0)
+  updated     Int       @default(0)
+  deactivated Int       @default(0)
+  unmatched   Int       @default(0)
+  detail      Json?
+  error       String?
+
+  @@map("booking_sync_runs")
+}
+
+/// Single-use record of Booking SSO tickets, so a replayed ticket is refused.
+model BookingSsoJti {
+  jti       String   @id
+  expiresAt DateTime @map("expires_at")
+  usedAt    DateTime @default(now()) @map("used_at")
+
+  @@index([expiresAt])
+  @@map("booking_sso_jti")
+}
