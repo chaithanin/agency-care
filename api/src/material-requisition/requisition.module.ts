@@ -3,6 +3,7 @@ import { InventoryModule } from '../inventory/inventory.module';
 import { NotificationModule } from '../notification/notification.module';
 import { RequisitionAdminService } from './admin.service';
 import { FulfilmentService } from './fulfilment.service';
+import { PaymentsService } from './payments.service';
 import { AgencyPortalGuard, PortalController } from './portal.controller';
 import { PortalService } from './portal.service';
 import { RequisitionRepo } from './requisition.repo';
@@ -19,7 +20,7 @@ import { StaffRequisitionService } from './staff.service';
 @Module({
   imports: [InventoryModule, NotificationModule],
   controllers: [PortalController, StaffRequisitionController, RequisitionAdminController],
-  providers: [RequisitionRepo, PortalService, StaffRequisitionService, FulfilmentService, RequisitionAdminService, AgencyPortalGuard],
+  providers: [RequisitionRepo, PortalService, StaffRequisitionService, FulfilmentService, PaymentsService, RequisitionAdminService, AgencyPortalGuard],
   exports: [RequisitionRepo, StaffRequisitionService],
 })
 export class MaterialRequisitionModule {}

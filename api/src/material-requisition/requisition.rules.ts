@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { isDayString } from '../common/day-range';
+import { fromSatang, toSatang } from './requisition.pricing';
 
 /**
  * Marketing Materials Requisition (flow 2) — stages, who may do what, and what a request may contain.
@@ -269,4 +270,64 @@ export const issueFingerprint = (lines: IssueLineInput[], note: string | null): 
 export function paymentBlock(requestType: 'FREE' | 'PAID', paymentStatus: string, required: boolean): string | null {
   if (!required || requestType !== 'PAID') return null;
   return paymentStatus === 'PAID' ? null : 'This request has to be paid before stock is handed over — record the payment first';
+}
+
+// ── money in ─────────────────────────────────────────────────────────────────
+
+export const PAYMENT_METHODS = ['transfer', 'cash', 'other'] as const;
+/** Stages in which money may be recorded: after level 2 has fixed the amount. */
+export const PAYABLE_STAGES: readonly Stage[] = ['approved', 'preparing', 'ready', 'partially_issued', 'issued', 'completed'];
+/** A refund can also follow a cancellation: the money was taken and the goods never went. */
+export const REFUNDABLE_STAGES: readonly Stage[] = [...PAYABLE_STAGES, 'cancelled'];
+
+export interface PaymentInput { kind: 'payment' | 'refund'; amountSatang: number; method: string | null; reference: string | null; paidAt: Date; note: string | null; evidenceAttachmentId: string | null }
+
+/**
+ * What Finance may send when recording money. The amount is always given as a positive figure; the sign is the KIND
+ * (a refund is stored as a negative row). Nothing about what the request costs is accepted: that is the request's own.
+ */
+export function checkPaymentInput(body: unknown, now = new Date()): { ok: true; value: PaymentInput } | { ok: false; error: string } {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  if (b.kind !== 'payment' && b.kind !== 'refund') return { ok: false, error: 'kind must be payment or refund' };
+  const amount = typeof b.amount === 'number' || typeof b.amount === 'string' ? toSatang(b.amount) : null;
+  if (amount === null || amount <= 0) return { ok: false, error: 'amount must be a positive figure with up to two decimals' };
+  let method: string | null = null;
+  if (b.method !== undefined && b.method !== null && b.method !== '') {
+    if (!(PAYMENT_METHODS as readonly unknown[]).includes(b.method)) return { ok: false, error: `method must be one of ${PAYMENT_METHODS.join(', ')}` };
+    method = b.method as string;
+  }
+  const short = (v: unknown, max: number, label: string): { v: string | null } | { error: string } => {
+    if (v === undefined || v === null || v === '') return { v: null };
+    if (typeof v !== 'string') return { error: `${label} must be text` };
+    const t = v.trim();
+    if (t.length > max) return { error: `${label} is too long (at most ${max} characters)` };
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(t)) return { error: `${label} contains characters that are not allowed` };
+    return { v: t || null };
+  };
+  const reference = short(b.reference, 100, 'Reference'); if ('error' in reference) return { ok: false, error: reference.error };
+  const note = short(b.note, 500, 'Note'); if ('error' in note) return { ok: false, error: note.error };
+  const evidence = short(b.evidenceAttachmentId, 100, 'Evidence'); if ('error' in evidence) return { ok: false, error: evidence.error };
+  let paidAt = now;
+  if (b.paidAt !== undefined && b.paidAt !== null && b.paidAt !== '') {
+    const d = typeof b.paidAt === 'string' ? new Date(b.paidAt) : null;
+    if (!d || Number.isNaN(d.getTime())) return { ok: false, error: 'paidAt must be a date' };
+    if (d.getTime() > now.getTime() + 24 * 3600_000) return { ok: false, error: 'paidAt cannot be in the future' };
+    if (d.getFullYear() < 2020) return { ok: false, error: 'paidAt is not a plausible date' };
+    paidAt = d;
+  }
+  return { ok: true, value: { kind: b.kind, amountSatang: amount, method, reference: reference.v, paidAt, note: note.v, evidenceAttachmentId: evidence.v } };
+}
+
+/** Why this money cannot be recorded against this request, or null. All figures in satang. */
+export function paymentProblem(p: { kind: 'payment' | 'refund'; amountSatang: number }, r: { requestType: 'FREE' | 'PAID'; stage: string; grandTotal: number; paidNet: number }): string | null {
+  if (r.requestType !== 'PAID') return 'A free request has nothing to pay';
+  if (p.kind === 'payment') {
+    if (!(PAYABLE_STAGES as readonly string[]).includes(r.stage)) return 'Payment can be recorded once the request has been approved';
+    if (r.paidNet + p.amountSatang > r.grandTotal) return `That is more than is owed — ${fromSatang(r.grandTotal - r.paidNet)} is still to pay`;
+    return null;
+  }
+  if (!(REFUNDABLE_STAGES as readonly string[]).includes(r.stage)) return 'A refund can be recorded once the request has been approved';
+  if (p.amountSatang > r.paidNet) return `That is more than was paid — ${fromSatang(r.paidNet)} has been received`;
+  return null;
 }

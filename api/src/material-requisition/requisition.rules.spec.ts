@@ -2,7 +2,7 @@ import {
   CLOSED_STAGES, EDITABLE_STAGES, ISSUABLE_STAGES, MAX_LINES, RESERVING_STAGES, STAGES, STAGE_LABEL,
   agencyActions, approvalLevelAt, availabilityOf, canDo, checkIdempotencyKey, checkPortalDraft, draftFingerprint, isStage,
   lineProblem, requestTypeOf, separationProblem, stageAfter, stageAfterIssue, Action, PortalDraftInput, Stage,
-  checkIssueLines, issueFingerprint, paymentBlock,
+  checkIssueLines, issueFingerprint, paymentBlock, checkPaymentInput, paymentProblem,
 } from './requisition.rules';
 
 const good = { projectCode: 'LOVEIT', fulfilmentMethod: 'PICKUP', neededBy: '2026-12-20', purpose: 'Booth', items: [{ materialId: 'm1', qty: 10 }] };
@@ -206,5 +206,42 @@ describe('paymentBlock', () => {
     expect(paymentBlock('PAID', 'PAID', true)).toBeNull();
     expect(paymentBlock('PAID', 'UNPAID', false)).toBeNull();
     expect(paymentBlock('FREE', 'NA', true)).toBeNull();
+  });
+});
+
+describe('checkPaymentInput', () => {
+  const now = new Date('2026-12-10T10:00:00Z');
+  it('reads a payment, with the sign carried by the kind', () => {
+    expect(checkPaymentInput({ kind: 'payment', amount: '1070.50', method: 'transfer', reference: ' R1 ', paidAt: '2026-12-09T08:00:00Z', note: 'slip', evidenceAttachmentId: 'att1', junk: 1 }, now)).toEqual({
+      ok: true, value: { kind: 'payment', amountSatang: 107050, method: 'transfer', reference: 'R1', paidAt: new Date('2026-12-09T08:00:00Z'), note: 'slip', evidenceAttachmentId: 'att1' },
+    });
+    expect(checkPaymentInput({ kind: 'refund', amount: 5 }, now)).toMatchObject({ ok: true, value: { kind: 'refund', amountSatang: 500, paidAt: now } });
+  });
+  it.each([
+    [{}], [{ kind: 'gift', amount: 1 }], [{ kind: 'payment' }], [{ kind: 'payment', amount: 0 }], [{ kind: 'payment', amount: -5 }], [{ kind: 'payment', amount: '1.234' }],
+    [{ kind: 'payment', amount: 'abc' }], [{ kind: 'payment', amount: 1, method: 'crypto' }], [{ kind: 'payment', amount: 1, reference: 'x'.repeat(101) }],
+    [{ kind: 'payment', amount: 1, note: 'a\u0000b' }], [{ kind: 'payment', amount: 1, paidAt: 'yesterday' }], [{ kind: 'payment', amount: 1, paidAt: '2027-01-01' }], [{ kind: 'payment', amount: 1, paidAt: '1999-01-01' }],
+    [null], ['x'],
+  ])('refuses %p', (b) => expect(checkPaymentInput(b, now).ok).toBe(false));
+});
+
+describe('paymentProblem', () => {
+  const r = (over: Record<string, unknown> = {}) => ({ requestType: 'PAID' as const, stage: 'approved', grandTotal: 100000, paidNet: 0, ...over });
+  it('takes money up to what is owed, and says how much is left', () => {
+    expect(paymentProblem({ kind: 'payment', amountSatang: 100000 }, r())).toBeNull();
+    expect(paymentProblem({ kind: 'payment', amountSatang: 100001 }, r())).toMatch(/1000\.00 is still to pay/);
+    expect(paymentProblem({ kind: 'payment', amountSatang: 60000 }, r({ paidNet: 50000 }))).toMatch(/500\.00 is still to pay/);
+    expect(paymentProblem({ kind: 'payment', amountSatang: 50000 }, r({ paidNet: 50000 }))).toBeNull();
+  });
+  it('only after approval, and never on a free request', () => {
+    for (const stage of ['draft', 'pending_l1', 'pending_l2', 'revision_requested', 'rejected', 'cancelled']) expect(paymentProblem({ kind: 'payment', amountSatang: 1 }, r({ stage }))).toMatch(/once the request has been approved/);
+    for (const stage of ['approved', 'preparing', 'ready', 'partially_issued', 'issued', 'completed']) expect(paymentProblem({ kind: 'payment', amountSatang: 1 }, r({ stage }))).toBeNull();
+    expect(paymentProblem({ kind: 'payment', amountSatang: 1 }, r({ requestType: 'FREE' }))).toMatch(/nothing to pay/);
+  });
+  it('a refund cannot exceed what was received, and may follow a cancellation', () => {
+    expect(paymentProblem({ kind: 'refund', amountSatang: 50000 }, r({ paidNet: 50000, stage: 'cancelled' }))).toBeNull();
+    expect(paymentProblem({ kind: 'refund', amountSatang: 50001 }, r({ paidNet: 50000 }))).toMatch(/500\.00 has been received/);
+    expect(paymentProblem({ kind: 'refund', amountSatang: 1 }, r({ paidNet: 0 }))).toMatch(/0\.00 has been received/);
+    expect(paymentProblem({ kind: 'refund', amountSatang: 1 }, r({ paidNet: 100, stage: 'rejected' }))).toMatch(/once the request has been approved/);
   });
 });

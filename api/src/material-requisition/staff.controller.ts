@@ -5,6 +5,7 @@ import { InternalOnlyGuard } from '../common/internal-only.guard';
 import { InventoryService } from '../inventory/inventory.service';
 import { RequisitionAdminService } from './admin.service';
 import { FulfilmentService } from './fulfilment.service';
+import { PaymentsService } from './payments.service';
 import { StaffActor, StaffRequisitionService } from './staff.service';
 
 /** The staff member as the flow knows them: the permanent role (never the one they are working as), and their position. */
@@ -20,7 +21,7 @@ export async function staffActor(inv: InventoryService, user: RequestUser): Prom
 @UseGuards(InternalOnlyGuard)
 @Controller('marketing-requisitions')
 export class StaffRequisitionController {
-  constructor(private readonly svc: StaffRequisitionService, private readonly inv: InventoryService, private readonly fulfil: FulfilmentService) {}
+  constructor(private readonly svc: StaffRequisitionService, private readonly inv: InventoryService, private readonly fulfil: FulfilmentService, private readonly payments: PaymentsService) {}
 
   @Get('inbox')
   async inbox(@CurrentUser() u: RequestUser) { return this.svc.inbox(await staffActor(this.inv, u)); }
@@ -53,6 +54,14 @@ export class StaffRequisitionController {
   @Post(':id/issue')
   async issue(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() b: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: { status(c: number): unknown }) {
     const out = await this.fulfil.issue(await staffActor(this.inv, u), id, b, key);
+    res.status(out.replay ? 200 : 201);
+    return out.request;
+  }
+
+  /** Finance only (the assignment table decides). Needs an Idempotency-Key; a refund is a payment of kind "refund". */
+  @Post(':id/payments')
+  async pay(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() b: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: { status(c: number): unknown }) {
+    const out = await this.payments.record(await staffActor(this.inv, u), id, b, key);
     res.status(out.replay ? 200 : 201);
     return out.request;
   }
