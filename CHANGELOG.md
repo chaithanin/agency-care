@@ -5,6 +5,19 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Summary report on the Online Pipeline
+
+- **Online Pipeline → Summary report** (beside History) opens a printable report for a period (presets or
+  from–to, at most a year), by day, week or month, for everybody or one seller. Online Sale staff see only
+  their own figures; ad spend is for managers.
+- Leads by source, communications and who made them, time to first entry, viewings and sales appointments,
+  units won, rented and not bought, project interest and bought, ad spend per campaign with the ad's
+  picture, each seller's production, why no appointment was made, and suggestions worked out from the
+  figures. Each number opens the leads, appointments or deals it counts.
+- A chat counts once per customer, Bangkok day and channel. A Project Visit is a viewing; the Marina office
+  or an online meeting is a sales appointment. Rental appointments are not recorded anywhere, and the page
+  says so. No new table or setting. New route `GET /api/online-sale/summary-report`.
+
 ## Unreleased — Tag people on a document; choose who is on the target list
 
 - **Management → Documents → Add document**: **Tag people** (people, or a whole group) and **Must acknowledge**.
