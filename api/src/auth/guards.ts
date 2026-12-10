@@ -92,6 +92,16 @@ export function userGrants(user?: { role?: string; deptCode?: string }): string[
 /** Read Only ห้ามเขียน — ปิดทุก method ที่ไม่ใช่การอ่าน */
 const READ_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
+/**
+ * A write that a read-only account must still be able to make (2026-12-10).
+ *
+ * Only for a write about the account's own session that changes no company data: accepting the
+ * daily data-property warning, without which a read-only account could never get past it. Every
+ * other write stays closed to read-only accounts.
+ */
+export const ALLOW_READ_ONLY_KEY = 'allowReadOnly';
+export const AllowReadOnly = () => SetMetadata(ALLOW_READ_ONLY_KEY, true);
+
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
@@ -105,7 +115,11 @@ export class RolesGuard implements CanActivate {
     const { user } = req;
 
     // Read Only เขียนอะไรไม่ได้เลย ไม่ว่า endpoint นั้นจะเปิดให้ใครก็ตาม
-    if (user?.role === 'read_only' && !READ_METHODS.includes(String(req.method).toUpperCase())) {
+    if (
+      user?.role === 'read_only'
+      && !READ_METHODS.includes(String(req.method).toUpperCase())
+      && this.reflector.getAllAndOverride<boolean>(ALLOW_READ_ONLY_KEY, [context.getHandler(), context.getClass()]) !== true
+    ) {
       throw new ForbiddenException('This account is read-only and cannot make changes');
     }
 

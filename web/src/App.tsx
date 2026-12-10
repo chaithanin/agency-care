@@ -7,6 +7,7 @@ import { AppThemeProvider } from './theme/ThemeContext';
 import { ExportProvider } from './context/ExportContext';
 import Layout from './components/Layout';
 import PermissionGate from './components/PermissionGate';
+import DataNoticeGate from './components/DataNoticeGate';
 // Eager: pre-auth / public entry points — load instantly, no code-split.
 import LoginPage from './pages/LoginPage';
 import LineLinkPage from './pages/LineLinkPage';
@@ -212,6 +213,8 @@ export default function App() {
 
   return (
     <AppThemeProvider>
+      {/* The daily data-property warning: nothing below mounts until it is accepted (2026-12-10). */}
+      <DataNoticeGate>
       <PermissionGate>
       <ExportProvider>
       <Layout>
@@ -498,6 +501,7 @@ export default function App() {
     </Layout>
       </ExportProvider>
       </PermissionGate>
+      </DataNoticeGate>
     </AppThemeProvider>
   );
 }

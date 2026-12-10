@@ -20,6 +20,8 @@ REST API served by NestJS under the **`/api`** prefix. ~72 controllers.
 | GET | `/auth/me` | current user (role, employee, grants) |
 | POST | `/auth/line-link` | link LINE (LIFF token → `Employee.lineUserId`) |
 | PATCH | `/auth/unlink-line` | |
+| GET | `/data-notice/today` | has the person at the keyboard accepted today's data warning? `{date, accepted, acceptedAt, msUntilNextDay}` (Asia/Bangkok day) |
+| POST | `/data-notice/accept` | `{version?}` → records today's acceptance (first one kept; IP + browser); read-only accounts allowed |
 
 ## Controllers by domain
 
