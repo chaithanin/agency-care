@@ -110,7 +110,8 @@ describe('agency requests to several people (#12)', () => {
   it('on the page, and on every row', () => {
     const page = web('pages', 'AgencyApprovalsPage.tsx');
     expect(page).toContain('onClick={() => setRequestFor(null)}>New request</Button>');
-    expect(page).toContain('onClick={() => setRequestFor({ id: r.id, name: r.name })}');
+    // the rows are the combined list's since 2026-12-10, where the agency's name is `agencyName`
+    expect(page).toContain('onClick={() => setRequestFor({ id: r.id, name: r.agencyName })}');
   });
 });
 

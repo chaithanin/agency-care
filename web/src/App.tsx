@@ -134,7 +134,6 @@ const HiddenDealsPage = lazy(() => import('./pages/HiddenDealsPage'));
 const CtnDeliveryPage = lazy(() => import('./pages/CtnDeliveryPage'));
 const BookingEventsPage = lazy(() => import('./pages/BookingEventsPage'));
 const TagsPage = lazy(() => import('./pages/TagsPage'));
-const AgencyApprovalsPage = lazy(() => import('./pages/AgencyApprovalsPage'));
 const CallsPage = lazy(() => import('./pages/CallsPage'));
 const CallCampaignsPage = lazy(() => import('./pages/CallCampaignsPage'));
 const LineHealthPage = lazy(() => import('./pages/LineHealthPage'));
@@ -268,11 +267,14 @@ export default function App() {
             <Route path="/plans" element={<ActivityPlanPage />} />
             {/* My Day is the Today tab of My Day & Tasks (2026-12-04); ?legacy=1 still shows the old page */}
             <Route path="/my-day" element={<FoldedRoute to="/tasks" preset={{ tab: 'today' }} legacy={<MyDayPage />} />} />
-            {/* Agency Requests: one page, three tabs. The tab is the URL - see tabForPath. */}
+            {/* Agency Requests: one page, six tabs, Agency Approvals among them (/agency-approvals, below). The tab is the URL - see tabForPath. */}
             <Route path="/advertising" element={<AgencyRequestsPage />} />
             <Route path="/advertising/:id" element={<AgencyRequestsPage />} />
             <Route path="/material-requests" element={<AgencyRequestsPage />} />
             <Route path="/material-requests/:id" element={<AgencyRequestsPage />} />
+            {/* Agencies a seller put forward for management sign-off: the Agency Approvals tab of the same
+                page (2026-12-10), served to the same people as the other four addresses of it */}
+            <Route path="/agency-approvals" element={<AgencyRequestsPage />} />
             <Route path="/posm" element={<PosmPage />} />
             <Route path="/inventory" element={<InventoryPage />} />
             <Route path="/products" element={<ProductsPage />} />
@@ -451,8 +453,6 @@ export default function App() {
         <Route path="/booking-events" element={<BookingEventsPage />} />
         {/* The one tag vocabulary leads and deals share */}
         <Route path="/settings/tags" element={<TagsPage />} />
-        {/* Agencies a seller put forward for management sign-off */}
-        <Route path="/agency-approvals" element={<AgencyApprovalsPage />} />
         <Route path="/payments" element={<PaymentsPage />} />
         <Route path="/payment-plans" element={<PaymentPlansPage />} />
         <Route path="/commissions" element={<CommissionsPage />} />
