@@ -25,6 +25,22 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 - New table `data_notice_acceptances`, created at startup. New routes `GET /api/data-notice/today` and
   `POST /api/data-notice/accept`. No new setting or secret.
 
+## Unreleased — Quick buttons on tasks, Sales Team Tasks, and the managers' daily report
+
+- **Management → All tasks**: each task has quick buttons for what its status allows: **Start**, **Done**
+  and, for a manager on a handed-in task, **Approve**. Done on a task assigned in Management opens its report,
+  which is still handed in and approved as before. **Comment** opens the task's chat and rings the people on it.
+  Each task also shows the latest that its people wrote.
+- **Picking a person or searching a name** shows only that person's tasks, with that person first on each
+  card. Before, a name also found tasks the person had only given out, and the cards always led with the lead.
+- **The task calendar** says what kind of work each task is: Customer, Task, Call, Visit, Old customer, Sold
+  or Others, from what the task records.
+- **Sales → Sales Team Tasks**: the same board for the sales team. Managers see every seller's tasks, a team
+  leader their team's, a seller their own.
+- **Management → Make report** (managers and administrators): each manager's day — what they are on now, the
+  day's tasks, meetings and appointments, calls, texts and visits — for today or an earlier day, with
+  **Print / Save as PDF**. No new table, setting or secret.
+
 ## Unreleased — Summary report on the Online Pipeline
 
 - **Online Pipeline → Summary report** (beside History) opens a printable report for a period (presets or

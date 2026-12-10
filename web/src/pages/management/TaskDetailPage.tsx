@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Grid, Link, MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
-import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import MgmtNav from './MgmtNav';
@@ -17,7 +17,7 @@ import { TaskCustomerPanel, TaskHistory, TaskPeopleBanner, TaskQuickControls, ty
 import Attachments, { type AttachEntity } from '../../components/Attachments';
 import { ADMIN_ROLES, can, isAboveSales } from '../../auth/roleAccess';
 
-interface Detail extends Pick<TaskRow, 'firstDue' | 'lastWritten'> {
+interface Detail extends Pick<TaskRow, 'firstDue' | 'lastWritten' | 'theirLast'> {
   id: string; title: string; status: string; priority: string; assignee?: string | null;
   dueDate?: string | null; overdueDays: number; projectName?: string | null; unitNo?: string | null;
   customerName?: string | null; description?: string | null; rejectReason?: string | null;
@@ -125,6 +125,11 @@ export default function TaskDetailPage() {
     api.get<Detail>(`/management/tasks/${id}`).then((r) => setT(r.data)).catch((e) => setLoadError(errMsg(e)));
   }, [id]);
   useEffect(() => { load(); }, [load]);
+  // Done on a row of the lists opens the report here (#report): a Management task is finished by it
+  const { hash } = useLocation();
+  const reportRef = useRef<HTMLDivElement>(null);
+  const hasReport = !!t && (t.status === 'in_progress' || t.status === 'waiting');
+  useEffect(() => { if (hasReport && hash === '#report') reportRef.current?.scrollIntoView({ block: 'start' }); }, [hasReport, hash]);
   // รายชื่อสำหรับมอบหมายต่อ — Management เท่านั้น (backend /management/team กรองให้แล้ว)
   useEffect(() => { if (isManager) api.get<typeof team>('/management/team').then((r) => setTeam(r.data)).catch(() => {}); }, [isManager]);
 
@@ -341,7 +346,7 @@ export default function TaskDetailPage() {
           {(t.status === 'in_progress' || t.status === 'waiting') && (
             <>
               {/* Step 3 — Sales รายงานผล (บังคับก่อน submit) */}
-              <Paper variant="outlined" sx={{ p: 2 }}>
+              <Paper ref={reportRef} id="report" variant="outlined" sx={{ p: 2, scrollMarginTop: 72 }}>
                 <Typography fontWeight={800} sx={{ mb: 1.5 }}>Report (required before submit)</Typography>
                 <Stack spacing={1.5}>
                   <TextField label="Discussion Summary *" value={rpt.discussionSummary ?? ''} onChange={(e) => setRpt((r) => ({ ...r, discussionSummary: e.target.value }))} multiline minRows={2} fullWidth />
