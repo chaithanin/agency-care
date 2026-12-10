@@ -15,9 +15,12 @@ import WrittenReport from '../components/WrittenReport';
 import LoadError from '../components/LoadError';
 import IncompleteNotice from '../components/IncompleteNotice';
 import PersonChip from '../components/PersonChip';
+import StaffName, { StaffNames, type StaffRef } from '../components/StaffName';
+import LeadSourceIcon, { leadSourceLabel } from '../components/LeadSourceIcon';
 import SellerTargetsDialog from '../components/SellerTargetsDialog';
 import OnlineLeads, { type LeadRow } from '../components/manager/OnlineLeads';
 import RoomSales, { bookingRead, type RoomList, type RoomSalesData } from '../components/manager/RoomSales';
+import SellerCallCard, { type SellerCallsList, type SellerCallsRow } from '../components/manager/SellerCalls';
 import { SellersTable, TeamTargets, type SellerRow, type TeamTargetsData } from '../components/manager/SellerTargets';
 import { WorkListDialog, type WorkListOpen } from '../components/WorkList';
 import { CardSkeleton } from '../components/Skeletons';
@@ -56,10 +59,18 @@ type PlanRow = ActivityPlanRow & {
   reportState: ReportState; followUpMissing?: boolean;
   /** What the seller wrote on it (api/src/common/written-report.ts). */
   written: string | null;
+  /** The same people with their names, for their faces. */
+  faces?: StaffRef[];
+  /** What a call or a text was made on: "line", "mobile" ... null on a visit or when not recorded. */
+  via?: string | null;
+  /** Check-in photos taken on the visit. */
+  photos?: number;
 };
 type CallRow = {
   id: string; at: string; employeeId: string | null; seller: string; contact: string; direction: string | null; status: string | null;
   durationSec: number | null; leadId: string | null; agencyId: string | null; campaign: boolean; written?: string | null;
+  /** Where the customer or agency on the line came from (manager-report.rules.ts `contactSource`). */
+  source?: string | null;
 };
 /** The list a figure of "We visited agencies" or "Calls" opens, below the figures. */
 type VisitList = 'done' | 'reported' | 'missing' | 'planned' | 'agencies';
@@ -68,11 +79,13 @@ type LogList = 'all' | 'outbound' | 'missed';
 /** The list behind a number that is not a record of work: plans not made, the phone log, online leads. */
 type SellerList =
   | { kind: 'plans'; title: string; figure: string; note: string; rows: PlanRow[]; /** more than one seller: say who */ bySeller?: boolean }
-  | { kind: 'log' | 'leads'; title: string; figure: string; note: string; employeeId: string; total: number };
+  | { kind: 'log' | 'leads'; title: string; figure: string; note: string; employeeId: string; total: number; /** which calls of the log */ log?: LogList };
 type DealMove = 'reservation' | 'holding' | 'closed' | 'cancelled';
 type DealRow = {
   bookingId: string; move: DealMove; at: string; reason: string | null; customer: string; project: string; room: string;
   units: number; value: number; rental: boolean; seller: string; agencyId: string | null; agency: string | null; leadId: string | null;
+  /** User ids, for the faces; the closer only when the deal names one. */
+  saleId?: string | null; closerId?: string | null; closer?: string | null;
 };
 type MoveTotal = { deals: number; units: number; value: number };
 type Report = {
@@ -105,6 +118,8 @@ type Report = {
     done: number; reported: number; missing: number; planned: number; textsDone: number; textsMissing: number; unmarked: number; rows: PlanRow[]; notDoneRows: PlanRow[]; textRows: PlanRow[];
     /** `rows` is the newest page of the whole log; GET /manager-report/call-log has the rest, and each figure's own. */
     log: { total: number; outbound: number; missed: number; rows: CallRow[] };
+    /** Each seller under their face (manager-report.rules.ts `callsBySeller`); absent from an older server. */
+    bySeller?: SellerCallsRow[];
   };
   onlineLeads: { total: number; byChannel: { key: string; count: number }[]; rows: LeadRow[] };
   marketing: {
@@ -120,7 +135,7 @@ type Report = {
   meetings: { id: string; type: string; title: string; date: string; time: string | null; attendees: number; agendaItems: number; actionItems: number }[];
   photos: {
     visits: number; photos: number; rows: (PlanRow & { urls: string[] })[];
-    customerReports: { total: number; customers: number; cards: { leadId: string; customer: string; by: string; date: string; at: string; recordIds: string[] }[] };
+    customerReports: { total: number; customers: number; cards: { leadId: string; customer: string; by: string; byId?: string | null; date: string; at: string; recordIds: string[] }[] };
   };
   sellers: SellerRow[];
   targets: TeamTargetsData;
@@ -150,8 +165,10 @@ const durationText = (s: number | null) => (s == null ? '—' : s >= 60 ? `${Mat
 // ── building blocks ───────────────────────────────────────────────────────────────────────────
 
 /** The fields of a plan a search looks in: who, where, when and what the seller wrote. */
-const planFields = (r: PlanRow): SearchValue[] => [r.agency, r.seller, r.recipient, r.type, r.written, formatDate(r.date), reportMarkText(r)];
-const planSearch = { placeholder: 'Search agency, seller or report', fields: planFields };
+const planFields = (r: PlanRow): SearchValue[] => [r.agency, r.seller, ...(r.faces ?? []).map((f) => f.name), r.recipient, r.type, r.written, leadSourceLabel(r.via), formatDate(r.date), reportMarkText(r)];
+const planSearch = { placeholder: 'Search customer, agency, salesperson or report', fields: planFields };
+/** The seller of a plan, and whoever went along, each with their face. */
+const planPeople = (r: PlanRow) => (r.faces?.length ? <StaffNames people={r.faces} size={24} /> : <StaffName name={r.seller} employeeId={r.employeeId} size={24} />);
 
 /** The phone log behind a figure: all the calls, the outgoing ones, or the missed and rejected ones. */
 function CallLog({ kind, total, first, from, to, personId, onRow }: {
@@ -162,10 +179,11 @@ function CallLog({ kind, total, first, from, to, personId, onRow }: {
     <Paged page={page} what="the calls">
       {(rows) => (
         <RowsTable rows={rows} empty="No call in the phone log for this period." max={Infinity} onRow={onRow}
-          search={{ placeholder: rows.length < page.count ? 'Search the calls loaded' : 'Search contact, seller or note', fields: (c) => [c.contact, c.seller, c.written, statusLabel(c.status ?? ''), formatDateTime(c.at)] }}
+          search={{ placeholder: rows.length < page.count ? 'Search the calls loaded' : 'Search customer, salesperson, source or note', fields: (c) => [c.contact, c.seller, c.written, leadSourceLabel(c.source), statusLabel(c.status ?? ''), formatDateTime(c.at)] }}
           cols={[
             { label: 'Time', render: (c) => formatDateTime(c.at), w: 150 },
-            { label: 'Seller', render: (c) => c.seller },
+            { label: 'Seller', render: (c) => <StaffName name={c.seller} employeeId={c.employeeId} size={24} /> },
+            { label: 'Source', align: 'center', w: 70, render: (c) => <LeadSourceIcon source={c.source} title="Came from" /> },
             { label: 'Contact', render: (c) => c.contact },
             { label: 'Result', render: (c, query) => (
               <>
@@ -177,6 +195,17 @@ function CallLog({ kind, total, first, from, to, personId, onRow }: {
       )}
     </Paged>
   );
+}
+
+/** The people who looked after an agency's office visits, each once, with their faces. */
+function MetBy({ visits }: { visits: PicVisitRef[] }) {
+  const people = new Map<string, StaffRef>();
+  for (const x of visits) {
+    const names = x.pic && x.pic !== '—' ? x.pic.split(', ') : [];
+    const ids = x.picIds?.length === names.length ? x.picIds : undefined;
+    names.forEach((name, i) => people.set(ids?.[i] ?? name, { name, userId: ids?.[i] }));
+  }
+  return people.size ? <StaffNames people={[...people.values()]} size={22} /> : <Typography variant="body2" color="text.disabled">Not recorded</Typography>;
 }
 
 // ── the page ──────────────────────────────────────────────────────────────────────────────────
@@ -275,16 +304,41 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const visitRows = !data ? [] : visitList === 'planned' ? [...data.agencyVisits.rows, ...(data.agencyVisits.notDoneRows ?? [])].sort(byNewest)
     : visitList === 'reported' ? data.agencyVisits.rows.filter((r) => r.reportComplete) : visitList === 'missing' ? data.agencyVisits.rows.filter((r) => !r.reportComplete) : data.agencyVisits.rows;
   const visitedAgencies = useMemo(() => {
-    const by = new Map<string, { agencyId: string; agency: string; visits: number; sellers: Set<string>; last: string }>();
+    const by = new Map<string, { agencyId: string; agency: string; visits: number; reported: number; photos: number; people: Map<string, StaffRef>; last: string }>();
     for (const r of data?.agencyVisits.rows ?? []) {
       if (!r.agencyId) continue;
-      const a = by.get(r.agencyId) ?? { agencyId: r.agencyId, agency: r.agency, visits: 0, sellers: new Set<string>(), last: r.date };
-      a.visits++; a.sellers.add(r.seller);
+      const a = by.get(r.agencyId) ?? { agencyId: r.agencyId, agency: r.agency, visits: 0, reported: 0, photos: 0, people: new Map<string, StaffRef>(), last: r.date };
+      a.visits++;
+      if (r.reportComplete) a.reported++;
+      a.photos += r.photos ?? 0;
+      for (const f of r.faces?.length ? r.faces : [{ name: r.seller, employeeId: r.employeeId }]) a.people.set(f.employeeId ?? f.name, f);
       if (r.date > a.last) a.last = r.date;
       by.set(r.agencyId, a);
     }
-    return [...by.values()].sort((a, b) => b.visits - a.visits || a.agency.localeCompare(b.agency));
+    return [...by.values()].sort((a, b) => b.visits - a.visits || a.agency.localeCompare(b.agency))
+      .map((a) => ({ ...a, sellers: [...a.people.values()] }));
   }, [data]);
+  const visitsTo = (agencyId: string) => (data?.agencyVisits.rows ?? []).filter((r) => r.agencyId === agencyId).sort(byNewest);
+  // a seller's own calls and texts, behind the numbers under their face in the Calls section
+  const openSellerCalls = (r: SellerCallsRow, list: SellerCallsList) => {
+    if (!data) return;
+    const mine = (rows: PlanRow[] | undefined) => (rows ?? []).filter((x) => x.people.includes(r.employeeId)).sort(byNewest);
+    const log = { log: 'all', outbound: 'outbound', missed: 'missed' } as const;
+    if (list === 'log' || list === 'outbound' || list === 'missed') {
+      const total = list === 'log' ? r.log : r[list];
+      const title = { log: 'Phone log', outbound: 'Outgoing calls', missed: 'Missed / rejected calls' }[list];
+      setSellerList({ kind: 'log', title: `${r.name} · ${title}`, figure: num(total), note: rangeText, employeeId: r.employeeId, total, log: log[list] });
+      return;
+    }
+    const lists = {
+      calls: { title: 'Calls made', rows: mine(data.calls.rows) },
+      callsMissing: { title: 'Calls without a report', rows: mine(data.calls.rows).filter((x) => !x.reportComplete) },
+      texts: { title: 'Texts sent', rows: mine(data.calls.textRows) },
+      textsMissing: { title: 'Texts without a report', rows: mine(data.calls.textRows).filter((x) => !x.reportComplete) },
+      planned: { title: 'Calls planned, made or not', rows: mine([...data.calls.rows, ...(data.calls.notDoneRows ?? [])]) },
+    }[list];
+    setSellerList({ kind: 'plans', title: `${r.name} · ${lists.title}`, figure: num(lists.rows.length), note: rangeText, rows: lists.rows });
+  };
   const callRows = !data ? [] : callList === 'texts' ? data.calls.textRows ?? []
     : callList === 'textsMissing' ? (data.calls.textRows ?? []).filter((r) => !r.reportComplete)
     : callList === 'missing' ? data.calls.rows.filter((r) => !r.reportComplete)
@@ -402,19 +456,55 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                   <Fig label="New agencies" value={v.newAgencies} onClick={openVisits(['newAgency'], 'New agencies', 'First visit')} />
                   {v.modes && <Fig label={MODE_LABEL.project_visit} value={v.modes.project_visit} tone="#16a34a" onClick={openVisits(['mode:all:project_visit'], 'Meeting type', MODE_LABEL.project_visit)} />}
                 </Grid>
-                <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
+                <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) minmax(0, 1fr)' } }}>
                   <Box>
                     <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>Agencies that visited us</Typography>
                     <RowsTable rows={v.agencies} empty="No agency visited the office in this period." max={12}
                       onRow={(a) => openVisits([`agencyName:${a.name}`], a.name, 'All visits')?.()}
                       cols={[
-                        { label: 'Agency', render: (a) => a.name },
+                        { label: 'Agency', render: (a) => <Typography sx={{ fontWeight: 700, fontSize: 15 }}>{a.name}</Typography> },
                         { label: 'With customer', align: 'right', render: (a) => (
                           <CellNumber n={a.withCustomer} label={`visits of ${a.name} with a customer`} onClick={() => openVisits([`agencyName:${a.name}:with`], a.name, 'With customer')?.()} />
                         ) },
                         { label: 'Alone', align: 'right', render: (a) => (
                           <CellNumber n={a.withoutCustomer} label={`visits of ${a.name} alone`} onClick={() => openVisits([`agencyName:${a.name}:without`], a.name, 'Alone')?.()} />
                         ) },
+                        // who looked after them: the PIC of each visit, as CRM 360 names them
+                        { label: 'Met by', render: (a) => <MetBy visits={visitsOf([`agencyName:${a.name}`])} /> },
+                      ]} />
+                  </Box>
+                  {/*
+                    The other way round, in the same box (2026-12-10, on "Agencies that visited us": "copy
+                    this box and add another report ... data information keying"): the agencies our sellers
+                    went to, how many of those visits have their report keyed in, the photos taken, and
+                    who keyed them. Counted from the same visits as "We visited agencies" below.
+                  */}
+                  <Box>
+                    <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>Agencies we visited</Typography>
+                    <RowsTable rows={visitedAgencies} empty="Nobody visited an agency in this period." max={12}
+                      onRow={(a) => setSellerList({ kind: 'plans', title: `${a.agency} · Visits made`, figure: num(a.visits), note: rangeText, bySeller: true, rows: visitsTo(a.agencyId) })}
+                      search={{ placeholder: 'Search agency or salesperson', fields: (a) => [a.agency, ...a.sellers.map((x) => x.name)] }}
+                      cols={[
+                        { label: 'Agency', render: (a) => <Typography sx={{ fontWeight: 700, fontSize: 15 }}>{a.agency}</Typography> },
+                        { label: 'Visits', align: 'right', render: (a) => (
+                          <CellNumber n={a.visits} label={`visits to ${a.agency}`}
+                            onClick={() => setSellerList({ kind: 'plans', title: `${a.agency} · Visits made`, figure: num(a.visits), note: rangeText, bySeller: true, rows: visitsTo(a.agencyId) })} />
+                        ) },
+                        { label: 'Report keyed', align: 'right', render: (a) => (
+                          <>
+                            <CellNumber n={a.reported} label={`visits to ${a.agency} with a report`}
+                              onClick={() => setSellerList({ kind: 'plans', title: `${a.agency} · With a report`, figure: num(a.reported), note: rangeText, bySeller: true, rows: visitsTo(a.agencyId).filter((x) => x.reportComplete) })} />
+                            {a.visits > a.reported && (
+                              <CellNumber n={a.visits - a.reported} label={`visits to ${a.agency} without a report`}
+                                onClick={() => setSellerList({ kind: 'plans', title: `${a.agency} · Report missing`, figure: num(a.visits - a.reported), note: rangeText, bySeller: true, rows: visitsTo(a.agencyId).filter((x) => !x.reportComplete) })}>
+                                <Box component="span" sx={{ color: 'error.main', fontSize: 13, display: 'block' }}>{num(a.visits - a.reported)} missing</Box>
+                              </CellNumber>
+                            )}
+                          </>
+                        ) },
+                        { label: 'Photos', align: 'right', render: (a) => num(a.photos) },
+                        { label: 'Keyed by', render: (a) => <StaffNames people={a.sellers} size={22} /> },
+                        { label: 'Last visit', render: (a) => formatDate(a.last) },
                       ]} />
                   </Box>
                   <Box>
@@ -462,7 +552,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                 <RowsTable rows={data.agencyVisits.bySeller} empty="Nobody visited an agency in this period." max={15}
                   onRow={(r) => setParams({ mrPerson: r.employeeId })}
                   cols={[
-                    { label: 'Seller', render: (r) => r.seller },
+                    { label: 'Seller', render: (r) => <StaffName name={r.seller} employeeId={r.employeeId} size={28} bold /> },
                     { label: 'Visits', align: 'right', render: (r) => (
                       <CellNumber n={r.count} label={`agency visits made by ${r.seller}`}
                         onClick={() => setSellerList({ kind: 'plans', title: `${r.seller} · Visits made`, figure: num(r.count), note: rangeText, rows: visitsDoneBy(r.employeeId) })} />
@@ -493,14 +583,14 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                         <CellNumber n={a.visits} label={`visits to ${a.agency}`}
                           onClick={() => setSellerList({ kind: 'plans', title: `${a.agency} · Visits made`, figure: num(a.visits), note: rangeText, bySeller: true, rows: data.agencyVisits.rows.filter((r) => r.agencyId === a.agencyId).sort(byNewest) })} />
                       ) },
-                      { label: 'Seller', render: (a) => [...a.sellers].join(', ') },
+                      { label: 'Seller', render: (a) => <StaffNames people={a.sellers} size={22} /> },
                       { label: 'Last visit', render: (a) => formatDate(a.last) },
                     ]} />
                 ) : (
                   <RowsTable key={visitList} rows={visitRows} search={planSearch} cards={[3, 5]} max={25} empty={visitList === 'planned' ? 'No agency visit was planned in this period.' : 'No agency visit was made in this period.'} onRow={openPlan}
                     cols={[
                       { label: 'Date', render: (r) => `${formatDate(r.date)}${r.time ? ` ${r.time}` : ''}`, w: 130 },
-                      { label: 'Seller', render: (r) => r.seller },
+                      { label: 'Seller', render: planPeople },
                       { label: 'Agency', render: (r) => r.agencyId ? <Link component="button" sx={{ textAlign: 'left' }} onClick={(e) => { e.stopPropagation(); nav(`/agencies/${r.agencyId}`); }}>{r.agency}</Link> : r.agency },
                       { label: 'Report', render: (r) => <ReportMark {...r} /> },
                       { label: 'What the seller wrote', w: '40%', render: (r, query) => (
@@ -518,6 +608,14 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           {/* ── calls ── */}
           <Section id="mr-calls" title="Calls" hint={data.counting.calls}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/calls')}>Calls page</Button>}>
+            {/* from a date to a date, here too (2026-12-10): the dates of the whole report, so every figure agrees */}
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+              <TextField size="small" type="date" label="From" value={from} InputLabelProps={{ shrink: true }} inputProps={{ max: to }}
+                onChange={(e) => { if (e.target.value) { setCustom(true); setRange(e.target.value, e.target.value > to ? e.target.value : to); } }} />
+              <TextField size="small" type="date" label="To" value={to} InputLabelProps={{ shrink: true }} inputProps={{ min: from }}
+                onChange={(e) => { if (e.target.value) { setCustom(true); setRange(from, e.target.value); } }} />
+              <Typography variant="body2" color="text.secondary">The dates of the whole report</Typography>
+            </Stack>
             <Grid>
               <Fig label="Calls made" value={data.calls.done} tone="#0891b2" active={callList === 'done'} onClick={showCalls('done')} />
               <Fig label="Calls without a report" value={data.calls.missing} tone={data.calls.missing ? '#dc2626' : undefined} active={callList === 'missing'} onClick={showCalls('missing')} />
@@ -531,18 +629,24 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               <Fig label="Calls in the phone log" value={data.calls.log.total} active={logList === 'all'} onClick={showLog('all')} />
               <Fig label="Outgoing" value={data.calls.log.outbound} active={logList === 'outbound'} onClick={showLog('outbound')} />
               <Fig label="Missed / rejected" value={data.calls.log.missed} tone="#dc2626" active={logList === 'missed'} onClick={showLog('missed')} />
+              {/* each seller under their face, filling the room beside the figures (2026-12-10) */}
+              {(data.calls.bySeller ?? []).map((r) => (
+                <SellerCallCard key={r.employeeId} row={r} onOpen={(l) => openSellerCalls(r, l)} onPerson={() => setParams({ mrPerson: r.employeeId })} />
+              ))}
             </Grid>
             <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
               <Box id="mr-call-plans" sx={{ scrollMarginTop: 80, minWidth: 0 }}>
                 <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>
                   {{ done: 'Whom we called', missing: 'Calls without a report', planned: 'Calls planned, made or not', texts: 'Whom we texted', textsMissing: 'Texts without a report' }[callList]} ({num(callRows.length)})
                 </Typography>
-                <RowsTable key={callList} rows={callRows} onRow={openPlan} max={25} search={planSearch} cards={[3, 5]}
+                <RowsTable key={callList} rows={callRows} onRow={openPlan} max={25} search={planSearch} cards={[3, 6]}
                   empty={texting ? 'No text to show in this period.' : callList === 'planned' ? 'No call was planned in this period.' : 'No call to show in this period.'}
                   cols={[
                     { label: 'Date', render: (r) => formatDate(r.date), w: 110 },
-                    { label: 'Seller', render: (r) => r.seller },
+                    { label: 'Seller', render: planPeople },
                     { label: texting ? 'Texted' : callList === 'planned' ? 'Whom' : 'Called', render: (r) => r.recipient || r.agency },
+                    // what it was made on, as the seller recorded it (LINE, WhatsApp, Mobile ...)
+                    { label: 'Via', align: 'center', w: 60, render: (r) => <LeadSourceIcon source={r.via} title={texting ? 'Texted on' : 'Called on'} /> },
                     { label: 'Report', render: (r) => <ReportMark {...r} /> },
                     { label: 'What the seller wrote', w: '40%', render: (r, query) => <WrittenReport text={r.written} query={query} fontSize={14} /> },
                   ]} />
@@ -665,14 +769,21 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               {dealFilter && <Chip size="small" label="Show all" onDelete={() => setDealFilter(null)} onClick={() => setDealFilter(null)} />}
             </Stack>
             <RowsTable rows={dealRows} empty="No deal moved in this period." onRow={(r) => nav(`/deals?open=${r.bookingId}`)}
-              search={{ placeholder: 'Search customer, project, room, seller or agency', fields: (r) => [r.customer, r.project, r.room, r.seller, r.agency, MOVE_META[r.move].label, r.reason, formatDateTime(r.at)] }}
+              search={{ placeholder: 'Search customer, project, room, seller or agency', fields: (r) => [r.customer, r.project, r.room, r.seller, r.closer, r.agency, MOVE_META[r.move].label, r.reason, formatDateTime(r.at)] }}
               cols={[
                 { label: 'When', render: (r) => formatDateTime(r.at), w: 150 },
                 { label: 'Move', render: (r) => <Chip size="small" color={MOVE_META[r.move].color} label={MOVE_META[r.move].label} /> },
                 { label: 'Customer', render: (r) => r.customer },
                 { label: 'Project · room', render: (r) => `${r.project} · ${r.room}${r.units > 1 ? ` (${r.units} units)` : ''}` },
                 { label: 'Value', align: 'right', render: (r) => `${formatMoneyShort(r.value)}${r.rental ? ' (lease)' : ''}` },
-                { label: 'Seller · agency', render: (r) => [r.seller, r.agency].filter((x) => x && x !== '—').join(' · ') || '—' },
+                { label: 'Seller · closer · agency', render: (r) => (
+                  <Stack spacing={0.5}>
+                    {r.seller && r.seller !== '—' && <StaffName name={r.seller} userId={r.saleId} size={24} title="Seller" />}
+                    {r.closer && <StaffName name={r.closer} userId={r.closerId} size={24} sub="Closer" title="Closer" />}
+                    {r.agency && r.agency !== '—' && <Typography variant="body2" color="text.secondary">{r.agency}</Typography>}
+                    {(!r.seller || r.seller === '—') && !r.closer && (!r.agency || r.agency === '—') && '—'}
+                  </Stack>
+                ) },
               ]} />
           </Section>
 
@@ -743,7 +854,9 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                       {c.recordIds.length > 4 && <Avatar variant="rounded" sx={{ width: 56, height: 56, fontSize: 14 }}>+{c.recordIds.length - 4}</Avatar>}
                     </Stack>
                     <Typography sx={{ fontWeight: 700, fontSize: 15 }} noWrap>{c.customer}</Typography>
-                    <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>{formatDate(c.date)} · {c.by} · {c.recordIds.length} photo{c.recordIds.length === 1 ? '' : 's'}</Typography>
+                    <Typography component="div" sx={{ fontSize: 13, color: 'text.secondary' }}>
+                      {formatDate(c.date)} · <StaffName name={c.by} userId={c.byId} size={20} inline variant="inherit" /> · {c.recordIds.length} photo{c.recordIds.length === 1 ? '' : 's'}
+                    </Typography>
                   </Paper>
                 ))}
               </Box>
@@ -762,7 +875,11 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                       {p.urls.length > 4 && <Avatar variant="rounded" sx={{ width: 56, height: 56, fontSize: 14 }}>+{p.urls.length - 4}</Avatar>}
                     </Stack>
                     <Typography sx={{ fontWeight: 700, fontSize: 15 }} noWrap>{p.agency}</Typography>
-                    <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>{formatDate(p.date)} · {p.seller}</Typography>
+                    <Typography component="div" sx={{ fontSize: 13, color: 'text.secondary' }}>
+                      {formatDate(p.date)} · {(p.faces?.length ? p.faces : [{ name: p.seller, employeeId: p.employeeId }]).map((f, i) => (
+                        <Box component="span" key={`${f.employeeId ?? f.name}-${i}`} sx={{ mr: 0.75 }}><StaffName name={f.name} employeeId={f.employeeId} size={20} inline variant="inherit" /></Box>
+                      ))}
+                    </Typography>
                     {p.written && <Box sx={{ mt: 0.5 }}><WrittenReport text={p.written} /></Box>}
                   </Paper>
                 ))}
@@ -797,7 +914,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           <DialogContent dividers>
             {sellerList.kind === 'plans' && <ActivityPlanTable rows={sellerList.rows} showSeller={sellerList.bySeller} onOpen={openPlan} />}
             {sellerList.kind === 'log' && (
-              <CallLog kind="all" total={sellerList.total} first={null} from={data.range.from} to={data.range.to} personId={sellerList.employeeId} onRow={openCall} />
+              <CallLog kind={sellerList.log ?? 'all'} total={sellerList.total} first={null} from={data.range.from} to={data.range.to} personId={sellerList.employeeId} onRow={openCall} />
             )}
             {sellerList.kind === 'leads' && (
               <OnlineLeads channel={null} total={sellerList.total} first={null} from={data.range.from} to={data.range.to} personId={sellerList.employeeId} onRow={(l) => nav(`/customers/${l.id}`)} />

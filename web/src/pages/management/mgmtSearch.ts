@@ -31,8 +31,8 @@ export function withParams(sp: URLSearchParams, change: Record<string, string | 
   return n;
 }
 
-/** The pages that answer this search themselves. */
-const SEARCHED = ['/management/my-tasks', '/management', '/management/tasks', '/management/team', '/management/documents', '/management/meetings'];
+/** The pages that answer this search themselves. Sales team tasks is the copy of All tasks for Sales. */
+const SEARCHED = ['/management/my-tasks', '/management', '/management/tasks', '/management/team', '/management/documents', '/management/meetings', '/management/sales-tasks'];
 export const answersSearch = (path: string) => SEARCHED.includes(path.replace(/\/+$/, ''));
 
 /** A link to another page of Management, with the search that is on. Reports and Settings have their own. */
@@ -54,7 +54,11 @@ export function searchPageFrom(path: string, hasHome: boolean): string {
 export function searchHelp(path: string, sellers = false): { box: string; dates: string } {
   const p = path.replace(/\/+$/, '');
   if (p === '/management/tasks' && sellers) return { box: 'Search a name', dates: 'Dates: the tasks finished in those days, due in them, or late since before them.' };
-  if (p === '/management/tasks' || p === '/management/my-tasks') return { box: 'Search tasks: title, person, customer, unit, text of the report', dates: 'Dates: the day a task was first due.' };
+  // a name and nothing else is that person's tasks on the two boards (api: task-board.rules.ts namedPeople)
+  if (p === '/management/tasks' || p === '/management/sales-tasks') {
+    return { box: 'Search tasks: title, person, customer, unit, text of the report', dates: 'Dates: the day a task was first due. A name alone shows that person\'s tasks.' };
+  }
+  if (p === '/management/my-tasks') return { box: 'Search tasks: title, person, customer, unit, text of the report', dates: 'Dates: the day a task was first due.' };
   if (p === '/management/team') return { box: 'Search a name or position', dates: 'Dates: the tasks first due in those days.' };
   if (p === '/management/documents') return { box: 'Search documents: title, text, file name, who uploaded', dates: 'Dates: the day a document was uploaded.' };
   if (p === '/management/meetings') return { box: 'Search meetings: title, agenda, minutes, people, action items', dates: 'Dates: the day of the meeting.' };

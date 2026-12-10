@@ -20,6 +20,7 @@ import { usePref } from '../../hooks/usePref';
 import { phoneCards } from '../../utils/phoneCards';
 import ArrivedFilter from './ArrivedFilter';
 import OnlineLeadRow, { ROW_CELLS, type LeadItem } from './OnlineLeadRow';
+import LeadHistoryDialog from './LeadHistoryDialog';
 import SourcesPanel from './SourcesPanel';
 import { FILTERS, SECTIONS, SORTS, VIEWS, anyFilter, askedOf, originButtons, withChange, type Kind, type View } from './onlineLeads';
 
@@ -55,6 +56,7 @@ export default function OnlineLeadsPage() {
   const [sellerId, setSellerId] = useState('');
   const [busy, setBusy] = useState(false);
   const [contactFor, setContactFor] = useState<LeadItem | null>(null);
+  const [historyOf, setHistoryOf] = useState<LeadItem | null>(null);
 
   const change = useCallback((c: Record<string, string>) => setSp((now) => withChange(now, c), { replace: true }), [setSp]);
 
@@ -178,14 +180,14 @@ export default function OnlineLeadsPage() {
                 <TableCell>Came from</TableCell>
                 <TableCell>Arrived</TableCell>
                 <TableCell>Seller</TableCell>
-                <TableCell>Last contact</TableCell>
+                <TableCell>Contacts, last talk, next plan</TableCell>
                 <TableCell align="right" />
               </TableRow>
             </TableHead>
             <TableBody>
               {loading && <TableSkeleton cols={ROW_CELLS} />}
               {items.map((it) => (
-                <OnlineLeadRow key={it.id} it={it} query={ask.search} picked={picked.has(it.id)} onPick={() => toggle(it.id)} onContacted={() => setContactFor(it)} />
+                <OnlineLeadRow key={it.id} it={it} query={ask.search} picked={picked.has(it.id)} onPick={() => toggle(it.id)} onContacted={() => setContactFor(it)} onHistory={() => setHistoryOf(it)} />
               ))}
               {!loading && data && !items.length && (
                 <TableRow><TableCell colSpan={ROW_CELLS} sx={{ p: 0 }}>
@@ -233,6 +235,7 @@ export default function OnlineLeadsPage() {
         </DialogActions>
       </Dialog>
 
+      <LeadHistoryDialog lead={historyOf} onClose={() => setHistoryOf(null)} />
       <ContactLogDialog open={!!contactFor} leadId={contactFor?.id ?? null} leadName={contactFor?.name} onClose={() => setContactFor(null)} onSaved={load} />
     </Box>
   );
