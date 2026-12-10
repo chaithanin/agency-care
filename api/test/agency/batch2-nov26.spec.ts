@@ -40,10 +40,14 @@ describe('onboarding — a manager can act on every phase (owner decision, 2026-
     expect(api('agency-onboarding', 'agency-onboarding.service.ts')).toMatch(/case 6: return 'editMaterials'/);
   });
 
-  it('the seven-step bar scrolls inside its own box instead of clipping the first and last labels', () => {
+  it('the seven phases wrap instead of scrolling sideways, so nothing is clipped (2026-12-10)', () => {
+    // The scrolling box still clipped: StepButton's negative margins were cut off at the top and
+    // bottom by the box that scrolled, and its scrollbar lay across the labels. Now a wrapping grid.
     const detail = web('components', 'onboarding', 'OnboardingDetail.tsx');
-    expect(detail).toMatch(/<Box sx=\{\{ overflowX: 'auto', pb: 1 \}\}>\s*<Stepper/);
-    expect(detail).toMatch(/minWidth: d\.phases\.length \* 104/);
+    expect(detail).toContain("gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))'");
+    expect(detail).toContain('<PhaseTracker d={d} current={phase}');
+    expect(detail).not.toMatch(/<Stepper|<StepButton/);
+    expect(detail).not.toContain("overflowX: 'auto', pb: 1");
   });
 });
 

@@ -23,6 +23,8 @@ import { STATUS_LABEL } from '../agency-onboarding/onboarding-catalogue';
  */
 
 export interface BoardItem {
+  /** The onboarding's agency: the message opens that onboarding. */
+  agencyId?: string;
   agencyName: string;
   employeeId?: string | null;
   status: string;
@@ -34,6 +36,7 @@ export interface BoardItem {
 
 export interface ReminderMessage {
   userId: string;
+  agencyId?: string;
   title: string;
   body: string;
 }
@@ -65,10 +68,11 @@ export function reminders(items: BoardItem[], userOf: Map<string, string | null>
     if (!userId) continue;
     out.push({
       userId,
+      agencyId: i.agencyId,
       title: `📋 Onboarding: ${i.agencyName} (${i.done}/${i.total})`,
       // Phase, status and the next step, worded as the page words them. "Complete the remaining
       // items" is a nudge; naming the next item is something the reader can act on before lunch.
-      body: `Phase ${i.phase} · ${STATUS_LABEL[i.status as keyof typeof STATUS_LABEL] ?? i.status}\nNext: ${i.nextAction}`,
+      body: `Phase ${i.phase} · ${STATUS_LABEL[i.status as keyof typeof STATUS_LABEL] ?? i.status}\nNext: ${i.nextAction}\nComplete the onboarding plan: it is in your tasks.`,
     });
   }
   return out;
