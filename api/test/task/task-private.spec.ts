@@ -278,6 +278,7 @@ describe('every reader of tasks', () => {
     'audit-logs/audit-scope.ts': 'ids only, to narrow the History; the controller still removes the private ones (`hiddenTaskIds`) - test/audit/activity-history-online-scope.spec.ts',
     'automation/automation.scheduler.ts': 'reminders to the people on the task',
     'automation/automation.service.ts': 'looks for a duplicate',
+    'automation/overdue-clear.service.ts': 'plan and lead ids only, to leave plans linked to an online lead alone',
     'deals/deal-activity.ts': 'asks with the rule deals.service.ts hands it (`seenTasks`) - test/deals/deal-activity.spec.ts',
     'common/lead-brief.ts': 'its caller has to give `seenTasks`, which the test below follows to `seenBy`',
     'expenses/expense-task-link.service.ts': 'the task of its own claim',
