@@ -1,6 +1,8 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { auditQuietly } from '../audit/audit-changes';
 import { RequestUser } from '../common/current-user.decorator';
 import { progressOf } from '../common/activity-progress';
 import { type LeadBrief, leadReader, readLeadBriefs } from '../common/lead-brief';
@@ -8,7 +10,7 @@ import { ReadTally } from '../common/partial-read';
 import { planTypeLabel } from '../common/report-types';
 import { PLAN_WRITTEN_SELECT, planWritten, readPlanConversations } from '../common/written-report';
 import { bangkokToday, businessInstants, dayRangeFilter, isDayString } from '../common/day-range';
-import { SELLING_POSITIONS } from '../common/positions';
+import { SELLING_POSITIONS, isSellingPosition } from '../common/positions';
 import { sumMoney } from '../common/money';
 import { Crm360Service } from '../crm360/crm360.service';
 import { ManagementService, MGMT_TASKS, peopleOn } from '../management/management.service';
@@ -27,6 +29,13 @@ import {
   ALL_TEAMS, DealMove, MISSED_CALL_STATUSES, callsBySeller, cleanTarget, contactSource, dealMoveOf, eachDay, latestMovePerDeal,
   monthEndOf, monthOf, monthStartOf, moveStands, platformKey, targetAsOf, targetFigure, teamTarget,
 } from './manager-report.rules';
+import { PERIOD_RE, TargetListChange, onTargetList, targetListChange, targetListDecisions } from './target-list.rules';
+
+/** A person of the report, as every part of it reads one. */
+const PERSON_SELECT = {
+  id: true, name: true, code: true, position: true, userId: true, teamId: true, photoUrl: true,
+  team: { select: { name: true } }, user: { select: { photoUrl: true } },
+} as const;
 
 /** The two Freya reports the Marketing Report links to (web/src/pages/MarketingReportPage.tsx). */
 const FREYA_LINKS = [
@@ -90,7 +99,7 @@ const COUNTING = {
   deals: 'Deals that moved on the deal board in the period, from their stage history; each deal once per move. Closed and Cancelled only while the deal is still there. A sale itself is counted above, from Mango.',
   tasks: 'Management tasks (the Management board), open and overdue by the shared overdue rule.',
   photos: 'Check-in photos on visit plans, and photo reports added to customers (their Photo report tab), in the period.',
-  targets: "What each target means: visits = visits made to an agency's office this month; calls = calls made to agencies this month, from the sellers' reports and the phone log; sales = rooms booked in Mango this month at the net price, as Deals Closed on CRM 360. The KPI page counts the same. A team's target is the one set for the team, or the sum of its sellers' when none is set.",
+  targets: "What each target means: visits = visits made to an agency's office this month; calls = calls made to agencies this month, from the sellers' reports and the phone log; sales = rooms booked in Mango this month at the net price, as Deals Closed on CRM 360. The KPI page counts the same. A team's target is the one set for the team, or the sum of its sellers' when none is set. The sellers are the month's target list: everybody who sells, less anybody taken off it in Set targets, plus anybody put on it there.",
 } as const;
 
 const CALL_SELECT = {
@@ -139,22 +148,51 @@ export class ManagerReportService {
     private crm360: Crm360Service,
     private management: ManagementService,
     private ledger: WorkLedgerService,
+    // Optional so a test can build the service with the four it reads; Nest always provides it.
+    @Optional() private audit?: AuditService,
   ) {}
 
-  /** The selling staff a report is about: everyone selling, or the one person asked for. */
-  private async people(employeeId?: string) {
-    const sellers = await this.prisma.employee.findMany({
-      where: { isActive: true, userId: { not: null }, position: { in: [...SELLING_POSITIONS] as never } },
-      select: { id: true, name: true, code: true, position: true, userId: true, teamId: true, photoUrl: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
-      orderBy: { name: 'asc' },
-    });
+  /**
+   * The selling staff a report is about: everybody on the month's target list (target-list.rules.ts),
+   * or the one person asked for - who may be off the list and still has a report of their own.
+   * `changesOnFail`: the report goes on with the sellers by position when the list cannot be read,
+   * and says it is incomplete; the Targets dialog does not, it would save against a wrong list.
+   */
+  private async people(period: string, employeeId?: string, changesOnFail?: (e: unknown) => TargetListChange[]) {
+    const { decided, staff } = await this.targetList(period, changesOnFail);
+    const sellers = staff.filter((e) => onTargetList(e.position, decided.get(e.id)));
     if (!employeeId) return { list: sellers, one: null as (typeof sellers)[number] | null };
     const one = sellers.find((e) => e.id === employeeId) ?? await this.prisma.employee.findFirst({
       where: { id: employeeId },
-      select: { id: true, name: true, code: true, position: true, userId: true, teamId: true, photoUrl: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
+      select: PERSON_SELECT,
     });
     if (!one) throw new BadRequestException('That person is not in the staff list.');
     return { list: [one], one };
+  }
+
+  /** Per person, what the target list's changes say for a month (target-list.rules.ts). */
+  private async listDecisions(period: string, changesOnFail?: (e: unknown) => TargetListChange[]) {
+    const read = this.prisma.targetListEntry.findMany({
+      where: { fromPeriod: { lte: period } },
+      select: { employeeId: true, fromPeriod: true, onList: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    return targetListDecisions(await (changesOnFail ? read.catch(changesOnFail) : read), period);
+  }
+
+  /** What the changes say for a month, and the staff who may be on its list: the sellers, and anybody put on it. */
+  private async targetList(period: string, changesOnFail?: (e: unknown) => TargetListChange[]) {
+    const decided = await this.listDecisions(period, changesOnFail);
+    const added = [...decided].filter(([, on]) => on).map(([id]) => id);
+    const staff = await this.prisma.employee.findMany({
+      where: {
+        isActive: true, userId: { not: null },
+        OR: [{ position: { in: [...SELLING_POSITIONS] as never } }, ...(added.length ? [{ id: { in: added } }] : [])],
+      },
+      select: PERSON_SELECT,
+      orderBy: { name: 'asc' },
+    });
+    return { decided, staff };
   }
 
   /** The asked days: yyyy-mm-dd, today when none is asked, as day keys and as Bangkok instants. */
@@ -274,7 +312,7 @@ export class ManagerReportService {
     const asOf = targetAsOf(to, today);
     const month = { from: monthStartOf(to), to: monthEndOf(to) };
 
-    const { list: sellers, one } = await this.people(q.employeeId);
+    const { list: sellers, one } = await this.people(period, q.employeeId, reads.emptyOn('the target list'));
     const personIds = sellers.map((e) => e.id);
     const personUserIds = sellers.map((e) => e.userId).filter(Boolean) as string[];
     const scopeEmp = one ? { in: [one.id] } : undefined;
@@ -751,17 +789,24 @@ export class ManagerReportService {
     return { open: openN, overdue, waiting, awaiting };
   }
 
-  /** The month's targets for every team and every seller, for the Targets dialog. */
+  /**
+   * The month's targets for every team and every seller on the month's target list, for the Targets
+   * dialog. `added`: on the list because a manager put them there, not by position. `others`: the
+   * active staff with a login who are not on it, to add - `takenOff` when a manager took them off.
+   */
   async targets(period: string) {
     this.checkPeriod(period);
-    const { list } = await this.people();
-    const [rows, teams, teamRows] = await Promise.all([
+    const { decided, staff } = await this.targetList(period);
+    const list = staff.filter((e) => onTargetList(e.position, decided.get(e.id)));
+    const onList = new Set(list.map((e) => e.id));
+    const [rows, teams, teamRows, everybody] = await Promise.all([
       this.prisma.kpiTarget.findMany({
         where: { period, employeeId: { in: list.map((e) => e.id) } },
         select: { employeeId: true, salesTarget: true, visitTarget: true, callTarget: true, updatedAt: true },
       }),
       this.prisma.team.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
       this.prisma.teamTarget.findMany({ where: { period } }),
+      this.prisma.employee.findMany({ where: { isActive: true, userId: { not: null } }, select: PERSON_SELECT, orderBy: { name: 'asc' } }),
     ]);
     const at = new Map(rows.map((r) => [r.employeeId, r]));
     const setFor = new Map(teamRows.map((t) => [t.teamKey, t]));
@@ -781,13 +826,43 @@ export class ManagerReportService {
           employeeId: e.id, name: e.name, code: e.code, position: e.position, photoUrl: e.photoUrl || e.user?.photoUrl || null, team: e.team?.name ?? null,
           salesTarget: t?.salesTarget ?? null, visitTarget: t?.visitTarget ?? null, callTarget: t?.callTarget ?? null,
           updatedAt: t?.updatedAt ? t.updatedAt.toISOString() : null,
+          added: decided.get(e.id) === true && !isSellingPosition(e.position),
         };
       }),
+      others: everybody.filter((e) => !onList.has(e.id)).map((e) => ({
+        employeeId: e.id, name: e.name, code: e.code, position: e.position, photoUrl: e.photoUrl || e.user?.photoUrl || null, team: e.team?.name ?? null,
+        takenOff: decided.get(e.id) === false,
+      })),
     };
   }
 
   private checkPeriod(period: string) {
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new BadRequestException('The month must be yyyy-mm, for example 2026-12.');
+    if (!PERIOD_RE.test(period)) throw new BadRequestException('The month must be yyyy-mm, for example 2026-12.');
+  }
+
+  /**
+   * Put a person on the target list, or take them off, from `period` on (target-list.rules.ts). One
+   * row of changes, never an edit: the months before keep the list they had, and the person's targets
+   * are not touched. Asking for what already is writes nothing.
+   */
+  async setTargetList(user: RequestUser, employeeId: string, period: string, dto: Record<string, unknown>) {
+    this.checkPeriod(period);
+    if (typeof dto?.onList !== 'boolean') throw new BadRequestException('Say whether the person is on the target list (onList: true or false).');
+    const onList = dto.onList;
+    const person = await this.prisma.employee.findFirst({
+      where: { id: employeeId, isActive: true, userId: { not: null } },
+      select: { id: true, name: true, position: true },
+    });
+    if (!person) throw new BadRequestException('That person is not active staff with a login.');
+    const decided = await this.listDecisions(period);
+    const change = targetListChange(person.position, decided.get(person.id), onList);
+    if (!change) return { employeeId, period, onList, changed: false };
+    await this.prisma.targetListEntry.create({ data: { employeeId, fromPeriod: period, onList, changedById: user.id } });
+    // on the History, as the person it is about: who put them on or took them off, and from when
+    auditQuietly(() => this.audit?.log(user.id, 'update', 'target_list', employeeId, {
+      name: person.name, period, onList, note: `${onList ? 'put on' : 'taken off'} the target list from ${period}`,
+    }));
+    return { employeeId, period, onList, changed: true };
   }
 
   /** Save a team's targets for a month. A field left out keeps its value, and an empty one is cleared. */

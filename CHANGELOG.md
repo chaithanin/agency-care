@@ -5,6 +5,22 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Tag people on a document; choose who is on the target list
+
+- **Management → Documents → Add document**: **Tag people** (people, or a whole group) and **Must acknowledge**.
+  Everybody tagged is told in the app and on LINE. A person asked sees **Acknowledge** on the document, and
+  **Waiting for my acknowledgement** above the list shows only theirs. Each document shows **x of y acknowledged**;
+  the author and management see who has, with the time, and who has not yet.
+- Reminders at 10:00 on day 1, 3 and 7 after being asked, one message a person, until they acknowledge. Both
+  messages have their own switch in the Notification Center (**Tagged on a Document**, **Document Not
+  Acknowledged**). Taking somebody off a document keeps the record of it.
+- **Manager Report → Targets → Set targets**: **Remove** takes a seller off the target list and **Add to the
+  target list** puts anybody with a login on it, from the month shown on. A removed seller is out of the report's
+  targets, totals and sellers' table; earlier months and the targets saved for them are not changed, and they can
+  be added back at any time.
+- New tables `company_document_tags` and `target_list_entries`, and the column `company_documents.require_ack`,
+  made at start-up (approved 2026-12-10). No existing row is changed.
+
 ## Unreleased — Seller faces on the reports, calls per seller, the day's activity on CRM 360
 
 - **Manager Report → Units sold** shows the seller and the closer, each with their face and named which is

@@ -3170,6 +3170,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureMaterialRequests();
     await this.ensureEnglishTaskTexts();
     await this.ensureMgmtDocumentsAndMeetings();
+    // after the documents table: the tags hang off it
+    await this.ensureDocumentTags();
+    await this.ensureTargetList();
   }
 
   /**
@@ -3291,6 +3294,64 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`documents/meetings migration step failed: ${(e as Error).message}`));
     }
     this.logger.log('Company documents and meetings tables ready');
+  }
+
+  /**
+   * People tagged on a company document, and their acknowledgement (2026-12-10). One new table and
+   * one column with a default, so every existing document asks nobody and has nobody tagged - no row
+   * changes. A tag is never deleted: taking somebody off sets removed_at.
+   *
+   * To undo: DROP TABLE "company_document_tags"; ALTER TABLE "company_documents" DROP COLUMN "require_ack";
+   */
+  private async ensureDocumentTags() {
+    const stmts = [
+      `ALTER TABLE "company_documents" ADD COLUMN IF NOT EXISTS "require_ack" BOOLEAN NOT NULL DEFAULT false`,
+      `CREATE TABLE IF NOT EXISTS "company_document_tags" (
+        "id" TEXT PRIMARY KEY,
+        "document_id" TEXT NOT NULL REFERENCES "company_documents"("id") ON DELETE CASCADE,
+        "employee_id" TEXT NOT NULL,
+        "tagged_by_id" TEXT,
+        "tagged_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "ack_asked_at" TIMESTAMP(3),
+        "acknowledged_at" TIMESTAMP(3),
+        "reminders_sent" TEXT[] NOT NULL DEFAULT '{}',
+        "removed_at" TIMESTAMP(3),
+        "removed_by_id" TEXT
+      )`,
+      // one row per document and person: tagging somebody again brings their row back
+      `CREATE UNIQUE INDEX IF NOT EXISTS "company_document_tags_document_id_employee_id_key" ON "company_document_tags" ("document_id", "employee_id")`,
+      `CREATE INDEX IF NOT EXISTS "company_document_tags_employee_id_idx" ON "company_document_tags" ("employee_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`document tags migration step failed: ${(e as Error).message}`));
+    }
+    this.logger.log('Document tag and acknowledgement tables ready');
+  }
+
+  /**
+   * Who is on the Manager Report's target list (2026-12-10: "Set targets - add or remove sellers").
+   * One new table of changes, nothing existing touched: with no row, the list is the sellers by
+   * position, exactly as before. The targets in kpi_targets are never changed by it.
+   *
+   * To undo: DROP TABLE "target_list_entries"; (every month's list is then the sellers by position again)
+   */
+  private async ensureTargetList() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "target_list_entries" (
+        "id" TEXT PRIMARY KEY,
+        "employee_id" TEXT NOT NULL,
+        "from_period" TEXT NOT NULL,
+        "on_list" BOOLEAN NOT NULL,
+        "changed_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "target_list_entries_from_period_idx" ON "target_list_entries" ("from_period")`,
+      `CREATE INDEX IF NOT EXISTS "target_list_entries_employee_id_idx" ON "target_list_entries" ("employee_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`target list migration step failed: ${(e as Error).message}`));
+    }
+    this.logger.log('Target list tables ready');
   }
 
   private async ensureMaterialRequests() {

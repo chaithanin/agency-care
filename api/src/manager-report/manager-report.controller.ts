@@ -15,7 +15,8 @@ import { ManagerReportService } from './manager-report.service';
  *
  * A seller's targets are WRITTEN through the KPI routes (POST /kpi/target/:employeeId, POST
  * /kpi/target-bulk), which own the kpi_targets table; this controller reads them. A team's targets
- * (team_targets) are read and written here.
+ * (team_targets) are read and written here, and so is who is on the month's target list
+ * (target_list_entries).
  */
 @Controller('manager-report')
 @UseGuards(InternalOnlyGuard)
@@ -80,5 +81,14 @@ export class ManagerReportController {
   @Post('team-targets/:teamKey')
   setTeamTarget(@CurrentUser() user: RequestUser, @Param('teamKey') teamKey: string, @Query('period') period: string | undefined, @Body() body: Record<string, unknown>) {
     return this.service.setTeamTarget(user, teamKey, period?.trim() || bangkokToday().slice(0, 7), body);
+  }
+
+  /**
+   * Put a person on the month's target list or take them off, from `?period=` on: `{ onList: true }`
+   * or `{ onList: false }` (manager-report/target-list.rules.ts). Their targets are kept either way.
+   */
+  @Post('target-list/:employeeId')
+  setTargetList(@CurrentUser() user: RequestUser, @Param('employeeId') employeeId: string, @Query('period') period: string | undefined, @Body() body: Record<string, unknown>) {
+    return this.service.setTargetList(user, employeeId, period?.trim() || bangkokToday().slice(0, 7), body ?? {});
   }
 }
