@@ -4,6 +4,7 @@ import { AuthService } from './auth.service';
 import { LoginDto, RefreshDto } from './dto/login.dto';
 import { Public, Roles } from './guards';
 import { CurrentUser } from '../common/current-user.decorator';
+import { ExternalAllowed } from '../common/external-access.guard';
 
 @Controller('auth')
 export class AuthController {
@@ -23,6 +24,8 @@ export class AuthController {
     return this.auth.refresh(dto.refreshToken);
   }
 
+  // An agency account must be able to ask who it is — the only authenticated /auth route it needs.
+  @ExternalAllowed()
   @Get('me')
   me(@CurrentUser('id') userId: string) {
     return this.auth.me(userId);
