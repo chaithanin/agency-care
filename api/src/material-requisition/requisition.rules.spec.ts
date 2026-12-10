@@ -2,6 +2,7 @@ import {
   CLOSED_STAGES, EDITABLE_STAGES, ISSUABLE_STAGES, MAX_LINES, RESERVING_STAGES, STAGES, STAGE_LABEL,
   agencyActions, approvalLevelAt, availabilityOf, canDo, checkIdempotencyKey, checkPortalDraft, draftFingerprint, isStage,
   lineProblem, requestTypeOf, separationProblem, stageAfter, stageAfterIssue, Action, PortalDraftInput, Stage,
+  checkIssueLines, issueFingerprint, paymentBlock,
 } from './requisition.rules';
 
 const good = { projectCode: 'LOVEIT', fulfilmentMethod: 'PICKUP', neededBy: '2026-12-20', purpose: 'Booth', items: [{ materialId: 'm1', qty: 10 }] };
@@ -165,5 +166,45 @@ describe('separationProblem', () => {
     expect(separationProblem({ level: 2, requesterUserId: 'u1', approverUserId: 'u2', level1ApproverThisRound: 'u2' })).toMatch(/someone other/);
     expect(separationProblem({ level: 2, requesterUserId: 'u1', approverUserId: 'u3', level1ApproverThisRound: 'u2' })).toBeNull();
     expect(separationProblem({ level: 2, requesterUserId: null, approverUserId: 'u3', level1ApproverThisRound: null })).toBeNull();
+  });
+});
+
+describe('checkIssueLines', () => {
+  const lines = [{ itemId: 'a', name: 'Alpha', approvedQty: 10, issuedQty: 4 }, { itemId: 'b', name: 'Beta', approvedQty: 5, issuedQty: 5 }, { itemId: 'c', name: 'Gamma', approvedQty: null, issuedQty: 0 }];
+  it('accepts up to what is left, and reads only item and quantity', () => {
+    expect(checkIssueLines({ lines: [{ materialId: 'a', qty: 6, issuedQty: 99, locationId: 'x' }], note: 'x' }, lines)).toEqual({ ok: true, lines: [{ materialId: 'a', qty: 6 }] });
+  });
+  it.each([
+    ['nothing', {}, /Say which items/],
+    ['an empty list', { lines: [] }, /Say which items/],
+    ['an item not in the request', { lines: [{ materialId: 'zzz', qty: 1 }] }, /not part of this request/],
+    ['the same item twice', { lines: [{ materialId: 'a', qty: 1 }, { materialId: 'a', qty: 1 }] }, /twice/],
+    ['zero', { lines: [{ materialId: 'a', qty: 0 }] }, /at least 1/],
+    ['a fraction', { lines: [{ materialId: 'a', qty: 1.5 }] }, /whole number/],
+    ['text', { lines: [{ materialId: 'a', qty: '2' }] }, /whole number/],
+    ['more than is left', { lines: [{ materialId: 'a', qty: 7 }] }, /only 6 left/],
+    ['an item that is all out', { lines: [{ materialId: 'b', qty: 1 }] }, /already been handed over/],
+    ['an item that was never approved', { lines: [{ materialId: 'c', qty: 1 }] }, /already been handed over/],
+  ])('refuses %s', (_n, body, msg) => {
+    const r = checkIssueLines(body, lines);
+    expect(r.ok).toBe(false);
+    expect((r as { error: string }).error).toMatch(msg);
+  });
+  it('the same hand-over hashes the same in any order; a different one does not', () => {
+    const a = issueFingerprint([{ materialId: 'a', qty: 1 }, { materialId: 'b', qty: 2 }], null);
+    expect(issueFingerprint([{ materialId: 'b', qty: 2 }, { materialId: 'a', qty: 1 }], null)).toBe(a);
+    expect(issueFingerprint([{ materialId: 'a', qty: 1 }, { materialId: 'b', qty: 3 }], null)).not.toBe(a);
+    expect(issueFingerprint([{ materialId: 'a', qty: 1 }, { materialId: 'b', qty: 2 }], 'note')).not.toBe(a);
+  });
+});
+
+describe('paymentBlock', () => {
+  it('only a Paid request that is not fully paid is held back, and only while the rule is on', () => {
+    expect(paymentBlock('PAID', 'UNPAID', true)).toMatch(/has to be paid/);
+    expect(paymentBlock('PAID', 'PARTIAL', true)).toMatch(/has to be paid/);
+    expect(paymentBlock('PAID', 'REFUNDED', true)).toMatch(/has to be paid/);
+    expect(paymentBlock('PAID', 'PAID', true)).toBeNull();
+    expect(paymentBlock('PAID', 'UNPAID', false)).toBeNull();
+    expect(paymentBlock('FREE', 'NA', true)).toBeNull();
   });
 });

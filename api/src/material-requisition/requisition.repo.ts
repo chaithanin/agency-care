@@ -74,6 +74,11 @@ export class RequisitionRepo {
     return (await this.setting('require_payment_before_issue', db)) !== 'false';
   }
 
+  /** On unless an administrator switched it off: nobody both approves (level 2) and hands over / takes the money for one round. */
+  async separateDuties(db: Db = this.prisma): Promise<boolean> {
+    return (await this.setting('separate_duties', db)) !== 'false';
+  }
+
   // ── requests ─────────────────────────────────────────────────────────────
   async requestById(id: string, db: Db = this.prisma, lock = false): Promise<RequestRow | null> {
     const rows = await db.$queryRaw<RequestRow[]>(Prisma.sql`

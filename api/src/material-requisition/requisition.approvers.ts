@@ -78,6 +78,8 @@ export function checkAssignment(body: unknown): { ok: true; value: { roleKey: Ro
 export const SETTING_RULES: Record<string, { check: (v: string) => boolean; hint: string }> = {
   vat_rate_default: { check: (v) => /^\d{1,3}(\.\d{1,2})?$/.test(v) && Number(v) <= 100, hint: 'a percent from 0 to 100 with up to two decimals, e.g. 7.00' },
   require_payment_before_issue: { check: (v) => v === 'true' || v === 'false', hint: 'true or false' },
+  // the person who hands stock over or records a payment may not be the one who gave the level-2 approval of the same round
+  separate_duties: { check: (v) => v === 'true' || v === 'false', hint: 'true or false' },
 };
 
 export function checkSetting(key: string, value: unknown): { ok: true; value: string } | { ok: false; error: string } {

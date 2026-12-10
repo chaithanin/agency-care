@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { InventoryModule } from '../inventory/inventory.module';
 import { NotificationModule } from '../notification/notification.module';
 import { RequisitionAdminService } from './admin.service';
+import { FulfilmentService } from './fulfilment.service';
 import { AgencyPortalGuard, PortalController } from './portal.controller';
 import { PortalService } from './portal.service';
 import { RequisitionRepo } from './requisition.repo';
@@ -18,7 +19,7 @@ import { StaffRequisitionService } from './staff.service';
 @Module({
   imports: [InventoryModule, NotificationModule],
   controllers: [PortalController, StaffRequisitionController, RequisitionAdminController],
-  providers: [RequisitionRepo, PortalService, StaffRequisitionService, RequisitionAdminService, AgencyPortalGuard],
+  providers: [RequisitionRepo, PortalService, StaffRequisitionService, FulfilmentService, RequisitionAdminService, AgencyPortalGuard],
   exports: [RequisitionRepo, StaffRequisitionService],
 })
 export class MaterialRequisitionModule {}

@@ -310,6 +310,7 @@ export class StaffRequisitionService {
       if (a.nextStage === 'pending_l2') for (const u of a.nextApprovers) to.push({ userId: u, body: 'Waiting for your approval (level 2).' });
       const agencyWords: Record<string, string> = {
         approved: 'was approved and the stock is set aside for you.', rejected: 'was not approved.', revision_requested: 'was sent back — please review the note and send it again.',
+        partially_issued: 'has been partly handed over.', issued: 'has been handed over — please confirm you received it.',
       };
       if (a.requesterUserId && agencyWords[a.nextStage]) to.push({ userId: a.requesterUserId, body: `Your request ${agencyWords[a.nextStage]}` });
       for (const t of to) await this.notifier.createInAppFor(KEY, t.userId, `Marketing requisition ${a.requestNo}`, t.body, 'material_requisition', extra.id ? `/marketing-materials/requests/${extra.id}` : undefined);

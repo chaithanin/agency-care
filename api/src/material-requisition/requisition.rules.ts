@@ -228,3 +228,45 @@ export function separationProblem(c: ApprovalContext): string | null {
   }
   return null;
 }
+
+// ── handing over ─────────────────────────────────────────────────────────────
+
+export interface IssueLineInput { materialId: string; qty: number }
+
+/**
+ * What the person at the warehouse may send when handing stock over: which items, how many each. Nothing else is read.
+ * Each quantity must be a whole number of at least one and no more than what is still to come out (approved − issued).
+ */
+export function checkIssueLines(
+  body: unknown,
+  lines: { itemId: string; name: string; approvedQty: number | null; issuedQty: number }[],
+): { ok: true; lines: IssueLineInput[] } | { ok: false; error: string } {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  if (!Array.isArray(b.lines) || b.lines.length === 0) return { ok: false, error: 'Say which items are being handed over' };
+  if (b.lines.length > MAX_LINES) return { ok: false, error: `At most ${MAX_LINES} items in one hand-over` };
+  const seen = new Set<string>();
+  const out: IssueLineInput[] = [];
+  for (const raw of b.lines) {
+    const materialId = typeof raw?.materialId === 'string' ? raw.materialId.trim() : '';
+    const line = lines.find((l) => l.itemId === materialId);
+    if (!line) return { ok: false, error: 'One of the items is not part of this request' };
+    if (seen.has(materialId)) return { ok: false, error: `${line.name} appears twice — combine the quantities` };
+    seen.add(materialId);
+    const qty = raw?.qty;
+    if (typeof qty !== 'number' || !Number.isInteger(qty) || qty < 1) return { ok: false, error: `${line.name}: the quantity must be a whole number, at least 1` };
+    const left = (line.approvedQty ?? 0) - line.issuedQty;
+    if (qty > left) return { ok: false, error: left <= 0 ? `${line.name}: everything approved has already been handed over` : `${line.name}: only ${left} left to hand over` };
+    out.push({ materialId, qty });
+  }
+  return { ok: true, lines: out };
+}
+
+/** Order does not matter: the same hand-over said twice hashes the same. */
+export const issueFingerprint = (lines: IssueLineInput[], note: string | null): string =>
+  createHash('sha256').update(JSON.stringify({ n: note, l: [...lines].sort((a, b) => (a.materialId < b.materialId ? -1 : 1)).map((l) => [l.materialId, l.qty]) })).digest('hex');
+
+/** Why stock may not go out yet for a request that has to be paid for first, or null. */
+export function paymentBlock(requestType: 'FREE' | 'PAID', paymentStatus: string, required: boolean): string | null {
+  if (!required || requestType !== 'PAID') return null;
+  return paymentStatus === 'PAID' ? null : 'This request has to be paid before stock is handed over — record the payment first';
+}
