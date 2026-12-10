@@ -20,6 +20,8 @@ export type PicVisit = Pick<DrillVisit, 'id' | 'date' | 'customer' | 'status'> &
 export type ActivityRow = {
   id: string;
   pic: string;
+  /** The user ids of the people in `pic`, in its order, for their faces (2026-12-10). */
+  picIds: string[];
   /** The agency's name; null on a direct customer's visit — it had no agency. */
   agency: string | null;
   /** The agency's person who came: the agent picked on the visit, else the appointment's contact. */

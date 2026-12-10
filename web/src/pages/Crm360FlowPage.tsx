@@ -17,6 +17,7 @@ import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import MonthCalendar from '../components/MonthCalendar';
 import IncompleteNotice from '../components/IncompleteNotice';
 import PersonChip from '../components/PersonChip';
+import { StaffNames, type StaffRef } from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ViewListIcon from '@mui/icons-material/ViewList';
@@ -43,6 +44,8 @@ import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
 export type PicVisitRef = {
   id: string; date: string; customer: string | null; status: string;
   agency?: string | null; agencyId?: string | null; leadId?: string | null; pic?: string; purpose?: string;
+  /** The user ids of the people in `pic`, in its order (api/src/crm360/drill.rules.ts). */
+  picIds?: string[];
   /** What was written about the visit, cut at 1,000 characters (api/src/common/written-report.ts). */
   written?: string | null;
   /** Is the report written, missing or not due yet (api/src/common/office-visit-progress.ts). */
@@ -55,6 +58,34 @@ const visitText = (v: PicVisitRef) => [
   v.customer, v.agency, v.pic, v.purpose, statusLabel(v.status), formatDate(v.date), v.written, reportMarkText(v), v.unfinished ? 'report not finished' : '',
 ];
 const told = (t?: string | null) => (t && t !== '—' ? t : '');
+
+/**
+ * The people of a visit with their ids, for their faces (2026-12-10: "show the seller photos
+ * everywhere"). The server sends `pic` as the names joined in the order of `picIds`; a row from an
+ * older server, or one whose names do not pair up, keeps its text alone.
+ */
+const picPeople = (pic?: string | null, picIds?: string[]): StaffRef[] | null => {
+  const names = told(pic) ? (pic as string).split(', ') : [];
+  if (!picIds?.length || names.length !== picIds.length) return null;
+  return names.map((name, i) => ({ name, userId: picIds[i] }));
+};
+/** The PIC of a visit: faces when the ids are known, else the names as text. */
+function PicFaces({ pic, picIds, size = 22, row = false }: { pic?: string | null; picIds?: string[]; size?: number; row?: boolean }) {
+  const people = picPeople(pic, picIds);
+  if (!people) return <>{told(pic) || '—'}</>;
+  if (row) {
+    return (
+      <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap component="span" sx={{ display: 'inline-flex', verticalAlign: 'middle' }}>
+        {people.map((p, i) => <PersonChipFor key={`${p.userId}-${i}`} p={p} size={size} />)}
+      </Stack>
+    );
+  }
+  return <StaffNames people={people} size={size} />;
+}
+function PersonChipFor({ p, size }: { p: StaffRef; size: number }) {
+  const photos = useStaffPhotos();
+  return <PersonChip name={p.name} photoUrl={p.userId ? photos.byUser[p.userId] : undefined} size={size} inline />;
+}
 
 /** The report mark of an office visit; "not finished" when a part of it is still empty. */
 function VisitMark({ v }: { v: PicVisitRef }) {
@@ -78,7 +109,11 @@ function VisitLine({ v, selected, query, onPick }: { v: PicVisitRef; selected: b
       <Box>
         <Typography variant="body1" fontWeight={700}>{v.customer ?? '—'}</Typography>
         <Typography variant="body2">{[formatDate(v.date), told(v.agency)].filter(Boolean).join(' · ')}</Typography>
-        <Typography variant="body2" color="text.secondary">{[told(v.pic), told(v.purpose)].filter(Boolean).join(' · ')}</Typography>
+        <Typography component="div" variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+          {told(v.pic) && <PicFaces pic={v.pic} picIds={v.picIds} row />}
+          {told(v.pic) && told(v.purpose) && ' · '}
+          {told(v.purpose)}
+        </Typography>
         <Box sx={{ mt: 0.5 }}><VisitMark v={v} /></Box>
       </Box>
       <WrittenReport text={v.written} query={query} lines={4} />
@@ -435,6 +470,8 @@ function Donut({ size = 104, segments, center, label, tight = false, onPick }: {
  */
 type ActivityRowT = {
   id?: string; pic: string; purpose: string; count: number; visits: PicVisitRef[];
+  /** The user ids of the people in `pic`, in its order: their faces. */
+  picIds?: string[];
   /** agency rows: the agency; new-agency rows: the prospective agency; null on a direct customer */
   agency?: string | null;
   /** the agency's person who came; null when none was recorded */
@@ -477,6 +514,13 @@ function ActivityTable({ kind, rows, empty, onRow }: {
       </Tooltip>
     );
   };
+  // the agency of an agency lane, big and bold and whole (2026-12-10: "make the agency names bigger
+  // and bold"): the name is what the reader looks for, so it wraps rather than being cut
+  const strong = (v: string | null | undefined) => {
+    const t = (v ?? '').trim();
+    if (!t || t === '—') return <Box sx={{ color: 'text.disabled' }}>—</Box>;
+    return <Box sx={{ fontSize: 14, fontWeight: 800, lineHeight: 1.25, overflowWrap: 'anywhere' }}>{t}</Box>;
+  };
   const status = (r: ActivityRowT) => {
     const s = r.status ?? r.visits[0]?.status ?? '';
     const done = s === 'completed';
@@ -490,13 +534,13 @@ function ActivityTable({ kind, rows, empty, onRow }: {
   };
   type Col = { label: string; w: string; align?: 'center' | 'right'; cell: (r: ActivityRowT) => React.ReactNode };
   const party: Col[] = kind === 'agency'
-    ? [{ label: 'AGENCY', w: '1.15fr', cell: (r) => text(r.agency) }, { label: 'AGENT', w: '1fr', cell: (r) => text(r.agent) }]
+    ? [{ label: 'AGENCY', w: '1.4fr', cell: (r) => strong(r.agency) }, { label: 'AGENT', w: '1fr', cell: (r) => text(r.agent) }]
     : kind === 'newAgency'
       ? [{ label: 'NEW AGENCY', w: '1.15fr', cell: (r) => text(r.agency) }]
       // a direct customer came without an agency, so the customer is named here instead
       : [{ label: 'CUSTOMER', w: '1.15fr', cell: (r) => text(r.customerName) }];
   const cols: Col[] = [
-    { label: 'PIC', w: '1fr', cell: (r) => text(r.pic) },
+    { label: 'PIC', w: '1.1fr', cell: (r) => (picPeople(r.pic, r.picIds) ? <PicFaces pic={r.pic} picIds={r.picIds} /> : text(r.pic)) },
     ...party,
     { label: 'TIME', w: timeW, cell: (r) => (
       <Tooltip title={r.at ? formatDateTime(r.at) : ''} enterDelay={400} disableInteractive>
@@ -518,7 +562,7 @@ function ActivityTable({ kind, rows, empty, onRow }: {
         </Stack>
       )}
       <Box sx={{ overflowX: 'auto' }}>
-        <Box sx={{ minWidth: kind === 'agency' ? 560 : 420 }}>
+        <Box sx={{ minWidth: kind === 'agency' ? 620 : 440 }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: grid, gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider', alignItems: 'end' }}>
             {cols.map((c) => <Box key={c.label} sx={{ textAlign: c.align ?? 'left', lineHeight: 1.15 }}>{c.label}</Box>)}
           </Box>
@@ -732,6 +776,156 @@ function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; t
             </Box>
           </DialogContent>
         </Dialog>
+      )}
+    </Card>
+  );
+}
+
+/** One line of the day's activity table: api/src/dashboard/dashboard.service.ts `ActivityDayRow`. */
+type DayRow = {
+  kind: 'visit' | 'call' | 'text' | 'office' | 'meeting' | 'report';
+  id: string; date: string; time: string | null; agencyId: string | null; agency: string; seller: string;
+  recipient: string | null; type: string; purpose: string | null; details: string | null; status: string | null; written: string | null;
+  reportState?: ReportState; unfinished?: boolean; restricted?: boolean;
+  planId: string | null; officeVisitId: string | null; appointmentId?: string | null;
+  faces?: StaffRef[];
+};
+const DAY_KINDS: { key: DayRow['kind']; label: string; color: string }[] = [
+  { key: 'visit', label: 'Agency visit', color: '#7c3aed' },
+  { key: 'call', label: 'Call', color: '#0891b2' },
+  { key: 'text', label: 'Text', color: '#2563eb' },
+  { key: 'office', label: 'Office visit', color: '#16a34a' },
+  { key: 'meeting', label: 'Meeting', color: '#ca8a04' },
+  { key: 'report', label: 'Report', color: '#64748b' },
+];
+const dayKindOf = (k: DayRow['kind']) => DAY_KINDS.find((x) => x.key === k) ?? DAY_KINDS[DAY_KINDS.length - 1];
+
+/**
+ * Everybody's activity of one day, laid out like "Holding / Reservation — detail" (2026-12-10: "make
+ * a table like this for today's activity: all sellers' calls, texts, visits, meetings and reports,
+ * search by any word and by type of activity, with a date"). The day is its own, today unless one is
+ * picked, so it can be read whatever period the page above shows. Read from
+ * `GET /dashboard/activity-day`, which counts with the Dashboard's own rules; each row opens its record.
+ */
+function ActivityDayTable({ team }: { team?: string }) {
+  const navigate = useNavigate();
+  const t = useTheme();
+  const [day, setDay] = useState(() => businessToday());
+  const [rows, setRows] = useState<DayRow[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [forbidden, setForbidden] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<DayRow['kind'] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setLoading(true); setError(''); setForbidden(false);
+    api.get<DayRow[]>('/dashboard/activity-day', { params: { date: day, ...(team ? { team } : {}) } })
+      .then((r) => { if (alive) setRows(r.data); })
+      .catch((e) => {
+        if (!alive) return;
+        setRows(null);
+        if ((e as { response?: { status?: number } })?.response?.status === 403) setForbidden(true); else setError(errMsg(e));
+      })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [day, team, retry]);
+  const all = rows ?? [];
+  const words = (r: DayRow) => [
+    dayKindOf(r.kind).label, r.time, r.agency, r.seller, ...(r.faces ?? []).map((f) => f.name), r.recipient, r.type, r.purpose, r.details,
+    r.written, r.status && statusLabel(r.status), reportMarkText(r),
+  ];
+  const ofKind = all.filter((r) => !kind || r.kind === kind);
+  const shown = ofKind.filter((r) => textMatches(words(r), query));
+  const open = (r: DayRow) => {
+    if (r.kind === 'office' && r.officeVisitId) navigate(`/office-visits?open=${r.officeVisitId}`);
+    else if (r.kind === 'meeting' && r.appointmentId) navigate(`/appointments?appointment=${r.appointmentId}`);
+    else if (r.planId) navigate(`/visits/${r.planId}`);
+    else if (r.kind === 'call') navigate('/calls');
+    else if (r.agencyId) navigate(`/agencies/${r.agencyId}`);
+  };
+  const cols = ['Time', 'Activity', 'Sales', 'Agency', 'Met / called', 'What for', 'Report', 'What was written'];
+  const tpl = '.55fr .9fr 1.2fr 1.3fr 1fr 1.2fr .85fr 2.2fr';
+  const input = { fontSize: 12, p: 0.5, border: '1px solid', borderColor: 'divider', borderRadius: 1, fontFamily: 'inherit', color: 'text.primary', bgcolor: 'background.paper' } as const;
+  return (
+    <Card sx={{ p: 0 }}>
+      <Box sx={{ px: 2.25, pt: 1.75, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Box sx={{ flex: 1, minWidth: 200 }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 700 }}>Activity of the day — detail</Typography>
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.4 }}>Every seller's visits, calls, texts, meetings and reports, newest first · click a row to open it</Typography>
+        </Box>
+        <Typography component="label" htmlFor="crm360-activity-day" sx={{ fontSize: 10.5, fontWeight: 700, color: 'text.secondary' }}>DAY</Typography>
+        <Box component="input" id="crm360-activity-day" type="date" value={day} max={businessToday()}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => { if (e.target.value) setDay(e.target.value); }} sx={input} />
+        {day !== businessToday() && <Button size="small" onClick={() => setDay(businessToday())} sx={{ minWidth: 0 }}>Today</Button>}
+        {all.length > 1 && <SearchField value={query} onChange={setQuery} placeholder="Search any word: seller, agency, customer, report" width="min(320px, 100%)" />}
+        {(query.trim() || kind) && <Typography variant="body2" color="text.secondary" role="status">{shown.length} of {all.length}</Typography>}
+        <CountPill>{all.length} total</CountPill>
+      </Box>
+      {all.length > 0 && (
+        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ px: 2.25, py: 1 }} role="group" aria-label="Type of activity">
+          <Chip size="small" label={`All ${all.length}`} color={kind ? 'default' : 'primary'} variant={kind ? 'outlined' : 'filled'} aria-pressed={!kind} onClick={() => setKind(null)} sx={{ fontWeight: 700 }} />
+          {DAY_KINDS.map((k) => {
+            const n = all.filter((r) => r.kind === k.key).length;
+            return (
+              <Chip key={k.key} size="small" label={`${k.label} ${n}`} disabled={!n} aria-pressed={kind === k.key}
+                onClick={() => setKind(kind === k.key ? null : k.key)} variant={kind === k.key ? 'filled' : 'outlined'}
+                sx={{ fontWeight: 700, ...(kind === k.key ? { bgcolor: k.color, color: '#fff' } : { borderColor: k.color, color: k.color }) }} />
+            );
+          })}
+        </Stack>
+      )}
+      {loading && <LinearProgress />}
+      {forbidden ? (
+        <Typography sx={{ fontSize: 14, color: 'text.secondary', p: 2.25 }}>Everyone's activity is for managers: ask one to read it.</Typography>
+      ) : error ? (
+        <Box sx={{ p: 2 }}><LoadError what="the day's activity" error={error} compact onRetry={() => setRetry((n) => n + 1)} /></Box>
+      ) : !loading && shown.length === 0 ? (
+        <Typography sx={{ fontSize: 14, color: 'text.secondary', p: 2.25 }}>
+          {query.trim() || kind ? 'No activity matches.' : `No activity on ${formatDate(day)}.`}
+        </Typography>
+      ) : shown.length > 0 && (
+        <Box sx={{ overflowX: 'auto' }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: tpl, minWidth: 1180 }}>
+            {cols.map((c) => (
+              <Box key={c} sx={{ bgcolor: 'primary.main', color: '#fff', fontSize: 12, fontWeight: 700, px: 1.25, py: 1.1 }}>{c}</Box>
+            ))}
+            {shown.map((r, ri) => {
+              const bg = ri % 2 ? alpha(t.palette.text.primary, 0.02) : undefined;
+              const cell = { fontSize: 13, px: 1.25, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', bgcolor: bg, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer' } as const;
+              const one = { ...cell, whiteSpace: 'nowrap' } as const;
+              const k = dayKindOf(r.kind);
+              const go = () => open(r);
+              const key = `${r.kind}-${r.id}`;
+              return [
+                <Box key={`${key}-t`} sx={{ ...one, fontFamily: 'ui-monospace,Menlo,monospace' }} onClick={go}>{r.time ?? '—'}</Box>,
+                <Box key={`${key}-k`} sx={cell} onClick={go}>
+                  <Box component="span" sx={{ fontSize: 11, fontWeight: 700, color: '#fff', bgcolor: k.color, borderRadius: 999, px: 1, py: 0.25, whiteSpace: 'nowrap' }}>{k.label}</Box>
+                  {r.type && r.type !== k.label && <Typography sx={{ fontSize: 11.5, color: 'text.secondary', mt: 0.5 }} noWrap title={r.type}>{r.type}</Typography>}
+                </Box>,
+                <Box key={`${key}-s`} sx={cell} onClick={go}>
+                  {r.faces?.length ? <StaffNames people={r.faces} size={26} /> : (r.seller || '—')}
+                </Box>,
+                <Box key={`${key}-a`} sx={one} onClick={go} title={r.agency}>
+                  {r.agencyId
+                    ? <Box component="span" role="link" tabIndex={0} onClick={(e) => { e.stopPropagation(); navigate(`/agencies/${r.agencyId}`); }}
+                        sx={{ color: 'primary.main', fontWeight: 700, '&:hover': { textDecoration: 'underline' } }}>{r.agency}</Box>
+                    : (r.agency || '—')}
+                </Box>,
+                <Box key={`${key}-r`} sx={one} onClick={go} title={r.recipient ?? undefined}>{r.restricted ? 'Not shown' : (r.recipient || '—')}</Box>,
+                <Box key={`${key}-p`} sx={one} onClick={go} title={r.purpose ?? undefined}>{r.purpose || '—'}</Box>,
+                <Box key={`${key}-m`} sx={cell} onClick={go}>
+                  {r.reportState ? <ReportMark reportState={r.reportState} /> : r.status ? <Chip size="small" variant="outlined" label={statusLabel(r.status)} /> : '—'}
+                </Box>,
+                <Box key={`${key}-w`} sx={{ ...cell, whiteSpace: 'normal' }} onClick={go}>
+                  {r.restricted ? <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Only the seller and the managers can read this call</Typography>
+                    : <WrittenReport text={r.written} query={query} lines={2} />}
+                </Box>,
+              ];
+            })}
+          </Box>
+        </Box>
       )}
     </Card>
   );
@@ -1294,6 +1488,39 @@ export default function Crm360FlowPage() {
                   </Box>
                 ))}
               </Box>
+              {/*
+                Who the visitors were (2026-12-10: "split the visitors: agency + customer, walk-in, old
+                customer, agency alone"). The same counts and the same visits as the branches below and
+                the Manager Report: an agency that brought a customer or came alone is the bring-customer
+                answer of its visit (one not answered is in neither), an old customer is a walk-in who had
+                been here before.
+              */}
+              <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.12em', color: 'text.secondary', textAlign: 'center', mt: 1.75 }}>
+                WHO CAME
+              </Typography>
+              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mt: 0.75 }}>
+                {([
+                  ['AGENCY + CUSTOMER', vfb.yes, h.blue, ['ab:with:brought:yes', 'ab:without:brought:yes'], 'Agency with a customer'],
+                  ['AGENCY ALONE', vfb.no, h.gold, ['ab:with:brought:no', 'ab:without:brought:no'], 'Agency came alone'],
+                  ['WALK-IN', vfc.walkin, h.green, ['direct:walkin'], 'Walk-in customers'],
+                  ['OLD CUSTOMER', vf.walkinKind.old, h.purple, ['direct:walkin:kind:existing'], 'Old customers (walk-in)'],
+                ] as const).map(([lab, val, col, tags, title]) => {
+                  const pick = data?.drill && val > 0 ? () => {
+                    const seen = new Set<string>();
+                    const visits = tags.flatMap((tg) => drillOf(tg)).filter((x) => !seen.has(x.id) && !!seen.add(x.id));
+                    if (visits.length) setPicModal({ pic: title, purpose: periodShort, visits });
+                  } : undefined;
+                  return (
+                    <Box key={lab} onClick={pick} role={pick ? 'button' : undefined} tabIndex={pick ? 0 : undefined}
+                      onKeyDown={pick ? (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } } : undefined}
+                      aria-label={pick ? `Open ${title}` : undefined}
+                      sx={{ bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider', borderLeft: `3px solid ${col}`, borderRadius: 1.25, px: 1.25, py: 1, ...(pick ? { cursor: 'pointer', '&:hover': { borderColor: col } } : {}) }}>
+                      <Typography sx={{ fontSize: 9.5, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.08em', color: col, fontWeight: 700 }}>{lab}</Typography>
+                      <Typography sx={{ fontSize: 22, fontWeight: 700, lineHeight: 1.2 }}>{val}</Typography>
+                    </Box>
+                  );
+                })}
+              </Box>
               {/* all three meeting types are counted in the flow — this is how they split */}
               <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.12em', color: 'text.secondary', textAlign: 'center', mt: 1.75 }}>
                 BY MEETING TYPE{mm?.filter ? ' · FILTERED' : ''}
@@ -1496,6 +1723,11 @@ export default function Crm360FlowPage() {
       {/* One table, with the status on each row — the two lists were the same column on the board. */}
       <Box id="crm360-holding-table" sx={{ mt: 2.75, scrollMarginTop: 80 }}>
         <HoldingTable rows={hrRows} total={hrTotal} filter={hrFilter} onClear={() => setHrFilter(null)} />
+      </Box>
+
+      {/* Everybody's activity of one day, in the same layout (2026-12-10); its own day, today by default */}
+      <Box id="crm360-activity-day-table" sx={{ mt: 2.75, scrollMarginTop: 80 }}>
+        <ActivityDayTable team={fTeam || undefined} />
       </Box>
 
       {/* Quotations issued in Booking for the same period (owner, 2026-11-26). All-time has no range

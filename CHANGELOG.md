@@ -5,7 +5,71 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
-## Unreleased — respond.io's pictures in the Unified Inbox
+## Unreleased — Summary report on the Online Pipeline
+
+- **Online Pipeline → Summary report** (beside History) opens a printable report for a period (presets or
+  from–to, at most a year), by day, week or month, for everybody or one seller. Online Sale staff see only
+  their own figures; ad spend is for managers.
+- Leads by source, communications and who made them, time to first entry, viewings and sales appointments,
+  units won, rented and not bought, project interest and bought, ad spend per campaign with the ad's
+  picture, each seller's production, why no appointment was made, and suggestions worked out from the
+  figures. Each number opens the leads, appointments or deals it counts.
+- A chat counts once per customer, Bangkok day and channel. A Project Visit is a viewing; the Marina office
+  or an online meeting is a sales appointment. Rental appointments are not recorded anywhere, and the page
+  says so. No new table or setting. New route `GET /api/online-sale/summary-report`.
+
+## Unreleased — Tag people on a document; choose who is on the target list
+
+- **Management → Documents → Add document**: **Tag people** (people, or a whole group) and **Must acknowledge**.
+  Everybody tagged is told in the app and on LINE. A person asked sees **Acknowledge** on the document, and
+  **Waiting for my acknowledgement** above the list shows only theirs. Each document shows **x of y acknowledged**;
+  the author and management see who has, with the time, and who has not yet.
+- Reminders at 10:00 on day 1, 3 and 7 after being asked, one message a person, until they acknowledge. Both
+  messages have their own switch in the Notification Center (**Tagged on a Document**, **Document Not
+  Acknowledged**). Taking somebody off a document keeps the record of it.
+- **Manager Report → Targets → Set targets**: **Remove** takes a seller off the target list and **Add to the
+  target list** puts anybody with a login on it, from the month shown on. A removed seller is out of the report's
+  targets, totals and sellers' table; earlier months and the targets saved for them are not changed, and they can
+  be added back at any time.
+- New tables `company_document_tags` and `target_list_entries`, and the column `company_documents.require_ack`,
+  made at start-up (approved 2026-12-10). No existing row is changed.
+
+## Unreleased — Seller faces on the reports, calls per seller, the day's activity on CRM 360
+
+- **Manager Report → Units sold** shows the seller and the closer, each with their face and named which is
+  which. The closer comes from our own deal for the room; Mango and Booking name none, so a room without one
+  says "Not recorded".
+- Every seller column of the **Manager Report** shows faces: calls, phone log, visits, by seller, agencies,
+  deals, photo reports and online leads. So do the visit lists that CRM 360 opens, "New agencies" included.
+- **Manager Report → Calls**: a card for each seller beside the figures shows calls, texts, the ones without
+  a report, calls planned and the phone log, and every number opens its calls. A **Source** icon shows where
+  the person on the line came from, and **Via** shows what the call or text was made on (LINE, WhatsApp,
+  Mobile ...). The section has its own From / To, and its search finds customers and salespeople.
+- **Manager Report → Visitors**: "Agencies we visited" sits beside "Agencies that visited us", with the
+  visits, the reports keyed in, the photos and who keyed them. The first box also shows who met each agency.
+- **CRM 360**: agency names in the agency lanes are bigger and bold. TOTAL VISITORS splits into agency +
+  customer, agency alone, walk-in and old customer, each opening its visits.
+- **CRM 360 → Activity of the day** (under Holding / Reservation): every seller's agency visits, calls,
+  texts, office visits, meetings and reports of one day, today unless another day is picked, with search and
+  a filter by type; each row opens its record. Managers only (`GET /api/dashboard/activity-day`). No new
+  table or setting.
+
+## Unreleased — Online Leads: contacts, the wait for a seller, appointments and history
+
+- Every row of **Online Sale → Online Leads** says how many times we contacted the customer (calls, visits,
+  logged contacts and Zoho calls and meetings once each; WhatsApp, Unified Inbox and respond.io chats once a day; a
+  note is not a contact), whether they came to an appointment or have one booked, and the next plan on the
+  calendar with its day, what and who.
+- Under the seller: automatic or manual and by whom, and how long after the customer wrote the seller was
+  given. A lead without a seller says how long it has been waiting. A seller copied from Zoho or respond.io
+  has no time on record, and the row says so.
+- **History** on each row opens everything that happened with the customer, newest first: each contact with
+  its words, each day of chat, the appointments and every change of seller.
+- The last contact now also counts answers written in the Unified Inbox (Facebook, Instagram, LINE) and calls
+  of the phone log that were logged against the customer.
+- No new table, setting or secret. New route `GET /api/online-sale/leads/:id/history`.
+
+## 2026-12-10 — respond.io's pictures in the Unified Inbox (`agency-care-01521-vef`)
 
 - Pictures and files that respond.io keeps in its Amazon S3 bucket now open in the Inbox's chats. Only that
   one bucket is read, over HTTPS, without redirects and within the usual size limit. No new setting.

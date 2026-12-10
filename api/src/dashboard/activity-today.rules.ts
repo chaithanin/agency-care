@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { OFF_PLAN_STATUSES } from '../common/activity-progress';
+import { OFF_PLAN_STATUSES, workedWhere } from '../common/activity-progress';
 
 /**
  * "Total Salespeople Activity Today", and the records behind each of its numbers (2026-12-08: "make
@@ -39,6 +39,52 @@ export function activityTodayWhere(
       ...(scope ? { OR: [{ saleId: { in: scope.userIds } }, { saleIds: { hasSome: scope.userIds } }] } : {}),
     } satisfies Prisma.OfficeVisitWhereInput,
   };
+}
+
+// ─── the day's activity table (CRM 360) ─────────────────────────────────────────────────────
+
+/**
+ * The activity table of one day on CRM 360 (2026-12-10, beside "Holding / Reservation — detail":
+ * "make a table like this for today's activity: all sellers' calls, texts, visits, meetings and
+ * reports, search by any word and by the type of activity, with a date picker").
+ *
+ * The four kinds above, read by the same conditions, and two the Dashboard's figure does not count:
+ *
+ *   meeting  an appointment booked for the day (the Appointments calendar), not cancelled
+ *   report   a plan of the day that was made and is in no other row: a report written without a
+ *            check-in, an "Agency Visits Us" or Orientation report, a call on LINE that the phone log
+ *            does not have
+ *
+ * so every plan of the day is in the table once: as its check-in, its text, its phone call, or else
+ * as a report.
+ */
+export const ACTIVITY_DAY_KINDS = [...ACTIVITY_KINDS, 'meeting', 'report'] as const;
+export type ActivityDayKind = (typeof ACTIVITY_DAY_KINDS)[number];
+
+export function activityDayWhere(
+  day: { key: Date; start: Date; endExclusive: Date }, scope: { empIds: string[]; userIds: string[] } | null,
+) {
+  return {
+    ...activityTodayWhere(day, scope),
+    meeting: {
+      apptDate: day.key, deletedAt: null, status: { not: 'cancelled' },
+      ...(scope ? { OR: [{ saleId: { in: scope.userIds } }, { coSaleIds: { hasSome: scope.userIds } }] } : {}),
+    } satisfies Prisma.AppointmentWhereInput,
+    report: {
+      planDate: day.key, AND: [workedWhere()], ...(scope ? { employeeId: { in: scope.empIds } } : {}),
+    } satisfies Prisma.VisitPlanWhereInput,
+  };
+}
+
+/** The made plans of the day that no check-in, text or phone call row already shows. */
+export const leftAsReports = <P extends { id: string }>(plans: readonly P[], shown: ReadonlySet<string>): P[] =>
+  plans.filter((p) => !shown.has(p.id));
+
+/** An appointment's kind, in the words of the Appointments calendar (the Dashboard's list reads it too). */
+export function meetingTypeLabel(a: { meetingMode?: string | null; apptType?: string | null; meetingType?: string | null }): string {
+  const modes: Record<string, string> = { marina_office: 'Visit Marina Office', online_meeting: 'Online Meeting', project_visit: 'Project Visit' };
+  if (a.meetingMode) return modes[a.meetingMode] ?? a.meetingMode;
+  return a.apptType === 'site_visit' ? 'Field Visit' : (a.meetingType || 'Showroom');
 }
 
 /** `callText` is the one figure an older page still reads: the calls and the texts together. */
