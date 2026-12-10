@@ -2,22 +2,28 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { LineService } from '../notification/line.service';
+import { LineAccountService } from '../line-account/line-account.service';
+import { LineSource, isMainLine, joinedText, lineChatOf, lineExternalId } from '../line-account/line-account.rules';
 import { ChatMessage, InboxChannel, LINE_ACCOUNT, chatSteps, clip, isLineBotCommand, lineTextOf, staleWhere } from './inbox.rules';
 
 export interface Incoming {
   channel: InboxChannel; accountId: string; contactId: string;
   externalId: string; direction: 'in' | 'out'; type: string; text: string | null; sentAt: Date;
   raw?: unknown; status?: string | null; sentById?: string | null; contact?: Contact;
+  /** A LINE group: the member who wrote it, and what LINE called them then. */
+  senderId?: string | null; senderName?: string | null;
 }
 /** Who is on the other side. A field left out keeps what the chat already says. */
 export interface Contact {
   name?: string | null; pictureUrl?: string | null; contactType?: string;
   customerLeadId?: string | null; agencyId?: string | null; employeeId?: string | null;
+  /** LINE: a group or a chat room rather than one person */
+  groupKind?: 'group' | 'room';
 }
 export interface WhatsAppLine {
   phoneNumberId: string; waId: string; direction: string; text: string | null; sentAt: Date; customerLeadId: string | null; name?: string | null;
 }
-interface LineMessageEvent { timestamp?: number; source?: { type?: string; userId?: string }; message?: { id?: string; type?: string; text?: string; fileName?: string; title?: string; address?: string } }
+interface LineMessageEvent { type?: string; timestamp?: number; source?: LineSource; message?: { id?: string; type?: string; text?: string; fileName?: string; title?: string; address?: string } }
 
 /** A message has come in or gone out and is stored. Used to keep its file before the channel drops it. */
 type StoredListener = (messageId: string) => void;
@@ -39,6 +45,7 @@ export class InboxIntakeService {
     private readonly prisma: PrismaService,
     @Optional() private readonly realtime?: RealtimeGateway,
     @Optional() private readonly line?: LineService,
+    @Optional() private readonly lineAccounts?: LineAccountService,
   ) {}
 
   onStored(fn: StoredListener) { this.listeners.push(fn); }
@@ -90,6 +97,7 @@ export class InboxIntakeService {
         data: {
           conversationId: chat.id, externalId: m.externalId, direction: m.direction, type: m.type, text: m.text, sentAt: m.sentAt,
           status: m.status ?? null, sentById: m.sentById ?? null, raw: (m.raw ?? undefined) as never,
+          ...(m.senderId || m.senderName ? { senderId: m.senderId ?? null, senderName: m.senderName ?? null } : {}),
         },
         select: { id: true },
       });
@@ -123,9 +131,9 @@ export class InboxIntakeService {
   }
 
   /**
-   * A message somebody wrote to our LINE account. Commands to the bot and link codes are not
-   * conversation and are not kept; neither is anything from a group. `answeredByUs` says a colleague
-   * wrote to this person in the last day, so the bot does not talk over them.
+   * A message somebody wrote to our main LINE account, in their own chat with it. Commands to the bot
+   * and link codes are not conversation and are not kept; a group's messages come through lineEvent.
+   * `answeredByUs` says a colleague wrote to this person in the last day, so the bot does not talk over them.
    */
   async lineMessage(event: LineMessageEvent): Promise<{ answeredByUs: boolean }> {
     const none = { answeredByUs: false };
@@ -150,8 +158,95 @@ export class InboxIntakeService {
     }
   }
 
-  /** Who a LINE id is: one of our people, an agency, or whatever LINE Contacts says about them. */
-  async lineContact(lineUserId: string): Promise<Contact> {
+  /**
+   * Everything else LINE tells an account of ours (2026-12-10): what is said in a group or chat room
+   * the account is in, on any account, and what people write to a connected account. Nothing here
+   * answers, and nothing of a connected account goes near the main bot, its binding or LINE Contacts.
+   */
+  async lineEvent(accountId: string, event: LineMessageEvent): Promise<void> {
+    const chat = lineChatOf(event.source);
+    if (!chat) return;
+    const at = new Date(event.timestamp ?? Date.now());
+    try {
+      if (chat.kind !== 'user') {
+        if (event.type === 'join') await this.joined(accountId, chat, at);
+        else if (event.type === 'leave') await this.left(accountId, chat, at);
+        else if (event.type === 'message') await this.groupMessage(accountId, chat, event, at);
+        return;
+      }
+      // the main account's people come through lineMessage, which keeps its bot's commands out
+      if (isMainLine(accountId) || event.type !== 'message' || !event.message?.id) return;
+      const msg = event.message;
+      await this.record({
+        channel: 'line', accountId, contactId: chat.id, externalId: lineExternalId(accountId, msg.id!), direction: 'in',
+        type: msg.type ?? 'text', text: lineTextOf(msg), sentAt: at, raw: msg, contact: await this.lineContact(chat.id, accountId),
+      });
+    } catch (e) {
+      this.logger.warn(`LINE ${event.type ?? 'event'} not kept: ${(e as Error).message}`);
+    }
+  }
+
+  /** A line in a group: the group's chat, with the member who wrote it by the name LINE gives them. */
+  private async groupMessage(accountId: string, chat: { kind: 'group' | 'room'; id: string }, event: LineMessageEvent, at: Date) {
+    const msg = event.message;
+    if (!msg?.id) return;
+    const sender = event.source?.userId ?? null;
+    const [group, who] = await Promise.all([
+      chat.kind === 'group' ? this.lineAccounts?.name(accountId, chat, null) : null,
+      sender ? this.lineAccounts?.name(accountId, chat, sender) : null,
+    ]);
+    await this.record({
+      channel: 'line', accountId, contactId: chat.id, externalId: lineExternalId(accountId, msg.id), direction: 'in',
+      type: msg.type ?? 'text', text: lineTextOf(msg), sentAt: at, raw: msg, senderId: sender, senderName: who?.displayName ?? null,
+      contact: { groupKind: chat.kind, name: group?.displayName ?? undefined, pictureUrl: group?.pictureUrl ?? undefined },
+    });
+  }
+
+  /**
+   * The account was added to a group: its chat is there from now on, so a colleague can find it before
+   * anybody writes. Nothing waits on us yet, so it starts out resolved; the first message opens it.
+   */
+  private async joined(accountId: string, chat: { kind: 'group' | 'room'; id: string }, at: Date) {
+    const group = chat.kind === 'group' ? await this.lineAccounts?.name(accountId, chat, null) : null;
+    const key = { channel: 'line', accountId, contactId: chat.id };
+    const found = await this.prisma.inboxConversation.findUnique({ where: { channel_accountId_contactId: key }, select: { id: true } });
+    let id = found?.id;
+    if (found) {
+      await this.prisma.inboxConversation.update({
+        where: { id: found.id },
+        data: { leftAt: null, groupKind: chat.kind, ...(group?.displayName ? { name: group.displayName } : {}), ...(group?.pictureUrl ? { pictureUrl: group.pictureUrl } : {}) },
+      });
+    } else {
+      try {
+        id = (await this.prisma.inboxConversation.create({
+          data: {
+            ...key, groupKind: chat.kind, name: group?.displayName ?? null, pictureUrl: group?.pictureUrl ?? null,
+            status: 'resolved', resolvedAt: at, lastAt: at, lastText: joinedText(chat.kind), lastDirection: 'in',
+          },
+          select: { id: true },
+        })).id;
+      } catch (e) {
+        if ((e as { code?: string })?.code !== 'P2002') throw e; // a first message made it at the same moment
+      }
+    }
+    this.changed(id);
+  }
+
+  /** The account left the group, or was removed: the chat stays, and says that nothing can be sent there. */
+  private async left(accountId: string, chat: { kind: 'group' | 'room'; id: string }, at: Date) {
+    const found = await this.prisma.inboxConversation.findUnique({ where: { channel_accountId_contactId: { channel: 'line', accountId, contactId: chat.id } }, select: { id: true } });
+    if (!found) return;
+    await this.prisma.inboxConversation.update({ where: { id: found.id }, data: { leftAt: at } });
+    this.changed(found.id);
+  }
+
+  /**
+   * Who a LINE id is: one of our people, an agency, or whatever LINE Contacts says about them. The ids
+   * there are the main account's; an id of another account matches only when LINE gave both accounts the
+   * same id (one provider), and then it is the same person. Their LINE name is asked of the account they
+   * wrote to.
+   */
+  async lineContact(lineUserId: string, accountId: string = LINE_ACCOUNT): Promise<Contact> {
     const [staff, agency, known] = await Promise.all([
       this.prisma.employee.findFirst({ where: { lineUserId }, select: { id: true, name: true } }),
       this.prisma.agency.findFirst({ where: { lineUserId }, select: { id: true, name: true } }),
@@ -159,7 +254,8 @@ export class InboxIntakeService {
     ]);
     // the bot answers after this, and its token to answer with does not last: a slow LINE is not waited for
     const profile = known?.displayName ? null : await Promise.race([
-      this.line?.getProfile(lineUserId).catch(() => null), new Promise<null>((done) => { setTimeout(() => done(null), 3000).unref(); }),
+      (isMainLine(accountId) ? this.line?.getProfile(lineUserId) : this.lineAccounts?.name(accountId, { kind: 'user', id: lineUserId }, lineUserId))?.catch(() => null),
+      new Promise<null>((done) => { setTimeout(() => done(null), 3000).unref(); }),
     ]);
     const pictureUrl = known?.pictureUrl ?? profile?.pictureUrl ?? null;
     const called = known?.displayName ?? profile?.displayName ?? null;

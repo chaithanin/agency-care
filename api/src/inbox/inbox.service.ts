@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
@@ -25,9 +25,11 @@ import { InboxIntakeService } from './inbox-intake.service';
 import { InboxFileService } from './inbox-file.service';
 import { InboxRespondIoService } from './inbox-respondio.service';
 import { isRespondIoFileUrl, respondIoChannelId } from './inbox-respondio.rules';
+import { LineAccountService, type InboxLineAccount } from '../line-account/line-account.service';
+import { LINE_SECTIONS, MAIN_LINE_SECTION, isMainLine, sectionAccounts, sectionOf } from '../line-account/line-account.rules';
 import type { InboxTaskDto } from './inbox.dto';
 import {
-  CHANNEL_LABEL, CONTACT_TYPES, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FROM_RESPONDIO, FollowUpFilter, InboxChannel, InboxState, NOT_FROM_RESPONDIO, RESPONDIO_ACCOUNT, STATES, assignedWhere,
+  CHANNEL_LABEL, CONTACT_TYPES, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FROM_RESPONDIO, FollowUpFilter, InboxChannel, InboxState, LINE_ACCOUNT, NOT_FROM_RESPONDIO, RESPONDIO_ACCOUNT, STATES, assignedWhere,
   attachedMime, channelWhere, cleanLabels, clip, cutText, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange, followUpWhere, hasFile, isRespondIo, isWorked,
   lifecycleWhere, likeText, phonePart, replyState, ringsAt, staleWhere, stateWhere, visible, waFileKind, waitingOn,
 } from './inbox.rules';
@@ -49,9 +51,14 @@ type Where = Prisma.InboxConversationWhereInput;
 export interface ListQuery {
   channel?: string; state?: string; followUp?: string; contact?: string; stage?: string; label?: string; assignee?: string;
   from?: string; to?: string; search?: string; page?: string;
+  /** LINE (2026-12-10): the chats of the LINE accounts of one section */
+  section?: string;
 }
 /** `by`: who wrote it, when that is not one of our own logins. */
 interface Line { id: string; direction: string; type: string; text: string | null; sentAt: Date; status: string | null; sentById: string | null; by?: string | null; raw: unknown }
+
+/** A tab of the page. `section`: a LINE account's section (2026-12-10). */
+interface ChannelTab { key: string; channel: string; label: string; connected: boolean; repliesOn: boolean; respondIo: boolean; note: string | null; section?: string | null }
 
 /** A WhatsApp number of our own: there the contact's id is their number. */
 export const isOwnWhatsApp = (chat: { channel: string; accountId: string }) => chat.channel === 'whatsapp' && !isRespondIo(chat);
@@ -59,8 +66,10 @@ const lineHasFile = (chat: { channel: string; accountId: string }, l: Pick<Line,
   (isRespondIo(chat) ? isRespondIoFileUrl((l.raw as { url?: unknown } | null)?.url) : hasFile(chat.channel, l.type));
 
 /** The customer's own name first; a chat without one is called what the channel calls them. */
-export function nameOf(chat: Pick<Chat, 'channel' | 'accountId' | 'contactId' | 'name'> & { customer?: { name: string } | null }): string {
-  return chat.customer?.name || chat.name || (isOwnWhatsApp(chat) ? `+${chat.contactId}` : `${CHANNEL_LABEL[chat.channel as InboxChannel] ?? chat.channel} contact`);
+export function nameOf(chat: Pick<Chat, 'channel' | 'accountId' | 'contactId' | 'name'> & { customer?: { name: string } | null; groupKind?: string | null }): string {
+  return chat.customer?.name || chat.name || (isOwnWhatsApp(chat) ? `+${chat.contactId}`
+    : chat.groupKind ? `LINE ${chat.groupKind === 'room' ? 'chat room' : 'group'}, name not recorded`
+    : `${CHANNEL_LABEL[chat.channel as InboxChannel] ?? chat.channel} contact`);
 }
 
 /** A follow-up is a day; the time it is stored with only keeps it from being late that morning. */
@@ -95,6 +104,7 @@ export class InboxService {
     private readonly intake: InboxIntakeService,
     private readonly files: InboxFileService,
     private readonly rio: InboxRespondIoService,
+    @Optional() private readonly lineAccounts?: LineAccountService,
   ) {}
 
   // ─── the page ──────────────────────────────────────────────────────────────────────────────
@@ -118,25 +128,26 @@ export class InboxService {
    * respond.io, which arrive without it. A channel only respond.io has gets its tab with its first chat.
    */
   async channels() {
-    const [assets, scopes, used, accounts] = await Promise.all([
+    const [assets, scopes, used, accounts, lineAccounts] = await Promise.all([
       this.prisma.metaAsset.findMany({ where: { kind: { in: ['whatsapp_number', 'page', 'instagram'] } }, select: { kind: true, metaId: true, name: true, label: true, enabled: true, visible: true }, orderBy: { name: 'asc' } }),
       this.meta.grantedScopes(),
-      this.prisma.inboxConversation.groupBy({ by: ['channel', 'accountId'], where: { ...visible(), OR: [{ channel: 'whatsapp' }, FROM_RESPONDIO] } }),
+      this.prisma.inboxConversation.groupBy({ by: ['channel', 'accountId'], where: { ...visible(), OR: [{ channel: 'whatsapp' }, { channel: 'line' }, FROM_RESPONDIO] } }),
       this.rio.accounts(),
+      this.lineAccounts?.forInbox() ?? [],
     ]);
     const there = used.filter(isRespondIo);
     const respondIo = (channel: string) => there.some((u) => u.channel === channel);
     const live = (kind: string) => assets.filter((a) => a.kind === kind && a.enabled && a.visible);
     // a number that was switched off keeps its tab while it has chats
-    const numbers = [...new Set([...live('whatsapp_number').map((a) => a.metaId), ...used.filter((u) => !isRespondIo(u)).map((u) => u.accountId)])];
-    const theirs = there.filter((u) => u.channel === 'whatsapp').map((u) => ({
-      key: `whatsapp:${u.accountId}`, channel: 'whatsapp', label: accounts.get(respondIoChannelId(u.accountId))?.label ?? 'WhatsApp (respond.io)', connected: false, repliesOn: false, respondIo: true, note: null,
+    const numbers = [...new Set([...live('whatsapp_number').map((a) => a.metaId), ...used.filter((u) => u.channel === 'whatsapp' && !isRespondIo(u)).map((u) => u.accountId)])];
+    const theirs = (channel: 'whatsapp' | 'line') => there.filter((u) => u.channel === channel).map((u) => ({
+      key: `${channel}:${u.accountId}`, channel, label: accounts.get(respondIoChannelId(u.accountId))?.label ?? `${CHANNEL_LABEL[channel]} (respond.io)`, connected: false, repliesOn: false, respondIo: true, note: null,
     })).sort((a, b) => a.label.localeCompare(b.label));
     const whatsapp = numbers.map((id) => {
       const a = assets.find((x) => x.kind === 'whatsapp_number' && x.metaId === id);
       const connected = !!a?.enabled && !!a.visible;
       return {
-        key: `whatsapp:${id}`, channel: 'whatsapp', label: numbers.length + theirs.length > 1 ? `WhatsApp ${a?.label || a?.name || id}` : 'WhatsApp',
+        key: `whatsapp:${id}`, channel: 'whatsapp', label: numbers.length + theirs('whatsapp').length > 1 ? `WhatsApp ${a?.label || a?.name || id}` : 'WhatsApp',
         connected, repliesOn: this.wa.repliesEnabled, respondIo: false, note: connected ? null : 'This number is switched off in Settings, Meta.',
       };
     });
@@ -149,16 +160,46 @@ export class InboxService {
       };
     };
     return [
-      ...(whatsapp.length || theirs.length ? [...whatsapp, ...theirs]
+      ...(whatsapp.length || theirs('whatsapp').length ? [...whatsapp, ...theirs('whatsapp')]
         : [{ key: 'whatsapp', channel: 'whatsapp', label: 'WhatsApp', connected: false, repliesOn: false, respondIo: false, note: 'No WhatsApp number is switched on in Settings, Meta.' }]),
       social('facebook', 'page', 'pages_messaging'),
       social('instagram', 'instagram', 'instagram_manage_messages'),
-      { key: 'line', channel: 'line', label: 'LINE', connected: this.line.enabled, repliesOn: this.line.enabled, respondIo: respondIo('line'), note: this.line.enabled ? null : 'The LINE account is not connected on the server.' },
+      ...(await this.lineTabs(lineAccounts, used, () => theirs('line'), respondIo('line'))),
       ...(['tiktok', 'telegram', 'webchat', 'other'] as const).filter(respondIo).map((c) => ({ key: c, channel: c, label: CHANNEL_LABEL[c], connected: false, repliesOn: false, respondIo: true, note: null })),
       {
         key: 'email', channel: 'email', label: 'Email', connected: false, repliesOn: false, respondIo: false,
         note: accounts.size && !respondIoHidden() ? 'Email does not come into the Inbox. Managers find the mail that reaches respond.io under Conversations.' : 'Agency Care does not receive email yet.',
       },
+    ];
+  }
+
+  /**
+   * LINE: one tab while the main account is the only one, as before. Once another account is
+   * connected (2026-12-10), one tab for each, like WhatsApp numbers, with its section; an account that
+   * was switched off keeps its tab while it has chats, and respond.io's LINE channels get their own.
+   */
+  private async lineTabs(connected: InboxLineAccount[], used: { channel: string; accountId: string }[], fromRespondIo: () => ChannelTab[], respondIo: boolean): Promise<ChannelTab[]> {
+    const mainOn = this.line.enabled;
+    const withChats = new Set(used.filter((u) => u.channel === 'line').map((u) => u.accountId));
+    const shown = connected.filter((a) => a.enabled || withChats.has(a.accountId));
+    if (!shown.length) {
+      return [{ key: 'line', channel: 'line', label: 'LINE', connected: mainOn, repliesOn: mainOn, respondIo, note: mainOn ? null : 'The LINE account is not connected on the server.' }];
+    }
+    const main = await this.lineAccounts!.mainBot().catch(() => ({ name: null }));
+    const order = (a: InboxLineAccount) => LINE_SECTIONS.indexOf(a.section);
+    return [
+      {
+        key: `line:${LINE_ACCOUNT}`, channel: 'line', label: `LINE ${main.name ?? 'main account'}`, connected: mainOn, repliesOn: mainOn, respondIo: false, section: MAIN_LINE_SECTION,
+        note: mainOn ? null : 'The main LINE account is not connected on the server.',
+      },
+      ...[...shown].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name)).map((a) => {
+        const on = a.enabled && a.ready;
+        return {
+          key: `line:${a.accountId}`, channel: 'line', label: `LINE ${a.name}`, connected: on, repliesOn: on, respondIo: false, section: a.section,
+          note: on ? null : !a.enabled ? 'This LINE account is switched off in Settings, LINE accounts.' : 'Its channel secret or access token is not saved in Settings, LINE accounts.',
+        };
+      }),
+      ...fromRespondIo(),
     ];
   }
 
@@ -237,7 +278,9 @@ export class InboxService {
     const channel = channelWhere(q.channel);
     const state = (STATES as readonly string[]).includes(q.state ?? '') ? (q.state as InboxState) : null;
     const followUp = (FOLLOW_UPS as readonly string[]).includes(q.followUp ?? '') ? (q.followUp as FollowUpFilter) : null;
-    const inChannel: Where[] = channel ? [channel] : [];
+    // a section is a part of LINE, so its counts follow it as they follow a channel
+    const section = q.section ? sectionAccounts(q.section, (await this.lineAccounts?.forInbox()) ?? []) : null;
+    const inChannel: Where[] = [...(channel ? [channel] : []), ...(section ? [{ channel: 'line', accountId: { in: section } }] : [])];
     const VISIBLE = visible();
     const BLOCKED: Where = { ...VISIBLE, blockedAt: { not: null } };
 
@@ -268,7 +311,7 @@ export class InboxService {
     ]);
     const channels: Record<string, number> = {};
     for (const b of by) {
-      for (const key of ['all', b.channel, ...(b.channel === 'whatsapp' ? [`whatsapp:${b.accountId}`] : [])]) channels[key] = (channels[key] ?? 0) + b._count._all;
+      for (const key of ['all', b.channel, ...(b.channel === 'whatsapp' || b.channel === 'line' ? [`${b.channel}:${b.accountId}`] : [])]) channels[key] = (channels[key] ?? 0) + b._count._all;
     }
     return {
       page, pageSize: PAGE, total, respondIo,
@@ -285,13 +328,19 @@ export class InboxService {
     const staffIds = [...new Set(chats.flatMap((c) => [c.assigneeId, ...(c.customer?.ownerIds ?? [])]).filter((x): x is string => !!x))];
     const agencyIds = [...new Set(chats.map((c) => c.agencyId).filter((x): x is string => !!x))];
     const fromThere = chats.some(isRespondIo);
-    const [staff, agencies, links, accounts, contacts] = await Promise.all([
+    const onLine = chats.some((c) => c.channel === 'line' && !isRespondIo(c));
+    const [staff, agencies, links, accounts, contacts, lineAccounts] = await Promise.all([
       staffIds.length ? this.prisma.employee.findMany({ where: { id: { in: staffIds } }, select: { id: true, name: true } }) : [],
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       ids.length ? this.prisma.inboxTaskLink.findMany({ where: { conversationId: { in: ids } }, select: { taskId: true, conversationId: true }, orderBy: { createdAt: 'desc' }, take: 1000 }) : [],
       fromThere ? this.rio.accounts() : null,
       this.rio.contacts(chats),
+      onLine ? this.lineAccounts?.forInbox() ?? [] : [],
     ]);
+    // which LINE account a chat came to, once there is more than one (2026-12-10)
+    const lineAccount = (accountId: string) => (!lineAccounts.length ? null
+      : isMainLine(accountId) ? this.lineAccounts?.mainName() ?? 'Main LINE account'
+      : lineAccounts.find((a) => a.accountId === accountId)?.name ?? null);
     const tasks = new Map((await this.tasks.byIds(user, [...new Set(links.map((l) => l.taskId))])).map((t) => [t.id, t]));
     const staffName = new Map(staff.map((e) => [e.id, e.name]));
     const agencyName = new Map(agencies.map((a) => [a.id, a.name]));
@@ -303,8 +352,11 @@ export class InboxService {
         id: c.id, channel: c.channel, accountId: c.accountId, name: nameOf(c),
         contact: isOwnWhatsApp(c) ? `+${c.contactId}` : c.customer?.phone || c.customer?.mobile || there?.phone || there?.email || null,
         // which of our Pages, numbers or accounts they wrote to
-        account: isRespondIo(c) ? accounts?.get(respondIoChannelId(c.accountId))?.name ?? null : null,
+        account: isRespondIo(c) ? accounts?.get(respondIoChannelId(c.accountId))?.name ?? null : c.channel === 'line' ? lineAccount(c.accountId) : null,
         pictureUrl: c.pictureUrl, contactType: c.contactType,
+        // LINE: the section of the account, and a group or chat room rather than one person
+        section: c.channel === 'line' && !isRespondIo(c) ? sectionOf(c.accountId, lineAccounts) : null,
+        group: (c.groupKind as 'group' | 'room' | null) ?? null, left: !!c.leftAt,
         customer: c.customer ? { id: c.customer.id, name: c.customer.name, stage: isWorked(c.customer) ? c.customer.primaryType : 'closed' } : null,
         agency: c.agencyId ? { id: c.agencyId, name: agencyName.get(c.agencyId) ?? null } : null,
         assignee: holder ? { id: holder, name: staffName.get(holder) ?? 'A former colleague', via: c.assigneeId ? 'chat' as const : 'customer' as const }
@@ -324,16 +376,20 @@ export class InboxService {
     return chat;
   }
 
-  /** The chat's newest messages and notes, oldest first. `ids` asks for some of them only. */
-  private async lines(chat: Pick<Chat, 'id' | 'channel' | 'accountId' | 'contactId'>, ids?: string[]): Promise<Line[]> {
+  /**
+   * The chat's newest messages and notes, oldest first. `ids` asks for some of them only. In a LINE
+   * group each message says which member wrote it.
+   */
+  private async lines(chat: Pick<Chat, 'id' | 'channel' | 'accountId' | 'contactId'> & { groupKind?: string | null }, ids?: string[]): Promise<Line[]> {
     const pick = ids ? { id: { in: ids } } : {};
     const select = { id: true, direction: true, type: true, text: true, sentAt: true, status: true, sentById: true, raw: true } as const;
     const [own, wa, theirs] = await Promise.all([
-      this.prisma.inboxMessage.findMany({ where: { conversationId: chat.id, ...pick }, orderBy: { sentAt: 'desc' }, take: THREAD + 1, select }),
+      this.prisma.inboxMessage.findMany({ where: { conversationId: chat.id, ...pick }, orderBy: { sentAt: 'desc' }, take: THREAD + 1, select: { ...select, senderName: true } }),
       isOwnWhatsApp(chat) ? this.prisma.waMessage.findMany({ where: { phoneNumberId: chat.accountId, waId: chat.contactId, ...pick }, orderBy: { sentAt: 'desc' }, take: THREAD + 1, select }) : [],
       this.rio.lines(chat, THREAD + 1, ids),
     ]);
-    return ([...own, ...wa, ...theirs] as Line[]).sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime() || (a.id < b.id ? -1 : 1));
+    const mine: Line[] = own.map(({ senderName, ...m }) => ({ ...m, by: senderName ?? (chat.groupKind && m.direction === 'in' ? 'Name not recorded' : null) }));
+    return ([...mine, ...wa, ...theirs] as Line[]).sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime() || (a.id < b.id ? -1 : 1));
   }
 
   async open(user: RequestUser, id: string) {
@@ -358,7 +414,8 @@ export class InboxService {
     const by = new Map(users.map((u) => [u.id, u.employee?.name ?? u.name]));
     const fileOf = new Map(stored.map((f) => [f.messageId, f]));
     const taskOf = new Map(tasks.map((t) => [t.id, t]));
-    const channel = channels.find((c) => c.key === (chat.channel === 'whatsapp' ? `whatsapp:${chat.accountId}` : chat.channel)) ?? { connected: false, repliesOn: false, label: chat.channel };
+    // a number or a LINE account with its own tab, else the channel's one tab
+    const channel = channels.find((c) => c.key === `${chat.channel}:${chat.accountId}`) ?? channels.find((c) => c.key === chat.channel) ?? { connected: false, repliesOn: false, label: chat.channel };
     const accountLabel = isRespondIo(chat) ? (await this.rio.accounts()).get(respondIoChannelId(chat.accountId))?.label ?? 'respond.io' : channel.label;
     return {
       chat: {
@@ -538,10 +595,11 @@ export class InboxService {
     return { ok: true, id: row.id };
   }
 
-  /** Nothing is sent to a blocked contact, and nothing to respond.io. */
+  /** Nothing is sent to a blocked contact, nothing to respond.io, and nothing to a LINE group we are no longer in. */
   private assertCanWrite(chat: Chat) {
     if (isRespondIo(chat)) throw new BadRequestException('This chat is in respond.io. Answer it there');
     if (chat.blockedAt) throw new BadRequestException('This contact is blocked. Unblock them to write to them');
+    if (chat.leftAt) throw new BadRequestException('Our LINE account is no longer in this group, so nothing can be sent there');
   }
 
   async send(user: RequestUser, id: string, text: unknown) {
@@ -553,7 +611,13 @@ export class InboxService {
     }
     if (chat.channel === 'line') {
       const body = this.text(text, 'The reply', 5000);
-      if (!(await this.line.pushText(chat.contactId, body))) throw new BadRequestException(`LINE did not send it: ${this.line.takeLastError(chat.contactId) ?? 'no reason given'}`);
+      // from the account the chat is on (2026-12-10); to a group it goes to the whole group
+      if (isMainLine(chat.accountId)) {
+        if (!(await this.line.pushText(chat.contactId, body))) throw new BadRequestException(`LINE did not send it: ${this.line.takeLastError(chat.contactId) ?? 'no reason given'}`);
+      } else {
+        const why = this.lineAccounts ? await this.lineAccounts.pushText(chat.accountId, chat.contactId, body) : 'this LINE account is not connected on the server';
+        if (why) throw new BadRequestException(`LINE did not send it: ${why}`);
+      }
       await this.keepSent(user, chat, `line:out:${randomUUID()}`, body);
       return { ok: true };
     }
