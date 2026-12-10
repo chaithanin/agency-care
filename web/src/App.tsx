@@ -84,6 +84,8 @@ const ManagementDashboard = lazy(() => import('./pages/management/ManagementDash
 const ManagementTasks = lazy(() => import('./pages/management/ManagementTasks'));
 const TaskDetailPage = lazy(() => import('./pages/management/TaskDetailPage'));
 const MyTasksPage = lazy(() => import('./pages/management/MyTasksPage'));
+const SalesTasksPage = lazy(() => import('./pages/management/SalesTasksPage'));
+const DailyReportPage = lazy(() => import('./pages/management/DailyReportPage'));
 const MgmtTeamPage = lazy(() => import('./pages/management/TeamPage'));
 // Company Documents and Meetings (owner, 2026-11-30) - open to every signed-in staff member, so
 // they are mounted in BOTH route branches below; writing is decided by the server.
@@ -336,6 +338,8 @@ export default function App() {
             <Route path="/management" element={<ManagementDashboard />} />
             <Route path="/management/tasks" element={<ManagementTasks />} />
             <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
+            {/* the managers' day, printable (owner, 2026-12-10); the server lets management only */}
+            <Route path="/management/daily-report" element={<DailyReportPage />} />
             <Route path="/management/team" element={<MgmtTeamPage />} />
             <Route path="/management/my-tasks" element={<MyTasksPage />} />
             <Route path="/management/documents" element={<MgmtDocumentsPage />} />
@@ -407,6 +411,8 @@ export default function App() {
         <Route path="/modern-dashboard" element={<ModernDashboard />} />
         <Route path="/route" element={<RoutePage />} />
         <Route path="/tasks" element={<TasksPage />} />
+        {/* All tasks for the sales team (owner, 2026-12-10): everybody, for whom the server lets them see */}
+        <Route path="/management/sales-tasks" element={<SalesTasksPage />} />
         <Route path="/workflows" element={<WorkflowsPage />} />
         <Route path="/home" element={<HomePage />} />
         <Route path="/team" element={<TeamPage />} />

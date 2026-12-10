@@ -147,6 +147,32 @@ export function taskWordWhere(word: string, hits: WordHits, today: string): Pris
   };
 }
 
+/**
+ * The people a whole search names (owner, 2026-12-10, on All tasks: "if I choose a person or search,
+ * it needs to show only the tasks of that person; now it shows all tasks").
+ *
+ * Read word by word, a name also found the tasks that person only GAVE to somebody else, and every
+ * task whose title, comment or report mentions it - a list that reads as "everybody's". So when every
+ * word of the search is a whole word of one person's name or nickname, or their staff code, the search
+ * IS that person: their tasks, as the faces beside the list choose them (task-people.rules.ts). Two
+ * people answering the same words (two Anns) are both kept.
+ *
+ * Whole words only, so that "call" still finds the calls and not Callum, and their position is not
+ * read: "sales" names a job, not a person. Anything else typed with the name ("ann lagoon") is the
+ * ordinary search, word by word, as before.
+ */
+export function namedPeople(
+  staff: { employeeId: string | null; name: string; nickname: string | null; code: string | null }[], words: string[],
+): string[] {
+  if (!words.length) return [];
+  const wordsOf = (p: (typeof staff)[number]) => new Set([
+    ...`${p.name} ${p.nickname ?? ''}`.toLowerCase().split(/[\s.,()/_-]+/), (p.code ?? '').toLowerCase(),
+  ].filter(Boolean));
+  return [...new Set(staff
+    .filter((p) => !!p.employeeId && words.every((w) => wordsOf(p).has(w.toLowerCase())))
+    .map((p) => p.employeeId as string))];
+}
+
 /** A word for ILIKE, its own % and _ taken literally. */
 export const likeWord = (word: string) => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 

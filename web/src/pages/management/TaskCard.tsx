@@ -5,7 +5,8 @@ import { initialsOf } from '../../components/PersonChip';
 import { PrivateTaskChip } from '../../components/task/TaskVisibility';
 import WrittenReport from '../../components/WrittenReport';
 import { formatDate, formatDateTime } from '../../utils/format';
-import { LATE, LATE_TEXT, PRIORITY, delayText, dueLine, isLate, statusOf, type TaskRow } from './mgmt';
+import { personColor } from './personColor';
+import { LATE, LATE_TEXT, PRIORITY, delayText, dueLine, isLate, statusOf, type TaskRow, type Written } from './mgmt';
 
 /**
  * A task, wherever Management lists one (owner, 2026-12-08: "must show seller photo profile picture,
@@ -39,19 +40,40 @@ export function ProgressMark({ status, size = 15 }: { status: string; size?: num
 /** What the task is about: the agency, the project and unit, the customer. */
 export const aboutTask = (t: TaskRow) => [t.teamRequest ? 'Agency request' : '', t.agencyName, t.projectName, t.unitNo, t.customerName].filter(Boolean).join(' · ');
 
-/** The people responsible; the server's name alone when it has no faces to send. */
-export const peopleOf = (t: TaskRow) => (t.people?.length ? t.people : t.assignee ? [{ id: '', name: t.assignee, photoUrl: null }] : []);
+/**
+ * The people responsible; the server's name alone when it has no faces to send. `focus`: the people
+ * picked beside the list or named by the search come first (owner, 2026-12-10, 71.jpg: with the lead
+ * always first, a task of the person picked read as somebody else's - or hid them in "and 2 more").
+ */
+export const peopleOf = (t: TaskRow, focus: string[] = []) => {
+  const all = t.people?.length ? t.people : t.assignee ? [{ id: '', name: t.assignee, photoUrl: null }] : [];
+  return focus.length ? [...all.filter((p) => focus.includes(p.id)), ...all.filter((p) => !focus.includes(p.id))] : all;
+};
 
-/** The newest comment or report, with who wrote it and when. */
+/**
+ * The newest comment or report, with who wrote it and when; and under it the newest of the people on
+ * the task, when somebody else wrote after them (owner, 2026-12-10: "show the person's latest comment").
+ */
 export function LastWords({ t, query, lines = 3, fontSize = 16 }: { t: TaskRow; query?: string; lines?: number; fontSize?: number }) {
   const w = t.lastWritten;
-  if (!w) return null;
+  if (!w && !t.theirLast) return null;
+  return (
+    <>
+      {w && <Words w={w} title={w.kind === 'report' ? 'Report' : 'Last comment'} query={query} lines={lines} fontSize={fontSize} />}
+      {t.theirLast && (
+        <Words w={t.theirLast} title={`Latest from ${t.theirLast.byName ?? 'the people on it'}`} by={false} query={query} lines={lines} fontSize={fontSize} />
+      )}
+    </>
+  );
+}
+
+function Words({ w, title, by = true, query, lines, fontSize }: { w: Written; title: string; by?: boolean; query?: string; lines: number; fontSize: number }) {
   return (
     <Box sx={{ mt: 1, p: 1.25, borderRadius: 1.5, bgcolor: 'action.hover' }}>
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
         {w.byName && <Face name={w.byName} photoUrl={w.byPhoto} size={26} />}
         <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0 }}>
-          <b>{w.kind === 'report' ? 'Report' : 'Last comment'}</b>{w.byName ? ` by ${w.byName}` : ''}{w.at ? `, ${formatDateTime(w.at)}` : ''}
+          <b>{title}</b>{by && w.byName ? ` by ${w.byName}` : ''}{w.kind === 'report' && !by ? ' (report)' : ''}{w.at ? `, ${formatDateTime(w.at)}` : ''}
         </Typography>
       </Stack>
       <WrittenReport text={w.text} lines={lines} query={query} fontSize={fontSize} />
@@ -59,8 +81,10 @@ export function LastWords({ t, query, lines = 3, fontSize = 16 }: { t: TaskRow; 
   );
 }
 
-export default function TaskCard({ t, query = '', action = 'Open', showAssigner = true, extra }: {
+export default function TaskCard({ t, query = '', action = 'Open', showAssigner = true, extra, focus = [] }: {
   t: TaskRow;
+  /** The people picked or searched for: shown first among the people responsible, and marked. */
+  focus?: string[];
   /** The search above the list: a text that holds one of its words opens by itself. */
   query?: string;
   action?: string;
@@ -70,7 +94,7 @@ export default function TaskCard({ t, query = '', action = 'Open', showAssigner 
   const nav = useNavigate();
   const to = `/management/tasks/${t.id}`;
   const late = isLate(t);
-  const people = peopleOf(t);
+  const people = peopleOf(t, focus);
   const about = aboutTask(t);
   return (
     <Paper onClick={() => nav(to)}
@@ -95,15 +119,20 @@ export default function TaskCard({ t, query = '', action = 'Open', showAssigner 
           <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>Responsible</Typography>
           <Stack spacing={0.75}>
             {people.length === 0 && <Typography sx={{ fontSize: 17 }}>—</Typography>}
-            {people.slice(0, 4).map((p, i) => (
-              <Stack key={p.id || p.name} direction="row" spacing={1} alignItems="center">
-                <Face name={p.name} photoUrl={p.photoUrl} size={i === 0 ? 48 : 32} />
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography sx={{ fontSize: i === 0 ? 17 : 16, fontWeight: 700, overflowWrap: 'anywhere' }}>{p.name}</Typography>
-                  {i === 0 && t.assigneePosition && <Typography variant="body2" color="text.secondary">{t.assigneePosition}</Typography>}
-                </Box>
-              </Stack>
-            ))}
+            {people.slice(0, 4).map((p, i) => {
+              const picked = focus.includes(p.id);
+              return (
+                <Stack key={p.id || p.name} direction="row" spacing={1} alignItems="center">
+                  <Face name={p.name} photoUrl={p.photoUrl} size={i === 0 ? 48 : 32} ring={picked ? personColor(p.id) : undefined} />
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography sx={{ fontSize: i === 0 ? 17 : 16, fontWeight: 700, overflowWrap: 'anywhere' }}>{p.name}</Typography>
+                    {/* the position the server sends is the lead's; with somebody else first it would be theirs */}
+                    {i === 0 && p.id === t.people?.[0]?.id && t.assigneePosition && <Typography variant="body2" color="text.secondary">{t.assigneePosition}</Typography>}
+                    {picked && focus.length < (t.people?.length ?? 0) && <Typography variant="body2" sx={{ fontWeight: 700, color: 'primary.main' }}>The person you looked for</Typography>}
+                  </Box>
+                </Stack>
+              );
+            })}
             {people.length > 4 && <Typography variant="body2" color="text.secondary">and {people.length - 4} more</Typography>}
           </Stack>
           {showAssigner && t.assignedBy && (

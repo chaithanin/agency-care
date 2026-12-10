@@ -34,6 +34,14 @@ export function linesOf(root: Conversation, taskId?: string | null): Prisma.Task
   return { OR: [...shared, ...own.map((id) => ({ taskId: id }))] };
 }
 
+/** Whether a line read from the database is one `linesOf` would have asked for. */
+export function inConversation(
+  line: { taskId: string | null; recordType: string | null; recordId: string | null }, root: Conversation, taskId?: string | null,
+): boolean {
+  if (line.taskId && (line.taskId === taskId || (root.type === 'task' && line.taskId === root.id))) return true;
+  return root.type !== 'task' && line.recordType === root.type && line.recordId === root.id;
+}
+
 /** Where a new line is kept. */
 export const keptAs = (root: Conversation, on: { type: RecordType; id: string }) => ({
   taskId: on.type === 'task' ? on.id : null,

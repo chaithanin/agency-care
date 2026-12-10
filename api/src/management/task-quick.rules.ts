@@ -1,0 +1,72 @@
+/**
+ * The quick buttons on a task's row in the lists (owner, 2026-12-10, on Management › All tasks: "quick
+ * status change (started / done) and a quick comment on each row").
+ *
+ * Pure rules. A button is offered only where the call behind it is one the server already accepts, and
+ * it goes through that same call: nothing here moves a task by itself.
+ *
+ *   start    POST /management/tasks/:id/start     ManagementService.start - anybody who may act on it
+ *   done     PATCH /tasks/:id {status: 'done'}     TaskService.update - canChangeTask + allowedStatuses
+ *   report   opens /management/tasks/:id#report    a Management-assigned task is finished by handing in
+ *                                                  its report and having it approved; Done must not skip that
+ *   approve  POST /management/tasks/:id/approve   a manager, on a task waiting for approval
+ *
+ * What is NOT offered, and why:
+ *   - Done on a task opened for a request (approval, PR, expense, leave, agency request): closing it
+ *     DECIDES the request, and a decision is made on the request or the task page, with its reason.
+ *   - Done on a task opened for any other record: that record's own rule decides who may close it, and
+ *     a record with no rule refuses (LinkedTaskService.beforeTaskStatus), so the list leaves it to the
+ *     task page. Only a task with no record, or one that only says where it came from
+ *     (PLAIN_SOURCES: a chat message, a follow-up, a meeting reminder), is closed from the list.
+ *   - Done on a Management-assigned task that was not started: start it first, then hand in the report.
+ *   - Anything to somebody who may only read the task. Acting is for the people on it and management,
+ *     the same test ManagementService.assertTaskAccess makes for 'act' (`workersOf` below).
+ */
+import { allowedStatuses, managedIn, type EditableTask } from '../task/task-edit.rules';
+import { PLAIN_SOURCES } from '../task-link/task-link.rules';
+
+export type QuickMove = 'start' | 'done' | 'report' | 'approve';
+
+/**
+ * The people who may act on a task: everybody on it, or its lead when the list of people is empty.
+ * ManagementService.assertTaskAccess asks this for 'act', so the buttons and the 403 cannot disagree.
+ */
+export function workersOf(task: { assignedToId?: string | null; assigneeIds?: string[] | null }): string[] {
+  return ((task.assigneeIds?.length ? task.assigneeIds : [task.assignedToId]) ?? []).filter((v): v is string => !!v);
+}
+
+export interface QuickViewer {
+  /** manager, super_admin or admin, as ManagementService.isManager reads it */
+  manager: boolean;
+  employeeId: string | null;
+}
+
+export type QuickTask = EditableTask & { status: string };
+
+const NOT_STARTED = ['pending', 'overdue', 'waiting'];
+/** A request's own decision closes these; the list never does. */
+const DECIDED_ON_THE_RECORD = ['approval_request', 'purchase_request', 'expense_claim', 'leave_request', 'agency_request'];
+
+export function quickMoves(task: QuickTask, viewer: QuickViewer): QuickMove[] {
+  const acts = viewer.manager || (!!viewer.employeeId && workersOf(task).includes(viewer.employeeId));
+  if (!acts) return [];
+  const owner = managedIn(task);
+  if (task.status === 'submitted') {
+    // Approve on the list is the same Approve as on the task page, for the tasks a manager approves.
+    // A request's task is decided on the request, by its approver.
+    return viewer.manager && (owner === 'management' || owner === null) ? ['approve'] : [];
+  }
+  const moves: QuickMove[] = [];
+  if (NOT_STARTED.includes(task.status)) moves.push('start');
+  if (owner === 'management') {
+    if (task.status === 'in_progress' || task.status === 'waiting') moves.push('report');
+  } else if (!DECIDED_ON_THE_RECORD.includes(owner ?? '') && closesHere(task) && allowedStatuses(task).includes('done')) {
+    moves.push('done');
+  }
+  return moves;
+}
+
+/** No record behind it, or one that only says where the task came from: nothing else has to agree to Done. */
+function closesHere(task: QuickTask): boolean {
+  return !task.sourceType || !task.sourceId || PLAIN_SOURCES.includes(task.sourceType);
+}
