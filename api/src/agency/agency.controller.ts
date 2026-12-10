@@ -222,6 +222,21 @@ export class AgencyController {
   }
 
   /**
+   * The Master Agency list's figures per agency - units sold, last sale, projects, visits, calls,
+   * customers brought (owner, 2026-12-10). One answer for every agency, counted in grouped queries.
+   *
+   * Management only, like `performance`: it is every agency's figures side by side, and the owner
+   * called the Master Agency list confidential ("this data base is only for admin user"). A seller
+   * still reads the same figures for each agency they look after, on its own page
+   * (`:id/relationship`). Declared above `:id` for the same reason as everything here.
+   */
+  @Roles('manager', 'super_admin', 'admin')
+  @Get('master-stats')
+  masterStats() {
+    return this.service.masterStats();
+  }
+
+  /**
    * The agency approval queue - the /agency-approvals page.
    *
    * MUST stay above `@Get(':id')`, like `options`, `picker` and `performance`. It was declared
@@ -288,6 +303,15 @@ export class AgencyController {
     return this.service.listStaff(id, user);
   }
 
+  /**
+   * Which units each of the agency's people sold with us, by the deals that name them (2026-12-10).
+   * Same access as the people list beside it: whoever may open the agency.
+   */
+  @Get(':id/staff-sales')
+  staffSales(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.staffSales(user, id);
+  }
+
   @Roles('admin', 'closer')
   @Post(':id/staff')
   addStaff(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: any) {
@@ -319,7 +343,11 @@ export class AgencyController {
     return this.service.resolveMapLink(body?.url ?? '');
   }
 
-  @Roles('admin', 'closer')
+  /**
+   * The Master Agency list's CSV import. Management only since 2026-12-10, with the list itself: the
+   * owner closed the Master Agency list, its export and its import to everyone below management.
+   */
+  @Roles('manager', 'super_admin', 'admin')
   @Post('bulk-import')
   bulkImport(@CurrentUser() user: RequestUser, @Body() body: { rows: any[] }) {
     return this.service.bulkImport(body.rows ?? [], user?.id);

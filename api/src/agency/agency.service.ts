@@ -47,6 +47,23 @@ import {
   ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, phoneCallsWeMadeWhere, theyVisitedUsCount,
   unpricedOpenDeals,
 } from './relationship.rules';
+import {
+  SALE_DATE_BASIS, STAFF_SALES_BASIS, agentNamedWhere, byAgency, countsByAgency, hasAnyFigure, masterFigures,
+  staffSalesOf, wonDealFigures, type MasterFigures, type WonDealRow,
+} from './agency-master.rules';
+
+/**
+ * What the "with us" figures read from a won deal - the agency page, the Master Agency list and the
+ * agency's people all select this, so none of them can count from a different column.
+ */
+const WON_DEAL_SELECT = {
+  unitCount: true, sellingPrice: true, discount: true, projectName: true,
+  // A2 — a rental is reported beside sales value, never inside it
+  dealType: true, rentMonthly: true, rentMonths: true,
+  // the project picked from the list (named by `withProjectNames`), the unit and the dates the last
+  // sale is read from
+  projectId: true, unit: true, soldAt: true, contractDate: true, bookingDate: true,
+} satisfies Prisma.BookingSelect;
 
 // เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค
 function normAgencyTaxId(v?: string | null): string {
@@ -884,11 +901,7 @@ export class AgencyService {
       wonKeys.length
         ? this.prisma.booking.findMany({
             where: { agencyId: id, deletedAt: null, status: { in: wonKeys } },
-            select: {
-              unitCount: true, sellingPrice: true, discount: true, projectName: true,
-              // A2 — a rental is reported beside sales value, never inside it
-              dealType: true, rentMonthly: true, rentMonths: true,
-            },
+            select: WON_DEAL_SELECT,
           })
         : [],
       openKeys.length
@@ -922,12 +935,14 @@ export class AgencyService {
     });
     const open = splitValues(openDealRows);
 
-    const unitsSold = wonDeals.reduce((n, d) => n + (d.unitCount ?? 1), 0);
     // A2 (owner, 2026-10-08) — sales and rental are two figures, never one mixed number. A lease at
     // 30,000 a month for a year is 360,000 against a multi-million sale; adding them would distort
     // this agency's performance and every ranking built on it. See deals/deal-kind.ts.
-    const { salesValue, rentalValue, rentalDeals } = splitValues(wonDeals);
-    const projects = [...new Set(wonDeals.map((d) => d.projectName).filter(Boolean))] as string[];
+    // Counted by agency-master.rules, the rule the Master Agency list counts with (2026-12-10), so
+    // the list and this page cannot disagree. Projects now include a project picked from the list,
+    // not only one typed as "Other".
+    const won = wonDealFigures(await this.withProjectNames(wonDeals));
+    const { unitsSold, salesValue, rentalValue, rentalDeals, projects } = won;
 
     return {
       unitsSold,
@@ -953,6 +968,10 @@ export class AgencyService {
         describePeriod(null, null),
       ),
       dealsWon: wonDeals.length,
+      /** The latest dated won deal: day, project and unit (SALE_DATE_BASIS says which date). */
+      lastSale: won.lastSale,
+      undatedWon: won.undatedWon,
+      saleDateBasis: SALE_DATE_BASIS,
       // Deals still in progress (neither won nor lost) - why units sold can be 0 with deals on the board.
       openDeals: openDealRows.length,
       openUnits: openDealRows.reduce((n, d) => n + (d.unitCount ?? 1), 0),
@@ -979,6 +998,127 @@ export class AgencyService {
       agreementStart: agreementStart?.agreementStartDate ?? null,
       agreementExpiry: agreementStart?.agreementExpiry ?? null,
     };
+  }
+
+  /**
+   * The Master Agency list's figures, for every agency at once (owner, 2026-12-10: "how many units
+   * they sold for us, what is the last sales, which projects, how many time we visited them, call
+   * them, they bring us customer").
+   *
+   * By the agency page's own definitions (`relationship` above) through the same rules
+   * (agency-master.rules, relationship.rules), so a number on the list is the number on the page it
+   * opens. Counted by the database in ten queries at most, grouped by agency, however many agencies there
+   * are - never one query per row.
+   *
+   * Management only (the controller), like the list itself: it is every agency's figures side by
+   * side, which the owner called confidential. An agency with nothing to show is left out of the
+   * answer rather than sent as a row of zeros; the page reads a missing agency as zeros.
+   */
+  async masterStats() {
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
+    const anyAgency = { not: null } as const;
+    const [won, visits, callText, phone, office, attended, withVisit, leads] = await Promise.all([
+      wonKeys.length
+        ? this.prisma.booking.findMany({
+            where: { agencyId: anyAgency, deletedAt: null, status: { in: wonKeys } },
+            select: { agencyId: true, ...WON_DEAL_SELECT },
+          })
+        : Promise.resolve([]),
+      this.prisma.visitPlan.groupBy({ by: ['agencyId'], where: physicalVisitWhere(), _count: { _all: true }, _max: { planDate: true } }),
+      this.prisma.visitPlan.groupBy({ by: ['agencyId'], where: callTextWhere(), _count: { _all: true } }),
+      this.prisma.callHistory.groupBy({ by: ['agencyId'], where: phoneCallsWeMadeWhere(anyAgency), _count: { _all: true } }),
+      this.prisma.officeVisit.groupBy({ by: ['agencyId'], where: officeVisitsOfAgencyWhere(anyAgency), _count: { _all: true } }),
+      this.prisma.appointment.findMany({
+        where: { agencyId: anyAgency, deletedAt: null, status: { in: [...ATTENDED_APPOINTMENT_STATUSES] } },
+        select: { id: true, agencyId: true },
+      }),
+      this.prisma.officeVisit.findMany({ where: { deletedAt: null, appointmentId: anyAgency }, select: { appointmentId: true } }),
+      this.prisma.customerLead.groupBy({ by: ['agencyId'], where: { agencyId: anyAgency }, _count: { _all: true } }),
+    ]);
+
+    // `plan_date` is a calendar date (UTC midnight), so its day is the UTC one.
+    const lastVisitWeMade = new Map<string, string>();
+    for (const g of visits) {
+      const d = g._max?.planDate;
+      if (g.agencyId && d) lastVisitWeMade.set(g.agencyId, new Date(d).toISOString().slice(0, 10));
+    }
+    const attendedAppointments = new Map<string, string[]>();
+    for (const a of attended) {
+      if (!a.agencyId) continue;
+      attendedAppointments.set(a.agencyId, [...(attendedAppointments.get(a.agencyId) ?? []), a.id]);
+    }
+    const inputs = {
+      wonDeals: byAgency(await this.withProjectNames(won as WonDealRow[])),
+      visitsWeMade: countsByAgency(visits),
+      lastVisitWeMade,
+      callTextActivities: countsByAgency(callText),
+      phoneCalls: countsByAgency(phone),
+      officeVisits: countsByAgency(office),
+      attendedAppointments,
+      appointmentIdsWithOfficeVisit: new Set(withVisit.map((v) => v.appointmentId).filter((x): x is string => !!x)),
+      customersBrought: countsByAgency(leads),
+    };
+    const ids = new Set<string>([
+      ...inputs.wonDeals.keys(), ...inputs.visitsWeMade.keys(), ...inputs.callTextActivities.keys(),
+      ...inputs.phoneCalls.keys(), ...inputs.officeVisits.keys(), ...attendedAppointments.keys(),
+      ...inputs.customersBrought.keys(),
+    ]);
+    const agencies: Record<string, MasterFigures> = {};
+    for (const id of ids) {
+      const f = masterFigures(id, inputs);
+      if (hasAnyFigure(f)) agencies[id] = f;
+    }
+    return {
+      agencies,
+      basis: {
+        units: 'Won deals only, a deal counting its number of units. A held or cancelled unit is not a sale.',
+        saleDate: SALE_DATE_BASIS,
+        visits: 'Completed visits to the agency, not Call / Text activities.',
+        calls: PHONE_CALLS_BASIS,
+        customers: 'Leads registered to the agency.',
+      },
+    };
+  }
+
+  /**
+   * Which units each of the agency's own people sold with us (owner, 2026-12-10: "add also the
+   * staff of agency contacts ... see which units him sold with us").
+   *
+   * Won deals of this agency, put to a person by the deal's own agent fields (agency-master.rules
+   * `staffSalesOf`). `recorded` is false when no deal of this agency names anybody - then a "0" for a
+   * person would be a guess, and the page says "Not recorded" instead.
+   */
+  async staffSales(user: RequestUser, agencyId: string) {
+    await this.assertAgencyAccess(agencyId, user);
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
+    const [staff, won, named] = await Promise.all([
+      this.prisma.agencyStaff.findMany({ where: { agencyId }, select: { id: true, name: true } }),
+      wonKeys.length
+        ? this.prisma.booking.findMany({
+            where: { agencyId, deletedAt: null, status: { in: wonKeys } },
+            select: { ...WON_DEAL_SELECT, agencyStaffId: true, agentName: true },
+          })
+        : Promise.resolve([]),
+      this.prisma.booking.count({ where: agentNamedWhere(agencyId) }),
+    ]);
+    const { byStaff, unmatched } = staffSalesOf(staff, await this.withProjectNames(won as WonDealRow[]));
+    return { recorded: named > 0, byStaff, unmatched, basis: STAFF_SALES_BASIS, saleDateBasis: SALE_DATE_BASIS };
+  }
+
+  /**
+   * A deal's project by name. `Booking` keeps only `projectId` - there is no relation to `Project`
+   * to select through - so one lookup names every project the rows mention. Before this the agency
+   * page read `projectName` alone, which is filled only for an "Other" project, and an agency that
+   * sold in projects picked from the list showed no projects at all.
+   */
+  private async withProjectNames<T extends { projectId?: string | null }>(rows: T[]): Promise<(T & { project: { name: string } | null })[]> {
+    const ids = [...new Set(rows.map((r) => r.projectId).filter((x): x is string => !!x))];
+    const names = new Map<string, string>(
+      ids.length
+        ? (await this.prisma.project.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((p) => [p.id, p.name])
+        : [],
+    );
+    return rows.map((r) => ({ ...r, project: r.projectId && names.has(r.projectId) ? { name: names.get(r.projectId) as string } : null }));
   }
 
   /**
