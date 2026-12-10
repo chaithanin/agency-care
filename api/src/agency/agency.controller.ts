@@ -4,6 +4,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { AgencyService } from './agency.service';
 import { AgencyScoreService } from './agency-score.service';
+import { CustomersBroughtService } from './customers-brought.service';
 import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
@@ -16,6 +17,7 @@ export class AgencyController {
     private service: AgencyService,
     private agencyScoreService: AgencyScoreService,
     private storage: StorageService,
+    private customersBrought: CustomersBroughtService,
   ) {}
 
   // อัพโหลดเอกสารสัญญาของ agency → เก็บใน private bucket (คืน object path ไม่ใช่ public URL)
@@ -320,6 +322,16 @@ export class AgencyController {
   @Get(':id/staff-sales')
   staffSales(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.service.staffSales(user, id);
+  }
+
+  /**
+   * Every customer this agency has brought us, one row each, from its leads, office visits, appointments
+   * and deals (owner, 2026-12-10). Whoever may open the agency; another seller's customer comes back as a
+   * name and dates only. See customers-brought.rules.ts.
+   */
+  @Get(':id/customers-brought')
+  customersBroughtList(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.customersBrought.forAgency(user, id);
   }
 
   @Roles('admin', 'closer')
