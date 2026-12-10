@@ -75,6 +75,9 @@ export const autoTaskTitle = (spec: AutoTaskSpec, agencyName: string) =>
 export function autoTaskWhere(agencyId: string) {
   return {
     type: 'auto' as const,
+    // Not the plan task, nor a question from the chat (onboarding-work.rules.ts): both carry the
+    // onboarding too, but they are linked by their source and are not one of these four.
+    sourceType: null,
     OR: [
       { onboardingId: agencyId },
       { agencyId, onboardingId: null, title: { startsWith: AUTO_TASK_TITLE_PREFIX } },

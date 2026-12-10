@@ -1,6 +1,6 @@
 import { onTaskWhere } from '../task/task-people.rules';
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
-import { TaskStatus } from '@prisma/client';
+import { Prisma, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { businessDay, businessDayStart, businessInstants, dayRangeFilter, endOfDayExclusive, parseDayUTC } from '../common/day-range';
@@ -17,8 +17,32 @@ import { NotificationService } from '../notification/notification.service';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { PRIVATE_TASK_SELECT, maySeeTask, seenBy, taskViewer } from '../task/task-private.rules';
+import { CustomerSightService, NOT_YOUR_AGENCY, NOT_YOUR_CUSTOMER } from '../common/customer-sight';
+import { dealSightWhere, officeVisitSightWhere, sightIds, sightService } from '../common/sight-ids';
 
 const DAY = 86400000;
+
+/** Who is reading the feed: enough of the signed-in account to know their sight. */
+export type FeedViewer = Pick<RequestUser, 'id'> & Partial<Pick<RequestUser, 'role' | 'activeRole' | 'employeeId' | 'name'>>;
+
+/** Each feed source's rows in a viewer's sight, keyed by the prefix of its feed id. */
+interface FeedSight {
+  cr: Prisma.CustomerRecordWhereInput;
+  task: Prisma.TaskWhereInput;
+  vr: Prisma.VisitReportWhereInput;
+  ci: Prisma.VisitCheckinWhereInput;
+  bk: Prisma.BookingWhereInput;
+  ov: Prisma.OfficeVisitWhereInput;
+  dep: Prisma.AgencyDepositWhereInput;
+  au: Prisma.AuditLogWhereInput;
+}
+
+/** The refusal for a feed item about somebody else's customer or agency, by the kind of item. */
+const NOT_YOUR_ACTIVITY = 'This activity is about a customer or an agency that is not yours.';
+const FEED_REFUSAL: Record<string, string> = {
+  cr: NOT_YOUR_CUSTOMER, bk: NOT_YOUR_CUSTOMER, ov: NOT_YOUR_CUSTOMER,
+  vr: NOT_YOUR_AGENCY, ci: NOT_YOUR_AGENCY, dep: NOT_YOUR_AGENCY,
+};
 
 /**
  * Statuses that are NOT open work. `done` is finished; `cancelled` is a task somebody decided
@@ -34,6 +58,75 @@ export class HomeService {
     private notif: NotificationService,
     private realtime: RealtimeGateway,
   ) {}
+
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= sightService(this.prisma));
+  }
+
+  /**
+   * What of each feed source this viewer may see (owner, 2026-12-10: "every seller can only see this
+   * customer and agency list" — common/customer-sight.ts). `null` for a manager, who sees all of it.
+   *
+   * Anyone else sees their own work — what they (or, for a team lead, their team) did, were assigned
+   * or are on — and the work of others about a customer or an agency in their sight. Announcements are
+   * nobody's customer and are not limited here. The feed used to be the whole company's activity, with
+   * every customer's and agency's name on it, for anybody signed in.
+   *
+   * The SAME filter lists the feed and decides whether one item opens (`assertFeedItem`), so a card on
+   * the feed always opens and nothing off it does.
+   */
+  private async feedSight(viewer: FeedViewer): Promise<FeedSight | null> {
+    const ids = await sightIds(this.prisma, await this.sight.sightFor(viewer));
+    if (ids.all) return null;
+    const { userIds, employeeIds, leadIds, agencyIds } = ids;
+    return {
+      cr: { OR: [{ createdById: { in: userIds } }, { customerLeadId: { in: leadIds } }] },
+      task: {
+        OR: [
+          { assignedToId: { in: employeeIds } },
+          { assigneeIds: { hasSome: employeeIds } },
+          // a task keeps its creator as a User id or an Employee id (task-private.rules)
+          { createdById: { in: [...userIds, ...employeeIds] } },
+          { agencyId: { in: agencyIds } },
+          { customerLeadId: { in: leadIds } },
+        ],
+      },
+      vr: { visitPlan: { OR: [{ employeeId: { in: employeeIds } }, { agencyId: { in: agencyIds } }] } },
+      ci: { OR: [{ employeeId: { in: employeeIds } }, { visitPlan: { agencyId: { in: agencyIds } } }] },
+      bk: dealSightWhere(ids)!,
+      ov: officeVisitSightWhere(ids)!,
+      // a deposit is on a prospective agency; its person is the one it is assigned to
+      dep: { lead: { assignedToId: { in: [...employeeIds, ...userIds] } } },
+      au: {
+        OR: [
+          { userId: { in: userIds } },
+          { entity: { in: ['agency', 'agency_matrix'] }, entityId: { in: agencyIds } },
+          { entity: 'customer_lead', entityId: { in: leadIds } },
+        ],
+      },
+    };
+  }
+
+  /**
+   * Refuse one feed item outside the viewer's sight, with the same filter the feed lists by. An id
+   * that does not exist at all is left to the caller's own "not found".
+   */
+  private async assertFeedItem(prefix: string, id: string, viewer: FeedViewer): Promise<void> {
+    const tables: Record<string, string> = {
+      cr: 'customerRecord', task: 'task', vr: 'visitReport', ci: 'visitCheckin',
+      bk: 'booking', ov: 'officeVisit', dep: 'agencyDeposit', au: 'auditLog',
+    };
+    const table = tables[prefix];
+    if (!table) return; // an announcement, or a kind with no loader
+    const fs = await this.feedSight(viewer);
+    if (!fs) return;
+    const model = (this.prisma as unknown as Record<string, { findFirst(a: unknown): Promise<unknown> }>)[table];
+    const seen = await model.findFirst({ where: { AND: [{ id }, fs[prefix as keyof FeedSight]] }, select: { id: true } });
+    if (seen) return;
+    const exists = await model.findFirst({ where: { id }, select: { id: true } });
+    if (exists) throw new ForbiddenException(FEED_REFUSAL[prefix] ?? NOT_YOUR_ACTIVITY);
+  }
 
   private async resolveEmployee(userId: string) {
     return this.prisma.employee.findFirst({ where: { userId }, select: { id: true, name: true, teamId: true } });
@@ -62,8 +155,11 @@ export class HomeService {
   }
 
   /** Unified activity feed — aggregates recent events from customer records + tasks + visit reports. */
-  async feed(userId: string, params: { type?: string; scope?: string; limit?: string; from?: string; to?: string; person?: string }) {
+  async feed(viewer: FeedViewer, params: { type?: string; scope?: string; limit?: string; from?: string; to?: string; person?: string }) {
+    const userId = viewer.id;
     const emp = await this.resolveEmployee(userId);
+    // the viewer's sight, applied inside each source's query (null = a manager, everything)
+    const fs = await this.feedSight(viewer);
     const limit = Math.min(500, Number(params.limit ?? 40));
     const type = params.type && params.type !== 'all' ? params.type : undefined;
     const posts: any[] = [];
@@ -87,7 +183,7 @@ export class HomeService {
       // (zoho_owner, zoho_interest, attribution, zoho_link, contact, address...) showed as
       // "System" activity that nobody did and that could not be opened (owner, 2026-12-05).
       const recs = await this.prisma.customerRecord.findMany({
-        where: { kind: type ?? { in: [...FEED_RECORD_KINDS] }, ...byUser('createdById') },
+        where: { kind: type ?? { in: [...FEED_RECORD_KINDS] }, ...byUser('createdById'), ...(fs ? { AND: [fs.cr] } : {}) },
         orderBy: { createdAt: 'desc' }, take: 200,
       });
       const leadIds = [...new Set(recs.map((r) => r.customerLeadId))];
@@ -118,7 +214,7 @@ export class HomeService {
     if (!type || ['task', 'activity'].includes(type)) {
       const tasks = await this.prisma.task.findMany({
         where: {
-          AND: [await seenBy(this.prisma, userId)],
+          AND: [await seenBy(this.prisma, userId), ...(fs ? [fs.task] : [])],
           ...(who ? { OR: [{ assignedToId: who.employeeId }, { assigneeIds: { has: who.employeeId } }, { createdById: who.userId }] } : {}),
         },
         orderBy: { updatedAt: 'desc' }, take: 100,
@@ -145,7 +241,8 @@ export class HomeService {
     // visit reports (activity)
     if (!type || ['activity', 'call', 'text'].includes(type)) {
       const reports = await this.prisma.visitReport.findMany({
-        where: { summary: { not: null }, ...(who ? { visitPlan: { employeeId: who.employeeId } } : {}) }, orderBy: { createdAt: 'desc' }, take: 60,
+        where: { summary: { not: null }, ...(who ? { visitPlan: { employeeId: who.employeeId } } : {}), ...(fs ? { AND: [fs.vr] } : {}) },
+        orderBy: { createdAt: 'desc' }, take: 60,
         include: {
           visitPlan: {
             include: {
@@ -177,7 +274,7 @@ export class HomeService {
     if (!type || ['booking'].includes(type)) {
       const bookings = await this.prisma.booking.findMany({
         // ดีลที่ลบแล้ว + ข้อมูล legacy ที่ import เข้ามา ต้องไม่ขึ้น feed (ให้ตรงกับ /deals)
-        where: { deletedAt: null, dataScope: { not: 'legacy' }, ...byUser('saleId') },
+        where: { deletedAt: null, dataScope: { not: 'legacy' }, ...byUser('saleId'), ...(fs ? { AND: [fs.bk] } : {}) },
         orderBy: { createdAt: 'desc' }, take: 50,
       });
       const agIds = [...new Set(bookings.map((b) => b.agencyId).filter(Boolean) as string[])];
@@ -206,6 +303,7 @@ export class HomeService {
     // a deposit names no person, so it has no place in one person's feed
     if (!who && (!type || ['deposit'].includes(type))) {
       const deposits = await this.prisma.agencyDeposit.findMany({
+        ...(fs ? { where: fs.dep } : {}),
         orderBy: { createdAt: 'desc' }, take: 50,
         include: { lead: { select: { agencyName: true } } },
       });
@@ -223,7 +321,11 @@ export class HomeService {
     // office visits (ลูกค้าเข้าออฟฟิศ — Walk-in/นัดหมาย/ชำระเงิน/เอกสาร/ติดตามงาน)
     if (!type || ['office_visit', 'visit'].includes(type)) {
       const ovs = await this.prisma.officeVisit.findMany({
-        where: { deletedAt: null, ...(who ? { OR: [{ saleId: who.userId }, { saleIds: { has: who.userId } }, { createdById: who.userId }] } : {}) },
+        where: {
+          deletedAt: null,
+          ...(who ? { OR: [{ saleId: who.userId }, { saleIds: { has: who.userId } }, { createdById: who.userId }] } : {}),
+          ...(fs ? { AND: [fs.ov] } : {}),
+        },
         orderBy: { visitAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]);
       const agIds = [...new Set(ovs.map((o) => o.agencyId).filter(Boolean) as string[])];
@@ -259,7 +361,7 @@ export class HomeService {
         // agency_matrix: ticks made in the Agency Matrix (owner, 2026-12-01) - see matrixFeedEntry
         : { entity: { in: ['agency', 'appointment', 'booking', 'office_visit', 'customer_lead', 'visit_plan', 'plans', 'agency_location', 'agency_matrix'] } };
       const audits = await this.prisma.auditLog.findMany({
-        where: { ...(entWhere as any), ...byUser('userId') },
+        where: { ...(entWhere as any), ...byUser('userId'), ...(fs ? { AND: [fs.au] } : {}) },
         orderBy: { createdAt: 'desc' }, take: 150,
         include: { user: { select: { name: true, photoUrl: true } } },
       }).catch(() => [] as any[]);
@@ -368,7 +470,7 @@ export class HomeService {
     // Site-visit check-ins (เข้าเยี่ยม agency หน้างาน) — sale ที่เช็คอินจริง
     if (!type || ['visit', 'activity'].includes(type)) {
       const checkins = await this.prisma.visitCheckin.findMany({
-        where: byEmp('employeeId'),
+        where: { ...byEmp('employeeId'), ...(fs ? { AND: [fs.ci] } : {}) },
         orderBy: { checkinAt: 'desc' }, take: 60,
         include: {
           employee: { select: { name: true, user: { select: { photoUrl: true } } } },
@@ -437,7 +539,7 @@ export class HomeService {
           return true;
         });
     inRange.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
-    void emp; // scope filtering hook (Me/team) — extend when owners are populated
+    void emp; // the sight above is the scope; `person` narrows it to one person's work
     // "Call" and "Text" are kinds, not sources: the plan rows above were fetched for both.
     const kinded = type === 'call' || type === 'text' ? inRange.filter((p) => p.kind === type) : inRange;
     // Fold BEFORE the limit, so 40 cards means 40 things that happened, not 40 checklist ticks.
@@ -821,10 +923,13 @@ export class HomeService {
    * คลิกรายการใน feed แล้วดูรายละเอียด
    * จุดสำคัญคือ audit log — feed บอกแค่ "Changed: outcome" แต่ของจริงมี before/after อยู่
    */
-  async feedDetail(feedId: string, viewerId?: string) {
+  async feedDetail(feedId: string, viewer: FeedViewer) {
     const [prefix, ...rest] = String(feedId).split('-');
     const id = rest.join('-');
     if (!id) throw new NotFoundException('Item not found');
+    // only what the viewer's feed could list opens (owner, 2026-12-10)
+    await this.assertFeedItem(prefix, id, viewer);
+    const viewerId = viewer.id;
 
     if (prefix === 'au') {
       const a = await this.prisma.auditLog.findUnique({
@@ -1253,8 +1358,10 @@ export class HomeService {
     }
   }
 
-  /** The comments on one feed item, oldest first — the order a conversation reads in. */
-  async feedComments(feedId: string) {
+  /** The comments on one feed item, oldest first — the order a conversation reads in. Same sight as the item. */
+  async feedComments(feedId: string, viewer: FeedViewer) {
+    const [prefix, ...rest] = String(feedId).split('-');
+    if (rest.length) await this.assertFeedItem(prefix, rest.join('-'), viewer);
     const rows = await this.prisma.feedComment.findMany({
       where: { feedId },
       orderBy: { createdAt: 'asc' },
@@ -1284,7 +1391,7 @@ export class HomeService {
     if (text.length > 2000) throw new BadRequestException('A comment is at most 2000 characters');
     // The item has to exist. Without this, a typo'd id quietly accumulates comments on a feed
     // item nobody can ever open.
-    await this.feedDetail(feedId, user.id);
+    await this.feedDetail(feedId, user);
 
     const row = await this.prisma.feedComment.create({
       data: { feedId, userId: user.id, message: text },

@@ -169,10 +169,13 @@ describe('the dry run writes no customer', () => {
 });
 
 describe('Contacts page: a seller sees only the contacts of their own customers (decision 6)', () => {
-  it('non-managers are scoped by their employee id; none → nothing', () => {
+  // Owner, 2026-12-10 (common/customer-sight.ts): "their own" is now the shared sight — customers they
+  // sell or close, their team's if they lead it, their deals' — and agency contacts follow it too.
+  it('non-managers are scoped by their sight, customers and agencies both', () => {
     const ctl = readFileSync(join(__dirname, '..', '..', 'src', 'customer-lead', 'customer-lead.controller.ts'), 'utf8');
-    expect(ctl).toMatch(/viewerEmployeeId: emp\?\.id \?\? '__none__'/);
+    expect(ctl).toMatch(/allContacts\(\{ search, sight: await this\.svc\.sightFor\(req\.user\) \}\)/);
     const svc = readFileSync(join(__dirname, '..', '..', 'src', 'customer-lead', 'customer-lead.service.ts'), 'utf8');
-    expect(svc).toMatch(/ownerIds \?\? \[\]\)\.includes\(params\.viewerEmployeeId!\)/);
+    expect(svc).toMatch(/customerLeadId: \{ in: ids\.leadIds \}/);
+    expect(svc).toMatch(/\.\.\.\(inAgencies \? \{ AND: \[inAgencies\] \} : \{\}\)/);
   });
 });

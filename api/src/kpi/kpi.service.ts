@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
 import { NOT_PHYSICAL_TEMPLATES, physicalVisitWhere } from '../common/reporting-metrics'
 import { OFF_PLAN_STATUSES, workedWhere } from '../common/activity-progress';
@@ -8,6 +8,9 @@ import { TARGET_KEYS, cleanTarget, monthEndOf } from '../manager-report/manager-
 import { maySeeTask, taskViewer } from '../task/task-private.rules';
 import { WorkKind, WorkSum, byPerson, newestFirst, sumOf } from '../work-ledger/work-ledger.rules';
 import { WorkLedgerService } from '../work-ledger/work-ledger.service';
+import { NOT_YOUR_AGENCY, type CustomerSightService } from '../common/customer-sight';
+import type { RequestUser } from '../common/current-user.decorator';
+import { assertPersonInSight, sightServiceFor } from '../report/report-sight';
 
 /**
  * The KPI figures and the work each one counts (2026-12-08: "this data is not correct, not synced, need
@@ -55,6 +58,32 @@ export class KpiService {
   }
 
   constructor(private prisma: PrismaService, private ledger: WorkLedgerService) {}
+
+  /** The shared rule (common/customer-sight.ts), built lazily: tests construct this service by hand. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= sightServiceFor(this.prisma));
+  }
+
+  /**
+   * Whose KPI a person may read (owner, 2026-12-10): anybody's for a manager, their team's for the
+   * leader set on a team (Team.leaderId), their own for everybody else. The routes took any id, so a
+   * salesperson could open a colleague's records - agencies, customers, rooms - by changing the URL.
+   */
+  async assertMayView(user: RequestUser, employeeId: string): Promise<void> {
+    assertPersonInSight(await this.sight.sightFor(user, { deals: false }), employeeId);
+  }
+
+  /** The employees whose rows a team summary shows: `null` = everybody. */
+  async peopleFor(user: RequestUser): Promise<string[] | null> {
+    const s = await this.sight.sightFor(user, { deals: false });
+    return s.all ? null : s.employeeIds;
+  }
+
+  /** An agency's KPI is the agency's own figures: only for an agency in sight. */
+  async assertAgency(user: RequestUser, agencyId: string): Promise<void> {
+    if (!(await this.sight.canSeeAgency(user, agencyId))) throw new ForbiddenException(NOT_YOUR_AGENCY);
+  }
 
   /** The month's work of everyone, read once: per person, and how many activities each has. */
   private async monthWork(period: string) {
@@ -175,10 +204,14 @@ export class KpiService {
   }
 
   // Get KPI for all employees in a period (team summary)
-  async getTeamKpi(period: string, teamId?: string) {
+  async getTeamKpi(period: string, teamId?: string, only?: string[] | null) {
     const employees = await this.prisma.employee.findMany({
       // include closers too — they do field visits and belong to the team summary
-      where: { isActive: true, position: { in: [...FIELD_VISIT_POSITIONS] as never }, ...(teamId ? { teamId } : {}) },
+      // `only`: the people the reader may see (owner, 2026-12-10); null/undefined = everybody
+      where: {
+        isActive: true, position: { in: [...FIELD_VISIT_POSITIONS] as never }, ...(teamId ? { teamId } : {}),
+        ...(only ? { id: { in: only } } : {}),
+      },
       select: { id: true, name: true, code: true, teamId: true },
     })
 

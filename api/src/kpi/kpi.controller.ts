@@ -30,34 +30,42 @@ export class KpiController {
     return this.service.setTargetBulk(employeeIds ?? [], p, dto)
   }
 
+  /** Everybody for a manager; a team leader's team; otherwise only the reader (owner, 2026-12-10). */
   @Get('team')
-  getTeam(@Query('period') period: string, @Query('teamId') teamId?: string) {
+  async getTeam(@CurrentUser() user: RequestUser, @Query('period') period: string, @Query('teamId') teamId?: string) {
     const p = period ?? new Date().toISOString().slice(0, 7)
-    return this.service.getTeamKpi(p, teamId)
+    return this.service.getTeamKpi(p, teamId, await this.service.peopleFor(user))
   }
 
   @Roles('admin', 'closer')
   @Get('closer/:id')
-  getCloser(@Param('id') id: string, @Query('period') period: string) {
+  async getCloser(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('period') period: string) {
     const p = period ?? new Date().toISOString().slice(0, 7)
+    await this.service.assertMayView(user, id)
     return this.service.getCloserKpi(id, p)
   }
 
+  // Self, a team leader's team, or anybody for a manager (owner, 2026-12-10)
   @Get('employee/:id')
-  getEmployee(@Param('id') id: string, @Query('period') period: string) {
+  async getEmployee(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('period') period: string) {
     const p = period ?? new Date().toISOString().slice(0, 7)
+    await this.service.assertMayView(user, id)
     return this.service.getEmployeeKpi(id, p)
   }
 
-  // Drill-down: records เบื้องหลังตัวเลข KPI
+  // Drill-down: records เบื้องหลังตัวเลข KPI — the same people as above; a 403 says why, so the
+  // dialog shows a reason instead of an empty list that reads as "did nothing"
   @Get('employee/:id/activities')
-  getActivities(@Param('id') id: string, @Query('period') period: string, @Query('type') type: string, @CurrentUser('id') userId?: string) {
+  async getActivities(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('period') period: string, @Query('type') type: string) {
     const p = period ?? new Date().toISOString().slice(0, 7)
-    return this.service.getActivities(id, p, type ?? 'visit', userId)
+    await this.service.assertMayView(user, id)
+    return this.service.getActivities(id, p, type ?? 'visit', user.id)
   }
 
+  // An agency in the reader's sight only: their own, their deals', their team's if they lead one
   @Get('agency/:id')
-  getAgency(@Param('id') id: string) {
+  async getAgency(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    await this.service.assertAgency(user, id)
     return this.service.getAgencyKpi(id)
   }
 

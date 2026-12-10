@@ -92,7 +92,8 @@ function prismaMock(visits: Visit[]) {
 
 describe('CRM 360 visitor flow with Gallery Appointments', () => {
   const run = (mode?: string) =>
-    new Crm360Service(prismaMock(VISITS) as never).daily({} as never, { dateFrom: '2026-09-22', dateTo: '2026-09-22', mode });
+    // a manager: the whole company's visits (a seller's sight: test/sight/seller-sight-sa.spec.ts)
+    new Crm360Service(prismaMock(VISITS) as never).daily({ id: 'u-boss', role: 'manager' } as never, { dateFrom: '2026-09-22', dateTo: '2026-09-22', mode });
 
   it('splits the Direct branch into Online / Call / Walk-in — old "Direct Call" visits in Call', async () => {
     const r = await run();

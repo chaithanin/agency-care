@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { AgencyService } from './agency.service';
 import { AgencyController } from './agency.controller';
 import { AgencyScoreService } from './agency-score.service';
+import { CustomersBroughtService } from './customers-brought.service';
 import { NotificationModule } from '../notification/notification.module';
 import { StorageModule } from '../storage/storage.module';
 import { IntegrationModule } from '../integration/integration.module';
@@ -12,7 +13,7 @@ import { LineRichMenuModule } from '../line-rich-menu/line-rich-menu.module';
   // AgencyOnboardingModule depends on Prisma and Audit only, so importing it here cannot loop.
   imports: [NotificationModule, StorageModule, IntegrationModule, LineRichMenuModule, AgencyOnboardingModule],
   controllers: [AgencyController],
-  providers: [AgencyService, AgencyScoreService],
+  providers: [AgencyService, AgencyScoreService, CustomersBroughtService],
   exports: [AgencyService, AgencyScoreService],
 })
 export class AgencyModule {}

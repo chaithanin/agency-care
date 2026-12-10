@@ -4,7 +4,7 @@ import { Alert, Box, Chip, Paper, Stack, Tab, Tabs, Tooltip, Typography, useMedi
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import { api, errMsg } from '../../../api/client';
 import EmptyState from '../../../components/EmptyState';
-import { FOLLOW_UPS, STATES, arrives, respondIoNote, withoutTab, type ChatPage, type Setup } from '../../../utils/inbox';
+import { FOLLOW_UPS, STATES, arrives, respondIoNote, spaceParams, withoutTab, type ChatPage, type InboxSpace, type Setup } from '../../../utils/inbox';
 import { ChannelIcon } from './ChannelAvatar';
 import ChatList, { FILTER_KEYS } from './ChatList';
 import ChatPane from './ChatPane';
@@ -14,7 +14,7 @@ import { useInboxRefresh } from './useInboxRefresh';
  * List: the filters on top, the chats on the left, the open chat on the right. On a phone the chat
  * takes the whole page and Back returns to the list.
  */
-export default function ListView({ setup, onSetupChanged }: { setup: Setup; onSetupChanged: () => void }) {
+export default function ListView({ space, setup, onSetupChanged }: { space: InboxSpace; setup: Setup; onSetupChanged: () => void }) {
   const [sp, setSp] = useSearchParams();
   const { state: step } = useLocation() as { state: { fromList?: boolean } | null };
   const navigate = useNavigate();
@@ -32,7 +32,8 @@ export default function ListView({ setup, onSetupChanged }: { setup: Setup; onSe
   // the address and the filters of this moment: a save that began in another chat ends by asking about these
   const now = useRef(sp);
   now.current = sp;
-  const query = new URLSearchParams([...sp].filter(([k, v]) => v && FILTER_KEYS.includes(k))).toString();
+  // the inbox is not a filter in the address: it is the page itself
+  const query = new URLSearchParams([...sp].filter(([k, v]) => v && FILTER_KEYS.includes(k)).concat(Object.entries(spaceParams(space)))).toString();
   const latest = useRef(query);
   latest.current = query;
   const load = useCallback(() => {
@@ -108,7 +109,7 @@ export default function ListView({ setup, onSetupChanged }: { setup: Setup; onSe
       <Paper variant="outlined" sx={{ display: 'flex', overflow: 'hidden', height: { xs: chatId ? 'calc(100dvh - 92px)' : 'calc(100dvh - 190px)', md: 'calc(100dvh - 305px)' }, minHeight: { xs: 460, md: 540 } }}>
         {/* on a phone the list is out of sight behind the open chat, and is found again where it was left */}
         <Box sx={{ width: { xs: '100%', md: 360, xl: 400 }, flexShrink: 0, borderRight: { md: '1px solid' }, borderColor: { md: 'divider' }, minHeight: 0, display: narrow && chatId ? 'none' : 'flex' }}>
-          <ChatList setup={setup} data={data} error={error} onRetry={load} params={sp} onFilter={set} openId={chatId} onOpen={open} onChanged={() => { refresh(); onSetupChanged(); }} />
+          <ChatList space={space} setup={setup} data={data} error={error} onRetry={load} params={sp} onFilter={set} openId={chatId} onOpen={open} onChanged={() => { refresh(); onSetupChanged(); }} />
         </Box>
         {(!narrow || chatId) && (
           <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>

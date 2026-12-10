@@ -33,6 +33,7 @@ import type {
 import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
 import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 import { isAboveSales } from '../common/role-access';
+import { canSeeTask, taskScopeFor, taskScopeWhere } from './task-sight';
 import {
   TaskActor, allowedStatuses, canChangeTask, fieldRefusal, managedIn, mayOpenTask, statusChangeRefusal,
 } from './task-edit.rules';
@@ -40,19 +41,8 @@ import {
   TaskViewer, auditTitle, deletedTaskRecord, maySeeTask, privateChoice, privateOwnerAfter, privateOwnerFor, seenTaskWhere, taskViewer, visibilityOf,
 } from './task-private.rules';
 
-/**
- * May this person see this task? The list's rule (`list`), for one task. Management is decided by
- * the caller and never reaches here.
- */
-export function canSeeTask(
-  role: string,
-  me: { id: string; teamId: string | null },
-  task: { assignedToId?: string | null; assigneeIds?: string[] | null; assignedTo?: { teamId?: string | null } | null },
-): boolean {
-  const involved = task.assignedToId === me.id || (task.assigneeIds ?? []).includes(me.id);
-  if (role === 'closer' && me.teamId) return involved || task.assignedTo?.teamId === me.teamId;
-  return involved;
-}
+/** May this person see this task? The list's rule, for one task — it lives in task-sight.ts. */
+export { canSeeTask } from './task-sight';
 
 /** The origin ids only server code may put on a task - see `TaskService.create`. */
 export interface OwnedOrigin { dealId?: string; sourceType?: string; sourceId?: string; customerLeadId?: string }
@@ -476,16 +466,11 @@ export class TaskService {
     // เก็บเงื่อนไขเป็น AND — ถ้าเขียน where.OR ทับกัน ขอบเขตสิทธิ์จะถูกล้างโดยตัวกรอง
     const and: Prisma.TaskWhereInput[] = [seenTaskWhere(await taskViewer(this.prisma, user.id))];
 
-    // RBAC ใช้ role จริง (ไม่ใช่ activeRole) — manager/super_admin/admin เห็นทุก task เสมอ
-    if (user.role === 'sales') {
-      const emp = await this.callerEmployee(user.id);
-      and.push(involves(emp.id));
-    } else if (user.role === 'closer') {
-      const emp = await this.callerEmployee(user.id);
-      // and the requests this team leader sent to people outside the team (owner, 2026-12-08)
-      const asked: Prisma.TaskWhereInput = { createdById: emp.id, AND: [TEAM_REQUEST_WHERE] };
-      and.push({ OR: [emp.teamId ? { assignedTo: { teamId: emp.teamId } } : involves(emp.id), asked] });
-    }
+    // Whose tasks: task-sight.ts (owner, 2026-12-10). Management sees every task; every other role
+    // is scoped. Before, only `sales` and `closer` were, and staff, read_only, hr and the rest fell
+    // through to every task in the company, with its customer and its agency.
+    const scope = await taskScopeFor(this.prisma, user);
+    if (scope) and.push(taskScopeWhere(scope));
 
     // `?status=overdue` (the Overdue counter on this page links here) means the one definition of
     // overdue, not the stored status: the nightly roll-over turns that status back into `pending`
@@ -525,10 +510,9 @@ export class TaskService {
   }
 
   /**
-   * One task, by the same rule the list uses to decide whose tasks a person sees: management sees
-   * every task; a closer, the tasks of their team (or their own, without a team); a salesperson,
-   * the tasks they are on. Anybody else is told it does not exist, which is also the answer for an
-   * id that does not - a guessed id is not confirmed.
+   * One task, by the same rule the list uses to decide whose tasks a person sees (task-sight.ts).
+   * Anybody else is told it does not exist, which is also the answer for an id that does not - a
+   * guessed id is not confirmed.
    */
   async get(user: RequestUser, id: string) {
     const task = await this.prisma.task.findUnique({
@@ -541,10 +525,8 @@ export class TaskService {
     });
     if (!task) throw new NotFoundException('Task not found');
     await this.assertSeen(user, task);
-    if (user.role === 'sales' || user.role === 'closer') {
-      const emp = await this.callerEmployee(user.id);
-      if (!canSeeTask(user.role, { id: emp.id, teamId: emp.teamId ?? null }, task)) throw new NotFoundException('Task not found');
-    }
+    const scope = await taskScopeFor(this.prisma, user);
+    if (scope && !canSeeTask(scope, task)) throw new NotFoundException('Task not found');
     return task;
   }
 

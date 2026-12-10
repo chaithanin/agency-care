@@ -15,6 +15,7 @@ import LineLinkPage from './pages/LineLinkPage';
 import { MarketingOnly } from './auth/marketingAccess';
 // Online Sale (owner, 2026-11-27): Online Sale staff and managers
 import { OnlineSaleOnly } from './auth/onlineSaleAccess';
+import { AgencyInboxOnly } from './auth/agencyInboxAccess';
 
 // Route-level code-splitting (#20): every page below loads on demand, so the initial
 // bundle no longer ships all ~85 pages. Each becomes its own async chunk.
@@ -134,7 +135,6 @@ const HiddenDealsPage = lazy(() => import('./pages/HiddenDealsPage'));
 const CtnDeliveryPage = lazy(() => import('./pages/CtnDeliveryPage'));
 const BookingEventsPage = lazy(() => import('./pages/BookingEventsPage'));
 const TagsPage = lazy(() => import('./pages/TagsPage'));
-const AgencyApprovalsPage = lazy(() => import('./pages/AgencyApprovalsPage'));
 const CallsPage = lazy(() => import('./pages/CallsPage'));
 const CallCampaignsPage = lazy(() => import('./pages/CallCampaignsPage'));
 const LineHealthPage = lazy(() => import('./pages/LineHealthPage'));
@@ -270,11 +270,14 @@ export default function App() {
             <Route path="/plans" element={<ActivityPlanPage />} />
             {/* My Day is the Today tab of My Day & Tasks (2026-12-04); ?legacy=1 still shows the old page */}
             <Route path="/my-day" element={<FoldedRoute to="/tasks" preset={{ tab: 'today' }} legacy={<MyDayPage />} />} />
-            {/* Agency Requests: one page, three tabs. The tab is the URL - see tabForPath. */}
+            {/* Agency Requests: one page, six tabs, Agency Approvals among them (/agency-approvals, below). The tab is the URL - see tabForPath. */}
             <Route path="/advertising" element={<AgencyRequestsPage />} />
             <Route path="/advertising/:id" element={<AgencyRequestsPage />} />
             <Route path="/material-requests" element={<AgencyRequestsPage />} />
             <Route path="/material-requests/:id" element={<AgencyRequestsPage />} />
+            {/* Agencies a seller put forward for management sign-off: the Agency Approvals tab of the same
+                page (2026-12-10), served to the same people as the other four addresses of it */}
+            <Route path="/agency-approvals" element={<AgencyRequestsPage />} />
             <Route path="/posm" element={<PosmPage />} />
             <Route path="/inventory" element={<InventoryPage />} />
             <Route path="/products" element={<ProductsPage />} />
@@ -453,8 +456,6 @@ export default function App() {
         <Route path="/booking-events" element={<BookingEventsPage />} />
         {/* The one tag vocabulary leads and deals share */}
         <Route path="/settings/tags" element={<TagsPage />} />
-        {/* Agencies a seller put forward for management sign-off */}
-        <Route path="/agency-approvals" element={<AgencyApprovalsPage />} />
         <Route path="/payments" element={<PaymentsPage />} />
         <Route path="/payment-plans" element={<PaymentPlansPage />} />
         <Route path="/commissions" element={<CommissionsPage />} />
@@ -482,6 +483,8 @@ export default function App() {
         <Route path="/online-sale" element={<OnlineSaleOnly><OnlineLeadsPage /></OnlineSaleOnly>} />
         <Route path="/online-sale/dashboard" element={<OnlineSaleOnly><OnlineDashboardPage /></OnlineSaleOnly>} />
         <Route path="/online-sale/inbox" element={<OnlineSaleOnly><InboxPage /></OnlineSaleOnly>} />
+        {/* The chats with agencies, for the agencies' sellers and managers (owner, 2026-12-10) */}
+        <Route path="/agency-inbox" element={<AgencyInboxOnly><InboxPage key="agency" space="agency" /></AgencyInboxOnly>} />
         {/* The online deals' own board (owner, 2026-11-30) - the Sales team's Leads no longer show them. */}
         <Route path="/online-sale/pipeline" element={<OnlineSaleOnly><DealsPage key="online" pipeline="online" /></OnlineSaleOnly>} />
         <Route path="/notifications" element={<NotificationsPage />} />

@@ -43,8 +43,10 @@ import AgencyExpensesTab from '../components/agency/AgencyExpensesTab';
 import AgencyTasksTab from '../components/agency/AgencyTasksTab';
 import AgencyStaffTab from '../components/agency/AgencyStaffTab';
 import AgencyTagsEditor from '../components/agency/AgencyTagsEditor';
+import { AgencyNoteBanner, AgencyNoteChip, AgencyNoteDialog } from '../components/agency/AgencyNote';
 import AgencyCommissionTab from '../components/agency/AgencyCommissionTab';
 import AgencyBookingTab from '../components/agency/AgencyBookingTab';
+import AgencyCustomersBroughtTab from '../components/agency/AgencyCustomersBroughtTab';
 import AddTaskDialog from '../components/AddTaskDialog';
 import CustomerFormDialog from '../components/CustomerFormDialog';
 import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
@@ -139,7 +141,8 @@ function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen
       tip: 'Deals neither won nor lost yet. Rentals are not added to the value.',
       open: deals, openLabel: 'Show this agency’s deals on the timeline',
     },
-    { label: 'Customers brought', value: String(r.customersBrought), hint: 'Leads registered to this agency', open: () => onOpen('Activity', ['lead']), openLabel: 'Show this agency’s leads on the timeline' },
+    // Opens the Customers Brought tab: every customer, from leads, visits, appointments and deals (2026-12-10)
+    { label: 'Customers brought', value: String(r.customersBrought), hint: 'Leads registered to this agency', open: () => onOpen('Customers Brought'), openLabel: 'Show every customer this agency brought' },
     {
       label: 'They visited us', value: String(r.theyVisitedUs),
       hint: visited
@@ -207,7 +210,7 @@ function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen
 
 const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Tasks', 'Expenses',
   'Assessments', 'Commission', 'Promotions', 'Documents'] as const;
-type TabName = typeof TABS[number] | 'Mango Sales' | 'Booking';
+type TabName = typeof TABS[number] | 'Mango Sales' | 'Booking' | 'Customers Brought';
 const MANGO_SALES_ROLES = ['manager', 'super_admin', 'admin'] as const;
 /** Booking quotations carry customers' names - the same roles the server answers. */
 const BOOKING_TAB_ROLES = ['manager', 'super_admin', 'admin', 'closer'] as const;
@@ -219,6 +222,7 @@ export default function AgencyDetailPage() {
   const [a, setA] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [noteOpen, setNoteOpen] = useState(false);
   // `?tab=Booking` / `?tab=Mango Sales` — a report's number opens the agency on the tab that holds
   // the records behind it (owner, 2026-11-26: "when I click the number it opens the data").
   const [sp] = useSearchParams();
@@ -226,6 +230,7 @@ export default function AgencyDetailPage() {
     const t = sp.get('tab');
     if (t === 'Mango Sales' && can(user, MANGO_SALES_ROLES)) return t;
     if (t === 'Booking' && can(user, BOOKING_TAB_ROLES)) return t;
+    if (t === 'Customers Brought') return t;
     return t && (TABS as readonly string[]).includes(t) ? (t as TabName) : 'Overview';
   });
   // Timeline kinds pre-selected when a figure opens the Activity tab; a plain tab click clears them.
@@ -316,12 +321,17 @@ export default function AgencyDetailPage() {
         {a.status && <Chip size="small" color={statusColor(a.status)} label={statusLabel(a.status)} />}
         {/* the agency's tags, in front of its data and editable here (2026-11-26) */}
         <AgencyTagsEditor agencyId={String(id)} value={a.tags} onSaved={(next) => setA((x: any) => ({ ...x, tags: next }))} />
+        {/* the agency's note, in red (2026-12-10): added here, shown under the name */}
+        {!String(a.remark ?? '').trim() && <AgencyNoteChip onClick={() => setNoteOpen(true)} />}
         <Box sx={{ flexGrow: 1 }} />
         {/* this agency's own history first, all agencies one click away */}
         <PageHistoryButton />
         <Button variant="outlined" startIcon={<GridViewIcon />} onClick={() => navigate('/agency-matrix')}>Matrix</Button>
         <Button variant="contained" startIcon={<EditIcon />} onClick={() => navigate(`/agencies/${id}/form`)}>Edit</Button>
       </Stack>
+      <AgencyNoteBanner value={a.remark} onEdit={() => setNoteOpen(true)} />
+      <AgencyNoteDialog open={noteOpen} agencyId={String(id)} value={a.remark} onClose={() => setNoteOpen(false)}
+        onSaved={(next) => setA((x: any) => ({ ...x, remark: next }))} />
 
       <Grid container spacing={2}>
         <Grid item xs={12} md={8}>
@@ -332,6 +342,9 @@ export default function AgencyDetailPage() {
               {can(user, MANGO_SALES_ROLES) && <Tab value="Mango Sales" label="Mango Sales" />}
               {/* Quotations and units sold, from the Booking system (owner, 2026-11-26). */}
               {can(user, BOOKING_TAB_ROLES) && <Tab value="Booking" label="Booking" />}
+              {/* Every customer the agency brought us (owner, 2026-12-10). Whoever may open the agency; another
+                  seller's customer shows as a name and dates only (the server decides). */}
+              <Tab value="Customers Brought" label="Customers Brought" />
             </Tabs>
           </Paper>
 
@@ -401,6 +414,7 @@ export default function AgencyDetailPage() {
             {tab === 'Documents' && <AgencyDocumentsTab agency={a} />}
             {tab === 'Mango Sales' && <AgencyMangoSalesTab agencyId={String(id)} />}
             {tab === 'Booking' && <AgencyBookingTab agencyId={String(id)} />}
+            {tab === 'Customers Brought' && <AgencyCustomersBroughtTab agencyId={String(id)} />}
             </Box>
           </Paper>
           <AddTaskDialog open={taskOpen} onClose={() => setTaskOpen(false)} agencyId={String(id)}

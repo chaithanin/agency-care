@@ -13,7 +13,7 @@ import EmptyState from '../../../components/EmptyState';
 import LoadError from '../../../components/LoadError';
 import { statusLabel } from '../../../utils/status';
 import { businessToday } from '../../../utils/today';
-import { CONTACTS, LINE_SECTIONS, STAGES, dayLabel, hasLineSections, listTime, sectionLabel, stageLabel, stateOf, type ChatItem, type ChatPage, type Setup } from '../../../utils/inbox';
+import { CONTACTS, LINE_SECTIONS, STAGES, dayLabel, hasLineSections, listTime, sectionLabel, stageLabel, stateOf, type ChatItem, type ChatPage, type InboxSpace, type Setup } from '../../../utils/inbox';
 import ChannelAvatar from './ChannelAvatar';
 import DayField from './DayField';
 import LabelMenu from './LabelMenu';
@@ -22,8 +22,8 @@ import LabelMenu from './LabelMenu';
 const PANEL_KEYS = ['assignee', 'contact', 'stage', 'label', 'section', 'from', 'to'];
 export const FILTER_KEYS = ['channel', 'state', 'followUp', ...PANEL_KEYS, 'search', 'page'];
 
-export default function ChatList({ setup, data, error, onRetry, params, onFilter, openId, onOpen, onChanged }: {
-  setup: Setup; data: ChatPage | null; error: string; onRetry: () => void; params: URLSearchParams; onFilter: (changes: Record<string, string>) => void;
+export default function ChatList({ space, setup, data, error, onRetry, params, onFilter, openId, onOpen, onChanged }: {
+  space: InboxSpace; setup: Setup; data: ChatPage | null; error: string; onRetry: () => void; params: URLSearchParams; onFilter: (changes: Record<string, string>) => void;
   openId: string | null; onOpen: (id: string) => void; onChanged: () => void;
 }) {
   const get = (k: string) => params.get(k) ?? '';
@@ -70,10 +70,13 @@ export default function ChatList({ setup, data, error, onRetry, params, onFilter
             {setup.me.employeeId && <MenuItem value="me">Me</MenuItem>}
             {setup.people.filter((p) => p.id !== setup.me.employeeId).map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
           </TextField>
-          <TextField {...field} select label="Contact" value={get('contact')} onChange={(e) => onFilter({ contact: e.target.value })}>
-            <MenuItem value="">Every contact</MenuItem>
-            {CONTACTS.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
-          </TextField>
+          {/* every chat of the Agency Inbox is with an agency, and none of the Unified Inbox's is */}
+          {space === 'online' && (
+            <TextField {...field} select label="Contact" value={get('contact')} onChange={(e) => onFilter({ contact: e.target.value })}>
+              <MenuItem value="">Every contact</MenuItem>
+              {CONTACTS.filter(([k]) => k !== 'agency').map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+            </TextField>
+          )}
           <TextField {...field} select label="Stage" value={get('stage')} onChange={(e) => onFilter({ stage: e.target.value })}>
             <MenuItem value="">Every stage</MenuItem>
             {STAGES.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
