@@ -6,12 +6,11 @@ import { bangkokToday } from '../common/day-range';
 import { materialRequestNo } from '../material-request/material-request.rules';
 import { CatalogueRow, LineRow, RequestRow, RequisitionRepo, newId } from './requisition.repo';
 import { fromSatang, paymentStatusOf, priceRequest, toSatang } from './requisition.pricing';
+import { StaffRequisitionService } from './staff.service';
 import {
-  Action, EDITABLE_STAGES, PortalDraftInput, STAGE_LABEL, Stage, agencyActions, availabilityOf, canDo,
+  Action, EDITABLE_STAGES, REQUISITION_ENTITY, PortalDraftInput, STAGE_LABEL, Stage, agencyActions, availabilityOf, canDo,
   checkIdempotencyKey, checkPortalDraft, draftFingerprint, isStage, lineProblem, requestTypeOf,
 } from './requisition.rules';
-
-export const REQUISITION_ENTITY = 'material_requisition';
 
 export interface PortalActor { userId: string; name: string; bookingUserId: string; agencyId: string; agencyCode: string; agencyName: string }
 
@@ -47,7 +46,7 @@ const isUnique = (e: unknown, what: string) => (e as { code?: string })?.code ==
  */
 @Injectable()
 export class PortalService {
-  constructor(private readonly repo: RequisitionRepo, @Optional() private readonly audit?: AuditService) {}
+  constructor(private readonly repo: RequisitionRepo, private readonly staff: StaffRequisitionService, @Optional() private readonly audit?: AuditService) {}
 
   // ── who is asking ────────────────────────────────────────────────────────
   async actor(userId: string): Promise<PortalActor> {
@@ -279,6 +278,7 @@ export class PortalService {
       await this.writeLines(tx, id, built);
     });
     recordAudit(this.audit, actor.userId, 'update', REQUISITION_ENTITY, id, { note: 'sent for approval' });
+    void this.staff.notifyNew(id);
     return this.get(actor, id);
   }
 
@@ -314,4 +314,4 @@ export class PortalService {
 }
 
 export type { Action };
-export { EDITABLE_STAGES };
+export { EDITABLE_STAGES, REQUISITION_ENTITY };

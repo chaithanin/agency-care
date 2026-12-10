@@ -25,6 +25,8 @@ export async function removeFixtures(db: Db) {
   await db.$executeRawUnsafe(`DELETE FROM material_requests WHERE id LIKE 'fx-%' OR agency_id LIKE 'fx-%' OR request_no LIKE 'FX-%' OR created_by_id LIKE 'fx-%'`);
   await db.$executeRawUnsafe(`DELETE FROM audit_logs WHERE user_id LIKE 'fx-%'`).catch(() => 0);
   await db.$executeRawUnsafe(`DELETE FROM in_app_notifications WHERE user_id LIKE 'fx-%'`).catch(() => 0);
+  await db.$executeRawUnsafe(`DELETE FROM agency_assignments WHERE id LIKE 'fx-%'`);
+  await db.$executeRawUnsafe(`DELETE FROM employees WHERE id LIKE 'fx-%'`);
   await db.$executeRawUnsafe(`DELETE FROM posm_items WHERE id LIKE 'fx-%'`);
   await db.$executeRawUnsafe(`DELETE FROM stock_locations WHERE id LIKE 'fx-%'`);
   await db.$executeRawUnsafe(`DELETE FROM users WHERE id LIKE 'fx-%'`);

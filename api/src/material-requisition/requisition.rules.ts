@@ -10,6 +10,9 @@ import { isDayString } from '../common/day-range';
  *     └ revision_requested ◄──────────────────┘            rejected (end)          cancelled (end)
  */
 
+/** The audit entity every History row about a flow-2 request is written under. */
+export const REQUISITION_ENTITY = 'material_requisition';
+
 export const STAGES = [
   'draft', 'pending_l1', 'pending_l2', 'revision_requested', 'approved', 'preparing', 'ready',
   'partially_issued', 'issued', 'completed', 'rejected', 'cancelled',

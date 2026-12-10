@@ -103,3 +103,13 @@ export function paymentStatusOf(requestType: 'FREE' | 'PAID', grandTotal: number
   if (paid > 0) return 'PARTIAL';
   return everPaid ? 'REFUNDED' : 'UNPAID';
 }
+
+/**
+ * A line re-priced at a NEW quantity from the unit price that was frozen when the request was sent
+ * (used when an approver lowers a quantity): the catalogue's present price and the present rate play no part.
+ */
+export function repriceLine(unitExVat: number, vatApplicable: boolean, qty: number, vatBp: number): { lineExVat: number; lineVat: number } {
+  if (!Number.isInteger(qty) || qty < 0) throw new RangeError('qty must be a whole number, zero or more');
+  const lineExVat = unitExVat * qty;
+  return { lineExVat, lineVat: vatApplicable ? mulDivHalfUp(lineExVat, vatBp, 10_000) : 0 };
+}

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { flow2HeldByItem } from '../material-requisition/reservation';
 import { flow2Ids, isFlow2 } from '../material-requisition/flow2.shared';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -105,6 +106,7 @@ export class MaterialRequestService implements OnModuleInit {
     // What is already promised to approved requests, so the form shows what can still be asked
     // for rather than what is merely on the shelf.
     const promised = promisedByItem(await this.prisma.materialRequest.findMany({ where: { stage: 'approved' }, select: { items: true } }));
+    for (const [id, qty] of Object.entries(await flow2HeldByItem(this.prisma))) promised[id] = (promised[id] ?? 0) + qty;
     return {
       items: items.map((i) => {
         const held = promised[i.id] ?? 0;
@@ -237,7 +239,10 @@ export class MaterialRequestService implements OnModuleInit {
     ]);
     const inStock: Record<string, number> = {};
     for (const b of balances) inStock[b.itemId] = (inStock[b.itemId] ?? 0) + b.qty;
-    return freeStockLines(items, inStock, promisedByItem(approved));
+    const promised = promisedByItem(approved);
+    // what the agencies' marketing requisitions (flow 2) hold counts too
+    for (const [id, qty] of Object.entries(await flow2HeldByItem(db as never))) promised[id] = (promised[id] ?? 0) + qty;
+    return freeStockLines(items, inStock, promised);
   }
 
   private async onHand(items: RequestItem[], locationId: string): Promise<Record<string, number>> {

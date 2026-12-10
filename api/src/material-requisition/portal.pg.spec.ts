@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { FX, PG_URL, resetAndSeed, teardown } from './pg-fixture';
 import { PortalActor, PortalService } from './portal.service';
 import { RequisitionRepo } from './requisition.repo';
+import { StaffRequisitionService } from './staff.service';
 import { flow2Ids, isFlow2 } from './flow2.shared';
 
 /**
@@ -18,7 +19,7 @@ const { PrismaService } = PG_URL ? require('../prisma/prisma.service') : ({} as 
 d('agency portal on PostgreSQL', () => {
   const db = PG_URL ? new PrismaService() : (null as any);
   const repo = new RequisitionRepo(db);
-  const svc = new PortalService(repo);
+  const svc = new PortalService(repo, new StaffRequisitionService(repo, { createInAppFor: async () => undefined } as never));
   const rows = <T = Record<string, any>>(sql: string): Promise<T[]> => db.$queryRawUnsafe(sql);
   const exec = (sql: string) => db.$executeRawUnsafe(sql);
 
