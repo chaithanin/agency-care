@@ -1167,6 +1167,23 @@ model TeamTarget {
   @@map("team_targets")
 }
 
+// Who is on the Manager Report's target list (2026-12-10: "Set targets - add or remove sellers; a
+// removed seller is hidden from the target report"). Changes only, never edited or deleted: "from
+// this month on, on / off the list". With no row a person is on it when their position sells. The
+// rule is manager-report/target-list.rules.ts; the targets in kpi_targets are never touched by it.
+model TargetListEntry {
+  id          String   @id @default(cuid())
+  employeeId  String   @map("employee_id")
+  fromPeriod  String   @map("from_period") // "2026-12" (YYYY-MM): this month and the months after it
+  onList      Boolean  @map("on_list")
+  changedById String?  @map("changed_by_id") // User.id
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([fromPeriod])
+  @@index([employeeId])
+  @@map("target_list_entries")
+}
+
 // ตารางงานรายวัน ต่อพนักงาน
 model DailySchedule {
   id         String   @id @default(cuid())
@@ -6648,10 +6665,38 @@ model CompanyDocument {
   updatedAt   DateTime  @updatedAt @map("updated_at")
   deletedAt   DateTime? @map("deleted_at")
   deletedById String?   @map("deleted_by_id")
+  // The people tagged on it must press Acknowledge (2026-12-10). Without it, a tag only tells them.
+  requireAck  Boolean   @default(false) @map("require_ack")
+
+  tags CompanyDocumentTag[]
 
   @@index([category])
   @@index([deletedAt])
   @@map("company_documents")
+}
+
+/// A person tagged on a company document (2026-12-10: "the author can tag people; tagged people get a
+/// notification and must acknowledge"). One row per document and person, by EMPLOYEE id - what the
+/// people pickers hold. Taking somebody off is soft (removedAt), so who acknowledged what is kept.
+/// `ackAskedAt` is when this person was last asked to acknowledge - tagged on a document that asks
+/// for it, or the document starting to ask - and the reminders on day 1, 3 and 7 count from it.
+model CompanyDocumentTag {
+  id             String    @id @default(cuid())
+  documentId     String    @map("document_id")
+  employeeId     String    @map("employee_id")
+  taggedById     String?   @map("tagged_by_id") // User.id
+  taggedAt       DateTime  @default(now()) @map("tagged_at")
+  ackAskedAt     DateTime? @map("ack_asked_at")
+  acknowledgedAt DateTime? @map("acknowledged_at")
+  remindersSent  String[]  @default([]) @map("reminders_sent") // d1 / d3 / d7, each once per asking
+  removedAt      DateTime? @map("removed_at")
+  removedById    String?   @map("removed_by_id") // User.id
+
+  document CompanyDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, employeeId])
+  @@index([employeeId])
+  @@map("company_document_tags")
 }
 
 /// A morning, weekly or other meeting (owner, 2026-11-30): agenda, minutes, who attended, and the
