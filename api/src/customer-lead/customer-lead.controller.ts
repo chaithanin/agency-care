@@ -56,19 +56,18 @@ export class CustomerLeadController {
 
   // distinct filter option values (Type/Source/Group/Classification/Owner/Tags)
   /**
-   * The Contacts page. Customers' contact people follow the customer list's rule (owner decision
-   * 6, 2026-11-26): managers and admins see every one; anyone else only those of the customers they
-   * own. It used to hand every signed-in account every customer contact's phone and email.
-   * Agency contacts are business details, not customers', and stay visible as before.
+   * The Contacts page. Customers' contact people follow the customer list's rule: managers and
+   * admins see every one; anyone else those of the customers in their sight (owner, 2026-12-10 —
+   * common/customer-sight.ts: their own, their team's if they lead one, and their deals'). Agency
+   * contacts follow the same sight now: they were every agency's phone and email for anybody.
    */
   @Get('all-contacts')
   async allContacts(@Req() req: ReqUser, @Query('search') search?: string, @Query('owner') owner?: string) {
     const role = req.user.role ?? req.user.activeRole ?? 'sales';
     const isManager = role === 'manager' || role === 'super_admin' || role === 'admin';
     if (isManager) return this.svc.allContacts({ search, owner });
-    const emp = await this.prisma.employee.findFirst({ where: { userId: req.user.id }, select: { id: true } });
-    // no employee record → sees no customer contacts (safer than all)
-    return this.svc.allContacts({ search, viewerEmployeeId: emp?.id ?? '__none__' });
+    // no employee record → only the deals they are on (safer than all)
+    return this.svc.allContacts({ search, sight: await this.svc.sightFor(req.user) });
   }
 
   @Get('filter-options')
@@ -104,9 +103,11 @@ export class CustomerLeadController {
   }
 
   // เช็คว่าลูกค้าซ้ำกับ agency อื่น / walk-in ของเราไหม (เกณฑ์: ชื่อ+นามสกุล+เบอร์ 4 ตัวท้าย, สิทธิ์ 6 เดือน)
+  // Still answers for every customer — that is the protection — but another seller's customer comes
+  // back as a name, an owner and a date, never their number (owner, 2026-12-10).
   @Post('check-duplicate')
-  checkDuplicate(@Body() body: { firstName?: string; lastName?: string; phone?: string; mobile?: string; nationalId?: string; excludeId?: string }) {
-    return this.svc.checkDuplicate(body ?? {});
+  async checkDuplicate(@Req() req: ReqUser, @Body() body: { firstName?: string; lastName?: string; phone?: string; mobile?: string; nationalId?: string; excludeId?: string }) {
+    return this.svc.checkDuplicate(body ?? {}, await this.svc.sightFor(req.user));
   }
 
   // ขออนุมัติผู้จัดการเพื่อลงทะเบียนลูกค้าที่ชนสิทธิ์

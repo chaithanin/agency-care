@@ -9,6 +9,8 @@ import type { RequestUser } from '../common/current-user.decorator';
 import { NotificationService } from '../notification/notification.service';
 import { bangkokToday } from '../common/day-range';
 import { assertInternal } from '../common/deal-visibility';
+import { CustomerSightService, agencySightWhere } from '../common/customer-sight';
+import { dealSightWhere, sightIds, sightService } from '../common/sight-ids';
 import { MEETING_TYPES, isMeetingType, type MeetingType } from './meeting-types';
 import { MeetingQuery, meetingWhere } from './meeting-search';
 import {
@@ -135,6 +137,11 @@ export class MeetingsService {
     // Optional so a test can build the service with the two it reads; Nest always provides it.
     @Optional() private readonly notif?: NotificationService,
   ) {}
+
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= sightService(this.prisma));
+  }
 
   types() { return MEETING_TYPES; }
 
@@ -447,8 +454,17 @@ export class MeetingsService {
    * This week = Monday to Sunday of the meeting's day; last week = the seven days before. Each
    * figure carries what it counted, so the page can list it and open each record.
    */
-  async briefing(_user: RequestUser, id: string) {
+  async briefing(user: RequestUser, id: string) {
     const m = await this.load(id);
+    // The caller's sight (owner, 2026-12-10 — common/customer-sight.ts). A manager sees every seller's
+    // plans and every booking, as before. Anyone else: the plans they (or the team they lead) made and
+    // the plans at agencies in their sight; the bookings in their sight. It used to show every seller's
+    // week of agency plans and last week's bookings, customer names included, to anybody signed in.
+    // The office-visit, call and new-lead figures are counts with no names and stay company-wide.
+    const sight = await this.sight.sightFor(user);
+    const ids = await sightIds(this.prisma, sight);
+    const plansInSight = ids.all ? null : { OR: [{ employeeId: { in: ids.employeeIds } }, { agency: agencySightWhere(sight)! }] };
+    const dealsInSight = dealSightWhere(ids);
     const day = dayOut(m.meetingDate)!;
     const week = weekOf(day);
     const last = weekOf(addDays(week.from, -7));
@@ -464,15 +480,15 @@ export class MeetingsService {
     };
     const [plans, lastPlans, bookings, officeVisits, calls, leads] = await Promise.all([
       soft(() => this.prisma.visitPlan.findMany({
-        where: { planDate: { gte: d(week.from), lte: d(week.to) }, status: { not: 'cancelled' } },
+        where: { planDate: { gte: d(week.from), lte: d(week.to) }, status: { not: 'cancelled' }, ...(plansInSight ? { AND: [plansInSight] } : {}) },
         select: planSelect, orderBy: [{ planDate: 'asc' }], take: 3000,
       }) as Promise<PlanRow[]>, [] as PlanRow[]),
       soft(() => this.prisma.visitPlan.findMany({
-        where: { planDate: { gte: d(last.from), lte: d(last.to) } },
+        where: { planDate: { gte: d(last.from), lte: d(last.to) }, ...(plansInSight ? { AND: [plansInSight] } : {}) },
         select: { status: true, employeeId: true, employee: { select: { name: true } } }, take: 5000,
       }), [] as { status: string; employeeId: string; employee: { name: string } | null }[]),
       soft(() => this.prisma.booking.findMany({
-        where: { bookingDate: { gte: d(last.from), lte: d(last.to) }, deletedAt: null },
+        where: { bookingDate: { gte: d(last.from), lte: d(last.to) }, deletedAt: null, ...(dealsInSight ? { AND: [dealsInSight] } : {}) },
         select: { id: true, customerName: true, projectName: true, sellingPrice: true, status: true, bookingDate: true, saleId: true },
         orderBy: { bookingDate: 'asc' }, take: 500,
       }), [] as { id: string; customerName: string | null; projectName: string | null; sellingPrice: number | null; status: string; bookingDate: Date | null; saleId: string | null }[]),

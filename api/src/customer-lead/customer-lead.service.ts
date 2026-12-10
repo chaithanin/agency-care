@@ -26,6 +26,7 @@ import type { CreateTaskDto } from '../task/dto/task.dto';
 import { TaskService } from '../task/task.service';
 import { WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
 import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight, leadSightWhere, type Sight } from '../common/customer-sight';
+import { sightIds } from '../common/sight-ids';
 import { WorkVisibilityService } from '../common/work-visibility';
 
 const DAY = 86400000;
@@ -423,7 +424,7 @@ export class CustomerLeadService {
    */
   async checkDuplicate(params: {
     firstName?: string; lastName?: string; phone?: string; mobile?: string; nationalId?: string; excludeId?: string;
-  }) {
+  }, sight?: Sight) {
     const fn = norm(params.firstName);
     const ln = norm(params.lastName);
     const full = [fn, ln].filter(Boolean).join(' ');
@@ -455,9 +456,14 @@ export class CustomerLeadService {
           ...(params.excludeId ? { id: { not: params.excludeId } } : {}),
           OR: [{ phone: { in: phones } }, { mobile: { in: phones } }],
         },
-        select: { id: true, name: true, phone: true, mobile: true }, take: 10,
+        select: { id: true, name: true, phone: true, mobile: true, ownerIds: true, closerIds: true, teamId: true }, take: 10,
       }).catch(() => [] as any[]);
-      phoneDuplicates = rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone || r.mobile || '' }));
+      // Duplicate protection says WHO already has the number, never another seller's customer's own
+      // contact details (owner, 2026-12-10 — common/customer-sight.ts): the stored number can be the
+      // customer's OTHER one, which the person typing it did not know. A customer in sight keeps it.
+      const showsContact = (r: { id: string; ownerIds?: string[]; closerIds?: string[]; teamId?: string | null }) =>
+        !!sight && leadInSight(sight, r);
+      phoneDuplicates = rows.map((r) => ({ id: r.id, name: r.name, phone: showsContact(r) ? (r.phone || r.mobile || '') : '' }));
     }
 
     const extra = { nationalIdTaken, phoneDuplicates };
@@ -1161,19 +1167,21 @@ export class CustomerLeadService {
   }
 
   // Global contacts list (all customer_records of kind 'contact', joined with company name)
-  async allContacts(params: { search?: string; owner?: string; viewerEmployeeId?: string }) {
+  async allContacts(params: { search?: string; owner?: string; sight?: Sight }) {
+    // The caller's sight (owner, 2026-12-10 — common/customer-sight.ts): a manager reads every
+    // contact; anyone else the contact people of the customers in their sight, and the agencies in
+    // their sight. Applied in the query, so the 2000 newest are theirs and not the company's.
+    const ids = params.sight ? await sightIds(this.prisma, params.sight) : ({ all: true } as const);
+    const inAgencies = params.sight ? agencySightWhere(params.sight) : null;
     // 1) ผู้ติดต่อรายบุคคล (CustomerRecord kind='contact' — สร้างเอง/import จาก Venio)
     const recs = await this.prisma.customerRecord.findMany({
-      where: { kind: 'contact' }, orderBy: { updatedAt: 'desc' }, take: 2000,
+      where: { kind: 'contact', ...(ids.all ? {} : { customerLeadId: { in: ids.leadIds } }) },
+      orderBy: { updatedAt: 'desc' }, take: 2000,
     });
     const leadIds = [...new Set(recs.map((r) => r.customerLeadId))];
     const leads = await this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true, ownerIds: true } });
     const leadMap = new Map(leads.map((l) => [l.id, l]));
-    // a non-manager sees only the contacts of customers they own (the customer list's rule)
-    const visibleRecs = params.viewerEmployeeId
-      ? recs.filter((r) => (leadMap.get(r.customerLeadId)?.ownerIds ?? []).includes(params.viewerEmployeeId!))
-      : recs;
-    const personRows = visibleRecs.map((r) => {
+    const personRows = recs.map((r) => {
       const d: any = r.data ?? {};
       const lead = leadMap.get(r.customerLeadId);
       return {
@@ -1186,7 +1194,10 @@ export class CustomerLeadService {
 
     // 2) ผู้ติดต่อจาก Agency (ร้านที่มีเบอร์/อีเมล/ผู้จัดการ) — ข้อมูลติดต่อหลักของแต่ละร้าน
     const agencies = await this.prisma.agency.findMany({
-      where: { status: 'active', OR: [{ phone: { not: null } }, { email: { not: null } }, { managerName: { not: null } }] },
+      where: {
+        status: 'active', OR: [{ phone: { not: null } }, { email: { not: null } }, { managerName: { not: null } }],
+        ...(inAgencies ? { AND: [inAgencies] } : {}),
+      },
       select: {
         id: true, name: true, code: true, managerName: true, ownerName: true, phone: true, email: true, lineId: true, updatedAt: true,
         assignments: { where: { isActive: true }, select: { employeeId: true } },
