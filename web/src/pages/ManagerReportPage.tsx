@@ -65,6 +65,11 @@ type PlanRow = ActivityPlanRow & {
   via?: string | null;
   /** Check-in photos taken on the visit. */
   photos?: number;
+  /**
+   * Where a row that is not a plan opens: an appointment that took place, or a V ticked on the Agency
+   * Matrix (api/src/manager-report/manager-report.rules.ts `ledgerVisitRow`). A plan opens at /visits.
+   */
+  link?: string | null;
 };
 type CallRow = {
   id: string; at: string; employeeId: string | null; seller: string; contact: string; direction: string | null; status: string | null;
@@ -300,7 +305,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   })?.key ?? null), [custom, from, to]);
   const rangeText = from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`;
   const scrollTo = (id: string) => document.getElementById(`mr-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const openPlan = (r: { id: string }) => nav(`/visits/${r.id}`);
+  // an appointment or a Matrix tick among the agency visits opens itself; everything else is a plan
+  const openPlan = (r: { id: string; link?: string | null }) => (r.link ? nav(r.link) : nav(`/visits/${r.id}`));
   const visitsDoneBy = (employeeId: string) => (data?.agencyVisits.rows ?? []).filter((v) => v.people.includes(employeeId)).sort(byNewest);
   const openCall = (c: CallRow) => nav(c.leadId ? `/customers/${c.leadId}` : c.agencyId ? `/agencies/${c.agencyId}` : '/calls');
   // a figure shows its own list below the figures and goes to it (2026-12-08: "when we click on the

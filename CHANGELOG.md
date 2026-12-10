@@ -5,6 +5,20 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Report figures: customers who came, Mango's age, on hold now, every visit counted once
+
+- **Report strip** (Weekly Activity, CRM 360 and the other reports): **Customers** counts the people who came as
+  customers (Have Customer or Old Customer); an agent who came alone, an orientation with no customer and a new
+  agency are no longer counted, and its list shows the same people.
+- **Deals Closed · Mango** reads only the rows booked or cancelled in the dates, says when Mango was last read per
+  company, and warns when a company was not read for 12 hours. Its list shows the cancelled rooms it names.
+- **Holding / Reservation** is now **On hold now**: the deal board as it is, with the time it was read, how many
+  came in during the dates, and a flag on deals whose room the unit list already has as booked or sold.
+- **"We visited"** (Agency Performance, Seller Report, KPI, Manager Report) also counts appointments of the
+  U / V / C / B kind that took place and done ticks on the Agency Matrix. One visit on a plan, an appointment and
+  a tick counts once. The Manager Report's "We visited agencies" lists them, so its numbers match the sellers' table.
+- No new table or column.
+
 ## Unreleased — A refused staff save writes nothing
 
 - **Team → Employees → Edit**: when the login or role change is refused (**You cannot change an account above

@@ -7,8 +7,8 @@ import { RequestUser } from '../../common/current-user.decorator';
 import { SellerLinkService } from '../../deals/seller-link.service';
 import { MangoClient, mangoConnected, mangoCredentials, mangoMaincodes } from './mango-re.client';
 import {
-  MangoSaleRow, MangoTransaction, MangoUnitRow, SoldBasis, basisNote, buildRegistry, bySeller,
-  byProject, isSoldBasis, saleRow, sameSale, soldIn, totals,
+  MangoFreshness, MangoSaleRow, MangoTransaction, MangoUnitRow, SoldBasis, basisNote, buildRegistry, bySeller,
+  byProject, isSoldBasis, saleRow, sameSale, soldIn, syncFreshness, totals,
 } from './mango-sales.rules';
 import { dayRangeFilter } from '../../common/day-range';
 
@@ -58,15 +58,18 @@ export class MangoSalesService {
 
   /** What the page shows before anybody presses anything. */
   async status() {
-    const [last, count] = await Promise.all([
+    const [last, count, freshness] = await Promise.all([
       this.db.mangoSale.findFirst({ orderBy: { syncedAt: 'desc' }, select: { syncedAt: true } }).catch(() => null),
       this.db.mangoSale.count().catch(() => 0),
+      readMangoFreshness(this.db).catch(() => null),
     ]);
     return {
       connected: mangoConnected(),
       companies: mangoMaincodes(),
       rows: count,
       lastSyncedAt: last?.syncedAt ?? null,
+      /** Each company's last good read; one failing company no longer hides behind the others. */
+      freshness,
       note: mangoConnected()
         ? 'Mango credentials are set. Figures below are a cached read of Mango, never a write to it.'
         : 'Mango is not connected: MANGO_USER / MANGO_PASS are not set on this service, so no Mango figure can appear. '
@@ -248,6 +251,15 @@ export class MangoSalesService {
         .map((r) => ({ ...r, ...resolve(r.saleName) })),
     };
   }
+}
+
+/**
+ * When each company of Mango was last read (mango-sales.rules.ts `syncFreshness`), for the Mango page and
+ * the report strip. A function, not a method: the report reads it without taking the sync service in.
+ */
+export async function readMangoFreshness(db: Pick<PrismaService, 'mangoSale'>, now = new Date()): Promise<MangoFreshness> {
+  const rows = await db.mangoSale.groupBy({ by: ['maincode'], _max: { syncedAt: true } });
+  return syncFreshness(mangoMaincodes(), rows.map((r) => ({ maincode: r.maincode, syncedAt: r._max.syncedAt ?? null })), now);
 }
 
 function startOfThisMonth(): Date {
