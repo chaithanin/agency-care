@@ -6,7 +6,7 @@ import { CreatePosmItemDto, CreatePosmTxnDto, UpdatePosmItemDto } from './dto/po
 import { InventoryService } from '../inventory/inventory.service';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
 import {
-  IssueLeg, ledgerIsAuthority, planAdjustment, planIssue,
+  IssueLeg, ledgerIsAuthority, pickDefaultLocation, planAdjustment, planIssue,
 } from '../inventory/issue-plan.rules';
 import { AuditService } from '../audit/audit.service';
 import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
@@ -73,19 +73,65 @@ export class PosmService {
     return this.prisma.posmItem.findMany({ orderBy: { code: 'asc' } });
   }
 
+  /**
+   * An item created with opening stock.
+   *
+   * `stockQty` is a mirror of the ledger, so writing it straight into the new row left stock
+   * that no ledger row explained — and the first ledger move on the item recomputed the mirror
+   * from the balances and the opening stock vanished. Once a stock location exists the opening
+   * stock is posted as a receipt at the default location, in the same transaction that creates
+   * the item, so the two cannot disagree. With no location there is nothing to post against and
+   * the direct write stays (the same rule `adjustStock` follows).
+   */
   async createItem(dto: CreatePosmItemDto, userId?: string) {
     const dup = await this.prisma.posmItem.findUnique({ where: { code: dto.code } });
     if (dup) throw new BadRequestException(`Code ${dto.code} is already in use`);
-    const created = await this.prisma.posmItem.create({ data: dto });
+    const { stockQty, ...rest } = dto;
+    const opening = stockQty ?? 0;
+    const locations = opening > 0 ? await this.prisma.stockLocation.findMany({ where: { isActive: true } }) : [];
+    const home = ledgerIsAuthority(locations.length) ? pickDefaultLocation(locations) : null;
+
+    let created;
+    if (opening > 0 && home) {
+      created = await this.ledger.postTogether({ userId: userId ?? 'system' }, async (tx, post) => {
+        const item = await tx.posmItem.create({ data: { ...rest, stockQty: 0 } });
+        await post({
+          itemId: item.id, locationId: home.id, type: 'receive', qty: opening,
+          refType: 'posm_opening', refId: item.id, note: 'Opening stock of a new media item',
+        });
+        return tx.posmItem.findUniqueOrThrow({ where: { id: item.id } });
+      }, { skipPermission: true });
+    } else {
+      created = await this.prisma.posmItem.create({ data: dto });
+    }
     recordAudit(this.audit, userId, 'create', POSM_ITEM_ENTITY, created.id, { after: auditSnapshot(created, POSM_ITEM_FIELDS) });
     return created;
   }
 
+  /**
+   * Editing an item. A `stockQty` in the edit is a request to MAKE the count that number — it is
+   * turned into the correction that gets there and posted through the ledger, never written over
+   * the mirror (which the next ledger move would silently undo).
+   */
   async updateItem(id: string, dto: UpdatePosmItemDto, userId?: string) {
     const item = await this.prisma.posmItem.findUnique({ where: { id } });
     if (!item) throw new NotFoundException('Media item not found');
-    const updated = await this.prisma.posmItem.update({ where: { id }, data: dto });
-    const meta = auditChanges(item, { ...dto }, [...POSM_ITEM_FIELDS, 'description'], { name: item.name, code: item.code });
+
+    let data: UpdatePosmItemDto = dto;
+    if (dto.stockQty !== undefined) {
+      const ctx = await this.stockContext(id);
+      if (ctx.viaLedger) {
+        const { stockQty, ...others } = dto;
+        data = others;
+        const ledgerTotal = ctx.balances.reduce((n, b) => n + b.qty, 0);
+        const delta = stockQty! - ledgerTotal;
+        if (delta !== 0) await this.adjustStock({ id: userId ?? 'system' } as RequestUser, id, delta);
+      }
+    }
+    const updated = Object.keys(data).length
+      ? await this.prisma.posmItem.update({ where: { id }, data })
+      : await this.prisma.posmItem.findUniqueOrThrow({ where: { id } });
+    const meta = auditChanges(item, { ...data }, [...POSM_ITEM_FIELDS, 'description'], { name: item.name, code: item.code });
     if (meta.changes.length) recordAudit(this.audit, userId, 'update', POSM_ITEM_ENTITY, id, meta);
     return updated;
   }

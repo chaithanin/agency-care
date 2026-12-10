@@ -6,6 +6,7 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
 import { JwtAuthGuard, RolesGuard } from './guards';
+import { ExternalAccessGuard } from '../common/external-access.guard';
 import { LineRichMenuModule } from '../line-rich-menu/line-rich-menu.module';
 
 @Module({
@@ -18,6 +19,9 @@ import { LineRichMenuModule } from '../line-rich-menu/line-rich-menu.module';
     // ป้องกันทุก route โดย default (ยกเว้น @Public)
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    // Default Deny for agency accounts — after JwtAuthGuard so req.user exists. Report-only unless
+    // EXTERNAL_GUARD_ENFORCE=1 (see common/external-access.guard.ts).
+    { provide: APP_GUARD, useClass: ExternalAccessGuard },
   ],
 })
 export class AuthModule {}
