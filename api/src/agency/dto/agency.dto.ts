@@ -223,6 +223,17 @@ export class CreateAgencyDto {
   @IsString()
   otherSocial?: string;
 
+  // Both columns already existed (YouTube is filled by the Venio import, the logo by nobody) but the
+  // forms could not send them: the whitelist answers 400 for a field it does not list (2026-12-10).
+  @IsOptional()
+  @IsString()
+  youtube?: string;
+
+  /** The agency's logo: a URL from POST /agencies/photos/upload. */
+  @IsOptional()
+  @IsString()
+  logo?: string;
+
   @IsOptional()
   @IsString()
   marketingMaterials?: string;

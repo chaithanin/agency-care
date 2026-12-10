@@ -5,6 +5,22 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agencies: the master list for management, and what each agency has done with us
+
+- **Agencies → All Agencies** is for managers and admins only (decided 2026-12-10). Everyone else has **My
+  Agencies** in its place; each agency's own page stays open to whoever looks after it. The list's CSV import
+  is management's too (closers no longer have it).
+- All Agencies shows, per agency, units sold, the last sale, our visits, calls and customers brought, and the
+  agency's logo; each figure opens the agency on the tab that lists it. Counted the way the agency page counts.
+- The agency page shows its logo, address with a map link, website, Facebook, Instagram, TikTok, LinkedIn,
+  YouTube, LINE OA and group chat. **Edit details & links** changes them, logo included; a link emptied there
+  is now removed. History with us adds the last sale, every project sold and the tags.
+- The agency's people have a photo, their contact details, and the units each one sold with us; a person no
+  deal names says "Not recorded".
+- A seller given or taken off an agency shows on the list and the agency page at once. An agency with no
+  seller says "Not assigned" on its page as on the list; it used to show the agency's own owner there.
+  No new table or setting.
+
 ## Unreleased — Quick buttons on tasks, Sales Team Tasks, and the managers' daily report
 
 - **Management → All tasks**: each task has quick buttons for what its status allows: **Start**, **Done**
