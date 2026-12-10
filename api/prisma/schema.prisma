@@ -6871,3 +6871,22 @@ model SellerFollowUp {
   @@index([rootType, rootId])
   @@map("seller_follow_ups")
 }
+
+/// The daily data-property warning (owner, 2026-12-10): one row per person per Asia/Bangkok day,
+/// the first time they accepted it. In "view as", `userId` is the administrator who accepted and
+/// `viewedAsUserId` the account that was on screen. The words are in the web; `noticeVersion` says
+/// which version of them was shown. Created at startup (prisma.service.ts, ensureDataNoticeAcceptances).
+model DataNoticeAcceptance {
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  noticeDate     DateTime @map("notice_date") @db.Date // the Asia/Bangkok day it was accepted for
+  acceptedAt     DateTime @default(now()) @map("accepted_at") @db.Timestamptz(6)
+  ipAddress      String?  @map("ip_address") // null when not known
+  userAgent      String?  @map("user_agent")
+  noticeVersion  String?  @map("notice_version")
+  viewedAsUserId String?  @map("viewed_as_user_id")
+
+  @@unique([userId, noticeDate])
+  @@index([noticeDate])
+  @@map("data_notice_acceptances")
+}

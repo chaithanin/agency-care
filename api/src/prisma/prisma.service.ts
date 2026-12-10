@@ -1025,12 +1025,52 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Meta ad insights table ready');
   }
 
+  /**
+   * The daily data-property warning (owner, 2026-12-10): one new table, one row per person per
+   * Asia/Bangkok day. No existing table is changed or read. Additive only.
+   * To undo: DROP TABLE "data_notice_acceptances";
+   *
+   * Run near the start of the boot because the web asks about it on every page load. "ready" is
+   * logged only when every statement worked: without the unique key a second press would add a
+   * second row instead of keeping the first.
+   */
+  private async ensureDataNoticeAcceptances() {
+    const failed: string[] = [];
+    const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => {
+      failed.push(what);
+      this.logger.warn(`${what}: ${(e as Error).message}`);
+    });
+    await run(
+      `CREATE TABLE IF NOT EXISTS "data_notice_acceptances" (
+         "id" TEXT PRIMARY KEY,
+         "user_id" TEXT NOT NULL,
+         "notice_date" DATE NOT NULL,
+         "accepted_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
+         "ip_address" TEXT,
+         "user_agent" TEXT,
+         "notice_version" TEXT,
+         "viewed_as_user_id" TEXT)`,
+      'data_notice_acceptances table',
+    );
+    await run(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "data_notice_acceptances_user_id_notice_date_key" ON "data_notice_acceptances"("user_id","notice_date")',
+      'data_notice_acceptances key',
+    );
+    await run(
+      'CREATE INDEX IF NOT EXISTS "data_notice_acceptances_notice_date_idx" ON "data_notice_acceptances"("notice_date")',
+      'data_notice_acceptances date index',
+    );
+    if (failed.length) this.logger.warn(`Data notice table NOT ready: ${failed.join(', ')} failed`);
+    else this.logger.log('Data notice table ready');
+  }
+
   private async applyPendingMigrations() {
     // Idempotent: creates broadcast tables if they don't exist yet.
     // Uses the shared connection pool (POOL_SIZE connections).
 
     // Extensions first — anything that wants a vector column needs the type to exist already.
     await this.enablePgvector();
+    await this.ensureDataNoticeAcceptances(); // read on every page load of the web app
     await this.ensureMetaAdInsights();
     await this.ensureIntegrationConnections();
     await this.ensureZohoActivities();
