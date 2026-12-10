@@ -372,7 +372,8 @@ export function dealText(v: Pick<OfficeVisit, 'dealNo' | 'dealUnit' | 'dealAmbig
 
 /**
  * A visit's status in words. Pending says WHAT it still needs (owner, 2026-12-10: "Lennie already
- * made the report but it still shows as pending" - the report was written, the follow-up was not).
+ * made the report but it still shows as pending"): e.g. "Pending: follow-up time" when the report
+ * is written but its follow-up has no time yet.
  */
 export function visitStatusText(v: Pick<OfficeVisit, 'status' | 'pendingFor'>): string {
   if (v.status === 'completed') return '✓ Completed';

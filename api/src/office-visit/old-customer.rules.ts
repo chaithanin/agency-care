@@ -171,12 +171,13 @@ export function reportComplete(
  * Same fields as `reportComplete`. When every one of them is written and the visit is still open,
  * what it lacks is its follow-up: since 2026-12-08 the save that finishes a report also needs the
  * follow-up day and time (visit-follow-up.rules.ts), unless an old customer answered "No follow-up".
- * A visit already Completed lacks nothing.
+ * With both already there, saving the report again finishes it. A Completed visit lacks nothing.
  */
 export function reportMissing(
   v: {
     status?: string | null; purpose?: string | null; customerKind?: string | null; customerPurposes?: unknown;
     note?: string | null; result?: string | null; followUpRequired?: boolean | null;
+    nextVisitDate?: Date | string | null; nextVisitTime?: string | null;
   },
   entryKeys: readonly string[],
 ): string[] {
@@ -193,8 +194,13 @@ export function reportMissing(
     if (!text(v.note)) out.push('visit report');
     if (!text(v.result)) out.push('result');
   }
-  if (!out.length) out.push(isOldCustomerVisit(v) && v.followUpRequired === false ? 'save again to finish' : 'follow-up date and time');
-  return out;
+  if (out.length) return out;
+  // Every part is written: what is left is the follow-up, or only the save that finishes it.
+  if (isOldCustomerVisit(v) && v.followUpRequired === false) return ['save again to finish'];
+  const hasDate = !!v.nextVisitDate && !(v.nextVisitDate instanceof Date && Number.isNaN(v.nextVisitDate.getTime()));
+  const hasTime = !!text(v.nextVisitTime);
+  if (!hasDate) return [hasTime ? 'follow-up date' : 'follow-up date and time'];
+  return [hasTime ? 'save again to finish' : 'follow-up time'];
 }
 
 // ── The purchased unit ───────────────────────────────────────────────────────

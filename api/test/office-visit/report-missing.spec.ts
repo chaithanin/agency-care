@@ -9,6 +9,11 @@ describe('why a visit is still Pending (owner, 2026-12-10)', () => {
   it('a written report that is still open is waiting for its follow-up day and time', () => {
     expect(reportComplete(written, ENTRY)).toBe(true);
     expect(reportMissing({ ...written, status: 'checked_in' }, ENTRY)).toEqual(['follow-up date and time']);
+    // the screenshot's visit: a Next Plan Date with no time
+    expect(reportMissing({ ...written, status: 'checked_in', nextVisitDate: new Date('2027-01-09T00:00:00Z') }, ENTRY)).toEqual(['follow-up time']);
+    expect(reportMissing({ ...written, status: 'checked_in', nextVisitTime: '10:00' }, ENTRY)).toEqual(['follow-up date']);
+    expect(reportMissing({ ...written, status: 'checked_in', nextVisitDate: '2027-01-09', nextVisitTime: '10:00' }, ENTRY))
+      .toEqual(['save again to finish']);
   });
 
   it('names each part that is not written yet', () => {
