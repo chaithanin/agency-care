@@ -1,7 +1,8 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
-import { isSalesOnly } from '../common/role-access';
+import { CustomerSightService } from '../common/customer-sight';
+import { NOT_ALLOWED_MESSAGE, NOT_YOUR_TEAM_MESSAGE, WorkVisibilityService } from '../common/work-visibility';
 
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
@@ -28,12 +29,33 @@ interface Stop {
 export class RouteService {
   constructor(private prisma: PrismaService) {}
 
+  /** Built lazily, so a test can construct this service with Prisma alone. */
+  private sightSvc?: CustomerSightService;
+  private get sights(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /**
+   * Whose route (owner, 2026-12-10). The route is a list of agency pins, so it follows the customer
+   * and agency sight (common/customer-sight.ts):
+   *
+   *   manager, super_admin, admin   anybody's, or with no `employeeId` every plan of the day
+   *   the leader set on a team      their own, or a member of that team's
+   *   everyone else                 their own
+   *
+   * Only a role of exactly `sales` used to be held to their own; a closer, staff or any other role
+   * could name any employee — or none — and get their agencies' pins.
+   */
   async planRoute(user: RequestUser, params: { date: string; employeeId?: string }) {
     let employeeId = params.employeeId;
-    if (isSalesOnly(user)) {
-      const emp = await this.prisma.employee.findUnique({ where: { userId: user.id } });
-      if (!emp) throw new ForbiddenException('This account is not linked to a sales rep');
-      employeeId = emp.id;
+    const sight = await this.sights.sightFor(user, { deals: false });
+    if (!sight.all) {
+      const me = sight.employeeIds[0];
+      if (!me) throw new ForbiddenException('This account is not linked to a sales rep');
+      if (!employeeId) employeeId = me;
+      else if (!sight.employeeIds.includes(employeeId)) {
+        throw new ForbiddenException(sight.teamIds.length ? NOT_YOUR_TEAM_MESSAGE : NOT_ALLOWED_MESSAGE);
+      }
     }
 
     const day = new Date(params.date);

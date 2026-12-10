@@ -360,10 +360,17 @@ describe('the gates that were changed actually use the rule', () => {
 
   it.each([
     ['My Day', ['src', 'scheduling', 'scheduling.service.ts']],
-    ['My Day gallery appointments', ['src', 'appointment', 'gallery-appointment.service.ts']],
   ])('%s resolves the target through the shared rule', (_name, path) => {
     const src = read(...path);
     expect(src).toMatch(/visibility\.resolveTarget\(/);
+  });
+
+  it('My Day gallery appointments resolves the target through the shared customer sight (2026-12-10)', () => {
+    // Moved off resolveTarget on 2026-12-10 (owner: "every seller can only see this customer and
+    // agency list"): whose day may be opened now follows common/customer-sight.ts, where a team is
+    // opened by leading it (Team.leaderId), not by the closer role.
+    const src = read('src', 'appointment', 'gallery-appointment.service.ts');
+    expect(src).toMatch(/this\.sights\.sightFor\(user, \{ deals: false \}\)/);
   });
 
   it('and no longer carries its own copy of the three manager strings for this decision', () => {

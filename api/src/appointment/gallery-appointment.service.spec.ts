@@ -38,10 +38,18 @@ function prismaMock(current = row()) {
     },
     appointmentEvent: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
     user: { findMany: jest.fn().mockImplementation(({ where }: any) => Promise.resolve((where.id.in as string[]).map((id) => ({ id, name: id })))) },
-    agency: { findUnique: jest.fn().mockResolvedValue({ id: 'ag1' }) },
+    agency: { findUnique: jest.fn().mockResolvedValue({ id: 'ag1' }), findMany: jest.fn().mockResolvedValue([]) },
     customerLead: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
     project: { findMany: jest.fn().mockResolvedValue([]) },
     booking: { findMany: jest.fn().mockResolvedValue([]) },
+    // what the customer sight reads (common/customer-sight.ts, 2026-12-10): Anna is employee e1 and
+    // leads no team
+    employee: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      findFirst: jest.fn().mockResolvedValue({ id: 'e1', teamId: null, position: 'sales' }),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    team: { findMany: jest.fn().mockResolvedValue([]) },
   };
   db.$transaction = jest.fn().mockImplementation((fn: any) => fn(db));
   return db;
@@ -85,9 +93,17 @@ describe('booking', () => {
 
   it('fills a blank name and phone from the picked lead', async () => {
     const db = prismaMock();
-    db.customerLead.findUnique.mockResolvedValue({ id: 'l1', name: 'Lead Name', phone: null, mobile: '0812345678' });
+    // Anna's own customer: a lead picked on the form must be in her sight (2026-12-10)
+    db.customerLead.findUnique.mockResolvedValue({ id: 'l1', name: 'Lead Name', phone: null, mobile: '0812345678', ownerIds: ['e1'], closerIds: [], teamId: null });
     await make(db).create(SALES, { ...BOOKING(), customerName: '', leadId: 'l1' } as never);
     expect(db.appointment.create.mock.calls[0][0].data).toMatchObject({ leadId: 'l1', customerName: 'Lead Name', contactPhone: '0812345678' });
+  });
+
+  it('refuses a lead that is not the booker\'s customer — the form would copy its name and phone in (2026-12-10)', async () => {
+    const db = prismaMock();
+    db.customerLead.findUnique.mockResolvedValue({ id: 'l9', name: 'Somebody Else', phone: '0899999999', mobile: null, ownerIds: ['e9'], closerIds: [], teamId: null });
+    await expect(make(db).create(SALES, { ...BOOKING(), customerName: '', leadId: 'l9' } as never)).rejects.toThrow(ForbiddenException);
+    expect(db.appointment.create).not.toHaveBeenCalled();
   });
 
   it('never calls anything that writes to the Agency Matrix', async () => {
@@ -233,7 +249,8 @@ describe('lead options', () => {
     db.booking.findMany.mockResolvedValue([{ leadId: 'l1' }]);
     const out = await make(db).leadOptions(SALES, 'lee');
     expect(out.map((l) => [l.id, l.customerKind])).toEqual([['l1', 'existing'], ['l2', 'new']]);
-    expect(db.booking.findMany.mock.calls[0][0].where).toMatchObject({ soldAt: { not: null }, deletedAt: null });
+    // the last read: the first is the customer sight's own read of Anna's deals (2026-12-10)
+    expect(db.booking.findMany.mock.calls.at(-1)[0].where).toMatchObject({ soldAt: { not: null }, deletedAt: null });
   });
 
   it('needs at least 2 letters', async () => {

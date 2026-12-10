@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkVisibilityService } from '../common/work-visibility';
+import { CustomerSightService } from '../common/customer-sight';
 import { ADMIN_ROLES, can } from '../common/role-access';
 import { bangkokToday, businessDayStart, dayRangeFilter } from '../common/day-range';
 import { CALL_TEXT_TEMPLATE, callTextWhere, completedActivityWhere, notCallTextWhere } from '../common/reporting-metrics';
@@ -158,36 +159,29 @@ export class MeetingLogService {
     private readonly visibility: WorkVisibilityService,
   ) {}
 
+  /** The shared customer sight (common/customer-sight.ts), over this service's own two dependencies. */
+  private sightSvc?: CustomerSightService;
+  private get sights(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.db, this.visibility));
+  }
+
   /**
-   * Whose meetings this reader sees.
+   * Whose meetings this reader sees (owner, 2026-12-10 — the customer sight):
    *
    *   company  manager / super_admin / admin, by EITHER role (`can`)   everything
-   *   team     closer, by role or position (work-visibility.ts)          their team and themselves
-   *   self     everyone else                                             their own
+   *   team     the leader set on a team (Team.leaderId), any role        their team and themselves
+   *   self     everyone else, closers included                           their own
    *
    * "Own" is the person on the record: sale, closer, creator or co-seller of an appointment or an
    * office visit (USER ids), and the salesperson or an attendee of a visit plan (EMPLOYEE ids).
-   * A closer with no team on their employee record falls back to their own rows and says so in the
-   * log — the same safe direction `appointmentReadOr` takes.
+   * Until 2026-12-10 the closer ROLE (or position) opened the team it belonged to; now only leading
+   * it does, as everywhere the shared sight decides.
    */
   async scopeFor(user: RequestUser): Promise<MeetingLogScope> {
     if (can(user, ADMIN_ROLES)) return { all: true };
-    const level = await this.visibility.levelFor(user);
-    if (level === 'company') return { all: true };
-    const own = await this.visibility.employeeIdFor(user);
-    if (level === 'team') {
-      const [userIds, employeeIds] = await Promise.all([
-        this.visibility.teamScope(user.id),
-        this.visibility.teamEmployeeIds(user),
-      ]);
-      if (!userIds || !employeeIds) this.logger.warn(`Meeting Log: closer ${user.id} has no team set; showing their own rows only`);
-      return {
-        all: false,
-        userIds: userIds ?? [user.id],
-        employeeIds: employeeIds ?? (own ? [own] : []),
-      };
-    }
-    return { all: false, userIds: [user.id], employeeIds: own ? [own] : [] };
+    const s = await this.sights.sightFor(user, { deals: false });
+    if (s.all) return { all: true };
+    return { all: false, userIds: s.userIds, employeeIds: s.employeeIds };
   }
 
   async list(user: RequestUser, q: MeetingLogQuery = {}) {
