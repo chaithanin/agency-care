@@ -260,7 +260,7 @@ export function StaffDetailPage() {
                 <Button component="label" variant="outlined" size="small" sx={{ alignSelf: 'flex-start' }}>
                   {m('staff.attach')}
                   <input id="mrs-files" hidden type="file" multiple accept={ACCEPT}
-                    onChange={(e) => { setFiles((cur) => [...cur, ...Array.from(e.target.files ?? [])]); e.target.value = ''; }} />
+                    onChange={(e) => { const picked = Array.from(e.target.files ?? []); e.target.value = ''; setErr(''); setFiles((cur) => [...cur, ...picked]); }} />
                 </Button>
                 <Typography variant="caption" color="text.secondary">{r.evidenceRequired ? m('staff.proofRequired') : m('staff.proofOptional')} {m('staff.proofLimits')}</Typography>
                 {files.map((f, i) => (
