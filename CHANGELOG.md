@@ -5,6 +5,20 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agency Matrix search and marks, Booking for management, Grand Opening headcount
+
+- **Agency Matrix**: a seller reads and writes only their own matrix, a closer their team's, management anybody's;
+  only management changes a day that has passed. Each cell shows its letter with a tick or cross, a photo badge,
+  and an amber dot when the activity was done with no plan made before it. The header has a search over agency
+  name, code, phone and the words on the cells, a count of activities without a plan, and History (up to a year).
+- **Booking**: management only (manager, admin, super admin), with its menu and quick links. Tabs are All Deals /
+  On Hold / Sold, each with a line saying what it holds; running numbers, newest booking first.
+- **Special tasks (Grand Opening)**: "People coming" on a Confirmed or Interested result; the report and Excel file
+  list the agencies invited by name, with their results and how many people.
+- **Office visit, existing customer**: the purchased-unit list finds the customer's units by lead, exact phone or
+  exact name, Mango sales included.
+- New nullable column `call_history.campaign_guest_count`, added at start-up.
+
 ## Unreleased — Report figures: customers who came, Mango's age, on hold now, every visit counted once
 
 - **Report strip** (Weekly Activity, CRM 360 and the other reports): **Customers** counts the people who came as
