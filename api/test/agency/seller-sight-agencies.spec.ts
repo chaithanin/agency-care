@@ -300,14 +300,52 @@ describe('acquisition leads - managers all, others theirs', () => {
   });
 });
 
-describe('agency scores - the writes are management only', () => {
+describe('agency scores - management only, and every read is still the sight', () => {
   const roles = (m: keyof AgencyScoresController) => Reflect.getMetadata(ROLES_KEY, AgencyScoresController.prototype[m]);
 
   it.each(['create', 'bulkCalculate', 'update', 'remove'] as const)('%s needs a manager', (m) => {
     expect(roles(m)).toEqual(['manager', 'super_admin', 'admin']);
   });
 
-  it('the reads carry no role gate - they are narrowed by the sight instead', () => {
-    for (const m of ['findAll', 'report', 'leaderboard'] as const) expect(roles(m)).toBeUndefined();
+  // Changed 2026-12-11: the reads were open to everybody and narrowed by the sight; the owner then made
+  // the Scores page management's ("its confidential"), so the whole controller carries the gate. The
+  // old /report and /leaderboard went with the old page; /overview and /records replace them.
+  it('the reads are management only too: the gate is on the whole controller', () => {
+    expect(Reflect.getMetadata(ROLES_KEY, AgencyScoresController)).toEqual(['manager', 'super_admin', 'admin']);
+    for (const m of ['findAll', 'overview', 'records'] as const) expect(roles(m)).toBeUndefined();
+  });
+
+  const ctl = (db: any, scores: any = {}) => new AgencyScoresController(db, scores);
+
+  it('the saved scores are narrowed by the sight', async () => {
+    const db = world({
+      agencyScore: [
+        { id: 's1', agencyId: 'A1', agency: { id: 'A1', assignments: [assign('e-ann', 'Ann')] } },
+        { id: 's2', agencyId: 'A2', agency: { id: 'A2', assignments: [assign('e-bob', 'Bob')] } },
+      ],
+    });
+    expect((await ctl(db).findAll(ANN)).map((r: Row) => r.id)).toEqual(['s1']);
+    expect((await ctl(db).findAll(MGR)).map((r: Row) => r.id)).toEqual(['s1', 's2']);
+  });
+
+  it('the records behind a number are refused for an agency outside the sight', async () => {
+    const records = jest.fn(async () => ({ rows: [] }));
+    const db = world();
+    await expect(ctl(db, { records }).records(ANN, 'A2', 'visits')).rejects.toThrow(NOT_YOUR_AGENCY);
+    await expect(ctl(db, { records }).records(ANN, 'A1', 'visits')).resolves.toEqual({ rows: [] });
+    await expect(ctl(db, { records }).records(MGR, 'A2', 'visits')).resolves.toEqual({ rows: [] });
+    expect(records).toHaveBeenCalledTimes(2);
+  });
+
+  it('the overview lists only the agencies in the sight', async () => {
+    const overview = jest.fn(async () => ({}));
+    const db = world();
+    await ctl(db, { overview }).overview(ANN);
+    await ctl(db, { overview }).overview(MGR, undefined, undefined, '2026');
+    const calls = overview.mock.calls as unknown as [unknown, Date, Row | null][];
+    expect(calls[0][0]).toBeNull();
+    expect(calls[0][2]).toEqual({ OR: [{ assignments: { some: { isActive: true, employeeId: { in: ['e-ann'] } } } }, { id: { in: ['A4'] } }] });
+    expect(calls[1][0]).toMatchObject({ kind: 'years', label: '2026' });
+    expect(calls[1][2]).toBeNull();
   });
 });

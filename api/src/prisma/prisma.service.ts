@@ -531,6 +531,21 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * WhatsApp messages on an enabled business number (2026-11-26, Meta Ads Management Center phase 2).
    * Additive only. To undo: DROP TABLE "wa_messages";
    */
+  /**
+   * Settings managers change in the app, one row per key (2026-12-10; the online-lead rules are the
+   * first, common/app-settings.ts). Empty until somebody saves: no row means every default, so adding
+   * the table changes nothing. Additive only. To undo: DROP TABLE "app_settings";
+   */
+  private async ensureAppSettings() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "app_settings" (
+         "key" TEXT PRIMARY KEY,
+         "value" JSONB NOT NULL,
+         "updated_by_id" TEXT,
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`app_settings table: ${(e as Error).message}`));
+  }
+
   /** Marketing Center phase 3 (2026-11-27): budgets, ad drafts, and the two-step approval of both. */
   /**
    * Marketing Materials Requisition (P1) — additive database changes, see
@@ -1153,6 +1168,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureLineAccounts();
     await this.ensureMarketingPlan();
     await this.ensureMaterialsRequisition();
+    await this.ensureAppSettings();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม
@@ -3236,9 +3252,6 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // ── Commission · PR 2 — the rate a deal was pre-filled with ──
     await this.ensureDealRatePrefill();
 
-    // ── Deal journey (owner, 2026-12-10) — the one step only a person can say ──
-    await this.ensureDealJourney();
-
     // ── Commission · PR 3 — the Cash Bonus line ──
     await this.$executeRawUnsafe(
       `ALTER TABLE "deal_commissions" ADD COLUMN IF NOT EXISTS "line_kind" TEXT NOT NULL DEFAULT 'commission'`,
@@ -4299,20 +4312,6 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * To undo: roll the container back — or
    *   ALTER TABLE "bookings" DROP COLUMN "commission_pct_prefill", DROP COLUMN "commission_pct_prefill_source";
    */
-  /**
-   * Where the customer stands that no record can show: still deciding, or planning to buy and
-   * waiting (owner, 2026-12-10). One nullable column; every existing deal reads NULL ("nobody has
-   * said"), and nothing is backfilled. See deals/journey.rules.ts.
-   *
-   * To undo: roll the container back - nothing else reads it. Or:
-   *   ALTER TABLE "bookings" DROP COLUMN "journey_status";
-   */
-  private async ensureDealJourney() {
-    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "journey_status" TEXT`)
-      .catch((e) => this.logger.warn(`bookings.journey_status: ${(e as Error).message}`));
-    this.logger.log('Deal journey column ready');
-  }
-
   private async ensureDealRatePrefill() {
     const stmts = [
       `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "commission_pct_prefill" DOUBLE PRECISION`,

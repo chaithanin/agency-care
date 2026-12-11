@@ -5,6 +5,84 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agencies → Scores: real figures, a score you can check, management only
+
+- **Agencies → Scores** is for managers and admins only, like All Agencies; nobody else sees the tab, and the server
+  refuses its figures to anyone else.
+- One **period** for all three views: **All years**, one or several **Years**, or a **From – To** range. Every figure
+  is the agency's own count for that period - the same number its page and All Agencies give - so SALES, GROWTH and
+  RISK are no longer "—" and agencies are no longer nearly all C.
+- The **score** is plain arithmetic, no AI: visits we made 20, calls and texts 10, customers brought 20, units sold
+  30, growth against the period before 10, low risk 10; A 75+, B 50+, C 25+, D below. Targets are per month (2
+  visits, 4 calls, 2 customers, 1 unit) and a year asks for 12 months' worth. Click any score for the sum written out.
+- **Agency Report**: top performers first with running numbers, by units sold, sales value, customers, visits, calls or
+  score, company or freelance; units sold, sales value, projects, customers, calls, visits, visits to us,
+  commission, the last report and the last sale; a top-ten chart and the grades chart; a star puts an agency on the
+  Focus List.
+- **Score Ranking**: most visited first, with how often they brought customers, we visited and called them, and the
+  seller with a photo; findings (agencies falling or rising, used to sell but quiet for 30+ days, top agencies
+  without a seller, bringing customers but not visited); seller performance with a chart.
+- **Score List**: search, activity tags (visit, call, message, plan, brought a customer, sold, visited us) to filter
+  by, grade tiles, and each part of the score beside the figure it came from.
+- Every number opens the records behind it - visits, calls and texts, customers, sales, visits to us - with who did
+  each and their photo; every agency name opens the agency.
+- **AI Center → Agency Score** saves a month's scores with the same rule, for AI Health and AI Risk. It used to count
+  visit plans only. No new table or column.
+- **Date range picker** (every report that has one): a range that came from the address now shows its own dates
+  under **Custom**, or lights the preset it matches, instead of always lighting **This Month**.
+
+## Unreleased — Lead Status Quantitative Report: its own dates and search, and every number opens its deals
+
+- **Search** (customer, phone, project, agency, seller - the board's own search) and **Show deals by / From / To**
+  inside the report. They start from the board's filters and can be changed without closing it.
+- **Customers, Holding, Reservation and Closed deals** at the top of the report.
+- **Every number opens the deals behind it** - a seller's row, the Total line or a figure at the top: customer,
+  deal no., project, stage, sales, closer and since when, newest first. A row opens the deal.
+
+## Unreleased — Manager Report: the Agency sales team
+
+- **Reports → Manager Report → Agency sales team** (a new tab beside **Day report**, for super admin, admin and
+  manager): every seller of the agency team over the dates chosen at the top, or one person's. Headline figures,
+  graphs by day, week or month, and a table with one row per seller and the team total: agencies assigned and
+  worked with, we visited, visited us, calls, texts, reports missing, customers who came, customers brought by an
+  agency with and without an appointment, customers who came more than once, appointments, units sold, deals not
+  closed.
+- The same content as the Online Pipeline's Summary report, for this team: **Customers per agency** (new
+  customers registered, brought, with and without an appointment, visits, calls, sales, deals not closed),
+  **Customers who came more than once**, **Appointments** (viewings, sales appointments, no-shows), **Why deals
+  are not closed** (reasons and objections), **Projects** and **What to look at**.
+- Every number opens the records it counts. Nothing is counted a new way: visits, calls, texts and units sold are
+  the work ledger's, as KPI and the sellers' table count them; customers who came are the Reports page's;
+  "brought" is the agency's answer as CRM 360 reads it. The team is the month's target list less Online Sale.
+- No new table or column.
+
+## Unreleased — Report figures: customers who came, Mango's age, on hold now, every visit counted once
+
+- **Report strip** (Weekly Activity, CRM 360 and the other reports): **Customers** counts the people who came as
+  customers (Have Customer or Old Customer); an agent who came alone, an orientation with no customer and a new
+  agency are no longer counted, and its list shows the same people.
+- **Deals Closed · Mango** reads only the rows booked or cancelled in the dates, says when Mango was last read per
+  company, and warns when a company was not read for 12 hours. Its list shows the cancelled rooms it names.
+- **Holding / Reservation** is now **On hold now**: the deal board as it is, with the time it was read, how many
+  came in during the dates, and a flag on deals whose room the unit list already has as booked or sold.
+- **"We visited"** (Agency Performance, Seller Report, KPI, Manager Report) also counts appointments of the
+  U / V / C / B kind that took place and done ticks on the Agency Matrix. One visit on a plan, an appointment and
+  a tick counts once. The Manager Report's "We visited agencies" lists them, so its numbers match the sellers' table.
+- No new table or column.
+
+## Unreleased — Online leads: rules that give a lead a seller, and the online team's figures
+
+- **Online Leads → Rules** (managers): Off (the default), Propose only, or Automatic on arrival; the online
+  team; and a person, or "share across the team", for Thai, Russian-speaking, other foreign and
+  language-not-known leads. Shared leads go to whoever holds the fewest online leads of the last 30 days.
+- **No seller yet → Propose sellers**: a preview of whom each lead would go to and why; untick and give.
+  It goes through Assign, so the deals, the assign entry and the messages are the same as by hand.
+- **Automatic on arrival**: Meta Lead Ads, WhatsApp, Facebook/Instagram, the Zoho sync and the respond.io sync
+  give a fresh lead with no seller by the rules. With the rules Off nothing changes.
+- **Online Dashboard → Online team**: per person over chosen days: leads, how they were given, answered in
+  1 hour, contacts per lead, next plan, overdue, appointments and deals won.
+- New table `app_settings` (key, JSON value), made at start-up, additive. Rule changes are in History.
+
 ## Unreleased — A refused staff save writes nothing
 
 - **Team → Employees → Edit**: when the login or role change is refused (**You cannot change an account above
@@ -72,10 +150,11 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   moved or worked on. New options: Added to the board and Worked on; "Expected close" is now "Hold ends".
 - **Cards**: Today / Yesterday, "Updated x ago" from real activity, the earliest open follow-up and how late
   it is, the lead source and the journey. Columns and the list sort by last activity.
-- **Deal window**: journey steps from visits and appointments, a Journey picker, meeting photos as thumbnails
+- **Deal window**: journey steps from visits and appointments, meeting photos as thumbnails
   in the history, the customer's current name in the title. Activity History on the Online pipeline shows the
   online team's deals only, and can be searched by customer or deal.
-- New nullable column `bookings.journey_status`, added at start-up.
+- No new column. The Journey picker (deciding / plans to buy) waits for the owner to approve its column
+  `bookings.journey_status`.
 
 ## Unreleased — Manager Report: tasks done, and what each meeting says
 

@@ -73,7 +73,7 @@ export const QUEUE_VIEWS: QueueView[] = ['unassigned', 'mine', 'due', 'overdue',
 export const ONLINE_BASE: Prisma.CustomerLeadWhereInput = { leadType: 'online', dataScope: { not: 'legacy' } };
 
 /** The same rule the customer list uses for "unassigned": no seller and no owner name. */
-const UNASSIGNED: Prisma.CustomerLeadWhereInput = { ownerIds: { isEmpty: true }, OR: [{ ownerName: null }, { ownerName: '' }] };
+export const UNASSIGNED: Prisma.CustomerLeadWhereInput = { ownerIds: { isEmpty: true }, OR: [{ ownerName: null }, { ownerName: '' }] };
 
 /**
  * Due = waiting for its first answer, or a follow-up date reached today. Overdue = the first

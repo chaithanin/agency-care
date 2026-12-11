@@ -27,6 +27,13 @@ const AGENCY_SALES_ROLES = ['manager', 'super_admin', 'admin'] as const;
  */
 export const MASTER_AGENCY_ROLES = ADMIN_ROLES;
 
+/**
+ * Scores - the Agency Report, Score Ranking and Score List - set every agency's figures side by
+ * side too, so they are management's as well (owner, 2026-12-10). The server closes them the same
+ * way: the whole `agency-scores` controller answers these roles only.
+ */
+const SCORES_ROLES = ADMIN_ROLES;
+
 // Combine Agency pages into one (all agencies / new acquisition / scores)
 export default function AgencyHub() {
   const { user } = useAuth();
@@ -39,7 +46,7 @@ export default function AgencyHub() {
           : { key: 'mine', label: 'My Agencies', render: () => <SalesAgencyListPage /> },
         { key: 'focus', label: 'Focus List', render: () => <FocusListPage /> },
         { key: 'acquisition', label: 'New Acquisition', render: () => <AgencyAcquisitionPage /> },
-        { key: 'scores', label: 'Scores', render: () => <AgencyScorePage /> },
+        ...(can(user, SCORES_ROLES) ? [{ key: 'scores', label: 'Scores', render: () => <AgencyScorePage /> }] : []),
         { key: 'performance', label: 'Performance', render: () => <AgencyPerformancePage /> },
         ...(can(user, AGENCY_SALES_ROLES) ? [{ key: 'sales', label: 'Agency Sales', render: () => <AgencySalesPage /> }] : []),
         // the commission report exported from Mango, imported day by day (owner, 2026-12-05)
