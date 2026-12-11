@@ -3,7 +3,7 @@ import { api } from './client';
 export type Lang = 'th' | 'en';
 export interface PublicEvent {
   id: string; slug: string; code: string; nameTh: string; nameEn: string; descriptionTh?: string | null; descriptionEn?: string | null;
-  venue?: string | null; mapUrl?: string | null; startsAt: string; endsAt: string; status: string; seatsLeft: number;
+  venue?: string | null; bannerUrl?: string | null; mapUrl?: string | null; startsAt: string; endsAt: string; status: string; seatsLeft: number;
   registrationDeadline?: string | null; requireApproval: boolean; waitlistEnabled: boolean; maxCompanions: number;
   customFields?: { key: string; labelTh?: string; labelEn?: string; required?: boolean }[];
   categories?: { id: string; code: string; nameTh: string; nameEn: string }[];

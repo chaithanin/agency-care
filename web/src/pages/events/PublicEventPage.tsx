@@ -68,6 +68,7 @@ function Form() {
 
   return (
     <Stack spacing={2}>
+      {ev.bannerUrl && <Box component="img" src={ev.bannerUrl} alt={name} sx={{ width: "100%", height: "auto", borderRadius: 2, display: "block" }} />}
       <Box>
         <Typography variant="h5" fontWeight={700}>{name}</Typography>
         <Typography color="text.secondary">{fmtDate(ev.startsAt, lang)} – {fmtDate(ev.endsAt, lang)}</Typography>
