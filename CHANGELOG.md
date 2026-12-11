@@ -5,6 +5,12 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Daily data warning in Thai and English
+
+- The daily warning that the data belongs to the company now says it in **Thai and then English**, the title and
+  the text alike; the button already said both. Its wording version is now `data-property-v2-2026-12-11`, so the
+  acceptance records say which words were shown. Nobody is asked a second time on the day it changes.
+
 ## Unreleased — Chat with the customer from the deal window
 
 - **Chat**, beside the customer's name in a deal's window (Online Pipeline and Leads), with the logos of the
