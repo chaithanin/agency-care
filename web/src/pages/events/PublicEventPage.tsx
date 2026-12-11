@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link as RouterLink, useParams } from 'react-router-dom';
+import { Link as RouterLink, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, MenuItem, Paper, Stack, TextField, Typography, Link } from '@mui/material';
 import { pub, fmtDate, evErr, type PublicEvent, type RegisterResult } from '../../api/events';
 import PublicShell, { usePubLang } from './PublicShell';
@@ -14,6 +14,8 @@ const ERR_TH: Record<string, [string, string]> = {
 
 function Form() {
   const { slug = '' } = useParams();
+  const [qs] = useSearchParams();
+  const lineLink = qs.get('lt') ?? undefined; // set by the LINE chat link: ties this registration to the LINE account so the QR is sent back there
   const { lang, tx } = usePubLang();
   const [ev, setEv] = useState<PublicEvent | null>(null);
   const [loadErr, setLoadErr] = useState('');
@@ -61,7 +63,7 @@ function Form() {
       const liff = await getLiffIdentity();
       setDone(await pub.register(slug, {
         ...f, categoryId: f.categoryId || undefined, companions: companions.map((c) => ({ name: c.name.trim(), phone: c.phone.trim() })), customAnswers: custom,
-        pdpaAccepted: true, marketingConsent: marketing, lineIdToken: liff?.idToken,
+        pdpaAccepted: true, marketingConsent: marketing, lineIdToken: liff?.idToken, lineLinkToken: lineLink,
       }));
     } catch (x) {
       const { code, message } = evErr(x); const m = ERR_TH[code];
@@ -78,6 +80,7 @@ function Form() {
         {ev.venue && <Typography>{ev.venue}{ev.mapUrl && <> · <Link href={ev.mapUrl} target="_blank" rel="noopener noreferrer">{tx('แผนที่', 'Map')}</Link></>}</Typography>}
         {desc && <Typography sx={{ mt: 1, whiteSpace: 'pre-line' }}>{desc}</Typography>}
       </Box>
+      {lineLink && <Alert severity="success">{tx('เชื่อมกับ LINE ของคุณแล้ว — ตั๋ว QR จะถูกส่งกลับไปที่ LINE หลังลงทะเบียน', 'Linked to your LINE — your QR ticket will be sent back to LINE after registering.')}</Alert>}
       {closed && <Alert severity="warning">{tx('ปิดรับลงทะเบียนแล้ว', 'Registration is closed.')}</Alert>}
       {!closed && full && <Alert severity="warning">{tx('ที่นั่งเต็มแล้ว', 'This event is full.')}</Alert>}
       {!closed && !full && (

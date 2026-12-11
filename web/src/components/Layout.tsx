@@ -66,6 +66,7 @@ import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
 import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import EventRoundedIcon from '@mui/icons-material/EventRounded';
+import QrCodeScannerRoundedIcon from '@mui/icons-material/QrCodeScannerRounded';
 import CallRoundedIcon from '@mui/icons-material/CallRounded';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
@@ -187,7 +188,10 @@ export default function Layout({ children }: { children: ReactNode }) {
   // Events module: the menu entry only appears when the server has EVENTS_ENABLED=1 (the API answers 404 otherwise).
   const [eventsOn, setEventsOn] = useState(false);
   useEffect(() => { if (user) eventsApi.enabled().then(setEventsOn); }, [user]);
-  const eventsItem = eventsOn ? [{ to: '/event-admin', label: 'Events', icon: <EventRoundedIcon /> }] : [];
+  const eventsItem = eventsOn ? [
+    { to: '/event-checkin', label: 'Event Check-in', icon: <QrCodeScannerRoundedIcon /> },
+    { to: '/event-admin', label: 'Events', icon: <EventRoundedIcon /> },
+  ] : [];
   useEffect(() => {
     if (!user || isManager) return;
     if (sessionStorage.getItem('loginNotified')) return;

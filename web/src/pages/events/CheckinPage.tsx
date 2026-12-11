@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Alert, Box, Button, Chip, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import jsQR from 'jsqr';
 import { ev, evErr, fmtDate, type ScanOutcome } from '../../api/events';
+import { useAuth } from '../../auth/AuthContext';
 
 type Dev = { id: string; name: string };
 type Queued = { token: string; scannedAt: string };
@@ -20,6 +21,7 @@ const loadQ = (id: string): Queued[] => { try { return JSON.parse(localStorage.g
  */
 export default function CheckinPage() {
   const { id = '' } = useParams();
+  const { user } = useAuth();
   const video = useRef<HTMLVideoElement>(null);
   const [devices, setDevices] = useState<Dev[]>([]);
   const [deviceId, setDeviceId] = useState(() => localStorage.getItem(`evt_device_${id}`) ?? '');
@@ -35,6 +37,13 @@ export default function CheckinPage() {
   const lastCode = useRef({ v: '', t: 0 });
 
   const refresh = useCallback(() => { ev.stats(id).then(setStats, () => undefined); }, [id]);
+  // Staff on their own phone: register this phone as a device automatically (named after the signed-in user)
+  useEffect(() => {
+    if (deviceId) return;
+    const label = `${user?.name ?? 'staff'} · ${navigator.userAgent.includes('iPhone') ? 'iPhone' : navigator.userAgent.includes('Android') ? 'Android' : 'device'}`;
+    ev.addDevice(id, label).then((d) => { localStorage.setItem(`evt_device_${id}`, d.id); setDeviceId(d.id); }, () => undefined); // falls back to the picker below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
   useEffect(() => { ev.get(id).then((e) => setTitle(`${e.nameTh} · ${fmtDate(e.startsAt)}`), () => undefined); ev.devices(id).then(setDevices, () => undefined); refresh(); const t = setInterval(refresh, 8000); return () => clearInterval(t); }, [id, refresh]);
 
   const flush = useCallback(async () => {

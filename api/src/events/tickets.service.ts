@@ -42,6 +42,12 @@ export class TicketsService {
   }
 
   /** QR images for the owner's "my tickets" page. */
+  /** PNG of one attendee's active ticket. The caller proves ownership with the registration access key (checked by the controller). */
+  async qrPng(registrationId: string, attendeeId: string): Promise<Buffer | null> {
+    const t = await this.prisma.evtTicket.findFirst({ where: { attendeeId, status: 'active', attendee: { registrationId, active: true } } });
+    return t ? QRCode.toBuffer(decrypt(t.tokenEnc), { margin: 2, width: 600, errorCorrectionLevel: 'M', type: 'png' }) : null;
+  }
+
   async forRegistration(registrationId: string) {
     const atts = await this.prisma.evtAttendee.findMany({
       where: { registrationId, active: true }, orderBy: { seq: 'asc' },

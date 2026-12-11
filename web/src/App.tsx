@@ -128,6 +128,7 @@ const MyTicketsPage = lazy(() => import('./pages/events/MyTicketsPage'));
 const EventsAdminPage = lazy(() => import('./pages/events/EventsAdminPage'));
 const EventDetailPage = lazy(() => import('./pages/events/EventDetailPage'));
 const CheckinPage = lazy(() => import('./pages/events/CheckinPage'));
+const CheckinHomePage = lazy(() => import('./pages/events/CheckinHomePage'));
 const isPublicEventsPath = (p: string) => p === '/events' || p.startsWith('/events/') || p === '/my-tickets';
 
 function Splash() {
@@ -334,6 +335,7 @@ export default function App() {
         )}
         <Route path="/event-admin" element={<EventsAdminPage />} />
         <Route path="/event-admin/:id" element={<EventDetailPage />} />
+        <Route path="/event-checkin" element={<CheckinHomePage />} />
         <Route path="/event-checkin/:id" element={<CheckinPage />} />
         <Route path="/modern-dashboard" element={<ModernDashboard />} />
         <Route path="/route" element={<RoutePage />} />

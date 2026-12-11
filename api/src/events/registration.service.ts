@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { TicketsService } from './tickets.service';
 import { EventsNotifyService } from './notify.service';
-import { confirmationMessage, ticketsUrl } from './messages';
+import { confirmationMessage, qrImageUrl, ticketsUrl } from './messages';
 import { PDPA_VERSION, bad, conflict, newId, normEmail, normPhone, notFound, randomToken, sha256 } from './events.util';
 
 type Tx = Prisma.TransactionClient;
@@ -165,8 +165,11 @@ export class RegistrationService {
   async sendConfirmation(registrationId: string, guestId: string, eventId: string, accessKey: string, reason: string) {
     const ev = await this.prisma.evtEvent.findUnique({ where: { id: eventId } });
     if (!ev) return false;
+    const atts = await this.prisma.evtAttendee.findMany({ where: { registrationId, active: true, tickets: { some: { status: 'active' } } }, orderBy: { seq: 'asc' }, select: { id: true, name: true } });
+    const cards = atts.map((a) => ({ name: a.name, qrUrl: qrImageUrl(registrationId, a.id, accessKey) }));
     return this.notify.enqueueForGuest(this.prisma, guestId, {
-      eventId, kind: 'confirmation', messages: confirmationMessage(ev, ticketsUrl(registrationId, accessKey)), dedupeKey: `confirm:${registrationId}:${reason}`,
+      eventId, kind: 'confirmation', dedupeKey: `confirm:${registrationId}:${reason}`,
+      messages: confirmationMessage(ev, ticketsUrl(registrationId, accessKey), 'th', cards),
     });
   }
 
