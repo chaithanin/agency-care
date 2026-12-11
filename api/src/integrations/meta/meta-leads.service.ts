@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import type { MetaLeadForm } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { CatchCron } from '../../common/catch-cron';
 import { CustomerIndex, buildIndex, emailKey, phoneKeysOf } from '../zoho/zoho-import.rules';
+import { OnlineArrival } from '../../online-sale/online-arrival';
 import { MetaConnectionService } from './meta-connection.service';
 import {
   LEAD_FIELDS, MetaLead, answersOf, attributionOf, blanksFromLead, channelOfPlatform, contactOf, customerFromLead,
@@ -54,6 +55,7 @@ export class MetaLeadsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly conn: MetaConnectionService,
+    @Optional() private readonly arrival?: OnlineArrival,
   ) {}
 
   private get disabled() { return process.env.META_LEADS_DISABLED === 'true'; }
@@ -392,6 +394,8 @@ export class MetaLeadsService {
       });
       MetaLeadsService.remember(idx, row.id, contact, externalIdOfLead(lead.id));
       await this.finish(lead.id, base, d.outcome, row.id, d.candidates);
+      // a new online lead, its answers saved: the online-lead rules may give it a seller (2026-12-10)
+      void this.arrival?.arrived([row.id]);
       return d.outcome;
     } catch (e) {
       const why = (e as Error).message.slice(0, 500);

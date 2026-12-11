@@ -103,6 +103,9 @@ const KEPT: Kept[] = [
   { file: 'agency-sales/mango-sales-report.parse.ts', snippet: 'จำนวนเงินทั้งหมด (จอง สัญญา ดาวน์ โอน)', why: "Mango export column heading, matched as data" },
   // Mango commission import (2026-12-05): the Thai words Mango prints in headings, totals and dates, in one literal.
   { file: 'mango-commission/mango-commission.parse.ts', snippet: 'rate=', why: 'Thai words in Mango report headings, total lines and month names, matched as data' },
+  // The online-lead rules (2026-12-10) read which language a customer speaks from what is recorded and what they wrote.
+  { file: 'online-sale/lead-rules.rules.ts', snippet: 'ไทย', count: 2, why: 'a nationality typed in Thai on a customer, matched as data' },
+  { file: 'online-sale/lead-rules.rules.ts', snippet: 'ก-', why: 'the range of Thai letters, to see that a customer wrote in Thai' },
   // Purchased unit (2026-12-09): a customer's name is matched with its title taken off, and names are typed in Thai.
   { file: 'office-visit/old-customer.rules.ts', snippet: 'madam|dr|khun', why: 'strips Thai name titles (นาย / นาง / นางสาว / คุณ) from a customer name before matching it' },
 ];

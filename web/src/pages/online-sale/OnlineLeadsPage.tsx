@@ -5,6 +5,7 @@ import {
   Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
+import RuleRoundedIcon from '@mui/icons-material/RuleRounded';
 import { api, errMsg } from '../../api/client';
 import { featureOn, useAuth } from '../../auth/AuthContext';
 import EmptyState from '../../components/EmptyState';
@@ -22,6 +23,9 @@ import ArrivedFilter from './ArrivedFilter';
 import OnlineLeadRow, { ROW_CELLS, type LeadItem } from './OnlineLeadRow';
 import LeadHistoryDialog from './LeadHistoryDialog';
 import SourcesPanel from './SourcesPanel';
+import RulesDialog from './RulesDialog';
+import ProposeDialog from './ProposeDialog';
+import { modeLabel, type RulesState } from './onlineRules';
 import { FILTERS, SECTIONS, SORTS, VIEWS, anyFilter, askedOf, originButtons, withChange, type Kind, type View } from './onlineLeads';
 
 /**
@@ -57,6 +61,10 @@ export default function OnlineLeadsPage() {
   const [busy, setBusy] = useState(false);
   const [contactFor, setContactFor] = useState<LeadItem | null>(null);
   const [historyOf, setHistoryOf] = useState<LeadItem | null>(null);
+  // the online-lead rules (2026-12-10): read by everybody here, changed and applied by managers
+  const [rules, setRules] = useState<RulesState | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [proposeOpen, setProposeOpen] = useState(false);
 
   const change = useCallback((c: Record<string, string>) => setSp((now) => withChange(now, c), { replace: true }), [setSp]);
 
@@ -84,6 +92,8 @@ export default function OnlineLeadsPage() {
   const loadPeople = useCallback(() => { api.get<Holder[]>('/online-sale/holders').then((r) => setHolders(r.data ?? [])).catch(() => setHolders([])); }, []);
   useEffect(loadPeople, [loadPeople]);
   useEffect(() => { api.get<Seller[]>('/online-sale/sellers').then((r) => setSellers(r.data ?? [])).catch(() => setSellers([])); }, []);
+  useEffect(() => { api.get<RulesState>('/online-sale/rules').then((r) => setRules(r.data)).catch(() => setRules(null)); }, []);
+  const canPropose = !!rules?.canEdit && rules.rules.mode !== 'off';
 
   const items = !loading && data ? data.items : [];
   // a page that no longer exists (a filter or somebody else's work made the list shorter)
@@ -114,6 +124,9 @@ export default function OnlineLeadsPage() {
         <SupportAgentRoundedIcon color="primary" />
         <Typography variant="h5" fontWeight={800}>Online Leads</Typography>
         <Box sx={{ flex: 1 }} />
+        <Button size="small" variant="outlined" startIcon={<RuleRoundedIcon />} onClick={() => setRulesOpen(true)}>
+          Rules{rules ? `: ${modeLabel(rules.saved ? rules.rules.mode : 'off')}` : ''}
+        </Button>
         <PageHistoryButton />
       </Stack>
 
@@ -160,6 +173,9 @@ export default function OnlineLeadsPage() {
         <TextField select size="small" label="Order" value={ask.sort} onChange={(e) => change({ sort: e.target.value })} sx={{ width: { xs: 180, sm: 190 } }}>
           {SORTS.map((s) => <MenuItem key={s.key} value={s.key}>{s.label}</MenuItem>)}
         </TextField>
+        {canPropose && ask.view === 'unassigned' && (
+          <Button variant="outlined" disabled={!counts?.unassigned} onClick={() => setProposeOpen(true)}>Propose sellers…</Button>
+        )}
         <Button variant="contained" disabled={!picked.size} onClick={() => setAssignOpen(true)}>
           Assign{picked.size ? ` ${picked.size}` : ''} to…
         </Button>
@@ -237,6 +253,8 @@ export default function OnlineLeadsPage() {
 
       <LeadHistoryDialog lead={historyOf} onClose={() => setHistoryOf(null)} />
       <ContactLogDialog open={!!contactFor} leadId={contactFor?.id ?? null} leadName={contactFor?.name} onClose={() => setContactFor(null)} onSaved={load} />
+      <RulesDialog open={rulesOpen} onClose={() => setRulesOpen(false)} onSaved={setRules} />
+      <ProposeDialog open={proposeOpen} kind={ask.kind} onClose={() => setProposeOpen(false)} onApplied={() => { load(); loadPeople(); }} />
     </Box>
   );
 }

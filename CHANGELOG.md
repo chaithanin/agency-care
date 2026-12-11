@@ -39,6 +39,23 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 - **Every number opens the deals behind it** - a seller's row, the Total line or a figure at the top: customer,
   deal no., project, stage, sales, closer and since when, newest first. A row opens the deal.
 
+## Unreleased — Manager Report: the Agency sales team
+
+- **Reports → Manager Report → Agency sales team** (a new tab beside **Day report**, for super admin, admin and
+  manager): every seller of the agency team over the dates chosen at the top, or one person's. Headline figures,
+  graphs by day, week or month, and a table with one row per seller and the team total: agencies assigned and
+  worked with, we visited, visited us, calls, texts, reports missing, customers who came, customers brought by an
+  agency with and without an appointment, customers who came more than once, appointments, units sold, deals not
+  closed.
+- The same content as the Online Pipeline's Summary report, for this team: **Customers per agency** (new
+  customers registered, brought, with and without an appointment, visits, calls, sales, deals not closed),
+  **Customers who came more than once**, **Appointments** (viewings, sales appointments, no-shows), **Why deals
+  are not closed** (reasons and objections), **Projects** and **What to look at**.
+- Every number opens the records it counts. Nothing is counted a new way: visits, calls, texts and units sold are
+  the work ledger's, as KPI and the sellers' table count them; customers who came are the Reports page's;
+  "brought" is the agency's answer as CRM 360 reads it. The team is the month's target list less Online Sale.
+- No new table or column.
+
 ## Unreleased — Report figures: customers who came, Mango's age, on hold now, every visit counted once
 
 - **Report strip** (Weekly Activity, CRM 360 and the other reports): **Customers** counts the people who came as
@@ -52,6 +69,19 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   U / V / C / B kind that took place and done ticks on the Agency Matrix. One visit on a plan, an appointment and
   a tick counts once. The Manager Report's "We visited agencies" lists them, so its numbers match the sellers' table.
 - No new table or column.
+
+## Unreleased — Online leads: rules that give a lead a seller, and the online team's figures
+
+- **Online Leads → Rules** (managers): Off (the default), Propose only, or Automatic on arrival; the online
+  team; and a person, or "share across the team", for Thai, Russian-speaking, other foreign and
+  language-not-known leads. Shared leads go to whoever holds the fewest online leads of the last 30 days.
+- **No seller yet → Propose sellers**: a preview of whom each lead would go to and why; untick and give.
+  It goes through Assign, so the deals, the assign entry and the messages are the same as by hand.
+- **Automatic on arrival**: Meta Lead Ads, WhatsApp, Facebook/Instagram, the Zoho sync and the respond.io sync
+  give a fresh lead with no seller by the rules. With the rules Off nothing changes.
+- **Online Dashboard → Online team**: per person over chosen days: leads, how they were given, answered in
+  1 hour, contacts per lead, next plan, overdue, appointments and deals won.
+- New table `app_settings` (key, JSON value), made at start-up, additive. Rule changes are in History.
 
 ## Unreleased — A refused staff save writes nothing
 

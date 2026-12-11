@@ -1,9 +1,10 @@
-import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { CatchCron } from '../common/catch-cron';
 import { describeError } from '../common/swallow';
 import { markFirstContact } from '../online-sale/first-contact';
+import { OnlineArrival } from '../online-sale/online-arrival';
 import { CustomerIndex, buildIndex, emailKey, phoneKeysOf } from '../integrations/zoho/zoho-import.rules';
 import { RespondIoAuthError, RespondIoClient, RespondIoRefusedError } from './respondio.client';
 import { ContactRow, MessageRow, epoch, readContact, readMessage } from './respondio-record.rules';
@@ -40,7 +41,7 @@ export class RespondIoSyncService {
   private readonly logger = new Logger(RespondIoSyncService.name);
   private running = false;
 
-  constructor(private readonly prisma: PrismaService, private readonly client: RespondIoClient) {}
+  constructor(private readonly prisma: PrismaService, private readonly client: RespondIoClient, @Optional() private readonly arrival?: OnlineArrival) {}
 
   off() {
     return syncOff({ configured: this.client.configured(), migrationsDone: this.prisma.migrationsDone });
@@ -300,7 +301,7 @@ export class RespondIoSyncService {
       const facts = await this.facts(mayBe);
       const sellers = new Map(mayBe.length ? (await this.prisma.$queryRawUnsafe<{ id: number; employee_id: string }[]>(SELLER_OF_CONTACT_SQL, mayBe)).map((r) => [r.id, r.employee_id]) : []);
       const did = await this.prisma.$transaction(async (tx) => {
-        const n = { joined: 0, created: 0 };
+        const n = { joined: 0, created: 0, made: [] as string[] };
         await tx.$executeRawUnsafe(SETTLE_LOCK);
         const taken = new Set((await tx.respondIoContactLink.findMany({ where: { respondIoContactId: { in: batch.map((c) => c.id) } }, select: { respondIoContactId: true } })).map((l) => l.respondIoContactId));
         const idx = await this.customerIndex(tx as never);
@@ -317,6 +318,7 @@ export class RespondIoSyncService {
             by = 'created';
             remember(idx, customerId, c);
             n.created++;
+            n.made.push(customerId);
           } else n.joined++;
           await tx.respondIoContactLink.create({ data: { respondIoContactId: c.id, customerLeadId: customerId, matchedBy: by } });
         }
@@ -324,6 +326,9 @@ export class RespondIoSyncService {
       }, { maxWait: 20_000, timeout: 60_000 });
       out.joined += did.joined;
       out.created += did.created;
+      // new online leads, committed with their links: the online-lead rules may give them a seller,
+      // unless respond.io had somebody on them (2026-12-10)
+      if (did.made.length) void this.arrival?.arrived(did.made);
     }
     return out;
   }

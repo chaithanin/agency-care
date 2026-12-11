@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
@@ -6,6 +6,7 @@ import { CatchCron } from '../../common/catch-cron';
 import { describeError } from '../../common/swallow';
 import { ZohoService } from './zoho.service';
 import { ZohoImportService } from './zoho-import.service';
+import { OnlineArrival } from '../../online-sale/online-arrival';
 import { CONTACT_FIELDS, LEAD_FIELDS, PlaceRow, ZohoModule, ZohoRecord, blanksToFill, classify, externalIdOf, placeChange, placeFrom } from './zoho-import.rules';
 import {
   WEBHOOK_CLAIM_RETRY_MS, WEBHOOK_CLAIM_WAIT_MS, WEBHOOK_QUEUE_MAX, WebhookOutcome, WebhookTarget, ZOHO_WEBHOOK_PATH,
@@ -79,6 +80,7 @@ export class ZohoSyncService {
     private readonly zoho: ZohoService,
     private readonly importer: ZohoImportService,
     private readonly audit: AuditService,
+    @Optional() private readonly arrival?: OnlineArrival,
   ) {}
 
   // ─── state and the switch ──────────────────────────────────────────────────────────────────
@@ -352,7 +354,9 @@ export class ZohoSyncService {
           res.leads.linked++;
           continue;
         }
-        await this.importer.createOnlineLead(module, d, r, { batchId: await batch(), userId: actor, now, empByCode, withResponseTarget: true }, idx);
+        const made = await this.importer.createOnlineLead(module, d, r, { batchId: await batch(), userId: actor, now, empByCode, withResponseTarget: true }, idx);
+        // a new online lead from the sync: the online-lead rules may give it a seller, unless Zoho named one (2026-12-10)
+        void this.arrival?.arrived([made]);
         res.leads.created++;
       }
     } catch (e) {
