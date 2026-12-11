@@ -36,6 +36,9 @@ import { COUNTRIES } from '../utils/countries';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanban';
 import TableRowsIcon from '@mui/icons-material/TableRows';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import PipelineCalendar from '../components/deal/PipelineCalendar';
+import { boardViewOf, type BoardView } from '../components/deal/boardCalendar';
 import ClearIcon from '@mui/icons-material/Clear';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
@@ -334,7 +337,6 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
   const [dateField, setDateField] = useState(''); // '' = Any (inert until a From/To range is set)
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [view, setView] = useState<'kanban' | 'list'>(() => (localStorage.getItem('deals_view') as any) || 'kanban');
   const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [], tags: [] });
   const [stagesOpen, setStagesOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -343,6 +345,10 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
   // เปิดดีลจากลิงก์ (?open=<id>) — เช่น หลังกด Create Deal จากหน้าลูกค้า
   // และ (?q=<คำค้น>) — เช่น มาจาก Dashboard Holding drill (pre-filter board by booking no.)
   const [sp, setSp] = useSearchParams();
+  // Board, table or calendar: kept in the address (?view=), so a link and Back keep it, and remembered
+  // on this device for the next visit. Switching adds a history entry, like the Appointment views.
+  const view: BoardView = boardViewOf(sp.get('view')) ?? boardViewOf(localStorage.getItem('deals_view')) ?? 'kanban';
+  const setView = (v: BoardView) => setSp((p) => { const n = new URLSearchParams(p); n.set('view', v); return n; });
   useEffect(() => {
     const o = sp.get('open');
     const qParam = sp.get('q');
@@ -375,23 +381,27 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
   // Only the newest request may fill the board: typing a search or changing the dates sends one
   // request per change, and an older, slower answer arriving last used to put the wrong deals back.
   const loadSeq = useRef(0);
+  // The board's filters as its query - the calendar view asks with the very same ones.
+  const boardParams = useMemo(() => {
+    const params: Record<string, string> = { pipeline };
+    if (q.trim()) params.q = q.trim();
+    if (nextAction) params.nextAction = nextAction;
+    // owner ค้นทั้ง sale และ closer — backend จับ OR ให้ผ่านพารามิเตอร์ owner
+    if (ownerId) params.owner = ownerId;
+    if (agencyId) params.agencyId = agencyId;
+    if (project) params.project = project;
+    if (labelSel.length) params.labels = labelSel.join(',');
+    if (probability) params.probability = probability;
+    if (missing) params.missing = missing;
+    if (stageSel.length) params.stages = stageSel.join(',');
+    if (dateFrom || dateTo) { params.dateField = dateField; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
+    return params;
+  }, [pipeline, q, nextAction, ownerId, agencyId, project, labelSel, probability, missing, stageSel, dateField, dateFrom, dateTo]);
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     try {
       setError('');
-      const params: Record<string, string> = { pipeline };
-      if (q.trim()) params.q = q.trim();
-      if (nextAction) params.nextAction = nextAction;
-      // owner ค้นทั้ง sale และ closer — backend จับ OR ให้ผ่านพารามิเตอร์ owner
-      if (ownerId) params.owner = ownerId;
-      if (agencyId) params.agencyId = agencyId;
-      if (project) params.project = project;
-      if (labelSel.length) params.labels = labelSel.join(',');
-      if (probability) params.probability = probability;
-      if (missing) params.missing = missing;
-      if (stageSel.length) params.stages = stageSel.join(',');
-      if (dateFrom || dateTo) { params.dateField = dateField; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
-      const { data } = await api.get<Board>('/deals/board', { params });
+      const { data } = await api.get<Board>('/deals/board', { params: boardParams });
       if (seq !== loadSeq.current) return;
       setBoard(data);
     } catch (e) {
@@ -400,7 +410,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [q, nextAction, ownerId, agencyId, project, labelSel, probability, missing, stageSel, dateField, dateFrom, dateTo]);
+  }, [boardParams]);
 
   useEffect(() => {
     api.get<DealsMeta>('/deals/meta').then((r) => setMeta(r.data)).catch(() => {});
@@ -551,6 +561,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
         <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)}>
           <ToggleButton value="kanban" aria-label="Kanban view"><Tooltip title="Kanban"><ViewKanbanIcon fontSize="small" /></Tooltip></ToggleButton>
           <ToggleButton value="list" aria-label="Table view"><Tooltip title="Table"><TableRowsIcon fontSize="small" /></Tooltip></ToggleButton>
+          <ToggleButton value="calendar" aria-label="Calendar view"><Tooltip title="Calendar: plans, follow-ups and activities"><CalendarMonthIcon fontSize="small" /></Tooltip></ToggleButton>
         </ToggleButtonGroup>
         <Tooltip title="Report"><IconButton aria-label="Report" onClick={() => setReportOpen(true)}><AssessmentIcon /></IconButton></Tooltip>
         <Tooltip title="Refresh"><IconButton aria-label="Refresh" onClick={load}><RefreshIcon /></IconButton></Tooltip>
@@ -707,11 +718,12 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
           </Stack>
 
       {error && <LoadError what="deals" error={error} onRetry={load} />}
-      {loading && !error && (view === 'list'
+      {view === 'calendar' && <PipelineCalendar params={boardParams} onOpen={setOpenDealId} />}
+      {loading && !error && view !== 'calendar' && (view === 'list'
         ? <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={DEAL_COLS.length + 2} /></TableBody></Table></Paper>
         : <CardSkeleton count={4} height={260} />)}
 
-      {board && !loading && (
+      {board && !loading && view !== 'calendar' && (
         <>
           {board.orphans.length > 0 && (
             <Alert severity="warning" sx={{ mb: 2 }}>

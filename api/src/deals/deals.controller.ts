@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestj
 import { DealsService } from './deals.service';
 import { SellerLinkService } from './seller-link.service';
 import { DepartedDealsService } from './departed-deals.service';
+import { DealCalendarService } from './deal-calendar.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 import { CreateTaskDto } from '../task/dto/task.dto';
@@ -13,6 +14,7 @@ export class DealsController {
     private service: DealsService,
     private sellerLinks: SellerLinkService,
     private departed: DepartedDealsService,
+    private calendarSvc: DealCalendarService,
   ) {}
 
   /**
@@ -102,6 +104,37 @@ export class DealsController {
     @Query('pipeline') pipeline?: string,
   ) {
     return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, labels, nextAction, q, probability, stages, dateField, dateFrom, dateTo, missing, pipeline });
+  }
+
+  /**
+   * The board as a month (owner, 2026-12-09, 57.jpg: "Calendar view in the Online Pipeline: customer
+   * plans, follow-ups and activities"). The board's own filters, and the board's own deals: they are
+   * read through the board's query, sight rule included (deal-calendar.service.ts). Every internal
+   * role that opens the board; an outside agency account does not.
+   */
+  @Roles('admin', 'manager', 'super_admin', 'closer', 'sales', 'staff', 'read_only')
+  @Get('calendar')
+  calendar(
+    @CurrentUser() user: RequestUser,
+    @Query('month') month?: string,
+    @Query('owner') owner?: string,
+    @Query('saleId') saleId?: string,
+    @Query('closerId') closerId?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('project') project?: string,
+    @Query('label') label?: string,
+    @Query('labels') labels?: string,
+    @Query('nextAction') nextAction?: string,
+    @Query('q') q?: string,
+    @Query('probability') probability?: string,
+    @Query('stages') stages?: string,
+    @Query('dateField') dateField?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('missing') missing?: string,
+    @Query('pipeline') pipeline?: string,
+  ) {
+    return this.calendarSvc.month(user, { month, owner, saleId, closerId, agencyId, project, label, labels, nextAction, q, probability, stages, dateField, dateFrom, dateTo, missing, pipeline });
   }
 
   /**

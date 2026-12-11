@@ -5,6 +5,27 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Online Pipeline and Leads: a Calendar view
+
+- The deal board (Online Sale → Online Pipeline, and Leads) has a third view beside **Kanban** and **Table**:
+  **Calendar**. It is kept in the address (`?view=calendar`, and `?month=` for another month), so a link or Back
+  keeps it; the device remembers the last view as before.
+- The month shows the deals the board shows with the same filters - pipeline, seller, search, labels, stages,
+  dates and the rest. The server reads them through the board's own query, so the seller sight rule, the start
+  date and the imported (legacy) deals apply exactly as on the board. Days are Bangkok days.
+- **Plans**: the customer's appointments (not cancelled), appointments on the customer's record, and the Next Plan
+  of a visit. **Follow-ups**: the deal's Next follow-up, its open tasks (private tasks only for those who may see
+  them; the deal's own follow-up task is the Next follow-up, shown once) and open tasks on the customer's record.
+  **Activities**: what the deal window's History says was done that day - visits, calls, notes, stage moves, edits.
+  Overdue plans and follow-ups are red, by the same rules as the cards and the task list.
+- Each item shows the customer, what it is and the seller's face; pressing it opens the deal, as a card does. Chips
+  turn Plans, Follow-ups and Activities on and off, with their counts. A full day shows **+N more**, which opens the
+  day's list. On a phone the month is a list, day by day.
+- A customer's own records are shown once, under their open deal. The month reads up to the board's 2,000 deals and
+  shows up to 4,000 items; past that it keeps every plan and follow-up, drops the latest activities and says so.
+- `GET /deals/calendar?month=YYYY-MM` with the board's own filters. The deal window's history was split into parts
+  the calendar shares (`deal-activity.ts`); the window shows the same history as before. No new table or column.
+
 ## Unreleased — Daily data warning in Thai and English
 
 - The daily warning that the data belongs to the company now says it in **Thai and then English**, the title and
