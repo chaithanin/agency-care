@@ -33,6 +33,9 @@ import SearchField from '../components/SearchField';
 import AgencyCard from '../components/AgencyCard';
 import { RowNoCell, RowNoHead } from '../components/RowNo';
 import { textMatches } from '../utils/textMatch';
+import {
+  OnboardingDayLine, OnboardingDayMark, OnboardingLegend, OnboardingRowChip, onboardingIndex, type MatrixOnboarding,
+} from '../components/matrix/OnboardingOnMatrix';
 
 type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
 const TYPES: ActType[] = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'];
@@ -153,7 +156,10 @@ const TAG_OPTIONS: { key: string; label: string; color: 'error' | 'warning' | 'i
   { key: 'need_contract', label: 'NEED CONTRACT', color: 'warning' },
   { key: 'report', label: 'REPORT', color: 'info' },
 ];
-interface MatrixResp { employee: { id: string; name: string; code: string }; days: Day[]; agencies: Agency[]; marks: Mark[]; unplannedCount?: number }
+interface MatrixResp {
+  employee: { id: string; name: string; code: string }; days: Day[]; agencies: Agency[]; marks: Mark[];
+  unplannedCount?: number; onboarding?: MatrixOnboarding | null;
+}
 const TAG_LABEL: Record<string, string> = Object.fromEntries(TAG_OPTIONS.map((t) => [t.key, t.label]));
 interface Emp { id: string; name: string; code: string; position?: string }
 
@@ -224,6 +230,8 @@ export default function AgencyMatrixPage() {
   }, [data]);
 
   const daysSlice = useMemo(() => (data?.days ?? []).slice(half * 10, half * 10 + 10), [data, half]);
+  // the seller's onboardings, beside the letters (components/matrix/OnboardingOnMatrix.tsx)
+  const onb = useMemo(() => onboardingIndex(data?.onboarding), [data]);
 
   /**
    * The search box over the grid (owner, 2026-12-09: "search box with any key words or agency name
@@ -387,6 +395,7 @@ export default function AgencyMatrixPage() {
               sx={{ fontWeight: 700, '& .MuiChip-icon': { ml: 0.75 } }} />
           </Tooltip>
         )}
+        {!!data?.onboarding?.rows.length && <OnboardingLegend />}
         <Box flex={1} />
         {!isMobile && (
           <ToggleButtonGroup size="small" exclusive value={half} onChange={(_, v) => v != null && setHalf(v)}>
@@ -454,6 +463,7 @@ export default function AgencyMatrixPage() {
                       {OFFICE_META[officeKey(ag.officeType)].label}
                     </Box>
                   </Stack>
+                  <OnboardingDayLine cell={onb.cells.get(`${ag.id}|${selDay.date}`)} row={onb.rows.get(ag.id)} />
                 </Box>
                 <Stack direction="row" spacing={0.6}>
                   {TYPES.map((t) => {
@@ -553,6 +563,7 @@ export default function AgencyMatrixPage() {
                         {OFFICE_META[officeKey(ag.officeType)].label}
                       </Box>
                     </Stack>
+                    {onb.rows.get(ag.id) && <Box sx={{ mt: 0.25 }}><OnboardingRowChip row={onb.rows.get(ag.id)!} /></Box>}
                   </Box>
                   {daysSlice.map((d) => TYPES.map((t, i) => {
                     const mk = markMap.get(`${ag.id}|${d.date}|${t}`);
@@ -564,6 +575,9 @@ export default function AgencyMatrixPage() {
                         {mk && <CellFace mk={mk} t={t} />}
                         {mk?.tags && mk.tags.length > 0 && (
                           <Box title="Has follow-up tags" sx={{ position: 'absolute', top: 1, right: 1, width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
+                        )}
+                        {i === 0 && onb.cells.get(`${ag.id}|${d.date}`) && (
+                          <OnboardingDayMark cell={onb.cells.get(`${ag.id}|${d.date}`)!} row={onb.rows.get(ag.id)} />
                         )}
                       </Box>
                     );

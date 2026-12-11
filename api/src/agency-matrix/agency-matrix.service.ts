@@ -15,6 +15,8 @@ import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
+import { APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE, apptTypeToMatrix } from './matrix-letters.rules';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import {
   HISTORY_CAP, HISTORY_DEFAULT_DAYS, HISTORY_MAX_DAYS, MatrixScope, PlanEvidence, RecordedActivity, TAG_WORDS,
   historyMatches, historyWords, inMatrixScope, matrixTarget, unplannedActivityIds,
@@ -73,13 +75,7 @@ function ymd(d: Date): string {
 // The same value as everywhere else, from one place.
 const bkkToday = bangkokToday;
 
-// Appointment.apptType → ช่องใน Matrix (ตรงกับตัวเลือกในฟอร์มสร้างนัด)
-function apptTypeToMatrix(apptType?: string | null): 'visit' | 'visit_us' | 'call' | 'bring_customer' {
-  if (apptType === 'site_visit') return 'visit';            // V — เราไปหา agency
-  if (apptType === 'call') return 'call';                   // C — นัดคุยทางโทร/LINE
-  if (apptType === 'bring_customer') return 'bring_customer'; // B — agency พาลูกค้ามา
-  return 'visit_us';                                        // U — showroom/อื่นๆ = agency มาหาเรา
-}
+// Appointment.apptType → ช่องใน Matrix: matrix-letters.rules.ts, which the work ledger reads too
 
 // Flags a mark can carry (follow-up needs). Accepts array, JSON string, or comma-separated string.
 const ALLOWED_TAGS = ['need_answer', 'need_contract', 'report'];
@@ -105,7 +101,24 @@ export class AgencyMatrixService {
     private visibility: WorkVisibilityService,
     // History drawer (owner, 2026-12-01). Optional so the specs that build this with fakes keep working.
     @Optional() private audit?: AuditService,
+    // The seller's onboardings on their matrix (owner, 2026-12-10). Optional, like the audit above.
+    @Optional() private onboarding?: AgencyOnboardingService,
   ) {}
+
+  /**
+   * The seller's onboardings, beside the marks rather than among them (owner, 2026-12-10: "what is
+   * marked in onboarding needs to show in the agency matrix page also, as the plan of the seller").
+   * Kept apart from the cell letters on purpose: it adds no activity type and changes no mark, so the
+   * letters stay one concern. An agency of theirs the matrix does not list yet gets its row.
+   */
+  private async onboardingOf(employeeId: string, dayKeys: string[], agencies: Array<{ id: string } | null>) {
+    if (!this.onboarding) return null;
+    const got = await this.onboarding.onMatrix(employeeId, dayKeys).catch(() => null);
+    if (!got) return null;
+    const listed = new Set(agencies.map((a) => a?.id));
+    for (const a of got.agencies) if (!listed.has(a.id)) agencies.push(a as never);
+    return { rows: got.rows, cells: got.cells };
+  }
 
   /**
    * One History row for a person's own change to the Matrix, against the agency (the Matrix's
@@ -292,8 +305,11 @@ export class AgencyMatrixService {
       if (!listed.has(ag.id)) { agencies.push(ag as never); listed.add(ag.id); }
     }
 
+    const onboarding = await this.onboardingOf(employeeId, dayKeys, agencies);
+
     return {
       employee,
+      onboarding,
       days: dayKeys.map((d) => {
         const dt = new Date(d + 'T00:00:00.000Z');
         return { date: d, dow: dt.getUTCDay(), dom: dt.getUTCDate() };
@@ -462,7 +478,7 @@ export class AgencyMatrixService {
         seen.add(key);
         out.push({
           id: `ap:${ap.id}`, agencyId: ap.agencyId, date: dstr, activityType: type,
-          status: ['completed', 'done', 'checked_in'].includes(ap.status) ? 'done' : 'planned',
+          status: APPOINTMENT_DONE_STATUSES.includes(ap.status) ? 'done' : 'planned',
           note: `Appointment${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, purpose: null, customerName: ap.customerName ?? null, tags: [],
           hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: ap.createdAt as Date | null,
           visitPlanId: null, taskId: null, unplanned: false,
@@ -505,7 +521,7 @@ export class AgencyMatrixService {
     // plan, an appointment or a task is planned work by what it is.
     const activities: RecordedActivity[] = marks.map((m) => ({
       id: m.id, agencyId: m.agencyId, date: ymd(m.date), activityType: m.activityType, status: m.status,
-      createdAt: m.createdAt, createdDay: bkkToday(m.createdAt), fromAppointment: m.note === '[appointment]',
+      createdAt: m.createdAt, createdDay: bkkToday(m.createdAt), fromAppointment: m.note === APPOINTMENT_MARK_NOTE,
     }));
     const unplanned = unplannedActivityIds(activities, plans);
     for (const c of out) if (unplanned.has(c.id)) c.unplanned = true;
@@ -900,7 +916,7 @@ export class AgencyMatrixService {
 
     const setMark = (activityType: string) => this.prisma.agencyActivityMark.upsert({
       where: { agencyId_employeeId_date_activityType: { agencyId: agencyId, employeeId, date, activityType } },
-      create: { agencyId: agencyId, employeeId, date, activityType, status: 'done', note: '[appointment]', createdById: userId },
+      create: { agencyId: agencyId, employeeId, date, activityType, status: 'done', note: APPOINTMENT_MARK_NOTE, createdById: userId },
       update: { status: 'done' },
     });
     // ล้างต้อง clear ทั้ง mark + VisitPlan ไม่งั้น matrix synth กลับมาโชว์ใหม่
@@ -912,7 +928,7 @@ export class AgencyMatrixService {
     } else if (action === 'edit') {
       await clearCells(['call', 'visit', 'visit_us']);         // Rule 3 — แผนใหม่ ต้องโทรยืนยันใหม่
       await setMark('plan');
-    } else if (['completed', 'checked_in', 'done'].includes(appt.status)) {
+    } else if (APPOINTMENT_DONE_STATUSES.includes(appt.status)) {
       const actual = apptTypeToMatrix(appt.apptType);           // V / U / C / B ตามประเภทนัด
       await setMark('plan');
       await setMark('call');                                   // Rule 2 — มีนัดได้ = โทรนัดมาแล้ว

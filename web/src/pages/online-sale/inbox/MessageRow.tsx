@@ -66,7 +66,8 @@ export const MessageRow = memo(function MessageRow({ chatId, who, message: m, se
   const ours = m.direction !== 'in';
   const path = `/online-sale/inbox/conversations/${chatId}/files/${m.id}`;
   const words = wordsOf(m);
-  const meta = [note ? `Note by ${m.by ?? 'a colleague'}` : ours ? m.by ?? 'Us' : who, clock(m.sentAt), !note && ours && m.status ? DELIVERY[m.status] ?? m.status : ''].filter(Boolean).join(', ');
+  // in a LINE group the member who wrote it (2026-12-10); elsewhere the person the chat is with
+  const meta = [note ? `Note by ${m.by ?? 'a colleague'}` : ours ? m.by ?? 'Us' : m.by ?? who, clock(m.sentAt), !note && ours && m.status ? DELIVERY[m.status] ?? m.status : ''].filter(Boolean).join(', ');
   const about = `${note ? 'the note' : 'the message'} of ${clock(m.sentAt)}`;
   return (
     <Stack id={`m-${m.id}`} direction="row" alignItems="flex-start" gap={0.5} onClick={selecting ? () => onToggle(m.id) : undefined}

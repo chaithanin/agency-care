@@ -122,8 +122,14 @@ describe('assigning a customer to somebody else', () => {
   it('checked on POSITION, not role — they hold role `sales` like anybody else', () => {
     const at = svc.indexOf('isAssignerPosition(emp?.position)');
     expect(at).toBeGreaterThan(-1);
-    // and it reuses the employee row the method already fetched rather than adding a query
-    expect(svc.slice(0, at)).toMatch(/select: \{ id: true, teamId: true, position: true \}/);
+    expect(svc.slice(0, at)).toMatch(/select: \{ position: true \}/);
+  });
+
+  // Owner, 2026-12-10: Online Sale sees everybody only on the Online Leads page — so the right to
+  // edit a customer they do not own is for ONLINE leads only.
+  it('and only for an online lead', () => {
+    const at = svc.indexOf('isAssignerPosition(emp?.position)');
+    expect(svc.slice(Math.max(0, at - 400), at)).toMatch(/lead\.leadType === 'online'/);
   });
 });
 

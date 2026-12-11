@@ -27,6 +27,9 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import ProjectMultiSelect from '../components/ProjectMultiSelect';
+import { DealAdded, DealFollowUp, DealJourneyChip, DealLastActivity, DealSourceBadge } from '../components/deal/DealCardFacts';
+import { DEAL_DATE_OPTIONS, type CardFollowUp, type CardJourney, type CardLastActivity, type CardLeadSource } from '../components/deal/dealCard';
+import DealJourney, { type DealJourneyData } from '../components/deal/DealJourney';
 import ReasonDialog from '../components/ReasonDialog';
 import { uploadLeadPhoto, createLeadPhotoRecord, validatePhoto, PHOTO_ACCEPT } from '../api/leadPhotos';
 import { COUNTRIES } from '../utils/countries';
@@ -88,6 +91,7 @@ import {
   type SubStatus,
 } from '../utils/dealStage';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import OnlineSummaryButton from './online-sale/OnlineSummaryButton';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
 const LANGS = ['Eng', 'Tha', 'Rus', 'Ind', 'Chi']; // system language dropdown (matches CustomerFormDialog)
@@ -125,6 +129,14 @@ type Deal = {
   latestVisit?: { id: string; at: string; photos: string[]; report: string | null; completed: boolean } | null;
   /** The newest thing a seller wrote about this deal or its customer, wherever it was written (2026-12-08). */
   sellerReport?: { kind: SellerReportKind; text: string; at: string; by: string | null } | null;
+  /** The earliest open follow-up, wherever it was set, and how late (2026-12-10). */
+  followUp?: CardFollowUp | null;
+  /** When somebody last worked on it - the order of each column (2026-12-10). */
+  lastActivity?: CardLastActivity | null;
+  /** Manual, automatic or imported, and the channel (2026-12-10). */
+  leadSource?: CardLeadSource | null;
+  /** The furthest step of the customer's journey (2026-12-10). */
+  journey?: CardJourney | null;
 };
 type SellerReportKind = 'visit' | 'follow_up' | 'hold' | 'note' | 'conversation';
 const REPORT_KIND_LABEL: Record<SellerReportKind, string> = {
@@ -145,6 +157,8 @@ type Board = {
   cap?: number;
   /** Only while searching: how many deals the same search finds on the OTHER pipeline. */
   elsewhere?: { pipeline: 'sales' | 'online'; count: number };
+  /** "Worked on" in the chosen dates named more deals than the server reads: the dates may miss some. */
+  dateCut?: boolean;
 };
 type DealsMeta = {
   owners: { id: string; name: string; role?: string }[];
@@ -249,6 +263,7 @@ function SellerPanel({ deal, names }: { deal: Deal; names?: Map<string, string> 
   const r = deal.sellerReport;
   return (
     <Box sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover', minWidth: 0 }}>
+      {deal.lastActivity && <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.5 }}><DealLastActivity last={deal.lastActivity} /></Box>}
       {people.length === 0
         ? <Typography fontSize={12} color="text.secondary">No seller assigned</Typography>
         : (
@@ -356,7 +371,11 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
     api.get('/agencies?q=&limit=500').then((r) => setAgencies(Array.isArray(r.data) ? r.data : (r.data?.items ?? []))).catch(() => {});
   }, []);
 
+  // Only the newest request may fill the board: typing a search or changing the dates sends one
+  // request per change, and an older, slower answer arriving last used to put the wrong deals back.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       setError('');
       const params: Record<string, string> = { pipeline };
@@ -372,11 +391,13 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
       if (stageSel.length) params.stages = stageSel.join(',');
       if (dateFrom || dateTo) { params.dateField = dateField; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
       const { data } = await api.get<Board>('/deals/board', { params });
+      if (seq !== loadSeq.current) return;
       setBoard(data);
     } catch (e) {
+      if (seq !== loadSeq.current) return;
       setError(errMsg(e));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [q, nextAction, ownerId, agencyId, project, labelSel, probability, missing, stageSel, dateField, dateFrom, dateTo]);
 
@@ -522,6 +543,8 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
           </Tooltip>
         )}
         <Box sx={{ flex: 1 }} />
+        {/* The CRM summary of the online side (owner, 2026-12-10 - the red box before History). */}
+        {pipeline === 'online' && <OnlineSummaryButton />}
         {/* Who changed what on this board (owner, 2026-11-30 - the red box on the toolbar). */}
         <PageHistoryButton />
         <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)}>
@@ -537,6 +560,11 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
       {/* The board reads at most `cap` deals and sums THOSE into the chip above, so a cut list
           would understate the pipeline with nothing on screen to say so. */}
       {board?.truncated && <TruncatedNotice cap={board.cap ?? 2000} what="deals" />}
+      {board?.dateCut && (
+        <Alert severity="warning" sx={{ mb: 1.5 }}>
+          So much was worked on in these dates that the board could not check all of it. Choose fewer days to be sure every deal is shown.
+        </Alert>
+      )}
       {/* The search found something on the other board (owner, 2026-11-30: "search is not working"
           - the deal was an online lead, so it was on the Online Pipeline, not here). */}
       {!!q.trim() && !!board?.elsewhere?.count && (
@@ -667,13 +695,9 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                 </MenuItem>
               ))}
             </TextField>
-            <Tooltip title="Filters which deals appear on the board; the stage each deal is shown in is always its current, live stage.">
-              <TextField size="small" select label="Show deals by" value={dateField} onChange={(e) => setDateField(e.target.value)} sx={{ minWidth: 150 }}>
-                <MenuItem value=""><em>Any date</em></MenuItem>
-                <MenuItem value="created">Created</MenuItem>
-                <MenuItem value="deal">Deal Date</MenuItem>
-                <MenuItem value="expected">Expected Close</MenuItem>
-                <MenuItem value="stage">Stage Changed</MenuItem>
+            <Tooltip title={`${DEAL_DATE_OPTIONS.find((o) => o.value === dateField)?.hint ?? ''}. The stage each deal is shown in is always its current, live stage.`}>
+              <TextField size="small" select label="Show deals by" value={dateField} onChange={(e) => setDateField(e.target.value)} sx={{ minWidth: 170 }}>
+                {DEAL_DATE_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.value ? o.label : <em>{o.label}</em>}</MenuItem>)}
               </TextField>
             </Tooltip>
             <TextField size="small" type="date" label="From" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 145 }} />
@@ -741,7 +765,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                 onClick={() => setOpenDealId(d.id)}
                                 sx={{
                                   mb: 0.75, boxShadow: ds.isDragging ? 4 : 0, cursor: 'pointer',
-                                  border: '1px solid', borderColor: d.overdue ? 'error.light' : 'divider',
+                                  border: '1px solid', borderColor: (d.followUp ? d.followUp.overdue : d.overdue) ? 'error.light' : 'divider',
                                   '&:hover': { borderColor: 'primary.main' },
                                 }}
                               >
@@ -807,6 +831,8 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                       {d.labels.slice(0, 2).map((l) => (
                                         <TagChip key={l} label={l} color={tagColor(l)} />
                                       ))}
+                                      <DealJourneyChip journey={d.journey} />
+                                      <DealSourceBadge source={d.leadSource} />
                                     </Box>
                                     <Chip size="small" label={sourceMeta(d.source).label} color={sourceMeta(d.source).color}
                                       sx={{ height: 18, fontSize: 10, flex: 'none' }} />
@@ -820,11 +846,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                   {/* When, and what happened (owner, 2026-11-26): the time the customer was
                                       recorded, and the latest visit's photos and report — on the card,
                                       so a seller does not open every deal to see where it stands. */}
-                                  {d.createdAt && (
-                                    <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 0.5 }}>
-                                      Added {fmtDateTime(d.createdAt)}
-                                    </Typography>
-                                  )}
+                                  <DealAdded at={d.createdAt} />
                                   {d.latestVisit && (
                                     <Box sx={{ mt: 0.5, p: 0.5, borderRadius: 1, bgcolor: 'action.hover' }}>
                                       <Typography fontSize={10.5} fontWeight={700} color="text.secondary">
@@ -841,14 +863,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                       )}
                                     </Box>
                                   )}
-                                  {d.nextFollowUpAt && (
-                                    <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.5 }}>
-                                      <EventBusyIcon sx={{ fontSize: 13, color: d.overdue ? 'error.main' : 'text.disabled' }} />
-                                      <Typography fontSize={10.5} color={d.overdue ? 'error.main' : 'text.secondary'}>
-                                        {d.overdue ? 'Overdue ' : 'Next follow-up '}{fmtDate(d.nextFollowUpAt)}
-                                      </Typography>
-                                    </Stack>
-                                  )}
+                                  <DealFollowUp followUp={d.followUp} />
                                   {/* What is still blank, named. A count alone ("3 missing") sends
                                       somebody hunting; the names are what gets them filled in. */}
                                   {(d.missingFields?.length ?? 0) > 0 && (
@@ -888,7 +903,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
 
       {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} onSettingsSaved={load} />}
       {venioOpen && <VenioImportDialog onClose={() => setVenioOpen(false)} onDone={() => { load(); }} />}
-      {reportOpen && <DealReport owners={meta.owners} initialOwner={ownerId} dateField={dateField} dateFrom={dateFrom} dateTo={dateTo} onClose={() => setReportOpen(false)} />}
+      {reportOpen && <DealReport owners={meta.owners} initialOwner={ownerId} dateField={dateField} dateFrom={dateFrom} dateTo={dateTo} pipeline={pipeline} onClose={() => setReportOpen(false)} />}
       {lostDrag && (
         <LostReasonDialog
           stageLabel={lostDrag.stageLabel}
@@ -1069,10 +1084,11 @@ const DEAL_COLS: ColumnDef[] = [
 function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
   board: Board; onOpen: (id: string) => void; onChanged: () => void; filtered?: boolean; onClearFilters?: () => void;
 }) {
-  // แผ่ทุก deal จากทุกคอลัมน์เป็นแถวเดียว เรียงตามอัปเดตล่าสุด
+  // แผ่ทุก deal จากทุกคอลัมน์เป็นแถวเดียว — most recently worked on first, as on the board
   const rows = useMemo(() => {
     const all = board.columns.flatMap((c) => c.deals.map((d) => ({ ...d, stageLabel: c.label, stageColor: c.color })));
-    all.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+    const at = (d: Deal) => d.lastActivity?.at ?? d.updatedAt;
+    all.sort((a, b) => (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0));
     return all;
   }, [board]);
   const pg = usePagination(rows, 'deals-list');
@@ -1325,6 +1341,8 @@ type DetailResp = {
   leadActivityCount?: Record<string, number>;
   /** The sellers' reports and everything that changed, in words: the top of the dialog. */
   activity?: DealActivityData;
+  /** Where the customer stands on the way to buying (api/src/deals/journey.rules.ts). */
+  journey?: DealJourneyData | null;
   leadRecords?: {
     tasks: LeadRec[]; notes: LeadRec[]; documents: LeadRec[]; appointments: LeadRec[]; conversations: LeadRec[];
   } | null;
@@ -1737,7 +1755,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
       <DialogTitle sx={{ pr: 1, py: 1.5 }}>
         <Stack direction="row" alignItems="center" spacing={1}>
           <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }} noWrap>
-            {d?.customerName || d?.dealName || d?.bookingNo || 'Deal'}
+            {/* the customer's name as it is now, as on the card: the copy on the deal is never renamed */}
+            {data?.lead?.name || d?.customerName || d?.dealName || d?.bookingNo || 'Deal'}
           </Typography>
           {(isManager || (d && user && (d as any).createdById === user.id)) && (
             <Tooltip title="Remove card (for a misclick/mistake — use the Cancelled stage for a real lost deal)">
@@ -1769,6 +1788,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   )}
                 </>
               ) : undefined} />
+            <DealJourney dealId={id} journey={data.journey} onSaved={load} />
 
             {(!data.lead || changingLink) && (
               <Stack spacing={1} sx={{ mb: 2 }}>
@@ -2375,9 +2395,9 @@ const REPORT_COL_LABELS: Record<ReportColumnKey, string> = {
 const REPORT_COLS: { key: keyof ReportResp['totals']; label: string }[] =
   REPORT_COLUMN_ORDER.map((key) => ({ key, label: REPORT_COL_LABELS[key] }));
 
-function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose }: {
+function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, pipeline, onClose }: {
   owners: { id: string; name: string }[]; initialOwner?: string;
-  dateField?: string; dateFrom?: string; dateTo?: string; onClose: () => void;
+  dateField?: string; dateFrom?: string; dateTo?: string; pipeline?: 'sales' | 'online'; onClose: () => void;
 }) {
   const [data, setData] = useState<ReportResp | null>(null);
   // Multi-select Salesperson + Closer. Rule: at most ONE side may hold >1 selection — when a 2nd is
@@ -2410,11 +2430,13 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
       const params: Record<string, string> = {};
       if (ownerIds.length) params.owner = ownerIds.join(',');
       if (closerIds.length) params.closer = closerIds.join(',');
-      if (dateFrom || dateTo) { params.dateField = dateField || 'created'; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
+      // the board's own choice, "Any date" included: the report counts what the board beside it shows
+      if (dateFrom || dateTo) { params.dateField = dateField ?? ''; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
+      if (pipeline) params.pipeline = pipeline;
       const { data } = await api.get<ReportResp>('/deals/report', { params });
       setData(data);
     } catch (e) { setErr(errMsg(e)); }
-  }, [ownerIds, closerIds, dateField, dateFrom, dateTo]);
+  }, [ownerIds, closerIds, dateField, dateFrom, dateTo, pipeline]);
   useEffect(() => { load(); }, [load]);
 
   const exportCsv = () => {

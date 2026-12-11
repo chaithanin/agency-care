@@ -1,9 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
+import { CustomerSightService, NOT_YOUR_AGENCY, agencySightWhere, type Sight } from '../common/customer-sight';
+import { WorkVisibilityService } from '../common/work-visibility';
 import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { PROGRESS_SELECT, progressOf } from '../common/activity-progress';
 import { RequestUser } from '../common/current-user.decorator';
-import { bangkokToday, businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
+import { bangkokToday, businessDay, businessDayStart, businessInstants, dayRangeFilter, parseDayUTC } from '../common/day-range';
 import { type LeadBrief, leadReader, readLeadBriefs } from '../common/lead-brief';
 import { officeVisitProgress } from '../common/office-visit-progress';
 import { SELLING_POSITIONS } from '../common/positions';
@@ -14,8 +16,8 @@ import { loadHoldingExtras } from '../deals/holding-extras';
 import { deadlineState } from '../deals/hold-follow-up.rules';
 import { seenBy } from '../task/task-private.rules';
 import {
-  ACTIVITY_KINDS, type ActivityTodayKind, activityFigures, activityTodayWhere, callActivityKey, callLine, callNumber,
-  callWritten, isActivityKind, mayReadCall,
+  ACTIVITY_KINDS, type ActivityDayKind, type ActivityTodayKind, activityDayWhere, activityFigures, activityTodayWhere, callActivityKey,
+  callLine, callNumber, callWritten, isActivityKind, leftAsReports, mayReadCall, meetingTypeLabel,
 } from './activity-today.rules';
 import { PLAN_ROW_SELECT, inPlanBucket, planBucket, planCategory, planRow, planVsActual, type RowPlan } from './plan-rows.rules';
 import {
@@ -34,6 +36,9 @@ const ACTIVE_AGENCY_WHERE = { status: 'active' as const };
 const AGENCY_ROW_SELECT = {
   id: true, code: true, name: true, level: true, zone: true, province: true, status: true, lastVisitAt: true,
 } as const;
+
+/** A reader's sight when it is limited - anybody but a manager (common/customer-sight.ts). */
+type LimitedSight = Extract<Sight, { all: false }>;
 
 /** One line of "Total Salespeople Activity Today", in the fields every activity list reads. */
 export interface ActivityTodayRow {
@@ -58,13 +63,42 @@ export interface ActivityTodayRow {
   officeVisitId: string | null;
   /** The viewer may not read who was on the line. */
   restricted?: boolean;
+  /**
+   * The people who did it, each with the id the record holds - an Employee for a plan or a phone
+   * call, a login for an office visit or an appointment - so the page can show their faces.
+   */
+  faces?: { employeeId?: string | null; userId?: string | null; name: string }[];
 }
+
+/** One line of the day's activity table on CRM 360: the kinds above, and meetings and reports. */
+export type ActivityDayRow = Omit<ActivityTodayRow, 'kind'> & { kind: ActivityDayKind; appointmentId?: string | null };
 
 @Injectable()
 export class DashboardService {
   private readonly logger = new Logger(DashboardService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    // Who sees which customer and agency (common/customer-sight.ts). Global in the app; optional so
+    // the bare unit tests can build this service with a database alone.
+    @Optional() private sightService?: CustomerSightService,
+  ) {}
+
+  private get sight(): CustomerSightService {
+    return (this.sightService ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /**
+   * What the reader may see (owner, 2026-12-10), or `null` for everything: a manager, or an in-process
+   * caller with no user. This page is open to the closer role, and every list on it used to be the
+   * whole company's; a closer now sees their own work, and the leader set on a team that team's.
+   * See `scope`, which every figure and its list read, so a number and the rows behind it still agree.
+   */
+  private async sightOf(user?: RequestUser): Promise<LimitedSight | null> {
+    if (!user) return null;
+    const s = await this.sight.sightFor(user);
+    return s.all ? null : s;
+  }
 
   // ภาพรวมของวัน (default = วันนี้)
   async summary(dateStr?: string) {
@@ -126,7 +160,7 @@ export class DashboardService {
   }
 
   // แผนวันนี้พร้อมรายละเอียด (รองรับ from/to range)
-  async todayPlans(dateStr?: string, fromStr?: string, toStr?: string) {
+  async todayPlans(dateStr?: string, fromStr?: string, toStr?: string, user?: RequestUser) {
     let where: any;
     if (fromStr || toStr) {
       where = { planDate: { ...(fromStr ? { gte: new Date(fromStr) } : {}), ...(toStr ? { lte: new Date(toStr) } : {}) } };
@@ -135,6 +169,9 @@ export class DashboardService {
       const day = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
       where = { planDate: day };
     }
+    // the plans of the people in the reader's sight: themselves, or the team they lead
+    const sight = await this.sightOf(user);
+    if (sight) where.employeeId = { in: sight.employeeIds };
     return this.prisma.visitPlan.findMany({
       where,
       orderBy: [{ planDate: 'asc' }, { employee: { name: 'asc' } }],
@@ -148,11 +185,13 @@ export class DashboardService {
   }
 
   // Options for the Team + Seller filter dropdowns (Seller carries teamId so the UI can cascade).
-  async filters() {
+  // A reader who is not a manager is offered only the teams they lead and the people in their sight.
+  async filters(user?: RequestUser) {
+    const sight = await this.sightOf(user);
     const [teams, sellers] = await Promise.all([
-      this.prisma.team.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+      this.prisma.team.findMany({ where: sight ? { id: { in: sight.teamIds } } : undefined, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
       this.prisma.employee.findMany({
-        where: { isActive: true, userId: { not: null }, position: { in: [...SELLING_POSITIONS] as never } },
+        where: { isActive: true, userId: { not: null }, position: { in: [...SELLING_POSITIONS] as never }, ...(sight ? { id: { in: sight.employeeIds } } : {}) },
         select: { id: true, name: true, code: true, teamId: true, position: true },
         orderBy: { name: 'asc' },
       }),
@@ -161,16 +200,18 @@ export class DashboardService {
   }
 
   // Filter scope: seller = Employee id; team = Team id. filtered=false → everyone.
-  private async scope(team?: string, seller?: string) {
+  // `sight` (a reader who is not a manager) narrows it to the people in it, and is always a filter -
+  // so a closer's figures and lists are their own, or their team's when they lead one.
+  private async scope(team?: string, seller?: string, sight?: LimitedSight | null) {
     const all = await this.prisma.employee.findMany({
       where: { isActive: true, userId: { not: null }, position: { in: [...SELLING_POSITIONS] as never } },
       select: { id: true, name: true, code: true, position: true, userId: true, teamId: true },
       orderBy: { name: 'asc' },
     });
-    let emps = all;
-    if (seller) emps = all.filter((e) => e.id === seller);
-    else if (team) emps = all.filter((e) => e.teamId === team);
-    return { emps, empIds: emps.map((e) => e.id), userIds: emps.map((e) => e.userId).filter(Boolean) as string[], filtered: !!(seller || team) };
+    let emps = sight ? all.filter((e) => sight.employeeIds.includes(e.id)) : all;
+    if (seller) emps = emps.filter((e) => e.id === seller);
+    else if (team) emps = emps.filter((e) => e.teamId === team);
+    return { emps, empIds: emps.map((e) => e.id), userIds: emps.map((e) => e.userId).filter(Boolean) as string[], filtered: !!(seller || team || sight) };
   }
 
   /**
@@ -190,6 +231,15 @@ export class DashboardService {
     return { dayKey: d.dateKey, dayStart: d.start, dayEndExcl: d.endExclusive, todayStr: d.ymd };
   }
 
+  /** `bkkDay` for a chosen day, yyyy-mm-dd; today when none is chosen. A day that does not exist is a 400. */
+  private dayOf(date?: string) {
+    if (!date) return this.bkkDay();
+    const dayKey = parseDayUTC(date);
+    if (!dayKey) throw new BadRequestException('The day must be a real date, yyyy-mm-dd.');
+    const dayStart = businessDayStart(dayKey);
+    return { dayKey, dayStart, dayEndExcl: new Date(dayStart.getTime() + 86_400_000), todayStr: date };
+  }
+
   /**
    * The `planDate` bounds of the dashboard's date range - what the Seller Performance table counts.
    *
@@ -205,7 +255,7 @@ export class DashboardService {
   }
 
   // ── Interactive overview — New Lead (date-range) + live snapshots (Holding / Active / Plan vs Actual) ──
-  async overview(fromStr?: string, toStr?: string, team?: string, seller?: string) {
+  async overview(fromStr?: string, toStr?: string, team?: string, seller?: string, user?: RequestUser) {
     const { dayKey, dayStart, dayEndExcl, todayStr } = this.bkkDay();
     // `createdAt` is a timestamp, so an explicit `to` gets the whole of its last day and the
     // default is the end of the Thai day, not of the UTC day.
@@ -216,7 +266,11 @@ export class DashboardService {
     const askedAt = businessInstants(asked);
     const created = { gte: askedAt?.gte ?? dayStart, lt: askedAt?.lt ?? dayEndExcl };
 
-    const { emps, empIds, userIds, filtered } = await this.scope(team, seller);
+    const sight = await this.sightOf(user);
+    const { emps, empIds, userIds, filtered } = await this.scope(team, seller, sight);
+    // Total Active Agencies: the whole company for a manager, the agencies in sight for anybody else
+    // - the same condition as the list it opens (agencyList 'active').
+    const agencyInSight = sight ? agencySightWhere(sight) : null;
     const scopeEmp = filtered ? { in: empIds } : undefined;
     const scopeUser = filtered ? { in: userIds } : undefined;
     const act = this.activityWhere({ empIds, userIds, filtered });
@@ -237,7 +291,7 @@ export class DashboardService {
       this.prisma.visitPlan.count({ where: act.text }),
       this.prisma.officeVisit.count({ where: act.office }),
       this.prisma.visitPlan.findMany({ where: this.weekWhere({ empIds, filtered }), select: { ...PROGRESS_SELECT, outcome: true } }),
-      this.prisma.agency.count({ where: ACTIVE_AGENCY_WHERE }), // Total Active Agencies (the whole company)
+      this.prisma.agency.count({ where: agencyInSight ? { AND: [ACTIVE_AGENCY_WHERE, agencyInSight] } : ACTIVE_AGENCY_WHERE }), // Total Active Agencies (the whole company for a manager)
       this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, _count: { _all: true } }),
       this.prisma.agencyAssignment.findMany({ where: this.assignedWhere({ empIds, filtered }), select: { agencyId: true } }), // Total Assigned Agencies (distinct, scoped)
       this.prisma.visitPlan.findMany({ where: { planDate: planned, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { ...PROGRESS_SELECT, employeeId: true, workflowTemplate: true, actionType: true, plannedCommunicationType: true } }), // Seller table (range-driven, split by kind)
@@ -340,9 +394,7 @@ export class DashboardService {
         time: a.startTime ? new Date(a.startTime).toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }) : '',
         // a Direct Customer gallery appointment has no agency — show the customer instead of a blank
         seller: a.sale?.name ?? '', agency: a.agency?.name ?? a.customerName ?? '', contact: a.contactPerson ?? '',
-        type: a.meetingMode
-          ? ({ marina_office: 'Visit Marina Office', online_meeting: 'Online Meeting', project_visit: 'Project Visit' } as Record<string, string>)[a.meetingMode] ?? a.meetingMode
-          : a.apptType === 'site_visit' ? 'Field Visit' : (a.meetingType || 'Showroom'),
+        type: meetingTypeLabel(a),
         status: a.status,
       })),
     };
@@ -368,10 +420,10 @@ export class DashboardService {
   }
 
   /** The plans behind a tile of Plan vs Actual: planned | visited | unable | made. */
-  async planList(bucket: string, team?: string, seller?: string) {
+  async planList(bucket: string, team?: string, seller?: string, user?: RequestUser) {
     const asked = planBucket(bucket);
     const rows = await this.prisma.visitPlan.findMany({
-      where: this.weekWhere(await this.scope(team, seller)),
+      where: this.weekWhere(await this.scope(team, seller, await this.sightOf(user))),
       orderBy: [{ planDate: 'desc' }, { planTime: 'desc' }],
       select: PLAN_ROW_SELECT,
     });
@@ -385,8 +437,10 @@ export class DashboardService {
   }
 
   /** The agencies behind the two agency figures of Plan vs Actual, each with who looks after it. */
-  async agencyList(kind: string, team?: string, seller?: string) {
-    const scope = await this.scope(team, seller);
+  async agencyList(kind: string, team?: string, seller?: string, user?: RequestUser) {
+    const sight = await this.sightOf(user);
+    const scope = await this.scope(team, seller, sight);
+    const agencyInSight = sight ? agencySightWhere(sight) : null;
     const assignments = await this.prisma.agencyAssignment.findMany({
       where: kind === 'active' ? { isActive: true, agency: ACTIVE_AGENCY_WHERE } : this.assignedWhere(scope),
       select: { employee: { select: { name: true } }, agency: { select: AGENCY_ROW_SELECT } },
@@ -400,7 +454,7 @@ export class DashboardService {
     }
     // Total Active Agencies counts the ones nobody looks after too
     const list = kind === 'active'
-      ? await this.prisma.agency.findMany({ where: ACTIVE_AGENCY_WHERE, select: AGENCY_ROW_SELECT })
+      ? await this.prisma.agency.findMany({ where: agencyInSight ? { AND: [ACTIVE_AGENCY_WHERE, agencyInSight] } : ACTIVE_AGENCY_WHERE, select: AGENCY_ROW_SELECT })
       : [...found.values()];
     return list
       .map((a) => ({
@@ -416,7 +470,7 @@ export class DashboardService {
    * first, with what the seller wrote about each.
    */
   async activityToday(user: RequestUser, kind?: string, team?: string, seller?: string): Promise<ActivityTodayRow[]> {
-    const where = this.activityWhere(await this.scope(team, seller));
+    const where = this.activityWhere(await this.scope(team, seller, await this.sightOf(user)));
     const kinds = isActivityKind(kind) ? [kind] : ACTIVITY_KINDS;
     const read: Record<ActivityTodayKind, () => Promise<Array<{ at: Date; row: ActivityTodayRow }>>> = {
       visit: () => this.checkinsToday(where.visit),
@@ -431,19 +485,26 @@ export class DashboardService {
   private clock = (at: Date) => at.toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' });
 
   /** A check-in or a text IS its plan: the plan's row, at the time it happened. */
-  private async planActivities(kind: 'visit' | 'text', items: Array<{ id: string; at: Date; plan: RowPlan; by?: string }>) {
+  private async planActivities(kind: 'visit' | 'text', items: Array<{ id: string; at: Date; plan: RowPlan; by?: string; byId?: string | null }>) {
     const rows = await this.planRows(items.map((x) => x.plan));
     return items.map((x, i) => {
       const r = rows[i];
-      return { at: x.at, row: { ...r, kind, id: x.id, date: bangkokToday(x.at), time: this.clock(x.at), seller: x.by || r.seller, planId: x.plan.id, officeVisitId: null } };
+      const seller = x.by || r.seller;
+      return {
+        at: x.at,
+        row: {
+          ...r, kind, id: x.id, date: bangkokToday(x.at), time: this.clock(x.at), seller, planId: x.plan.id, officeVisitId: null,
+          faces: seller ? [{ employeeId: (x.by ? x.byId : r.sellerId) ?? null, name: seller }] : [],
+        },
+      };
     });
   }
 
   private async checkinsToday(where: ReturnType<typeof activityTodayWhere>['visit']) {
     const rows = await this.prisma.visitCheckin.findMany({
-      where, select: { id: true, checkinAt: true, employee: { select: { name: true } }, visitPlan: { select: PLAN_ROW_SELECT } },
+      where, select: { id: true, checkinAt: true, employee: { select: { id: true, name: true } }, visitPlan: { select: PLAN_ROW_SELECT } },
     });
-    return this.planActivities('visit', rows.map((c) => ({ id: c.id, at: c.checkinAt, plan: c.visitPlan, by: c.employee?.name })));
+    return this.planActivities('visit', rows.map((c) => ({ id: c.id, at: c.checkinAt, plan: c.visitPlan, by: c.employee?.name, byId: c.employee?.id })));
   }
 
   private async textsToday(where: ReturnType<typeof activityTodayWhere>['text']) {
@@ -451,7 +512,8 @@ export class DashboardService {
     return this.planActivities('text', rows.map((p) => ({ id: p.id, at: p.communicationAt ?? p.planDate, plan: p })));
   }
 
-  private async callsToday(where: ReturnType<typeof activityTodayWhere>['call'], user: RequestUser) {
+  /** `dayKey`: the day whose call activities hold the reports of these calls; today unless a day is asked. */
+  private async callsToday(where: ReturnType<typeof activityTodayWhere>['call'], user: RequestUser, dayKey = this.bkkDay().dayKey) {
     const calls = await this.prisma.callHistory.findMany({
       where,
       select: {
@@ -462,7 +524,6 @@ export class DashboardService {
     const ids = (pick: (c: (typeof calls)[number]) => string | null) => [...new Set(calls.map(pick).filter(Boolean) as string[])];
     const empIds = ids((c) => c.employeeId);
     const agencyIds = ids((c) => c.agencyId);
-    const { dayKey } = this.bkkDay();
     const everything = (COMPANY_WIDE_ROLES as readonly string[]).includes(user.role);
     const [me, emps, agencies, plans] = await Promise.all([
       everything ? null : this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }),
@@ -488,18 +549,90 @@ export class DashboardService {
       const activity = key ? planOf.get(key) : undefined;
       const at = c.startedAt ?? c.createdAt;
       const own = may ? callWritten(c) : null;
+      const seller = (c.employeeId ? empName.get(c.employeeId) : null) ?? c.deviceName ?? '';
       return {
         at,
         row: {
           kind: 'call' as const, id: c.id, date: bangkokToday(at), time: this.clock(at),
           agencyId: c.agencyId, agency: c.agencyId ? agency.get(c.agencyId) ?? '' : '',
-          seller: (c.employeeId ? empName.get(c.employeeId) : null) ?? c.deviceName ?? '',
+          seller,
+          faces: seller ? [{ employeeId: c.employeeId, name: seller }] : [],
           recipient: may ? [c.contactName?.trim(), callNumber(c)].filter(Boolean).join(' · ') || null : null,
           type: c.direction === 'inbound' ? 'Phone call to us' : 'Phone call', purpose: activity?.purpose ?? null,
           details: callLine(c), status: null,
           written: [own, activity?.written].filter(Boolean).join('\n') || null,
           ...(activity ? { reportState: activity.reportState, followUpMissing: activity.followUpMissing } : {}),
           planId: activity?.id ?? null, officeVisitId: null, ...(may ? {} : { restricted: true }),
+        },
+      };
+    });
+  }
+
+  /**
+   * Every activity of one day, newest first, for the table on CRM 360 (activity-today.rules.ts
+   * `ACTIVITY_DAY_KINDS`). `date` is yyyy-mm-dd, today when none is asked; `team` and `seller` are the
+   * Dashboard's scope. A plan of the day is in it once: as its check-in, its text or its phone call,
+   * and otherwise as a report.
+   */
+  async activityDay(user: RequestUser, date?: string, team?: string, seller?: string): Promise<ActivityDayRow[]> {
+    const day = this.dayOf(date);
+    const scope = await this.scope(team, seller, await this.sightOf(user));
+    const where = activityDayWhere({ key: day.dayKey, start: day.dayStart, endExclusive: day.dayEndExcl }, scope.filtered ? scope : null);
+    const [visits, calls, texts, office, meetings, plans] = await Promise.all([
+      this.checkinsToday(where.visit),
+      this.callsToday(where.call, user, day.dayKey),
+      this.textsToday(where.text),
+      this.officeVisitsToday(where.office),
+      this.meetingsOn(where.meeting),
+      this.prisma.visitPlan.findMany({ where: where.report, select: PLAN_ROW_SELECT }),
+    ]);
+    const shown = new Set([...visits, ...calls, ...texts].map((x) => x.row.planId).filter(Boolean) as string[]);
+    const reports = await this.reportsOf(leftAsReports(plans, shown), day.dayStart);
+    const all: Array<{ at: Date; row: ActivityDayRow }> = [...visits, ...calls, ...texts, ...office, ...meetings, ...reports];
+    return all.sort((a, b) => b.at.getTime() - a.at.getTime()).map((x) => x.row);
+  }
+
+  /** The plans left over as reports: at their planned time on the day, or at its start when none was set. */
+  private async reportsOf(plans: RowPlan[], dayStart: Date) {
+    const rows = await this.planRows(plans);
+    return rows.map((r) => {
+      const clock = /^(\d{1,2}):(\d{2})/.exec(r.time ?? '');
+      const minutes = clock ? Number(clock[1]) * 60 + Number(clock[2]) : 0;
+      return {
+        at: new Date(dayStart.getTime() + minutes * 60_000),
+        row: {
+          ...r, kind: 'report' as const, planId: r.id, officeVisitId: null,
+          faces: r.seller ? [{ employeeId: r.sellerId, name: r.seller }] : [],
+        },
+      };
+    });
+  }
+
+  /** The day's appointments: who holds them, with whom, and what was noted. */
+  private async meetingsOn(where: ReturnType<typeof activityDayWhere>['meeting']) {
+    const rows = await this.prisma.appointment.findMany({
+      where,
+      select: {
+        id: true, startTime: true, status: true, meetingMode: true, apptType: true, meetingType: true, customerName: true, contactPerson: true,
+        purpose: true, purposes: true, notes: true, agencyId: true, agency: { select: { code: true, name: true } }, saleId: true, coSaleIds: true,
+      },
+    });
+    const holders = (a: (typeof rows)[number]) => [...new Set([a.saleId, ...(a.coSaleIds ?? [])].filter(Boolean) as string[])];
+    const userIds = [...new Set(rows.flatMap(holders))];
+    const users = userIds.length ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
+    const userName = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((a) => {
+      const faces = holders(a).filter((id) => userName.get(id)).map((id) => ({ userId: id, name: userName.get(id)! }));
+      return {
+        at: a.startTime,
+        row: {
+          kind: 'meeting' as const, id: a.id, date: bangkokToday(a.startTime), time: this.clock(a.startTime),
+          agencyId: a.agencyId, agency: a.agency ? `${a.agency.code ?? ''} ${a.agency.name}`.trim() : '',
+          seller: faces.map((f) => f.name).join(', '), faces,
+          recipient: a.customerName?.trim() || a.contactPerson?.trim() || null,
+          type: meetingTypeLabel(a), purpose: purposeLabels((a.purposes ?? []).join(',')).join(', ') || a.purpose?.trim() || null,
+          details: null, status: a.status, written: a.notes?.trim() || null,
+          planId: null, officeVisitId: null, appointmentId: a.id,
         },
       };
     });
@@ -528,6 +661,7 @@ export class DashboardService {
         kind: 'office' as const, id: v.id, date: bangkokToday(v.visitAt), time: this.clock(v.visitAt),
         agencyId: v.agencyId, agency: (v.agencyId ? agency.get(v.agencyId) : v.newAgencyName?.trim()) ?? '',
         seller: salesOf(v).map((id) => userName.get(id)).filter(Boolean).join(', '),
+        faces: salesOf(v).filter((id) => userName.get(id)).map((id) => ({ userId: id, name: userName.get(id)! })),
         recipient: v.customerName, type: 'Office visit', purpose: purposeLabels(v.purpose).join(', ') || null,
         details: null, status: null, written: officeVisitWritten(v), ...officeVisitProgress(v),
         planId: null, officeVisitId: v.id,
@@ -555,12 +689,13 @@ export class DashboardService {
    * The salesperson must be one the table lists (`scope`, with no team: the same active selling
    * staff). Anyone else gets an empty list rather than plans the table never showed.
    */
-  async sellerPlans(employeeId: string, bucket: string, fromStr?: string, toStr?: string) {
+  async sellerPlans(employeeId: string, bucket: string, fromStr?: string, toStr?: string, user?: RequestUser) {
     // No salesperson named means no list - NOT everybody's plans: `scope()` reads a missing seller as
     // "all", and Prisma drops an `employeeId: undefined` from the where.
     if (!employeeId || !(SELLER_ACTIVITY_BUCKETS as readonly string[]).includes(bucket)) return [];
     const { planned } = this.plannedKeys(fromStr, toStr);
-    const { emps } = await this.scope(undefined, employeeId);
+    // somebody outside the reader's sight is not in their table, so their cell opens nothing
+    const { emps } = await this.scope(undefined, employeeId, await this.sightOf(user));
     if (!emps.length) return [];
     const rows = await this.prisma.visitPlan.findMany({
       where: { planDate: planned, employeeId },
@@ -577,9 +712,9 @@ export class DashboardService {
    * ACTIVE assignments - the rows `overview` counts with its `agencyAssignment.groupBy`, so the list
    * has exactly that many rows.
    */
-  async sellerAgencies(employeeId: string) {
+  async sellerAgencies(employeeId: string, user?: RequestUser) {
     if (!employeeId) return []; // see sellerPlans: a missing id must not mean "everybody"
-    const { emps } = await this.scope(undefined, employeeId);
+    const { emps } = await this.scope(undefined, employeeId, await this.sightOf(user));
     if (!emps.length) return [];
     const rows = await this.prisma.agencyAssignment.findMany({
       where: { isActive: true, employeeId },
@@ -605,16 +740,22 @@ export class DashboardService {
   }
 
   // ── Report summary behind one plan (drill: click a plan → what the sales input) ──
-  async planReport(planId: string) {
+  async planReport(planId: string, user?: RequestUser) {
     const plan = await this.prisma.visitPlan.findUnique({
       where: { id: planId },
       select: {
-        id: true, planDate: true, planTime: true, status: true, actionType: true, outcomeNote: true, callNote: true, checkinSkippedReason: true,
+        id: true, employeeId: true, planDate: true, planTime: true, status: true, actionType: true, outcomeNote: true, callNote: true, checkinSkippedReason: true,
         workflowTemplate: true, communicationType: true, plannedCommunicationType: true, checkin: { select: { id: true } },
         agency: { select: { id: true, code: true, name: true } }, employee: { select: { name: true } },
         report: { select: { id: true, purposes: true, visitType: true, summary: true, conversation: true, problems: true, actionPlan: true, interestLevel: true, newLeads: true, nextVisitDate: true, recipientName: true } },
       },
     });
+    // A plan of somebody outside the reader's sight, about an agency outside it, is refused.
+    const sight = plan ? await this.sightOf(user) : null;
+    if (plan && sight && !sight.employeeIds.includes(plan.employeeId)) {
+      const agencyOk = plan.agency ? await this.sight.canSeeAgency(user!, plan.agency.id) : false;
+      if (!agencyOk) throw new ForbiddenException(NOT_YOUR_AGENCY);
+    }
     return plan && {
       ...plan, type: planCategory(plan), ...progressOf(plan, bangkokToday()),
       conversationLog: (await this.conversations([plan])).get(plan.id) ?? null,
@@ -629,7 +770,8 @@ export class DashboardService {
     // Same range as the overview's New Lead figure, so the drill lists exactly what it counted.
     const askedAt = businessInstants(dayRangeFilter(fromStr, toStr, 'The dashboard date range'));
     const created = { gte: askedAt?.gte ?? dayStart, lt: askedAt?.lt ?? dayEndExcl };
-    const { empIds, filtered } = await this.scope(team, seller);
+    // a reader who is not a manager: the customers of the people in their sight (scope)
+    const { empIds, filtered } = await this.scope(team, seller, await this.sightOf(user));
     const rows = await this.prisma.customerLead.findMany({
       where: { createdAt: created, dataScope: { not: 'legacy' }, ...(filtered ? { ownerIds: { hasSome: empIds } } : {}) },
       orderBy: { createdAt: 'desc' },
@@ -707,8 +849,9 @@ export class DashboardService {
   // Each row says when the hold began, when it ends and how far past that it is (2026-12-08: "add
   // holding date, holding date finish, and add how many days is overdue"). The rule is the Holding
   // page's: began = the day it entered the column, from the stage history; ends = the deal's expiry.
-  async holdingList(team?: string, seller?: string) {
-    const { userIds, filtered } = await this.scope(team, seller);
+  async holdingList(team?: string, seller?: string, user?: RequestUser) {
+    // a reader who is not a manager: the holds of the people in their sight (scope)
+    const { userIds, filtered } = await this.scope(team, seller, await this.sightOf(user));
     const scopeUser = filtered ? { in: userIds } : undefined;
     const rows = await this.prisma.booking.findMany({
       where: { ...HOLDING_WHERE, ...(filtered ? { saleId: scopeUser } : {}) },

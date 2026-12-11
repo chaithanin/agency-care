@@ -53,6 +53,8 @@ export interface OfficeVisit {
   // ── Which report this row belongs in, and the deal behind it (owner, 2026-10-29) ──
   // The server decides both; the page never re-derives them. See api/src/office-visit/activity-scope.ts.
   activityScope?: 'agency' | 'customer' | 'unclassified';
+  /** Why a visit is still Pending, in words (server: old-customer.rules reportMissing); empty once Completed. */
+  pendingFor?: string[];
   dealId?: string | null;
   dealNo?: string | null;
   dealUnit?: string | null;
@@ -375,4 +377,15 @@ export function dealText(v: Pick<OfficeVisit, 'dealNo' | 'dealUnit' | 'dealAmbig
   if (v.dealNo) return v.dealUnit ? `${v.dealNo} · ${v.dealUnit}` : v.dealNo;
   if (v.dealAmbiguous && v.dealAmbiguous > 1) return `${v.dealAmbiguous} deals — not linked`;
   return '-';
+}
+
+/**
+ * A visit's status in words. Pending says WHAT it still needs (owner, 2026-12-10: "Lennie already
+ * made the report but it still shows as pending"): e.g. "Pending: follow-up time" when the report
+ * is written but its follow-up has no time yet.
+ */
+export function visitStatusText(v: Pick<OfficeVisit, 'status' | 'pendingFor'>): string {
+  if (v.status === 'completed') return '✓ Completed';
+  const need = v.pendingFor ?? [];
+  return need.length ? `● Pending: ${need.join(', ')}` : '● Pending';
 }

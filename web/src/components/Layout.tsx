@@ -95,6 +95,7 @@ import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
 import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
 import { seesOnlineSale } from '../auth/onlineSaleAccess';
+import { seesAgencyInbox } from '../auth/agencyInboxAccess';
 import { seesSpecialTasks } from '../auth/specialTaskAccess';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
@@ -335,6 +336,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
+      // Management › All tasks for the sales team (owner, 2026-12-10); whose tasks: the server's rule
+      { to: '/management/sales-tasks', label: 'Sales Team Tasks', icon: <AssignmentRoundedIcon /> },
       // Booking (owner, 2026-11-20): Bookings, Holding and Sold Deals are ONE entry and one page with
       // three tabs (BookingHubPage). /holdings and /closed-deals still answer and hand over to the tab.
       // Management only since 2026-12-09 — not closers, not the sales menu (auth/managementAccess.tsx).
@@ -349,8 +352,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'agencies', label: 'Agency', items: [
       { to: '/agencies', label: 'Agencies', icon: <StorefrontRoundedIcon /> },
+      // the chats with agencies, out of the Unified Inbox (owner, 2026-12-10); whose chats: the server's rule
+      { to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon /> },
       { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
-      { to: '/agency-approvals', label: 'Agency Approvals', icon: <HowToRegRoundedIcon /> },
       { to: '/agency-transfers', label: 'Agency Transfers', icon: <SwapHorizRoundedIcon /> },
       { to: '/agency-location-verification', label: 'Location Verification', icon: <MyLocationRoundedIcon /> },
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
@@ -359,6 +363,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       // Agency Requests sits with the other agency pages (requested 2026-12-03). It was under
       // Requests & Documents, where staff looking for something to do with an agency did not look.
       { to: '/advertising', label: 'Agency Requests', icon: <CampaignRoundedIcon /> },
+      // Agency Approvals is a tab of the same page since 2026-12-10 ("the same concept"): two entries,
+      // side by side, each landing on its own tab - Requests on All, Approvals on the approvals tab
+      { to: '/agency-approvals', label: 'Agency Approvals', icon: <HowToRegRoundedIcon /> },
     ] },
     { key: 'activity', label: 'Activity', items: [
       // Visits is the one record set — Site Visit Report and Visit Summary Report fold into it
@@ -458,9 +465,14 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/my-visits', label: 'Office Visits Summary', icon: <SummarizeRoundedIcon /> },
     { to: '/management/my-tasks', label: 'My Task Plan', icon: <AssignmentRoundedIcon /> },
+    // a seller sees their own tasks there (owner, 2026-12-10). Read-only, support and agency logins share
+    // this menu and are not on the sales team, so they are not offered it.
+    { to: '/management/sales-tasks', label: 'Sales Team Tasks', icon: <AssignmentRoundedIcon />, hidden: !can(user, ['sales']) },
     { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
     { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
+    // the chats of their own agencies (owner, 2026-12-10). Read-only, support and agency logins share this menu
+    { to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon />, hidden: !seesAgencyInbox(user) },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
     // Booking is not here since 2026-12-09: it is management's (owner: "restriction sales team cannot

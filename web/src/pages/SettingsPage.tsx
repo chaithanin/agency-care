@@ -159,6 +159,16 @@ export default function SettingsPage() {
                 href="/settings/integrations/meta"
               />
             </Grid>}
+            {/* LINE accounts (2026-12-10): the official accounts whose chats come into the Unified Inbox */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<LinkRoundedIcon />}
+                iconBg="#06C755"
+                title="LINE accounts"
+                desc="Connect the LINE official accounts of each section and building to the Unified Inbox"
+                href="/settings/integrations/line"
+              />
+            </Grid>
             {/* Imported sales carry the seller as text. When the name matches nobody, the money
                 sits in the sales report under nobody until an administrator maps it here. */}
             <Grid item xs={12} sm={6} md={4}>

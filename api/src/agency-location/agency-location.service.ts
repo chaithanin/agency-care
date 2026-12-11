@@ -3,6 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
+import { WorkVisibilityService } from '../common/work-visibility';
+import { CustomerSightService, agencySightWhere } from '../common/customer-sight';
+import type { RequestUser } from '../common/current-user.decorator';
 import { haversineMeters, nameSimilarity, statusFromDistance } from './geocode.util';
 
 export interface GeocodeCandidate {
@@ -28,6 +31,22 @@ export class AgencyLocationService {
     private readonly realtime: RealtimeGateway,
     private readonly audit: AuditService,
   ) {}
+
+  /** Built here rather than injected, so a test that constructs this service by hand still can. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /**
+   * The agencies whose address and pin this person may see (owner, 2026-12-10): a manager every
+   * agency, anybody else their own - assigned to them, on a deal of theirs, or their team's if they
+   * lead it. `null` = no limit. Goes into an `AND`, so a search's `OR` cannot replace it.
+   */
+  private async scopeFor(user?: RequestUser): Promise<Record<string, unknown> | null> {
+    if (!user) return null; // internal callers
+    return agencySightWhere(await this.sight.sightFor(user)) as Record<string, unknown> | null;
+  }
 
   private get mapsKey(): string {
     return this.config.get<string>('GOOGLE_MAPS_API_KEY') ?? '';
@@ -105,7 +124,7 @@ export class AgencyLocationService {
   async list(q: {
     page?: string; pageSize?: string; search?: string; province?: string; zone?: string;
     status?: string; filter?: string;
-  }) {
+  }, user?: RequestUser) {
     const page = Math.max(1, parseInt(q.page || '1') || 1);
     const pageSize = Math.min(200, Math.max(1, parseInt(q.pageSize || '50') || 50));
     const where: any = {};
@@ -121,6 +140,8 @@ export class AgencyLocationService {
     if (q.filter === 'missing') where.OR = [{ latitude: null }, { longitude: null }];
     if (q.filter === 'verified') where.verificationStatus = { in: ['verified', 'updated'] };
     if (q.filter === 'not_verified') where.verificationStatus = { in: ['not_verified', null] as any };
+    const scoped = await this.scopeFor(user);
+    if (scoped) where.AND = [scoped];
 
     // duplicate filter: หา coordinate ที่ซ้ำก่อน แล้วกรอง
     let dupKeySet: Set<string> | null = null;
@@ -182,7 +203,10 @@ export class AgencyLocationService {
   }
 
   // ── Duplicate clusters ──────────────────────────────────────────────────────
-  async duplicates() {
+  // A non-manager sees the clusters that hold one of their own agencies, and only their own agencies
+  // in them; `count` stays the cluster's real size - a number, with no other agency named (2026-12-10).
+  async duplicates(user?: RequestUser) {
+    const scoped = await this.scopeFor(user);
     const groups = await this.prisma.$queryRawUnsafe<Array<{ latitude: number; longitude: number; c: bigint }>>(
       `SELECT latitude, longitude, COUNT(*)::bigint AS c FROM "agencies"
        WHERE latitude IS NOT NULL AND longitude IS NOT NULL
@@ -190,11 +214,13 @@ export class AgencyLocationService {
     );
     const out = [];
     for (const g of groups) {
+      const at = { latitude: g.latitude, longitude: g.longitude };
       const agencies = await this.prisma.agency.findMany({
-        where: { latitude: g.latitude, longitude: g.longitude },
+        where: scoped ? { AND: [at, scoped] } : at,
         select: { id: true, code: true, name: true, province: true, zone: true },
         take: 1000,
       });
+      if (scoped && !agencies.length) continue;
       out.push({
         latitude: g.latitude, longitude: g.longitude, count: Number(g.c),
         googleMapUrl: this.mapUrl(g.latitude, g.longitude), agencies,
@@ -212,7 +238,8 @@ export class AgencyLocationService {
    *  - checkin_far       : เช็คอินจริงห่างจากพิกัดที่บันทึกไว้มาก (คนไปถึงหน้างานแล้ว → พิกัดผิด ไม่ใช่คนผิด)
    *  - auto_geocoded     : พิกัดมาจาก google/venio ยังไม่มีใครยืนยัน
    */
-  async suspicious(limit = 100) {
+  async suspicious(limit = 100, user?: RequestUser) {
+    const scoped = await this.scopeFor(user);
     const clusters = await this.prisma.$queryRawUnsafe<Array<{ latitude: number; longitude: number; c: bigint }>>(
       `SELECT latitude, longitude, COUNT(*)::bigint AS c FROM "agencies"
        WHERE latitude IS NOT NULL AND longitude IS NOT NULL
@@ -240,8 +267,10 @@ export class AgencyLocationService {
     }
     if (!activity.size) return { summary: this.emptySummary(clusterSize), rows: [] };
 
+    // the caller's own agencies only (2026-12-10); the summary above is counts, not agencies
+    const ids = { id: { in: [...activity.keys()] } };
     const agencies = await this.prisma.agency.findMany({
-      where: { id: { in: [...activity.keys()] } },
+      where: scoped ? { AND: [ids, scoped] } : ids,
       select: {
         id: true, code: true, name: true, province: true, zone: true, address: true,
         latitude: true, longitude: true, geocodeSource: true, verificationStatus: true,
@@ -398,7 +427,8 @@ export class AgencyLocationService {
   }
 
   // ── History ─────────────────────────────────────────────────────────────────
-  async history(agencyId: string) {
+  async history(agencyId: string, user?: RequestUser) {
+    if (user) await this.sight.assertAgency(user, agencyId); // whoever may open the agency (2026-12-10)
     const rows = await this.prisma.agencyLocationHistory.findMany({
       where: { agencyId }, orderBy: { createdAt: 'desc' }, take: 200,
     });

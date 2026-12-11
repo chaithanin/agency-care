@@ -26,6 +26,7 @@ import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import StaffName from '../components/StaffName';
 import AgencyRequestTaskLine from '../components/AgencyRequestTaskLine';
+import { RequestActivitySection } from '../components/agency/RequestActivity';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 const CAMPAIGN_TYPES = ['Facebook Ads', 'Google Ads', 'TikTok', 'YouTube', 'Instagram', 'Booth Event', 'Roadshow', 'Offline Event', 'Billboard', 'Flyer', 'Other'];
@@ -559,15 +560,13 @@ function DetailDialog({ req, isMgr, meId, onClose, onEdit, onChanged, onFilesCha
         <Attachments entity="advertising_request" id={req.id} dense readOnly={!(isOwner || isMgr)}
           label="Reference documents, quotes, artwork, proof of posting" onChanged={onFilesChanged} />
 
-        <Divider sx={{ my: 2 }}><Typography variant="caption">Approval Chain</Typography></Divider>
-        <Stack spacing={0.5}>
-          {(req.approvals ?? []).length === 0 && <Typography variant="caption" color="text.secondary">Not submitted yet.</Typography>}
-          {(req.approvals ?? []).map((a: any, i: number) => (
-            <Typography key={i} variant="caption">
-              <b>{a.action}</b> @ {a.stage} — <StaffName name={a.byName} userId={a.byId} inline variant="caption" size={18} />{a.note ? ` · ${a.note}` : ''}
-            </Typography>
-          ))}
-        </Stack>
+        {/*
+          * The activity record every request opens with (owner, 2026-12-10): who asked, who must
+          * answer, how long it has waited, how urgent it is, and each step of the approval chain
+          * with who took it and when - the same record the combined list on Agency Requests opens.
+          */}
+        <Divider sx={{ my: 2 }}><Typography variant="caption">Activity</Typography></Divider>
+        <RequestActivitySection kind="advertising" id={req.id} refreshKey={`${req.stage}:${(req.approvals ?? []).length}`} />
 
         {showReject && (
           <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>

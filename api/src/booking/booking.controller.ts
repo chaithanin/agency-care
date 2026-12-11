@@ -134,27 +134,29 @@ export class BookingController {
     return this.service.create(user, body);
   }
 
+  // The four writes below take the deal's own rule (deals/deal-sight.ts): a manager, or a booking in
+  // the caller's sight. They took no user before, so anyone could change any booking.
   @Patch(':id')
   @Roles(...BOOKING_REGISTER_ROLES)
-  update(@Param('id') id: string, @Body() body: Record<string, unknown>, @CurrentUser('id') userId?: string) {
-    return this.service.update(id, body, userId);
+  update(@Param('id') id: string, @Body() body: Record<string, unknown>, @CurrentUser() user: RequestUser) {
+    return this.service.update(id, body, user?.id, user);
   }
 
   @Post(':id/advance')
   @Roles(...BOOKING_REGISTER_ROLES)
-  advance(@Param('id') id: string, @CurrentUser('id') userId?: string) {
-    return this.service.advance(id, userId);
+  advance(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    return this.service.advance(id, user?.id, user);
   }
 
   @Post(':id/revert')
   @Roles(...BOOKING_REGISTER_ROLES)
-  revert(@Param('id') id: string, @CurrentUser('id') userId?: string) {
-    return this.service.revert(id, userId);
+  revert(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    return this.service.revert(id, user?.id, user);
   }
 
   @Post(':id/cancel')
   @Roles(...BOOKING_REGISTER_ROLES)
-  cancel(@Param('id') id: string, @Body() body: { lostReason?: string }, @CurrentUser('id') userId?: string) {
-    return this.service.cancel(id, body?.lostReason, userId);
+  cancel(@Param('id') id: string, @Body() body: { lostReason?: string }, @CurrentUser() user: RequestUser) {
+    return this.service.cancel(id, body?.lostReason, user?.id, user);
   }
 }

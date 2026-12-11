@@ -1167,6 +1167,23 @@ model TeamTarget {
   @@map("team_targets")
 }
 
+// Who is on the Manager Report's target list (2026-12-10: "Set targets - add or remove sellers; a
+// removed seller is hidden from the target report"). Changes only, never edited or deleted: "from
+// this month on, on / off the list". With no row a person is on it when their position sells. The
+// rule is manager-report/target-list.rules.ts; the targets in kpi_targets are never touched by it.
+model TargetListEntry {
+  id          String   @id @default(cuid())
+  employeeId  String   @map("employee_id")
+  fromPeriod  String   @map("from_period") // "2026-12" (YYYY-MM): this month and the months after it
+  onList      Boolean  @map("on_list")
+  changedById String?  @map("changed_by_id") // User.id
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([fromPeriod])
+  @@index([employeeId])
+  @@map("target_list_entries")
+}
+
 // ตารางงานรายวัน ต่อพนักงาน
 model DailySchedule {
   id         String   @id @default(cuid())
@@ -3074,6 +3091,8 @@ model Booking {
   holdNote           String?   @map("hold_note")
   holdNoteAt         DateTime? @map("hold_note_at")
   holdNoteById       String?   @map("hold_note_by_id")
+  // The journey step only a person can say (deciding | waiting_to_buy, 54.jpg) is held back until the
+  // owner approves its column: `journeyStatus String? @map("journey_status")`. See journey.rules.ts.
   createdById        String?   @map("created_by_id")
   // Follow-up / Report Status — Sales เลือกเองตอนลงรายงาน (แยกจาก pipeline stage 13 ขั้น)
   // holding|reservation|open|first_follow_up|second_follow_up|third_follow_up|missed
@@ -4396,6 +4415,10 @@ model InboxConversation {
   lastInAt       DateTime? @map("last_in_at")
   lastText       String?   @map("last_text")
   lastDirection  String    @default("in") @map("last_direction") // in | out
+  /// LINE (2026-12-10): a group or a chat room our account is in; empty = one person. Its contactId is the group's or room's id.
+  groupKind      String?   @map("group_kind") // group | room
+  /// LINE: when our account left the group or was removed from it. Nothing can be sent there after that.
+  leftAt         DateTime? @map("left_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
@@ -4419,10 +4442,57 @@ model InboxMessage {
   status         String? // out: sent | delivered | read | failed
   sentById       String?  @map("sent_by_id") // User
   raw            Json?
+  /// LINE groups (2026-12-10): which member wrote it, and their LINE name at that time
+  senderId       String?  @map("sender_id")
+  senderName     String?  @map("sender_name")
   createdAt      DateTime @default(now()) @map("created_at")
 
   @@index([conversationId, sentAt])
   @@map("inbox_messages")
+}
+
+/// LINE official accounts connected to the Unified Inbox (owner, 2026-12-10: GTG Agency Support,
+/// RentalGlobalTopGrop, Premiereresidence and each building's juristic office). The main account of
+/// LINE_CHANNEL_ACCESS_TOKEN is not a row here. These accounts only bring chats to the Inbox: no bot
+/// commands, no account binding, no rich menu, no automatic answer.
+/// The secret and the token are encrypted with INTEGRATION_TOKEN_KEY and never leave the server.
+model LineAccount {
+  id               String    @id @default(cuid())
+  name             String
+  section          String    @default("other") // sales | rental | juristic | accounting | it | hr | online | other
+  building         String? // the building or project of a juristic office
+  channelId        String?   @map("channel_id") // the Channel ID in LINE Developers
+  botUserId        String?   @map("bot_user_id") // the webhook's "destination"; read by Check
+  botName          String?   @map("bot_name") // the name LINE gave on the last Check
+  basicId          String?   @map("basic_id")
+  pictureUrl       String?   @map("picture_url")
+  secretCipher     String?   @map("secret_cipher")
+  tokenCipher      String?   @map("token_cipher")
+  enabled          Boolean   @default(false)
+  lastCheckedAt    DateTime? @map("last_checked_at")
+  lastCheckOk      Boolean?  @map("last_check_ok")
+  lastCheckMessage String?   @map("last_check_message")
+  lastEventAt      DateTime? @map("last_event_at") // the last webhook signed with this account's secret
+  createdById      String?   @map("created_by_id") // User
+  updatedById      String?   @map("updated_by_id") // User
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@map("line_accounts")
+}
+
+/// What LINE says a member, a friend or a group is called, per Inbox account ('line' or
+/// 'line:<line account id>'): one person has a different id under each LINE provider. Read again
+/// after a week, so a busy group does not ask LINE for every message.
+model LineProfile {
+  accountId   String   @map("account_id")
+  userId      String   @map("user_id") // a person's, or a group's own id for its name
+  displayName String?  @map("display_name")
+  pictureUrl  String?  @map("picture_url")
+  fetchedAt   DateTime @map("fetched_at")
+
+  @@id([accountId, userId])
+  @@map("line_profiles")
 }
 
 // The file of a message (either table), once it is in our own private storage.
@@ -6651,10 +6721,38 @@ model CompanyDocument {
   updatedAt   DateTime  @updatedAt @map("updated_at")
   deletedAt   DateTime? @map("deleted_at")
   deletedById String?   @map("deleted_by_id")
+  // The people tagged on it must press Acknowledge (2026-12-10). Without it, a tag only tells them.
+  requireAck  Boolean   @default(false) @map("require_ack")
+
+  tags CompanyDocumentTag[]
 
   @@index([category])
   @@index([deletedAt])
   @@map("company_documents")
+}
+
+/// A person tagged on a company document (2026-12-10: "the author can tag people; tagged people get a
+/// notification and must acknowledge"). One row per document and person, by EMPLOYEE id - what the
+/// people pickers hold. Taking somebody off is soft (removedAt), so who acknowledged what is kept.
+/// `ackAskedAt` is when this person was last asked to acknowledge - tagged on a document that asks
+/// for it, or the document starting to ask - and the reminders on day 1, 3 and 7 count from it.
+model CompanyDocumentTag {
+  id             String    @id @default(cuid())
+  documentId     String    @map("document_id")
+  employeeId     String    @map("employee_id")
+  taggedById     String?   @map("tagged_by_id") // User.id
+  taggedAt       DateTime  @default(now()) @map("tagged_at")
+  ackAskedAt     DateTime? @map("ack_asked_at")
+  acknowledgedAt DateTime? @map("acknowledged_at")
+  remindersSent  String[]  @default([]) @map("reminders_sent") // d1 / d3 / d7, each once per asking
+  removedAt      DateTime? @map("removed_at")
+  removedById    String?   @map("removed_by_id") // User.id
+
+  document CompanyDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, employeeId])
+  @@index([employeeId])
+  @@map("company_document_tags")
 }
 
 /// A morning, weekly or other meeting (owner, 2026-11-30): agenda, minutes, who attended, and the
@@ -6828,4 +6926,23 @@ model SellerFollowUp {
   @@index([taskId])
   @@index([rootType, rootId])
   @@map("seller_follow_ups")
+}
+
+/// The daily data-property warning (owner, 2026-12-10): one row per person per Asia/Bangkok day,
+/// the first time they accepted it. In "view as", `userId` is the administrator who accepted and
+/// `viewedAsUserId` the account that was on screen. The words are in the web; `noticeVersion` says
+/// which version of them was shown. Created at startup (prisma.service.ts, ensureDataNoticeAcceptances).
+model DataNoticeAcceptance {
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  noticeDate     DateTime @map("notice_date") @db.Date // the Asia/Bangkok day it was accepted for
+  acceptedAt     DateTime @default(now()) @map("accepted_at") @db.Timestamptz(6)
+  ipAddress      String?  @map("ip_address") // null when not known
+  userAgent      String?  @map("user_agent")
+  noticeVersion  String?  @map("notice_version")
+  viewedAsUserId String?  @map("viewed_as_user_id")
+
+  @@unique([userId, noticeDate])
+  @@index([noticeDate])
+  @@map("data_notice_acceptances")
 }

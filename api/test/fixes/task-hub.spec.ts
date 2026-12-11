@@ -203,7 +203,7 @@ describe('wired in', () => {
     // 2026-12-08: the task's conversation is the chat every record has
     expect(read('web', 'src', 'components', 'TaskComments.tsx')).toContain('<RecordChat type="task" id={taskId}');
     const c = read('web', 'src', 'components', 'RecordChat.tsx');
-    expect(c).toContain('{ body, mentions: mentionsIn(body, picked) }');
+    expect(c).toContain('{ body, mentions: mentionsIn(body, picked)');
     expect(c).toContain("api.get<Person[]>('/users/options')");
   });
 

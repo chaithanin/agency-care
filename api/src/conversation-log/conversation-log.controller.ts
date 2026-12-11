@@ -11,14 +11,15 @@ import { AiSummaryDto, ConversationLogDto } from './conversation-log.dto';
 export class ConversationLogController {
   constructor(private svc: ConversationLogService) {}
 
-  // list logs for a visit / agency / customer (manager & admin see all)
+  // list logs for a visit / agency / customer (managers see all; anyone else their sight — 2026-12-10)
   @Get()
   list(
+    @CurrentUser() user: RequestUser,
     @Query('visitPlanId') visitPlanId?: string,
     @Query('agencyId') agencyId?: string,
     @Query('customerLeadId') customerLeadId?: string,
   ) {
-    return this.svc.list({ visitPlanId, agencyId, customerLeadId });
+    return this.svc.list(user, { visitPlanId, agencyId, customerLeadId });
   }
 
   /** AI Summary of the conversation notes */
@@ -39,8 +40,8 @@ export class ConversationLogController {
 
   // edit history (every version)
   @Get(':id/versions')
-  versions(@Param('id') id: string) {
-    return this.svc.versions(id);
+  versions(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.versions(user, id);
   }
 
   @Delete(':id')

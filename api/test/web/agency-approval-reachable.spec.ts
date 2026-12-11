@@ -39,8 +39,12 @@ describe('every endpoint of the workflow now has a caller', () => {
 
   it('the queue can be read', () => {
     expect(CLIENT).toMatch(/'\/agencies\/approval-queue'/);
-    // all three lists, for the numbers on the tabs (2026-12-08)
-    expect(PAGE).toMatch(/for \(const \{ value \} of TABS\) \{\s*agencyApproval\.queue\(value\)/);
+    // all three lists in one read, for the numbers on the tabs - through the combined list since
+    // 2026-12-10, which gives every row who asked, who must answer, its age and urgency, and keeps
+    // the queue's rule: the agencies in the caller's sight
+    expect(PAGE).toContain("agencyRequestsApi.list({ kind: 'approval', status: 'all' })");
+    const svc = fs.readFileSync(api('agency-requests', 'agency-requests.service.ts'), 'utf8');
+    expect(svc).toContain("and.push({ OR: [{ id: { in: [...viewer.agencyIds] } }");
   });
 
   it('and a decision can be made either way', () => {

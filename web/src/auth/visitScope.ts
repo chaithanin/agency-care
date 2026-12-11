@@ -40,10 +40,15 @@
  *
  * MUST equal `VISIT_MANAGER_ROLES` in `api/src/visit/visit-access.ts`. Do not edit one without
  * the other; the spec named above fails if they differ, and names both values when it does.
+ *
+ * The closer left the list on 2026-12-10 (owner: "every seller can only see this customer and agency
+ * list"). A closer — like anybody — sees their team's visits only if they are the leader SET ON the
+ * team (Team.leaderId); the server reads that from the team itself, so this file cannot know it, and
+ * the notice it drives says so.
  */
-export const VISIT_MANAGER_ROLES = ['manager', 'super_admin', 'admin', 'closer'] as const;
+export const VISIT_MANAGER_ROLES = ['manager', 'super_admin', 'admin'] as const;
 
-/** `company` — everyone's visits. `self` — only the ones this person carried out. */
+/** `company` — everyone's visits. `self` — only the ones this person carried out (and a team lead's team). */
 export type VisitScope = 'company' | 'self';
 
 /**

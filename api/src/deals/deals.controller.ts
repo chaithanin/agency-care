@@ -159,12 +159,16 @@ export class DealsController {
 
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() body: Record<string, unknown>) {
-    return this.service.create(user, body);
+    // `_system` is the server's own flag (Lead Registration creating a deal): it skips the agency
+    // gate and the customer check, so a request may not claim it.
+    const { _system: _ignored, ...dto } = body ?? {};
+    return this.service.create(user, dto);
   }
 
+  /** Customers to link to a deal: only those in the caller's sight (common/customer-sight.ts). */
   @Get('lead-search')
-  leadSearch(@Query('q') q?: string) {
-    return this.service.leadSearch(q ?? '');
+  leadSearch(@CurrentUser() user: RequestUser, @Query('q') q?: string) {
+    return this.service.leadSearch(user, q ?? '');
   }
 
   @Post('import-venio')
@@ -210,8 +214,10 @@ export class DealsController {
     @Query('dateField') dateField?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
+    /** sales | online | all (default): the board the report is opened from - pipeline.rules.ts */
+    @Query('pipeline') pipeline?: string,
   ) {
-    return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo });
+    return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo, pipeline });
   }
 
   // ส่ง deal เข้า CTN Booking system (Google Sheet) — Manager/Admin only (ไม่รวม closer/sales)

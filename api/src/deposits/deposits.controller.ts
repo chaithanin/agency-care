@@ -6,6 +6,10 @@ import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 import { StorageService } from '../storage/storage.service';
 
+/**
+ * Agency deposits. Each route reads or changes only the deposits of the agency leads in the caller's
+ * sight (deposits.service.ts `agencyLeadSightWhere`, owner 2026-12-10); a manager or admin sees all.
+ */
 @Controller('deposits')
 export class DepositsController {
   constructor(private svc: DepositsService, private storage: StorageService) {}
@@ -27,19 +31,19 @@ export class DepositsController {
     @Body() dto: any,
     @CurrentUser() user?: RequestUser,
   ) {
-    return this.svc.createDeposit(leadId, dto, user?.id);
+    return this.svc.createDeposit(leadId, dto, user?.id, user);
   }
 
   @Roles('admin', 'closer', 'sales')
   @Get('leads/:leadId')
-  getDeposit(@Param('leadId') leadId: string) {
-    return this.svc.getDeposit(leadId);
+  getDeposit(@Param('leadId') leadId: string, @CurrentUser() user: RequestUser) {
+    return this.svc.getDeposit(leadId, user);
   }
 
   @Roles('admin', 'closer', 'sales')
   @Patch(':id')
   updateDeposit(@Param('id') id: string, @Body() dto: any, @CurrentUser() user?: RequestUser) {
-    return this.svc.updateDeposit(id, dto, user?.id);
+    return this.svc.updateDeposit(id, dto, user?.id, user);
   }
 
   @Roles('admin', 'closer', 'sales')
@@ -49,30 +53,30 @@ export class DepositsController {
     @CurrentUser() user: RequestUser,
     @Body() dto: any,
   ) {
-    return this.svc.addTransaction(depositId, user.id, dto);
+    return this.svc.addTransaction(depositId, user.id, dto, user);
   }
 
   @Roles('admin', 'closer')
   @Get('dashboard')
-  getDashboard() {
-    return this.svc.getDashboard();
+  getDashboard(@CurrentUser() user: RequestUser) {
+    return this.svc.getDashboard(user);
   }
 
   @Roles('admin', 'closer')
   @Get()
-  list() {
-    return this.svc.listDeposits();
+  list(@CurrentUser() user: RequestUser) {
+    return this.svc.listDeposits(user);
   }
 
   @Roles('admin', 'closer', 'sales')
   @Get(':id/risk')
-  getRiskAnalysis(@Param('id') id: string) {
-    return this.svc.getRiskAnalysis(id);
+  getRiskAnalysis(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    return this.svc.getRiskAnalysis(id, user);
   }
 
   @Roles('admin', 'closer', 'sales')
   @Post(':id/followup')
   sendFollowup(@Param('id') id: string, @CurrentUser() user?: RequestUser) {
-    return this.svc.sendFollowup(id, user?.id);
+    return this.svc.sendFollowup(id, user?.id, user);
   }
 }

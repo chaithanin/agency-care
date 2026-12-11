@@ -25,6 +25,9 @@ import type { RequestUser } from '../common/current-user.decorator';
 import type { CreateTaskDto } from '../task/dto/task.dto';
 import { TaskService } from '../task/task.service';
 import { WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
+import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight, leadSightWhere, type Sight } from '../common/customer-sight';
+import { sightIds } from '../common/sight-ids';
+import { WorkVisibilityService } from '../common/work-visibility';
 
 const DAY = 86400000;
 
@@ -135,6 +138,11 @@ export class CustomerLeadService {
     from?: string; to?: string; // ช่วงวันที่เพิ่มเข้าระบบ
     sort?: string; dir?: string; page?: string; limit?: string;
     agencyId?: string;
+    /**
+     * A seller's sight (2026-12-10): their own customers and agencies, a team lead's team, and the
+     * deals they are on. Absent or `all` = no limit (managers, and internal callers).
+     */
+    sight?: Sight;
   }) {
     const where: Prisma.CustomerLeadWhereInput = {};
     if (params.primaryType && params.primaryType !== 'all') where.primaryType = params.primaryType;
@@ -143,6 +151,10 @@ export class CustomerLeadService {
     // scope: me / team / company
     if (params.scope === 'me' && params.employeeId) where.ownerIds = { has: params.employeeId };
     else if (params.scope === 'team' && params.teamId) where.teamId = params.teamId;
+    // in its own AND entry, so the `OR` of a search below cannot replace it
+    const inSight = params.sight ? leadSightWhere(params.sight) : null;
+    const sightAnd: Prisma.CustomerLeadWhereInput[] = inSight ? [inSight] : [];
+    if (sightAnd.length) where.AND = sightAnd;
 
     // multi-select filters (comma separated → in)
     const inList = (v?: string) => (v ? v.split(',').filter(Boolean) : undefined);
@@ -250,6 +262,8 @@ export class CustomerLeadService {
           status: 'active',
           dataScope: { not: 'legacy' },
           ...(added ? { createdAt: added } : {}),
+          // a seller sees their own agencies here, where they used to see none (2026-12-10)
+          ...(params.sight ? { AND: [agencySightWhere(params.sight) ?? {}] } : {}),
         },
         select: {
           id: true, name: true, phone: true, status: true, zone: true,
@@ -410,7 +424,7 @@ export class CustomerLeadService {
    */
   async checkDuplicate(params: {
     firstName?: string; lastName?: string; phone?: string; mobile?: string; nationalId?: string; excludeId?: string;
-  }) {
+  }, sight?: Sight) {
     const fn = norm(params.firstName);
     const ln = norm(params.lastName);
     const full = [fn, ln].filter(Boolean).join(' ');
@@ -442,9 +456,14 @@ export class CustomerLeadService {
           ...(params.excludeId ? { id: { not: params.excludeId } } : {}),
           OR: [{ phone: { in: phones } }, { mobile: { in: phones } }],
         },
-        select: { id: true, name: true, phone: true, mobile: true }, take: 10,
+        select: { id: true, name: true, phone: true, mobile: true, ownerIds: true, closerIds: true, teamId: true }, take: 10,
       }).catch(() => [] as any[]);
-      phoneDuplicates = rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone || r.mobile || '' }));
+      // Duplicate protection says WHO already has the number, never another seller's customer's own
+      // contact details (owner, 2026-12-10 — common/customer-sight.ts): the stored number can be the
+      // customer's OTHER one, which the person typing it did not know. A customer in sight keeps it.
+      const showsContact = (r: { id: string; ownerIds?: string[]; closerIds?: string[]; teamId?: string | null }) =>
+        !!sight && leadInSight(sight, r);
+      phoneDuplicates = rows.map((r) => ({ id: r.id, name: r.name, phone: showsContact(r) ? (r.phone || r.mobile || '') : '' }));
     }
 
     const extra = { nationalIdTaken, phoneDuplicates };
@@ -798,7 +817,8 @@ export class CustomerLeadService {
   }
 
   /**
-   * สิทธิ์แก้ไข lead เอง (แก้ฟิลด์/ลบ): เจ้าของ + closer ที่ถูก assign + คนในทีมเดียวกัน + manager ขึ้นไป
+   * สิทธิ์แก้ไข lead เอง (แก้ฟิลด์/ลบ): เจ้าของ + closer ที่ถูก assign + หัวหน้าทีม (ทีมตัวเอง) + manager ขึ้นไป
+   * (2026-12-10: เพื่อนร่วมทีมทั่วไปไม่เห็นของกันแล้ว — common/customer-sight.ts)
    *
    * `closerIds` used to be left out, although the lead carries one and the app assigns closers to
    * leads: an assigned closer could open the deal — `DealsService.assertDealAccess` reads both
@@ -810,30 +830,34 @@ export class CustomerLeadService {
     const role = user.role ?? user.activeRole ?? '';
     if (['manager', 'super_admin', 'admin'].includes(role)) return true;
     const lead = await this.prisma.customerLead.findUnique({
-      where: { id }, select: { ownerIds: true, closerIds: true, teamId: true },
+      where: { id }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, leadType: true },
     });
     if (!lead) throw new NotFoundException('Lead not found');
-    const emp = await this.prisma.employee.findFirst({
-      where: { userId: user.id }, select: { id: true, teamId: true, position: true },
-    }).catch(() => null);
+    const s = await this.sight.sightFor(user, { deals: false });
+    if (s.all) return true;
     // Online Sale (owner, 2026-10-27): online enquiries land in one place and somebody has to pass
-    // each one to whoever will work it, which means editing a customer they do not own yet. Read
-    // off the employee row this method already fetched — no extra query, and `position` is checked
-    // rather than `role`, because the two are separate fields and an Online Sale holds role `sales`.
-    if (isAssignerPosition(emp?.position)) return true;
-    const ownerIds = (lead.ownerIds ?? []) as string[];
-    const assigned = [...ownerIds, ...((lead.closerIds ?? []) as string[])];
-    // ผู้รับผิดชอบโดยตรง (sales หรือ closer)
-    if (emp?.id && assigned.includes(emp.id)) return true;
-    // ทีมเดียวกัน — เทียบทั้ง team ของ lead และ team ของผู้รับผิดชอบ
-    if (emp?.teamId) {
-      if (lead.teamId && lead.teamId === emp.teamId) return true;
-      const ownerTeams = assigned.length
-        ? await this.prisma.employee.findMany({ where: { id: { in: assigned } }, select: { teamId: true } })
-        : [];
-      if (ownerTeams.some((o) => o.teamId && o.teamId === emp.teamId)) return true;
+    // each one to whoever will work it, which means editing a customer they do not own yet. Since
+    // 2026-12-10 that is the ONLINE leads only ("they see everyone only on the Online Leads page");
+    // `position` is checked rather than `role`, because an Online Sale holds role `sales`.
+    if (lead.leadType === 'online') {
+      const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } }).catch(() => null);
+      if (isAssignerPosition(emp?.position)) return true;
     }
-    return false;
+    // Their own (seller or closer), or — for a team lead only — their team's (owner, 2026-12-10:
+    // "only team leaders keep team access"; ordinary teammates no longer see each other's). Being
+    // on one of the customer's deals lets you open it and add to it, not change it: that is below.
+    return leadInSight(s, lead);
+  }
+
+  /** Built here rather than injected, so the many tests that construct this service still can. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /** The customers and agencies this person may see (common/customer-sight.ts). */
+  sightFor(user: EditUser & { employeeId?: string | null; name?: string | null }): Promise<Sight> {
+    return this.sight.sightFor(user);
   }
 
   /**
@@ -890,9 +914,7 @@ export class CustomerLeadService {
   private async assertCustomerRecordAccess(leadId: string, user?: EditUser) {
     if (await this.canEditLead(leadId, user)) return;
     if (await this.worksOnLeadDeal(leadId, user)) return;
-    throw new ForbiddenException(
-      'You can only open customers assigned to you or your team, or whose deal you are working on',
-    );
+    throw new ForbiddenException(NOT_YOUR_CUSTOMER);
   }
 
   async update(id: string, dto: any, user?: EditUser) {
@@ -1145,19 +1167,21 @@ export class CustomerLeadService {
   }
 
   // Global contacts list (all customer_records of kind 'contact', joined with company name)
-  async allContacts(params: { search?: string; owner?: string; viewerEmployeeId?: string }) {
+  async allContacts(params: { search?: string; owner?: string; sight?: Sight }) {
+    // The caller's sight (owner, 2026-12-10 — common/customer-sight.ts): a manager reads every
+    // contact; anyone else the contact people of the customers in their sight, and the agencies in
+    // their sight. Applied in the query, so the 2000 newest are theirs and not the company's.
+    const ids = params.sight ? await sightIds(this.prisma, params.sight) : ({ all: true } as const);
+    const inAgencies = params.sight ? agencySightWhere(params.sight) : null;
     // 1) ผู้ติดต่อรายบุคคล (CustomerRecord kind='contact' — สร้างเอง/import จาก Venio)
     const recs = await this.prisma.customerRecord.findMany({
-      where: { kind: 'contact' }, orderBy: { updatedAt: 'desc' }, take: 2000,
+      where: { kind: 'contact', ...(ids.all ? {} : { customerLeadId: { in: ids.leadIds } }) },
+      orderBy: { updatedAt: 'desc' }, take: 2000,
     });
     const leadIds = [...new Set(recs.map((r) => r.customerLeadId))];
     const leads = await this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true, ownerIds: true } });
     const leadMap = new Map(leads.map((l) => [l.id, l]));
-    // a non-manager sees only the contacts of customers they own (the customer list's rule)
-    const visibleRecs = params.viewerEmployeeId
-      ? recs.filter((r) => (leadMap.get(r.customerLeadId)?.ownerIds ?? []).includes(params.viewerEmployeeId!))
-      : recs;
-    const personRows = visibleRecs.map((r) => {
+    const personRows = recs.map((r) => {
       const d: any = r.data ?? {};
       const lead = leadMap.get(r.customerLeadId);
       return {
@@ -1170,7 +1194,10 @@ export class CustomerLeadService {
 
     // 2) ผู้ติดต่อจาก Agency (ร้านที่มีเบอร์/อีเมล/ผู้จัดการ) — ข้อมูลติดต่อหลักของแต่ละร้าน
     const agencies = await this.prisma.agency.findMany({
-      where: { status: 'active', OR: [{ phone: { not: null } }, { email: { not: null } }, { managerName: { not: null } }] },
+      where: {
+        status: 'active', OR: [{ phone: { not: null } }, { email: { not: null } }, { managerName: { not: null } }],
+        ...(inAgencies ? { AND: [inAgencies] } : {}),
+      },
       select: {
         id: true, name: true, code: true, managerName: true, ownerName: true, phone: true, email: true, lineId: true, updatedAt: true,
         assignments: { where: { isActive: true }, select: { employeeId: true } },

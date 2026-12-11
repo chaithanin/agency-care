@@ -93,10 +93,12 @@ describe('which chats there are', () => {
       respondIoContactLink: [{ respondIoContactId: 1, customerLeadId: 'sold' }, { respondIoContactId: 2, customerLeadId: 'new' }, { respondIoContactId: 3, agencyId: 'ag1' }, { respondIoContactId: 6, customerLeadId: 'deleted' }],
       respondIoMessage: [1, 2, 3, 4, 5, 6].map((id) => message(id, 1, id, 'Hello')),
     });
-    const { items } = await w.inbox.list(mgr, {});
-    expect(items.map((i) => [i.name, i.contactType, i.assignee && [i.assignee.name, i.assignee.via]])).toEqual([
-      ['Ann', 'customer', ['Sak Sales', 'customer']], ['Bob', 'customer', ['Ont Online', 'chat']], ['Person 3', 'agency', null], ['Person 4', 'agency', null], ['+66811112222', 'unknown', null], ['Person 6', 'unknown', null],
+    const shown = async (space?: string) => (await w.inbox.list(mgr, { space })).items.map((i) => [i.name, i.contactType, i.assignee && [i.assignee.name, i.assignee.via]]);
+    expect(await shown()).toEqual([
+      ['Ann', 'customer', ['Sak Sales', 'customer']], ['Bob', 'customer', ['Ont Online', 'chat']], ['+66811112222', 'unknown', null], ['Person 6', 'unknown', null],
     ]);
+    // an agency, joined here or by respond.io's lifecycle, is in the Agency Inbox (2026-12-10)
+    expect(await shown('agency')).toEqual([['Person 3', 'agency', null], ['Person 4', 'agency', null]]);
     expect((await w.inbox.list(ont, { assignee: 'me' })).items.map((i) => i.name)).toEqual(['Bob']);
   });
 });

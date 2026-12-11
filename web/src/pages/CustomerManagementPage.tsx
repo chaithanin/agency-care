@@ -27,6 +27,7 @@ import EmailIcon from '@mui/icons-material/Email';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import PeopleAltIcon from '@mui/icons-material/PeopleAlt';
 import { api, errMsg } from '../api/client';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { leadRegistration } from '../utils/leadRegistration';
 import { businessMonth } from '../utils/today';
 import MonthCalendar from '../components/MonthCalendar';
@@ -133,6 +134,10 @@ export default function CustomerManagementPage() {
     ['agency_support', 'agency_support_manager'].includes(_role) ||
     ['agency_support', 'agency_support_manager'].includes(_pos) ||
     ['manager', 'super_admin', 'admin'].includes(_role);
+  // Owner, 2026-12-10: a seller sees their own customers and agencies, those of the deals they are
+  // on, and a team leader their team — the server decides. "My team" / "In Company" mean nothing
+  // more for them, so they choose between their own and everything they may see.
+  const seesCompany = can(user, ADMIN_ROLES);
   const [sp, setSp] = useSearchParams();
   const navigate = useNavigate();
   // Virtual rows sourced from Agencies use an "ag:" id — route them to the agency profile
@@ -347,8 +352,8 @@ export default function CustomerManagementPage() {
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
           <ToggleButtonGroup size="small" exclusive value={scope} onChange={(_, v) => v && setParam('scope', v)}>
             <ToggleButton value="me">Me</ToggleButton>
-            <ToggleButton value="team">My team</ToggleButton>
-            <ToggleButton value="company">In Company</ToggleButton>
+            {seesCompany && <ToggleButton value="team">My team</ToggleButton>}
+            <ToggleButton value="company">{seesCompany ? 'In Company' : 'Mine and my deals'}</ToggleButton>
           </ToggleButtonGroup>
           {/* กรองเฉพาะ lead ที่ข้อมูลยังไม่ครบ (registration) */}
           <ToggleButtonGroup size="small" exclusive value={regFilter} onChange={(_, v) => v && setRegFilter(v)}>

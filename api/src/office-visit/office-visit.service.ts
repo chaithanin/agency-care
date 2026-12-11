@@ -16,10 +16,12 @@ import { mayOpenOfficeVisit } from './office-visit-access';
 import { dayText, timeText, visitFollowUpStep } from './visit-follow-up.rules';
 import { activityScope, closerFor } from './activity-scope';
 import { RequestUser } from '../common/current-user.decorator';
+import { CustomerSightService, NOT_YOUR_CUSTOMER } from '../common/customer-sight';
+import { sightService } from '../common/sight-ids';
 import { assertCanSeeDeal, assertInternal, seesEveryDeal, visibleDealOr } from '../common/deal-visibility';
 import {
   OLD_CUSTOMER_PURPOSE_KEYS, PURCHASE_STATUS_LABEL, interestedOnly, isOldCustomerVisit, oldCustomerPatch, purchaseStatusOf,
-  purchasedDealWhere, purchasedUnitLabel, reportComplete as reportIsComplete, searchWords,
+  purchasedDealWhere, purchasedUnitLabel, reportComplete as reportIsComplete, reportMissing, searchWords,
   CustomerAnchor, MANGO_UNIT_MARK, MangoRef, MangoSaleForUnit, PurchasedUnitView, anchorIsEmpty, anchorOf, anchorPrefilter,
   customerFirst, isAnchorCustomer, mangoKeyOf, mangoNotOnADeal, mangoRefOfUnitNo, mangoSaleVisible, mangoUnitNo, mangoUnitView,
   mangoWordWhere, purchasedUnitWrite, roomSplit, storedMangoUnitView,
@@ -526,8 +528,31 @@ export class OfficeVisitService {
     return out;
   }
 
-  // Edit-history log for one office visit (create + each update), newest first — shown in the dialog
-  async history(id: string) {
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= sightService(this.db));
+  }
+
+  /**
+   * Edit-history log for one office visit (create + each update), newest first — shown in the dialog.
+   *
+   * For whoever may open the visit (owner, 2026-12-10): the people on it and the roles and positions
+   * that open every visit, or someone whose sight holds the visit's customer — or, for an agency
+   * visit naming no customer, its agency. It used to answer for any visit id, for anybody.
+   */
+  async history(id: string, user?: RequestUser) {
+    if (user) {
+      const row = await this.db.officeVisit.findUnique({
+        where: { id }, select: { createdById: true, saleId: true, saleIds: true, leadId: true, agencyId: true },
+      });
+      if (!row) throw new NotFoundException('Office visit not found');
+      if (!mayOpenOfficeVisit({ userId: user.id, role: String(user.role ?? '') }, row)) {
+        const emp = await this.db.employee.findFirst({ where: { userId: user.id }, select: { position: true } }).catch(() => null);
+        const opens = mayOpenOfficeVisit({ userId: user.id, role: String(user.role ?? ''), position: emp?.position }, row)
+          || (row.leadId ? await this.sight.canSeeLead(user, row.leadId) : !!row.agencyId && await this.sight.canSeeAgency(user, row.agencyId));
+        if (!opens) throw new ForbiddenException(NOT_YOUR_CUSTOMER);
+      }
+    }
     const logs = await this.db.auditLog.findMany({
       where: { entity: 'office_visit', entityId: id },
       orderBy: { createdAt: 'desc' },
@@ -634,6 +659,8 @@ export class OfficeVisitService {
         closerSource: closerId ? source : null,
         // Which report this row belongs in — decided once, on the server, from the entry token.
         activityScope: activityScope(r.purpose),
+        // Why a visit is still Pending, in words; empty once Completed (old-customer.rules reportMissing).
+        pendingFor: reportMissing(r, OfficeVisitService.ENTRY_KEYS),
         // The deal this visit was about, for the link on the row. Null when the customer has
         // several and the visit names none; `dealAmbiguous` says how many, so the report can say
         // why there is no link instead of looking broken.
@@ -891,12 +918,18 @@ export class OfficeVisitService {
       // Old Customer report filters (2026-12-03)
       customerKind?: string; customerPurpose?: string; project?: string; unit?: string;
     },
+    user?: RequestUser,
   ) {
     const isAdmin = ADMIN_ROLES.includes(role);
     const where: any = {};
     if (q.leadId) {
       // Customer 360 "Office Visit Reports" tab — lead-level visibility: anyone who can view the lead
       // sees ALL its visit reports regardless of who logged them (not the My-Day owner scope).
+      // "Can view the lead" is now checked, not assumed (owner, 2026-12-10 — common/customer-sight.ts):
+      // this read any customer's every visit report for anybody who sent its id.
+      if (!isAdmin && !(await this.sight.canSeeLead(user ?? { id: userId, role }, q.leadId))) {
+        throw new ForbiddenException(NOT_YOUR_CUSTOMER);
+      }
       where.leadId = q.leadId;
     } else if (!isAdmin) {
       // Non-admins see only their own: primary sale, a multi-assignee sale, or the creator.

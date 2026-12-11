@@ -58,7 +58,7 @@ describe('Home feed: one person\'s activity', () => {
     expect(SERVICE).toContain("...byUser('saleId')");                 // bookings
     expect(SERVICE).toContain('{ saleIds: { has: who.userId } }');    // office visits
     expect(SERVICE).toContain("...byUser('userId')");                 // audit
-    expect(SERVICE).toContain("where: byEmp('employeeId'),");        // check-ins
+    expect(SERVICE).toContain("...byEmp('employeeId')");             // check-ins (beside the viewer's sight, 2026-12-10)
     expect(SERVICE).toContain("...byUser('authorId')");               // announcements
     expect(SERVICE).toContain("if (!who && (!type || ['deposit'].includes(type)))");
   });

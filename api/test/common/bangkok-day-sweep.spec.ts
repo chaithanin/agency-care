@@ -370,8 +370,9 @@ describe('tripwire: no converted file bounds a timestamp column by a UTC day aga
         'businessInstants(dayRangeFilter(query.from, query.to))', 'dayRangeFilter(query.from, query.to)'],
       ['src/office-visit/visit-records.service.ts',
         'where.visitAt = businessInstants(visitRange)', 'where.visitAt = visitRange'],
+      // the date filter's own lookup; its conditions moved to board-dates.rules.ts (2026-12-10)
       ['src/deals/deals.service.ts',
-        '{ AND: [{ leadId: null }, { createdAt: instants }] }', '{ AND: [{ leadId: null }, { createdAt: range }] }'],
+        '{ where: { createdAt: instants }, select: { id: true } }', '{ where: { createdAt: range }, select: { id: true } }'],
       ['src/notification/line-webhook.controller.ts',
         'const { start, endExclusive } = businessDay();',
         'const today = new Date(); const start = new Date(today.setHours(0,0,0,0)); const endExclusive = new Date(today.setHours(23,59,59,999));'],

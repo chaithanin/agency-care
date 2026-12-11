@@ -1,9 +1,10 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  fillTemplate, findIn, arrives, firstOnOrAfter, listTime, monthWeeks, reminderChoices, replyNotice, respondIoNote, shiftMonth, stateOf, taskFromChat, timeline, withoutTab, wordsOf, STATES, FOLLOW_UPS, STAGES, CONTACTS, RINGS, CHANNEL_NAME,
+  fillTemplate, findIn, arrives, firstOnOrAfter, listTime, monthWeeks, reminderChoices, replyNotice, respondIoNote, shiftMonth, spaceParams, stateOf, taskFromChat, timeline, withoutTab, wordsOf, STATES, FOLLOW_UPS, STAGES, CONTACTS, RINGS, CHANNEL_NAME,
+  INBOX_PAGE,
 } from '../../../web/src/utils/inbox';
-import { CHANNEL_LABEL, CONTACT_TYPES, FOLLOW_UPS as SERVER_FOLLOW_UPS, INBOX_CHANNELS, LIFECYCLE, RINGS as SERVER_RINGS, STATES as SERVER_STATES, waFileKind } from '../../src/inbox/inbox.rules';
+import { CHANNEL_LABEL, CONTACT_TYPES, FOLLOW_UPS as SERVER_FOLLOW_UPS, INBOX_CHANNELS, LIFECYCLE, RINGS as SERVER_RINGS, SPACES, STATES as SERVER_STATES, spaceOf, waFileKind } from '../../src/inbox/inbox.rules';
 
 /** Unified Inbox (owner, 2026-12-08): what the page works out by itself, and that it is wired in. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -122,6 +123,21 @@ describe('it can be reached, by the right people', () => {
     const layout = web('components', 'Layout.tsx');
     const items = layout.slice(layout.indexOf('const onlineSaleItems'), layout.indexOf('const marketingItems'));
     expect(items).toContain("{ to: '/online-sale/inbox', label: 'Unified Inbox'");
+  });
+  it('the Agency Inbox (2026-12-10): its own route and guard, in the Agency group and on the sales menu', () => {
+    expect(web('App.tsx')).toContain('<Route path="/agency-inbox" element={<AgencyInboxOnly><InboxPage key="agency" space="agency" /></AgencyInboxOnly>} />');
+    const layout = web('components', 'Layout.tsx');
+    expect(layout.slice(layout.indexOf("{ key: 'agencies'"), layout.indexOf("{ key: 'activity'"))).toContain("{ to: '/agency-inbox', label: 'Agency Inbox'");
+    expect(layout.slice(layout.indexOf('const salesNav'), layout.indexOf('const staffNav'))).toContain("{ to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon />, hidden: !seesAgencyInbox(user) }");
+  });
+  it('the page names its inbox the way the server reads it; the Unified Inbox asks as it always did', () => {
+    expect(Object.keys(INBOX_PAGE)).toEqual([...SPACES]);
+    for (const space of SPACES) expect(spaceOf(spaceParams(space).space)).toBe(space);
+    expect(spaceParams('online')).toEqual({});
+    // every view of the page that lists chats says which inbox
+    for (const file of ['ListView.tsx', 'PipelineView.tsx', 'FollowUpCalendar.tsx', 'InboxHistoryDialog.tsx', 'AddCardDialog.tsx']) {
+      expect([file, web('pages', 'online-sale', 'inbox', file).includes('spaceParams(space)')]).toEqual([file, true]);
+    }
   });
   it('a message coming in does not write over a task form that is being filled in', () => {
     expect(web('pages', 'online-sale', 'inbox', 'ChatPane.tsx')).toMatch(/const seed = useMemo\([\s\S]{0,500}\[taskFrom\]\)/);

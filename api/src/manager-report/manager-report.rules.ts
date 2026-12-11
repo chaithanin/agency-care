@@ -173,6 +173,75 @@ export function mangoSellerUsers(
 /** A call nobody answered, as the Calls page counts it (web/src/utils/callStats.ts MISSED_STATUSES). */
 export const MISSED_CALL_STATUSES: readonly string[] = ['missed', 'rejected', 'failed'];
 
+/** One seller under their face in the Calls section. */
+export interface SellerCalls {
+  employeeId: string;
+  /** Calls made, and the ones of them without a report. */
+  calls: number; callsMissing: number;
+  /** Texts sent, and the ones of them without a report. */
+  texts: number; textsMissing: number;
+  /** Calls planned, made or not: the "Calls planned" figure. */
+  planned: number;
+  /** The phone log: every call, the outgoing ones, the missed and rejected ones. */
+  log: number; outbound: number; missed: number;
+}
+type CallPlan = { people: readonly string[]; reportComplete: boolean };
+
+/**
+ * Each seller's calls and texts, for the faces under the Calls figures (2026-12-10: "seller photos with
+ * the summary of the activity under each one"). The same plans and phone-log groups the section's own
+ * figures count, credited as "By seller" credits a visit: to the seller and to everyone who went along.
+ * A seller with nothing in the period is left out; the busiest first.
+ */
+export function callsBySeller(
+  plans: { done: readonly CallPlan[]; texts: readonly CallPlan[]; planned: readonly CallPlan[] },
+  log: readonly { employeeId: string | null; direction: string | null; status: string | null; count: number }[],
+): SellerCalls[] {
+  const by = new Map<string, SellerCalls>();
+  const of = (id: string) => {
+    let r = by.get(id);
+    if (!r) { r = { employeeId: id, calls: 0, callsMissing: 0, texts: 0, textsMissing: 0, planned: 0, log: 0, outbound: 0, missed: 0 }; by.set(id, r); }
+    return r;
+  };
+  for (const p of plans.done) for (const id of new Set(p.people)) { const r = of(id); r.calls++; if (!p.reportComplete) r.callsMissing++; }
+  for (const p of plans.texts) for (const id of new Set(p.people)) { const r = of(id); r.texts++; if (!p.reportComplete) r.textsMissing++; }
+  for (const p of plans.planned) for (const id of new Set(p.people)) of(id).planned++;
+  for (const g of log) {
+    if (!g.employeeId) continue; // a call from a phone nobody is linked to is in the total, under nobody's face
+    const r = of(g.employeeId);
+    r.log += g.count;
+    if (g.direction !== 'inbound') r.outbound += g.count;
+    if (g.status && MISSED_CALL_STATUSES.includes(g.status)) r.missed += g.count;
+  }
+  return [...by.values()].sort((a, b) => (b.calls + b.texts) - (a.calls + a.texts) || b.log - a.log || a.employeeId.localeCompare(b.employeeId));
+}
+
+/**
+ * Where the other end of a call came from, for the icon beside it (2026-12-10: "add the lead source,
+ * social media icon"). An agency is an agency; a customer is the channel they came on (Facebook, LINE
+ * ...), else how they came (online, call, walk-in). Null when nothing says: the page shows "Not
+ * recorded" rather than a guess.
+ */
+export function contactSource(
+  call: { agencyId?: string | null },
+  lead?: { agencyId?: string | null; leadType?: string | null; onlineChannel?: string | null } | null,
+): string | null {
+  if (call.agencyId || lead?.agencyId) return 'agency';
+  if (!lead) return null;
+  return (lead.onlineChannel ?? '').trim().toLowerCase() || (lead.leadType ?? '').trim().toLowerCase() || null;
+}
+
+/**
+ * What a call or a text was made on, as the seller recorded it ("LINE", "Mobile", or the platform
+ * typed under "Others"), lower case for the icon. Null when it was not recorded.
+ */
+export function platformKey(platform?: string | null, other?: string | null): string | null {
+  const p = (platform ?? '').trim();
+  if (!p) return null;
+  if (p.toLowerCase() === 'others') return (other ?? '').trim().toLowerCase() || 'other';
+  return p.toLowerCase();
+}
+
 /** The keys a target may be saved with: the three the owner named, and the two KPI already had. */
 export const TARGET_KEYS = ['salesTarget', 'visitTarget', 'callTarget', 'newAgencyTarget', 'followupTarget'] as const;
 export type TargetKey = (typeof TARGET_KEYS)[number];
@@ -187,6 +256,49 @@ export function cleanTarget(key: TargetKey, raw: unknown): number | null | undef
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return undefined;
   return key === 'salesTarget' ? Math.round(n * 100) / 100 : Math.round(n);
+}
+
+/**
+ * A visit to an agency that no plan holds, as a row of "We visited agencies" (2026-12-10: "not
+ * integrated, data not showing"): an appointment to visit the agency that took place, or a V ticked on
+ * the Agency Matrix with no plan behind it. The work ledger counts both (work-ledger.rules.ts), and the
+ * sellers' table and the targets read the ledger, so the section lists them too: without them the
+ * section's "Visits made" and the sellers' "We visit the agency" would be two numbers for one question.
+ * The row has the fields of a plan row; `link` opens the record itself, which is not a plan.
+ */
+export function ledgerVisitRow(
+  i: {
+    id: string; source: string; recordId: string; date: string; time: string | null; people: string[]; sellerText: string | null;
+    agencyId: string | null; written: string | null; reportState: string | null;
+  },
+  names: { person: ReadonlyMap<string, string>; agency: ReadonlyMap<string, string> },
+) {
+  const appointment = i.source === 'appointment';
+  return {
+    id: i.id,
+    date: i.date,
+    time: i.time,
+    employeeId: i.people[0] ?? '',
+    people: i.people,
+    seller: i.people.map((id) => names.person.get(id)).filter(Boolean).join(', ') || i.sellerText || '—',
+    faces: i.people.map((id) => ({ employeeId: id, name: names.person.get(id) ?? '—' })),
+    via: null,
+    photos: 0,
+    agencyId: i.agencyId,
+    agency: (i.agencyId && names.agency.get(i.agencyId)) || '—',
+    type: appointment ? 'Appointment · We Visit the Agency' : 'Agency Matrix · V',
+    status: 'done',
+    outcome: null,
+    done: true,
+    reportComplete: i.reportState === 'written',
+    reportState: i.reportState === 'written' ? 'written' as const : 'missing' as const,
+    worked: true,
+    followUpMissing: false,
+    summary: null,
+    written: i.written,
+    recipient: null,
+    link: appointment ? `/appointments?appointment=${i.recordId}` : i.agencyId ? `/agencies/${i.agencyId}` : '/agency-matrix',
+  };
 }
 
 /** Group 'YYYY-MM-DD' rows by day, oldest first, filling the days with nothing as zeros. */

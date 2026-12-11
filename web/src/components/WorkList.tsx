@@ -19,7 +19,7 @@ import WrittenReport from './WrittenReport';
 /** One piece of the sales team's work: api/src/work-ledger/work-ledger.service.ts `describe`. */
 export interface WorkRow {
   id: string;
-  source: 'plan' | 'office_visit' | 'phone' | 'deal' | 'booking' | 'mango';
+  source: 'plan' | 'appointment' | 'matrix' | 'office_visit' | 'phone' | 'deal' | 'booking' | 'mango';
   what: string[];
   date: string;
   time: string | null;
@@ -50,6 +50,9 @@ export interface WorkFilter {
 /** Where one record opens. A room in Booking opens in Booking itself. */
 export function workLink(r: Pick<WorkRow, 'source' | 'recordId' | 'bookingId' | 'leadId' | 'agencyId' | 'url'>): { to?: string; href?: string } {
   if (r.source === 'plan') return { to: `/visits/${r.recordId}` };
+  if (r.source === 'appointment') return { to: `/appointments?appointment=${r.recordId}` };
+  // a Matrix tick has no page of its own; the grid opens on today, so the agency is where it shows
+  if (r.source === 'matrix') return r.agencyId ? { to: `/agencies/${r.agencyId}` } : { to: '/agency-matrix' };
   if (r.source === 'office_visit') return { to: `/office-visits?open=${r.recordId}` };
   if (r.source === 'phone') return { to: r.leadId ? `/customers/${r.leadId}` : r.agencyId ? `/agencies/${r.agencyId}` : '/calls' };
   if (r.bookingId) return { to: `/deals?open=${r.bookingId}` };

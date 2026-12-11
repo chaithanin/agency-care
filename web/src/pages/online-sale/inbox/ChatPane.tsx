@@ -20,7 +20,7 @@ import LoadError from '../../../components/LoadError';
 import { confirmAction } from '../../../components/confirm';
 import { toast } from '../../../components/toast';
 import { businessToday } from '../../../utils/today';
-import { bangkokTime, findIn, firstOnOrAfter, stageLabel, stateOf, taskFromChat, timeline, type ChatMessage, type OpenChat, type Setup } from '../../../utils/inbox';
+import { bangkokTime, findIn, firstOnOrAfter, hasLineSections, sectionLabel, stageLabel, stateOf, taskFromChat, timeline, type ChatMessage, type OpenChat, type Setup } from '../../../utils/inbox';
 import ChannelAvatar from './ChannelAvatar';
 import Composer from './Composer';
 import LabelMenu from './LabelMenu';
@@ -142,7 +142,7 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
 
   // worked out once, when the form opens: a message coming in meanwhile must not write over what is typed
   const seed = useMemo(() => (taskFrom && open ? taskFromChat(open.chat, taskFrom.map((m) => ({
-    from: m.direction === 'in' ? open.chat.name : m.direction === 'note' ? `Note by ${m.by ?? 'a colleague'}` : m.by ?? 'Us', at: bangkokTime(m.sentAt), text: m.text ?? `[${m.type}]`,
+    from: m.direction === 'in' ? m.by ?? open.chat.name : m.direction === 'note' ? `Note by ${m.by ?? 'a colleague'}` : m.by ?? 'Us', at: bangkokTime(m.sentAt), text: m.text ?? `[${m.type}]`,
   }))) : null), [taskFrom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (missing) {
@@ -161,7 +161,11 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
   const state = stateOf(chat);
   const resolved = chat.status === 'resolved';
   const links = [chat.customer && { to: `/customers/${chat.customer.id}`, label: 'Open the customer' }, chat.agency && { to: `/agencies/${chat.agency.id}`, label: 'Open the agency' }].filter((x): x is { to: string; label: string } => !!x);
-  const line = [chat.name === chat.contact ? null : chat.contact, chat.accountLabel, chat.customer ? stageLabel(chat.customer.stage) : null, chat.agency?.name, chat.interest && `Interested in ${chat.interest}`].filter(Boolean).join(', ');
+  const line = [
+    chat.group ? (chat.group === 'room' ? 'LINE chat room' : 'LINE group') : null, chat.left ? 'our account has left it' : null,
+    chat.name === chat.contact ? null : chat.contact, chat.accountLabel, hasLineSections(setup.channels) && sectionLabel(chat.section) ? `${sectionLabel(chat.section)} section` : null,
+    chat.customer ? stageLabel(chat.customer.stage) : null, chat.agency?.name, chat.interest && `Interested in ${chat.interest}`,
+  ].filter(Boolean).join(', ');
 
   const files = taskFrom?.filter((m) => m.file && m.type !== 'sticker').length ?? 0;
   const taskNote = !taskFrom ? '' : [
