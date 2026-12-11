@@ -9,20 +9,30 @@ import { MangoReportError, MangoSalesReport, parseMangoSalesReport } from './man
 import {
   AGENCY_SALES_DEFINITION, NO_AGENT_KEY, RegisterAgency, customerKey, displayAgentName, linkerFor, registerChange, summarise,
 } from './agency-sales.rules';
+import { CommissionSettingsService } from '../commission/commission-settings.service';
+import {
+  COUNT_BY_LABEL, SALES_COMMISSION_DEFINITION, type AgencyFacts, type SaleRow, linkAgents, readCountBy, salesCommission,
+} from './sales-commission.rules';
 
 const toSatang = (d: Prisma.Decimal | number | null | undefined) => (d == null ? null : Math.round(Number(d) * 100));
 const baht = (s: number | null | undefined) => (s == null ? null : s / 100);
 const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
 export type SalesQuery = { project?: string; from?: string; to?: string };
+export type SalesCommissionQuery = { by?: string; from?: string; to?: string; project?: string; agencyId?: string; q?: string };
 
 /** The audit entity for a Mango sales upload (and the customer import that reads it). */
 export const AGENCY_SALE_IMPORT_ENTITY = 'agency_sale_import';
 
 @Injectable()
 export class AgencySalesService {
-  // AuditService is optional so the specs that build this with a fake database keep working.
-  constructor(private prisma: PrismaService, @Optional() private audit?: AuditService) {}
+  // AuditService is optional so the specs that build this with a fake database keep working; the
+  // commission settings likewise (without it, the same service is built on the same database).
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private audit?: AuditService,
+    @Optional() private commissionSettings?: CommissionSettingsService,
+  ) {}
 
   /**
    * History (owner, 2026-12-01). An upload, its removal and the customer import are the module's
@@ -205,6 +215,62 @@ export class AgencySalesService {
       cancelStatus: r.cancelStatus,
       originalUnit: r.originalUnit,
     }));
+  }
+
+  /**
+   * Commission worked out from the Mango sales (owner, 2026-12-11): Price by contract × the agency's
+   * rate, for the Commissions page's "From Mango sales" view. Every rule is an existing one; see
+   * sales-commission.rules. READ ONLY - nothing is written and nothing is audited.
+   *
+   * The rows are the ones Agency Sales shows (the current upload per project); the period, the
+   * agency and the search are applied in the rules, because a booking with no date of the kind
+   * counted by has to be counted as such rather than dropped by a database filter.
+   */
+  async commission(q: SalesCommissionQuery) {
+    const by = readCountBy(q.by);
+    // Refuses an unreal or backwards period with a 400, as every other range in the app does.
+    dayRangeFilter(q.from, q.to, 'The period');
+    const { imports, rows } = await this.currentRows({ project: q.project });
+    const sales: SaleRow[] = rows.map((r) => ({
+      id: r.id, rowNo: r.rowNo, project: r.project, building: r.building, unit: r.unit, units: r.units,
+      agentCode: r.agentCode, agentName: r.agentName, customerName: r.customerName,
+      bookDate: day(r.bookDate)!, contractDate: day(r.contractDate), transferDate: day(r.transferDate),
+      priceSatang: toSatang(r.price)!, cancelStatus: r.cancelStatus,
+    }));
+    const links = linkAgents(sales, await this.linker());
+    const linkedIds = [...new Set([...links.values()].flatMap((l) => (l.status === 'linked' ? [l.agency.id] : [])))];
+    const [facts, defaults] = await Promise.all([
+      linkedIds.length
+        ? this.prisma.agency.findMany({
+          where: { id: { in: linkedIds } },
+          select: { id: true, name: true, agencyType: true, commissionRatePct: true, agreementExpiry: true },
+        })
+        : Promise.resolve([]),
+      (this.commissionSettings ?? new CommissionSettingsService(this.prisma)).defaults(),
+    ]);
+    const agencies = new Map<string, AgencyFacts>(facts.map((a) => [a.id, a]));
+    const linkedNames = new Map<string, string>();
+    for (const l of links.values()) {
+      if (l.status === 'linked') linkedNames.set(l.agency.id, agencies.get(l.agency.id)?.name ?? l.agency.name);
+    }
+    const result = salesCommission(sales, links, agencies, defaults, {
+      by, from: q.from || undefined, to: q.to || undefined, agencyId: q.agencyId || undefined, q: q.q,
+    });
+    return {
+      definition: SALES_COMMISSION_DEFINITION,
+      countedBy: COUNT_BY_LABEL[by],
+      defaults,
+      // `imports` from currentRows is every project's current upload; the project filter is the rows'
+      imports: imports
+        .filter((i) => !q.project || i.project === q.project)
+        .map((i) => ({ project: i.project, fileName: i.fileName, uploadedAt: i.createdAt, uploadedByName: i.uploadedByName })),
+      options: {
+        projects: imports.map((i) => i.project).sort(),
+        // every linked agency in the project's rows, whatever the other filters
+        agencies: [...linkedNames].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
+      },
+      ...result,
+    };
   }
 
   // ---------------------------------------------------------------- links, agency, customers ---

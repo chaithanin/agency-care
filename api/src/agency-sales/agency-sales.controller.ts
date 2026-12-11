@@ -30,6 +30,24 @@ export class AgencySalesController {
     return this.service.rows(agent, { project, from, to });
   }
 
+  /**
+   * Commission worked out from the Mango sales: Price by contract × the agency's rate (owner,
+   * 2026-12-11). The Commissions page's "From Mango sales" view. Read only. `by`: contract (the
+   * default), book or transfer - which of Mango's dates a booking is counted on. `agencyId`: a
+   * register agency, `needs_link`, `no_type` or `direct`.
+   */
+  @Get('commission')
+  commission(
+    @Query('by') by?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('project') project?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.service.commission({ by, from, to, project, agencyId, q });
+  }
+
   @Get('imports')
   imports() {
     return this.service.imports();
