@@ -5,6 +5,23 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Profile: change your own password
+
+- **Profile** (the menu under your name) has a **Password** card with **Change password**. Type the current password,
+  then the new one twice; **Show passwords** shows what was typed. Save stays off until the form is right, and says why.
+- The new password needs 8 to 128 characters and must differ from the current one. Logging in still accepts the
+  6-character passwords set before, so nobody is locked out.
+- A wrong current password is refused with a message; you stay signed in. The route is throttled like login
+  (10 tries a minute).
+- A read-only account can change its own password too; it still cannot change anything else.
+- An administrator viewing the app as somebody else sees no button: that would change the other person's password.
+- The History gets one line, "password" changed by the person, as when an administrator resets it. The password and
+  its hash are never written there.
+- Other devices already signed in stay signed in until their session runs out: sessions are not stored, so there is
+  nothing to end early without a new column.
+- API: `POST /auth/change-password` (`auth/password.rules.ts`). Web: `components/profile/ChangePasswordCard.tsx`,
+  `utils/passwordRules.ts`. No schema change.
+
 ## Unreleased — Online Pipeline and Leads: a Calendar view
 
 - The deal board (Online Sale → Online Pipeline, and Leads) has a third view beside **Kanban** and **Table**:
