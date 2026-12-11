@@ -64,6 +64,16 @@ import { assertDealInSight, assertMayAttach, dealSightWhere } from './deal-sight
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
 
+/** The board's filters, as its query string names them; the calendar takes the same. */
+export interface BoardFilters {
+  owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
+  q?: string; label?: string; labels?: string; nextAction?: string;
+  probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
+  missing?: string;
+  /** sales | online | all (default) - see pipeline.rules.ts */
+  pipeline?: string;
+}
+
 /**
  * Deals = Booking ที่ขยายให้ครอบคลุมต้นน้ำ (Open → … → Completed)
  * ใช้ `Booking.status` เป็น stage ตัวเดียว ไม่มีฟิลด์ stage ซ้ำ → ไม่ต้อง sync
@@ -1318,16 +1328,14 @@ export class DealsService {
     };
   }
 
-  async board(user: RequestUser, f: {
-    owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
-    q?: string; label?: string; labels?: string; nextAction?: string;
-    probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
-    missing?: string;
-    /** sales | online | all (default) - see pipeline.rules.ts */
-    pipeline?: string;
-  }) {
-    const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
-
+  /**
+   * The deals the board reads, with its filters: the viewer's sight (`dealsInSight`), the legacy
+   * filter, the start-date floor, the pipeline, its order and its cap. The board and its calendar
+   * (deal-calendar.service.ts) both read through here, so the calendar can never show a deal the board
+   * would not. `missing` is applied after the read, by each caller, with `matchesMissingFilter`.
+   * `elsewhere: false` skips counting a search on the other pipeline, which only the board says.
+   */
+  async boardRows(user: RequestUser, f: BoardFilters, opts: { elsewhere?: boolean } = {}) {
     const where: any = { deletedAt: null }; // ดีลที่ถูกลบไม่ขึ้นบอร์ดและไม่ถูกนับในยอด
     const and: any[] = [];
     // multi-assignee: a deal shows on every assigned Sales/Closer's board (via the linked lead's owner/closer lists)
@@ -1402,7 +1410,7 @@ export class DealsService {
       // split it sat on the Online Pipeline). Count the same search there, with every other filter
       // and the viewer's own visibility, so the page can say where it is. Skipped under `missing`,
       // the one filter applied after the query, where a count would overstate.
-      if (f.q?.trim() && !f.missing) {
+      if (f.q?.trim() && !f.missing && opts.elsewhere !== false) {
         const other = pipeline === 'sales' ? 'online' : 'sales';
         const count = await this.prisma.booking.count({ where: { AND: [{ ...where, AND: [...(where.AND ?? [])] }, pipelineWhere(other, onlineLeadIds)!] } });
         elsewhere = { pipeline: other, count };
@@ -1415,7 +1423,14 @@ export class DealsService {
       await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: cappedTake(LIST_CAP.board) }),
       LIST_CAP.board,
     );
+    return { read, pipeline, elsewhere, dated };
+  }
+
+  async board(user: RequestUser, f: BoardFilters) {
+    const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
+    const { read, pipeline, elsewhere, dated } = await this.boardRows(user, f);
     const deals = read.rows;
+    const now = new Date();
 
     // ชื่อ sale/closer/agency
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
