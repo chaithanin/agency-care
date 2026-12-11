@@ -31,6 +31,14 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 - **Date range picker** (every report that has one): a range that came from the address now shows its own dates
   under **Custom**, or lights the preset it matches, instead of always lighting **This Month**.
 
+## Unreleased — Lead Status Quantitative Report: its own dates and search, and every number opens its deals
+
+- **Search** (customer, phone, project, agency, seller - the board's own search) and **Show deals by / From / To**
+  inside the report. They start from the board's filters and can be changed without closing it.
+- **Customers, Holding, Reservation and Closed deals** at the top of the report.
+- **Every number opens the deals behind it** - a seller's row, the Total line or a figure at the top: customer,
+  deal no., project, stage, sales, closer and since when, newest first. A row opens the deal.
+
 ## Unreleased — Report figures: customers who came, Mango's age, on hold now, every visit counted once
 
 - **Report strip** (Weekly Activity, CRM 360 and the other reports): **Customers** counts the people who came as

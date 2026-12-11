@@ -903,7 +903,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
 
       {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} onSettingsSaved={load} />}
       {venioOpen && <VenioImportDialog onClose={() => setVenioOpen(false)} onDone={() => { load(); }} />}
-      {reportOpen && <DealReport owners={meta.owners} initialOwner={ownerId} dateField={dateField} dateFrom={dateFrom} dateTo={dateTo} pipeline={pipeline} onClose={() => setReportOpen(false)} />}
+      {reportOpen && <DealReport owners={meta.owners} initialOwner={ownerId} dateField={dateField} dateFrom={dateFrom} dateTo={dateTo} pipeline={pipeline} onClose={() => setReportOpen(false)} onOpenDeal={setOpenDealId} />}
       {lostDrag && (
         <LostReasonDialog
           stageLabel={lostDrag.stageLabel}
@@ -2362,6 +2362,8 @@ function TeamNames({ names, bold }: { names: string; bold?: boolean }) {
 }
 
 type SalesRow = {
+  /** The row's identity (Sales team | Closer team), sent back to ask for the deals behind a number. */
+  key: string;
   saleId: string | null; salesName: string; closerId: string | null; closerName: string;
   customers: number; holding: number; reservation: number; open: number;
   followUp1: number; followUp2: number; followUp3: number; followUp4: number; missed: number;
@@ -2374,7 +2376,23 @@ type ReportResp = {
   /** The report sums at most `cap` deals. True = there are more, so the totals are not the whole set. */
   truncated?: boolean;
   cap?: number;
+  /** The deals behind one number, when `row` and `col` were asked (deals/report-cell.rules.ts). */
+  list?: ReportCellListData;
 };
+type ReportCellListData = {
+  row: string; col: string; total: number; customers: number;
+  deals: { id: string; leadId: string | null; customerName: string; projectName: string | null; dealNo: string | null; column: ReportColumnKey; salesName: string; closerName: string; since: string | null }[];
+};
+/** One number of the report: which row ('' = Total) and column, and how to title its list. */
+type ReportCell = { row: string; col: ReportColumnKey | 'customers'; title: string };
+
+/** The figures shown above the table (B2: the reservation and closed counts at a glance). */
+const REPORT_SUMMARY: { key: 'customers' | 'holding' | 'reservation' | 'closedDeals'; label: string }[] = [
+  { key: 'customers', label: 'Customers' },
+  { key: 'holding', label: 'Holding' },
+  { key: 'reservation', label: 'Reservation' },
+  { key: 'closedDeals', label: 'Closed deals' },
+];
 
 const REPORT_COL_LABELS: Record<ReportColumnKey, string> = {
   customers: 'No. of Customer',
@@ -2394,11 +2412,21 @@ const REPORT_COL_LABELS: Record<ReportColumnKey, string> = {
 const REPORT_COLS: { key: keyof ReportResp['totals']; label: string }[] =
   REPORT_COLUMN_ORDER.map((key) => ({ key, label: REPORT_COL_LABELS[key] }));
 
-function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, pipeline, onClose }: {
+function DealReport({ owners, initialOwner, dateField: boardDateField, dateFrom: boardFrom, dateTo: boardTo, pipeline, onClose, onOpenDeal }: {
   owners: { id: string; name: string }[]; initialOwner?: string;
   dateField?: string; dateFrom?: string; dateTo?: string; pipeline?: 'sales' | 'online'; onClose: () => void;
+  /** Opens a deal's window over the report (a row of a number's list). */
+  onOpenDeal?: (id: string) => void;
 }) {
   const [data, setData] = useState<ReportResp | null>(null);
+  // B2 (owner, 2026-12-09, 64.jpg): the report's own dates and search, starting from the board's
+  const [dateField, setDateField] = useState(boardDateField ?? '');
+  const [dateFrom, setDateFrom] = useState(boardFrom ?? '');
+  const [dateTo, setDateTo] = useState(boardTo ?? '');
+  const [qInput, setQInput] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => { const t = setTimeout(() => setQ(qInput.trim()), 350); return () => clearTimeout(t); }, [qInput]);
+  const [cell, setCell] = useState<ReportCell | null>(null);
   // Multi-select Salesperson + Closer. Rule: at most ONE side may hold >1 selection — when a 2nd is
   // picked on one side, the other trims to a single value (A1: shared deals stay one combined row).
   const [ownerIds, setOwnerIds] = useState<string[]>(initialOwner ? [initialOwner] : []);
@@ -2422,20 +2450,24 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, pipelin
   const displayRows = useMemo(() => (data ? sortReportRows(data.salesRows, sort) : []), [data, sort]);
   const toggleSort = (key: ReportSortKey) => setSort((cur) => nextSort(cur, key));
 
+  // One set of filters for the table and for the list behind a number, so the two always agree.
+  const params = useMemo(() => {
+    const p: Record<string, string> = {};
+    if (ownerIds.length) p.owner = ownerIds.join(',');
+    if (closerIds.length) p.closer = closerIds.join(',');
+    // the "Show deals by" choice, "Any date" included, as the board counts it
+    if (dateFrom || dateTo) { p.dateField = dateField ?? ''; if (dateFrom) p.dateFrom = dateFrom; if (dateTo) p.dateTo = dateTo; }
+    if (pipeline) p.pipeline = pipeline;
+    if (q) p.q = q;
+    return p;
+  }, [ownerIds, closerIds, dateField, dateFrom, dateTo, pipeline, q]);
   const load = useCallback(async () => {
     try {
       setErr('');
-      // Inherit the Lead Status filters (Salesperson + date range) so the report matches the filtered board.
-      const params: Record<string, string> = {};
-      if (ownerIds.length) params.owner = ownerIds.join(',');
-      if (closerIds.length) params.closer = closerIds.join(',');
-      // the board's own choice, "Any date" included: the report counts what the board beside it shows
-      if (dateFrom || dateTo) { params.dateField = dateField ?? ''; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
-      if (pipeline) params.pipeline = pipeline;
       const { data } = await api.get<ReportResp>('/deals/report', { params });
       setData(data);
     } catch (e) { setErr(errMsg(e)); }
-  }, [ownerIds, closerIds, dateField, dateFrom, dateTo, pipeline]);
+  }, [params]);
   useEffect(() => { load(); }, [load]);
 
   const exportCsv = () => {
@@ -2450,9 +2482,20 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, pipelin
     downloadCsv(headers, rows, 'lead-status-quantitative-report.csv');
   };
 
-  const numCell = (v: number) => (
-    <TableCell align="center" sx={{ fontVariantNumeric: 'tabular-nums' }}>{v || 0}</TableCell>
+  const openCell = (row: string, col: ReportColumnKey | 'customers', who: string) =>
+    setCell({ row, col, title: `${col === 'customers' ? 'All deals' : REPORT_COL_LABELS[col]} · ${who}` });
+  // a number opens the deals behind it (B2: "clicking a number opens the list")
+  const numCell = (v: number, row: string, col: ReportColumnKey | 'customers', who: string, bold = false) => (
+    <TableCell key={col} align="center" sx={{ fontVariantNumeric: 'tabular-nums', ...(bold ? { fontWeight: 800 } : {}) }}>
+      {v ? (
+        <Link component="button" type="button" underline="hover" onClick={() => openCell(row, col, who)}
+          sx={{ fontWeight: bold ? 800 : 600, fontVariantNumeric: 'tabular-nums', verticalAlign: 'baseline' }}>
+          {v}
+        </Link>
+      ) : 0}
+    </TableCell>
   );
+  const firstName = (names: string) => names.split(' · ')[0] || names;
 
   return (
     <Dialog open onClose={onClose} maxWidth="xl" fullWidth>
@@ -2482,6 +2525,18 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, pipelin
               sx={{ minWidth: 220, maxWidth: 320 }}
             />
           </Stack>
+          <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
+            <TextField size="small" label="Search" placeholder="Customer, phone, project, agency, seller" value={qInput}
+              onChange={(e) => setQInput(e.target.value)} sx={{ minWidth: 260, flex: 1, maxWidth: 380 }} />
+            <TextField size="small" select label="Show deals by" value={dateField} onChange={(e) => setDateField(e.target.value)} sx={{ minWidth: 170 }}>
+              {DEAL_DATE_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.value ? o.label : <em>{o.label}</em>}</MenuItem>)}
+            </TextField>
+            <TextField size="small" type="date" label="From" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 150 }} />
+            <TextField size="small" type="date" label="To" value={dateTo} onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 150 }} />
+            {(qInput || dateFrom || dateTo) && (
+              <Button size="small" onClick={() => { setQInput(''); setDateFrom(''); setDateTo(''); }}>Clear</Button>
+            )}
+          </Stack>
           {note && <Typography variant="caption" color="warning.main">{note}</Typography>}
         </Stack>
       </DialogTitle>
@@ -2497,6 +2552,18 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, pipelin
           // horizontal scroll now lives on the DialogContent, and the PDF (html2canvas of this
           // element) captures all columns instead of clipping to the old inner-scroll width.
           <Box id="deal-activity-print" sx={{ bgcolor: 'background.paper', display: 'inline-block', minWidth: '100%' }}>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+              {REPORT_SUMMARY.map((f) => {
+                const v = data.totals[f.key] || 0;
+                return (
+                  <Paper key={f.key} variant="outlined" onClick={v ? () => openCell('', f.key, 'Everyone') : undefined}
+                    sx={{ px: 1.5, py: 0.75, minWidth: 120, cursor: v ? 'pointer' : 'default', '&:hover': v ? { borderColor: 'primary.main' } : {} }}>
+                    <Typography fontSize={11} fontWeight={700} color="text.secondary">{f.label}</Typography>
+                    <Typography fontSize={20} fontWeight={800} sx={{ fontVariantNumeric: 'tabular-nums' }}>{v}</Typography>
+                  </Paper>
+                );
+              })}
+            </Stack>
             <Typography fontWeight={800} fontSize={15} sx={{ mb: 1 }}>Sale Assist</Typography>
             <TableContainer component={Paper} variant="outlined" sx={{ overflow: 'visible' }}>
               <Table size="small" sx={{ '& th, & td': { whiteSpace: 'nowrap' } }}>
@@ -2517,10 +2584,10 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, pipelin
                 </TableHead>
                 <TableBody>
                   {displayRows.map((r, i) => (
-                    <TableRow key={`${r.saleId ?? 'x'}-${r.closerId ?? 'x'}-${i}`} hover>
+                    <TableRow key={r.key ?? `${r.saleId ?? 'x'}-${r.closerId ?? 'x'}-${i}`} hover>
                       <TableCell sx={{ fontWeight: 600 }}><TeamNames names={r.salesName} bold /></TableCell>
                       <TableCell><TeamNames names={r.closerName} /></TableCell>
-                      {REPORT_COLS.map((c) => numCell(r[c.key] as number))}
+                      {REPORT_COLS.map((c) => numCell(r[c.key] as number, r.key, c.key, firstName(r.salesName)))}
                     </TableRow>
                   ))}
                   {data.salesRows.length === 0 && (
@@ -2534,9 +2601,7 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, pipelin
                     <TableRow sx={{ '& td': { fontWeight: 800, borderTop: '2px solid', borderColor: 'divider' } }}>
                       <TableCell>Total</TableCell>
                       <TableCell />
-                      {REPORT_COLS.map((c) => (
-                        <TableCell key={c.key} align="center" sx={{ fontVariantNumeric: 'tabular-nums' }}>{data.totals[c.key] || 0}</TableCell>
-                      ))}
+                      {REPORT_COLS.map((c) => numCell(data.totals[c.key] || 0, '', c.key, 'Everyone', true))}
                     </TableRow>
                   </TableBody>
                 )}
@@ -2544,8 +2609,72 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, pipelin
             </TableContainer>
             <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 1 }}>
               Each deal is counted once, in the column matching its current Kanban stage — so this report always agrees with the board ({data.dealCount} deals).
+              {' '}Click a number to see its deals.
             </Typography>
           </Box>
+        )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+      {cell && <ReportCellList params={params} cell={cell} onClose={() => setCell(null)} onOpenDeal={onOpenDeal} />}
+    </Dialog>
+  );
+}
+
+/** The deals behind one number of the report, newest stage move first; a row opens the deal. */
+function ReportCellList({ params, cell, onClose, onOpenDeal }: {
+  params: Record<string, string>; cell: ReportCell; onClose: () => void; onOpenDeal?: (id: string) => void;
+}) {
+  const [list, setList] = useState<ReportCellListData | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let live = true;
+    setList(null); setErr('');
+    api.get<ReportResp>('/deals/report', { params: { ...params, row: cell.row, col: cell.col } })
+      .then(({ data }) => { if (live) setList(data.list ?? { row: cell.row, col: cell.col, total: 0, customers: 0, deals: [] }); })
+      .catch((e) => { if (live) setErr(errMsg(e)); });
+    return () => { live = false; };
+  }, [params, cell]);
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  return (
+    <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
+      <DialogTitle>
+        {cell.title}
+        {list && <Typography component="span" color="text.secondary" sx={{ ml: 1 }}>{plural(list.total, 'deal')}, {plural(list.customers, 'customer')}</Typography>}
+      </DialogTitle>
+      <DialogContent dividers sx={{ overflowX: 'auto' }}>
+        {err && <Alert severity="error">{err}</Alert>}
+        {!list && !err && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
+        {list && (
+          <Table size="small" sx={{ '& th, & td': { whiteSpace: 'nowrap' } }}>
+            <TableHead>
+              <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
+                <TableCell>#</TableCell><TableCell>Customer</TableCell><TableCell>Project</TableCell><TableCell>Stage</TableCell>
+                <TableCell>Sales</TableCell><TableCell>Closer</TableCell><TableCell>In this stage since</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {list.deals.map((d, i) => (
+                <TableRow key={d.id} hover onClick={onOpenDeal ? () => onOpenDeal(d.id) : undefined} sx={{ cursor: onOpenDeal ? 'pointer' : 'default' }}>
+                  <TableCell sx={{ color: 'text.secondary' }}>{i + 1}</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>
+                    {d.customerName}
+                    {d.dealNo && <Typography component="span" fontSize={11} color="text.secondary"> · {d.dealNo}</Typography>}
+                  </TableCell>
+                  <TableCell>{d.projectName ?? '—'}</TableCell>
+                  <TableCell>{REPORT_COL_LABELS[d.column] ?? d.column}</TableCell>
+                  <TableCell><TeamNames names={d.salesName} /></TableCell>
+                  <TableCell><TeamNames names={d.closerName} /></TableCell>
+                  <TableCell>{d.since ? fmtDateTime(d.since) : '—'}</TableCell>
+                </TableRow>
+              ))}
+              {!list.deals.length && (
+                <TableRow><TableCell colSpan={7}><Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>No deals.</Typography></TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        )}
+        {list && list.total > list.deals.length && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>Showing the newest {list.deals.length} of {list.total}.</Typography>
         )}
       </DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
