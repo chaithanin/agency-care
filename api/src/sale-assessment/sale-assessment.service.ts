@@ -8,6 +8,8 @@ import {
   averageBySubject, averageRating, canManageCategories, canReview, categoriesFor, dashboardTotals,
   editError, isSubjectType, saveError, submitError, visibilityFilter,
 } from './sale-assessment.rules';
+import { CustomerSightService, agencySightWhere, leadSightWhere } from '../common/customer-sight';
+import { sightService } from '../common/sight-ids';
 
 /**
  * Sale Assessment — a seller's rating of a Customer or an Agency (FRS 2026-10-19, FR-01/02/03/06).
@@ -27,6 +29,11 @@ export class SaleAssessmentService {
     private readonly audit: AuditService,
     @Optional() private readonly attachments?: { count?: unknown },
   ) {}
+
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= sightService(this.db));
+  }
 
   private actorRole(user: RequestUser): string {
     return String(user.role ?? '');
@@ -77,21 +84,28 @@ export class SaleAssessmentService {
    * Searches name, phone and code, because those are what a seller has in front of them. Returns
    * the id to store plus the figures the FRS asks to show before anybody deals with the person:
    * their average so far and how many ratings it came from.
+   *
+   * Only customers and agencies in the caller's sight are found (owner, 2026-12-10 —
+   * common/customer-sight.ts): a seller rates their own. It used to search every customer's phone and
+   * email and every agency's phone and contact, for anybody signed in.
    */
   async lookup(user: RequestUser, subject: string, q: string) {
     if (!isSubjectType(subject)) throw new BadRequestException('Choose whether this is a customer or an agency');
     const text = (q ?? '').trim();
     if (text.length < 2) return [];
     const like = { contains: text, mode: 'insensitive' as const };
+    const sight = await this.sight.sightFor(user);
+    const inAgencies = agencySightWhere(sight);
+    const inLeads = leadSightWhere(sight);
 
     const rows = subject === 'agency'
       ? await this.db.agency.findMany({
-        where: { OR: [{ name: like }, { code: like }, { phone: like }, { contactName: like }] },
+        where: { AND: [{ OR: [{ name: like }, { code: like }, { phone: like }, { contactName: like }] }, ...(inAgencies ? [inAgencies] : [])] },
         select: { id: true, code: true, name: true, contactName: true, phone: true, province: true },
         take: 20, orderBy: { name: 'asc' },
       })
       : await this.db.customerLead.findMany({
-        where: { OR: [{ name: like }, { phone: like }, { mobile: like }, { email: like }] },
+        where: { AND: [{ OR: [{ name: like }, { phone: like }, { mobile: like }, { email: like }] }, ...(inLeads ? [inLeads] : [])] },
         select: { id: true, name: true, phone: true, mobile: true, email: true, agencyName: true },
         take: 20, orderBy: { name: 'asc' },
       });

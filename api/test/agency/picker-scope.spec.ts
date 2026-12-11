@@ -22,30 +22,33 @@ const CONTROLLER = readFileSync(api('agency', 'agency.controller.ts'), 'utf8');
 const pickerBody = SERVICE.slice(SERVICE.indexOf('async picker('), SERVICE.indexOf('async list('));
 
 describe('whose rows — the visibility rule is shared, not copied', () => {
+  // Owner, 2026-12-10: the rule is now the shared sight (common/customer-sight.ts) - own assignments,
+  // deal agencies, and the team of the leader set on it; managers all. The closer role no longer
+  // widens it. These assert that rule, not the old closer ladder.
   it('CALLS the same helper list() calls', () => {
-    expect(pickerBody).toContain("this.viewerScope(user, 'agency picker')");
-    expect(SERVICE).toContain("this.viewerScope(user, 'agency list')");
+    expect(pickerBody).toContain('this.viewerScope(user)');
+    expect(SERVICE).toMatch(/async list\([\s\S]*?this\.viewerScope\(user\)/);
   });
 
   it('there is exactly ONE place that derives the scope', () => {
     // The comment on viewerScope records what the four hand-written copies cost: a closer who led
     // a team they were not filed under saw only their own agencies here, and the whole team's in
     // the Visit Matrix. A second derivation is how that happens again.
-    expect((SERVICE.match(/levelFor\(user\)/g) ?? []).length).toBe(1);
-    expect((SERVICE.match(/teamEmployeeIds\(user\)/g) ?? []).length).toBe(1);
+    expect((SERVICE.match(/agencySightWhere\(/g) ?? []).length).toBe(1);
+    expect(SERVICE).toContain('return agencySightWhere(await this.sight.sightFor(user));');
+    expect(SERVICE).not.toMatch(/levelFor\(user\)/);
+    expect(SERVICE).not.toMatch(/teamEmployeeIds\(user\)/);
   });
 
   it('does NOT re-derive the scope inside picker', () => {
-    for (const forbidden of ['levelFor', 'teamEmployeeIds', 'COMPANY_WIDE_ROLES']) {
+    for (const forbidden of ['levelFor', 'teamEmployeeIds', 'COMPANY_WIDE_ROLES', 'sightFor', 'agencySightWhere']) {
       expect(pickerBody).not.toContain(forbidden);
     }
   });
 
-  it('is NOT the unscoped options endpoint', () => {
-    // options() applies no visibility rule and caps at 30; picker must not quietly become it.
-    const optionsBody = SERVICE.slice(SERVICE.indexOf('async options('), SERVICE.indexOf('async viewerScope(') >= 0 ? SERVICE.indexOf('async viewerScope(') : SERVICE.indexOf('async picker('));
-    expect(optionsBody).not.toContain('viewerScope');
-    expect(pickerBody).toContain('viewerScope');
+  it('keeps the scope in an AND, so the search cannot replace it', () => {
+    expect(pickerBody).toContain('if (scoped) and.push(scoped);');
+    expect(pickerBody).toContain('const where: Prisma.AgencyWhereInput = { AND: and };');
   });
 });
 

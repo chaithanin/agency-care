@@ -1,6 +1,10 @@
 import { BadRequestException, Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards, Optional } from '@nestjs/common';
-import { JwtAuthGuard, Roles } from '../auth/guards';
+import type { Prisma } from '@prisma/client';
+import { CurrentUser, JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
+import { WorkVisibilityService } from '../common/work-visibility';
+import { CustomerSightService, agencySightWhere } from '../common/customer-sight';
+import type { RequestUser } from '../common/current-user.decorator';
 import { BulkCalculateDto, CreateAgencyScoreDto, UpdateAgencyScoreDto } from './agency-scores.dto';
 import { AuditService } from '../audit/audit.service';
 import { changedFields } from '../audit/audit-changes';
@@ -14,18 +18,27 @@ const SCORE_FIELDS = ['visitScore', 'salesScore', 'growthScore', 'riskScore', 'o
 interface ReqUser { user: { id: string } }
 
 /**
+ * Who may read the Scores page and change scores: management only (owner, 2026-12-10). The writes
+ * had no role check at all, so any signed-in account could create, edit, delete or recalculate every
+ * agency's score; the reads are every agency's figures side by side, which the owner called
+ * confidential ("this data base is only for admin user, its restricted for staff to see this page").
+ */
+const SCORE_ROLES = ['manager', 'super_admin', 'admin'] as const;
+
+/**
  * Agencies → Scores (Agency Report, Score Ranking, Score List).
  *
- * Management only (owner, 2026-12-10). Every agency's figures side by side, as on the All Agencies
- * list, which the owner made management's ("this data base is only for admin user, its restricted
- * for staff to see this page as its confidential"): the same three roles as
- * `GET /agencies/master-stats`, whose figures this reads. Until now the controller had no @Roles at
- * all, so any signed-in account could read the whole report or recalculate every agency's grade.
+ * Management only: the same three roles as `GET /agencies/master-stats`, whose figures this reads.
  * A seller still sees each of their own agencies' figures on its page.
+ *
+ * Every read is also the caller's sight (owner, 2026-12-10: "every seller can only see this customer
+ * and agency list", common/customer-sight.ts). For the three roles above that is every agency, at no
+ * cost; it is kept so that opening this controller to anybody else could never show them an agency
+ * outside their sight.
  */
 @Controller('agency-scores')
 @UseGuards(JwtAuthGuard)
-@Roles('manager', 'super_admin', 'admin')
+@Roles(...SCORE_ROLES)
 export class AgencyScoresController {
   constructor(
     private readonly db: PrismaService,
@@ -33,6 +46,18 @@ export class AgencyScoresController {
     // History drawer (owner, 2026-12-01). Optional so a bare test can build the controller.
     @Optional() private readonly audit?: AuditService,
   ) {}
+
+  /** Built here rather than injected, so a test that constructs this controller by hand still can. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.db, new WorkVisibilityService(this.db)));
+  }
+
+  /** The agencies in this person's sight, as a `where`; `null` = every agency. */
+  private async scope(user: RequestUser | undefined): Promise<Prisma.AgencyWhereInput | null> {
+    if (!user) return null;
+    return agencySightWhere(await this.sight.sightFor(user));
+  }
 
   /** One History row per staff write. Fire-and-forget: the score is saved whatever the log does. */
   private audited(userId: string | undefined, action: 'create' | 'update' | 'delete', id: string | undefined, meta: Record<string, unknown>) {
@@ -46,13 +71,15 @@ export class AgencyScoresController {
    * `?from=&to=`, or neither for all years.
    */
   @Get('overview')
-  overview(@Query('from') from?: string, @Query('to') to?: string, @Query('years') years?: string) {
-    return this.scores.overview(readMasterPeriod({ from, to, years }));
+  async overview(@CurrentUser() user: RequestUser, @Query('from') from?: string, @Query('to') to?: string, @Query('years') years?: string) {
+    const period = readMasterPeriod({ from, to, years });
+    return this.scores.overview(period, new Date(), await this.scope(user));
   }
 
   /** The records behind one number of one agency, for the same period - with who did each. */
   @Get('records')
-  records(
+  async records(
+    @CurrentUser() user: RequestUser,
     @Query('agencyId') agencyId?: string,
     @Query('kind') kind?: string,
     @Query('from') from?: string,
@@ -61,23 +88,28 @@ export class AgencyScoresController {
   ) {
     if (!agencyId) throw new BadRequestException('Which agency?');
     if (!isMasterRecordKind(kind)) throw new BadRequestException('Ask for visits, calls, customers, units or visitedUs.');
-    return this.scores.records(agencyId, kind, readMasterPeriod({ from, to, years }));
+    const period = readMasterPeriod({ from, to, years });
+    if (user) await this.sight.assertAgency(user, agencyId);
+    return this.scores.records(agencyId, kind, period);
   }
 
   /** The saved monthly scores - what AI Health and AI Risk read. */
   @Get()
-  findAll(@Query('agencyId') agencyId?: string, @Query('year') year?: string, @Query('month') month?: string) {
+  async findAll(@CurrentUser() user: RequestUser, @Query('agencyId') agencyId?: string, @Query('year') year?: string, @Query('month') month?: string) {
+    const scoped = await this.scope(user);
     return this.db.agencyScore.findMany({
       where: {
         ...(agencyId ? { agencyId } : {}),
         ...(year ? { year: Number(year) } : {}),
         ...(month ? { month: Number(month) } : {}),
+        ...(scoped ? { agency: scoped } : {}),
       },
       include: { agency: { select: { id: true, name: true, code: true } }, createdBy: { select: { id: true, name: true } } },
       orderBy: [{ year: 'desc' }, { month: 'desc' }],
     });
   }
 
+  @Roles(...SCORE_ROLES)
   @Post()
   async create(@Req() req: ReqUser, @Body() dto: CreateAgencyScoreDto) {
     const row = await this.db.agencyScore.create({ data: { ...dto, createdById: req.user.id } });
@@ -90,8 +122,10 @@ export class AgencyScoresController {
   /**
    * Save one month's scores for every active agency (2026-12-10: was "AI Calculate", which counted
    * visit plans only - ten points a plan, any status - so SALES, GROWTH and RISK were never filled).
-   * Now the page's own rule (agency-score.rules) on the master figures for that month.
+   * Now the page's own rule (agency-score.rules) on the master figures for that month. AI Center's
+   * "AI Agency Score" button calls this; AI Health and AI Risk read what it saves.
    */
+  @Roles(...SCORE_ROLES)
   @Post('bulk-calculate')
   async bulkCalculate(@Req() req: ReqUser, @Body() body: BulkCalculateDto) {
     const { month, year } = body;
@@ -103,6 +137,7 @@ export class AgencyScoresController {
     return result;
   }
 
+  @Roles(...SCORE_ROLES)
   @Patch(':id')
   async update(@Param('id') id: string, @Body() dto: UpdateAgencyScoreDto, @Req() req?: ReqUser) {
     const before = req?.user?.id ? await this.db.agencyScore.findUnique({ where: { id } }).catch(() => null) : null;
@@ -111,6 +146,7 @@ export class AgencyScoresController {
     return row;
   }
 
+  @Roles(...SCORE_ROLES)
   @Delete(':id')
   async remove(@Param('id') id: string, @Req() req?: ReqUser) {
     const row = await this.db.agencyScore.delete({ where: { id } });

@@ -8,14 +8,18 @@ import { InboxService, ListQuery } from './inbox.service';
 import { InboxBoardService } from './inbox-board.service';
 import { HistoryQuery, InboxHistoryService } from './inbox-history.service';
 import { InboxTaskDto } from './inbox.dto';
+import { spaceOf } from './inbox.rules';
 
 type Json = Record<string, unknown>;
 
 /**
- * Unified Inbox (2026-12-08). `sales` is admitted at the guard only because an Online Sale holds that
- * role; the services then require what the rest of Online Sale does, on every route.
+ * Unified Inbox (2026-12-08) and, since 2026-12-10, the Agency Inbox: the same routes, with `?space=agency`
+ * on the ones that list chats (anything else is the Unified Inbox, as before). `sales` and `closer` are
+ * admitted at the guard because an Online Sale holds role `sales` and the agencies' sellers hold either;
+ * InboxSpaceService then decides on every route what each may see: the Unified Inbox is still Online
+ * Sale's and managers' only, and a route about one chat asks about that chat's own inbox.
  */
-@Roles('manager', 'admin', 'super_admin', 'sales')
+@Roles('manager', 'admin', 'super_admin', 'sales', 'closer')
 @Controller('online-sale/inbox')
 export class InboxController {
   constructor(
@@ -25,7 +29,7 @@ export class InboxController {
   ) {}
 
   @Get('setup')
-  setup(@CurrentUser() user: RequestUser) { return this.inbox.setup(user); }
+  setup(@CurrentUser() user: RequestUser, @Query('space') space: string) { return this.inbox.setup(user, spaceOf(space)); }
 
   @Get('conversations')
   list(@CurrentUser() user: RequestUser, @Query() q: ListQuery) { return this.inbox.list(user, q); }
@@ -78,7 +82,7 @@ export class InboxController {
   remind(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Json) { return this.inbox.remind(user, id, body); }
 
   @Get('calendar')
-  calendar(@CurrentUser() user: RequestUser, @Query('month') month: string) { return this.inbox.calendar(user, month); }
+  calendar(@CurrentUser() user: RequestUser, @Query('month') month: string, @Query('space') space: string) { return this.inbox.calendar(user, month, spaceOf(space)); }
 
   @Get('history')
   history(@CurrentUser() user: RequestUser, @Query() q: HistoryQuery) { return this.past.list(user, q); }
@@ -87,12 +91,12 @@ export class InboxController {
   async historyExcel(@CurrentUser() user: RequestUser, @Query() q: HistoryQuery, @Res() res: Response) {
     const buffer = await this.past.excel(user, q);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', 'attachment; filename="unified-inbox-history.xlsx"');
+    res.setHeader('Content-Disposition', `attachment; filename="${spaceOf(q.space) === 'agency' ? 'agency' : 'unified'}-inbox-history.xlsx"`);
     res.send(buffer);
   }
 
   @Get('pipelines')
-  pipelines(@CurrentUser() user: RequestUser) { return this.board.pipelines(user); }
+  pipelines(@CurrentUser() user: RequestUser, @Query('space') space: string) { return this.board.pipelines(user, space); }
 
   @Post('pipelines')
   createPipeline(@CurrentUser() user: RequestUser, @Body() body: Json) { return this.board.create(user, body); }
@@ -104,10 +108,10 @@ export class InboxController {
   removePipeline(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.board.remove(user, id); }
 
   @Get('pipelines/:id/cards')
-  cards(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.board.cards(user, id); }
+  cards(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('space') space: string) { return this.board.cards(user, id, space); }
 
   @Post('pipelines/:id/cards')
-  addCard(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Json) { return this.board.add(user, id, body); }
+  addCard(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Json, @Query('space') space: string) { return this.board.add(user, id, body, space); }
 
   @Patch('cards/:id')
   moveCard(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Json) { return this.board.move(user, id, body?.stageId); }
@@ -116,5 +120,5 @@ export class InboxController {
   takeOff(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.board.takeOff(user, id); }
 
   @Get('people')
-  people(@CurrentUser() user: RequestUser, @Query('search') search: string) { return this.board.people(user, search); }
+  people(@CurrentUser() user: RequestUser, @Query('search') search: string, @Query('space') space: string) { return this.board.people(user, search, space); }
 }

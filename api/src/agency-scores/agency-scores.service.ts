@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgencyService } from '../agency/agency.service';
 import { masterWhere, type MasterFigures, type MasterRecordKind } from '../agency/agency-master.rules';
@@ -44,7 +45,11 @@ const SAVE_CHUNK = 200;
 export class AgencyScoresService {
   constructor(private readonly db: PrismaService, private readonly agencies: AgencyService) {}
 
-  async overview(period: MasterPeriod | null, now: Date = new Date()) {
+  /**
+   * `scope` is the caller's sight (common/customer-sight.ts, `null` = every agency): only those
+   * agencies are listed, and the totals, seller rows and findings are made from the listed ones.
+   */
+  async overview(period: MasterPeriod | null, now: Date = new Date(), scope: Prisma.AgencyWhereInput | null = null) {
     const before = previousPeriod(period);
     const upTo = upToEndOf(period);
     const asOf = asOfDay(period, now);
@@ -77,8 +82,9 @@ export class AgencyScoresService {
 
     // Every active agency, and any other agency that did something in the period.
     const withFigures = Object.keys(current.agencies);
+    const listed: Prisma.AgencyWhereInput = { OR: [{ status: 'active' }, ...(withFigures.length ? [{ id: { in: withFigures } }] : [])] };
     const agencies = await this.db.agency.findMany({
-      where: { OR: [{ status: 'active' }, ...(withFigures.length ? [{ id: { in: withFigures } }] : [])] },
+      where: scope ? { AND: [listed, scope] } : listed,
       select: {
         id: true, code: true, name: true, status: true, level: true, tier: true, agencyType: true, nationality: true,
         province: true, zone: true, managerName: true, numSalesAgents: true, paidAds: true, sellsOurProjects: true,

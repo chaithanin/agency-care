@@ -40,6 +40,8 @@ function service(audits: Row[]) {
 }
 
 const at = (iso: string) => new Date(iso);
+// a manager reads the whole feed; a seller's sight is tested in test/sight/seller-sight-sa.spec.ts
+const VIEWER = { id: 'u-viewer', role: 'manager' } as never;
 const PHAK = { name: 'Phak', photoUrl: null };
 const lineDone = (id: string, when: string, status = 'done') => ({
   id, entity: 'agency_matrix', entityId: 'ag1', action: 'update', userId: 'u-phak', createdAt: at(when), user: PHAK,
@@ -71,7 +73,7 @@ describe('matrixFeedEntry', () => {
 describe('HomeService.feed', () => {
   it('Phak\'s LINE ticks are on the feed, with the agency and the day', async () => {
     const { svc } = service([lineDone('a1', '2026-12-01T04:51:58Z')]);
-    const feed = await svc.feed('u-viewer', {});
+    const feed = await svc.feed(VIEWER, {});
     const card = feed.find((p: Row) => p.type === 'agency_matrix');
     expect(card).toMatchObject({
       id: 'au-a1', actor: 'Phak', kind: 'line', kindLabel: 'LINE', title: 'Contacted the agency on LINE',
@@ -82,21 +84,21 @@ describe('HomeService.feed', () => {
 
   it('the same tick re-saved on one day is one card, not two', async () => {
     const { svc } = service([lineDone('a2', '2026-12-01T06:03:00Z'), lineDone('a1', '2026-12-01T05:04:16Z')]);
-    const cards = (await svc.feed('u-viewer', {})).filter((p: Row) => p.type === 'agency_matrix');
+    const cards = (await svc.feed(VIEWER, {})).filter((p: Row) => p.type === 'agency_matrix');
     expect(cards).toHaveLength(1);
     expect(cards[0].count).toBe(2);
   });
 
   it('a row an appointment wrote into the Matrix is not a card (it is the appointment\'s)', async () => {
     const { svc } = service([{ ...lineDone('a3', '2026-12-01T04:00:00Z'), metadata: { via: 'appointment_create', date: '2026-12-01' } }]);
-    const feed = await svc.feed('u-viewer', {});
+    const feed = await svc.feed(VIEWER, {});
     expect(feed.filter((p: Row) => p.type === 'agency_matrix')).toEqual([]);
   });
 
   it('the Activity and Text filters ask for Matrix rows too', async () => {
     const { svc, asked } = service([]);
-    await svc.feed('u-viewer', { type: 'activity' });
-    await svc.feed('u-viewer', { type: 'text' });
+    await svc.feed(VIEWER, { type: 'activity' });
+    await svc.feed(VIEWER, { type: 'text' });
     const entityAsks = asked.map((w) => JSON.stringify(w.entity));
     expect(entityAsks.some((e) => e.includes('agency_matrix') && e.includes('activity'))).toBe(true);
     expect(entityAsks.some((e) => e.includes('agency_matrix') && e.includes('visit_plan'))).toBe(true);

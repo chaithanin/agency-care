@@ -188,7 +188,7 @@ export default function VisitSummaryReportPage() {
                     {ownVisitsOnly
                       ? <EmptyState
                           title="No visits of your own"
-                          message="This report shows only the visits you carried out yourself, so widening the dates will not add any. Managers and closers see everyone's — if you lead a team, ask an admin to check the Role on your user account, which is a separate field from your Position."
+                          message="This report shows only your own visits (and your team's, if you are set as its leader), so widening the dates will not add any. Managers see everyone's, and the leader set on a team sees that team's — if you lead a team, ask an admin to set you as its leader on the Team page, which is a separate field from your Position."
                         />
                       : <EmptyState title="No matching visits" message="Try widening the date range or clearing the Sales, Result or search filters." />}
                   </TableCell></TableRow>

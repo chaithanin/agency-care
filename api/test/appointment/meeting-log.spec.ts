@@ -70,7 +70,7 @@ function table(rows: any[]) {
   return { findMany, count };
 }
 
-type Data = Partial<Record<'appointment' | 'visitPlan' | 'officeVisit' | 'conversationLog' | 'agency' | 'user' | 'agencyStaff' | 'callHistory' | 'employee', any[]>>;
+type Data = Partial<Record<'appointment' | 'visitPlan' | 'officeVisit' | 'conversationLog' | 'agency' | 'user' | 'agencyStaff' | 'callHistory' | 'employee' | 'team', any[]>>;
 
 function fakeDb(d: Data) {
   return {
@@ -83,6 +83,8 @@ function fakeDb(d: Data) {
     agencyStaff: table(d.agencyStaff ?? []),
     callHistory: table(d.callHistory ?? []),
     employee: table(d.employee ?? []),
+    // Team.leaderId — who leads which team, read by the customer sight (2026-12-10)
+    team: table(d.team ?? []),
   };
 }
 
@@ -291,8 +293,15 @@ describe('Meeting Log — who sees what', () => {
     }
   });
 
-  it('a closer sees their team (work-visibility.ts), not the whole company', async () => {
-    const { service } = svc(data(), fakeVisibility({ level: 'team', employeeId: 'e1', teamUsers: ['u1', 'u3'], teamEmployees: ['e1', 'e3'] }));
+  // Rewritten 2026-12-10 (owner: "every seller can only see this customer and agency list"): the
+  // team is opened by being the leader SET ON it (Team.leaderId), read through the shared customer
+  // sight. The closer role or position alone no longer opens the team somebody belongs to.
+  const team = { employee: [
+    { id: 'e1', userId: 'u1', teamId: 't1', isActive: true },
+    { id: 'e3', userId: 'u3', teamId: 't1', isActive: true },
+  ] };
+  it('the leader set on a team sees that team, not the whole company', async () => {
+    const { service } = svc({ ...data(), ...team, team: [{ id: 't1', leaderId: 'e1', isActive: true }] }, fakeVisibility({ employeeId: 'e1' }));
     const out = ids(await service.list({ ...sales('u1'), role: 'closer', activeRole: 'closer' } as RequestUser, oneDay));
     expect(out).toContain('office_visit:o-team');
     expect(out).toContain('visit_plan:p-team');
@@ -300,8 +309,8 @@ describe('Meeting Log — who sees what', () => {
     expect(out).not.toContain('visit_plan:p-other');
   });
 
-  it('a closer with no team set falls back to their own rows', async () => {
-    const { service } = svc(data(), fakeVisibility({ level: 'team', employeeId: 'e1', teamUsers: null, teamEmployees: null }));
+  it('a closer who does not lead the team sees their own rows only', async () => {
+    const { service } = svc({ ...data(), ...team, team: [{ id: 't1', leaderId: 'e9', isActive: true }] }, fakeVisibility({ employeeId: 'e1' }));
     const out = ids(await service.list({ ...sales('u1'), role: 'closer', activeRole: 'closer' } as RequestUser, oneDay));
     expect(out).not.toContain('office_visit:o-team');
     expect(out).toContain('visit_plan:p-mine');
@@ -474,8 +483,12 @@ describe('Meeting Log — phone calls linked to an agency', () => {
     expect(ids(await service.list(sales('u1'), oneDay))).toEqual(['call_history:c-mine', 'call_history:c-typed']);
   });
 
-  it('a closer sees their team, not the whole company', async () => {
-    const { service } = svc(scoped(), fakeVisibility({ level: 'team', employeeId: 'e1', teamUsers: ['u1', 'u3'], teamEmployees: ['e1', 'e3'] }));
+  it('the leader set on a team sees that team\'s calls, not the whole company (2026-12-10)', async () => {
+    const { service } = svc({
+      ...scoped(),
+      employee: [{ id: 'e1', userId: 'u1', teamId: 't1', isActive: true }, { id: 'e3', userId: 'u3', teamId: 't1', isActive: true }],
+      team: [{ id: 't1', leaderId: 'e1', isActive: true }],
+    }, fakeVisibility({ employeeId: 'e1' }));
     const out = ids(await service.list({ ...sales('u1'), role: 'closer', activeRole: 'closer' } as RequestUser, oneDay));
     expect(out).toEqual(['call_history:c-mine', 'call_history:c-team', 'call_history:c-typed']);
   });

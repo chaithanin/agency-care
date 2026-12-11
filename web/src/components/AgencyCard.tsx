@@ -26,6 +26,7 @@ import { toast } from './toast';
 import AgencyTimeline from './AgencyTimeline';
 import CreateWorkflowDialog from './CreateWorkflowDialog';
 import AgencyTagsEditor from './agency/AgencyTagsEditor';
+import { AgencyNoteBanner, AgencyNoteChip, AgencyNoteDialog } from './agency/AgencyNote';
 import YouTubeIcon from '@mui/icons-material/YouTube';
 import { mapUrlOf, toUrl } from '../utils/agencyLinks';
 
@@ -69,6 +70,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
 }) {
   const [tab, setTab] = useState(0);
   const [data, setData] = useState<any>(null);
+  const [noteOpen, setNoteOpen] = useState(false);
   const [err, setErr] = useState('');
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Record<string, any>>({});
@@ -146,6 +148,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
                 {data?.paidAds && <Chip size="small" color="warning" label="Paid ads" sx={{ height: 18, fontSize: 10 }} />}
                 {/* the agency's tags, editable here (2026-11-26) */}
                 {data?.id && <AgencyTagsEditor agencyId={data.id} value={data.tags} onSaved={(next) => setData((d: any) => (d ? { ...d, tags: next } : d))} />}
+                {data?.id && !String(data.remark ?? '').trim() && <AgencyNoteChip onClick={() => setNoteOpen(true)} />}
               </Stack>
             </Box>
             <Tooltip title="Close">
@@ -166,6 +169,13 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
           {err && !data && <LoadError what="this agency" error={err} onRetry={load} compact />}
           {err && data && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
           {!data && !err && <LinearProgress />}
+
+          {/* the agency's note, in red, above everything else (2026-12-10) */}
+          {data && !editing && <AgencyNoteBanner value={data.remark} onEdit={() => setNoteOpen(true)} dense />}
+          {data?.id && (
+            <AgencyNoteDialog open={noteOpen} agencyId={data.id} value={data.remark} onClose={() => setNoteOpen(false)}
+              onSaved={(next) => setData((d: any) => (d ? { ...d, remark: next } : d))} />
+          )}
 
           {data && tab === 0 && !editing && (
             <Stack spacing={2}>
@@ -223,7 +233,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
               <Grid container spacing={1.5}>
                 <Field label="Promotions" value={data.promotions} />
                 <Field label="Marketing materials" value={data.marketingMaterials} />
-                <Field label="Remark" value={data.remark} />
+                <Field label="Remark (the red note)" value={data.remark} />
               </Grid>
             </Stack>
           )}
@@ -256,7 +266,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
               {T('totalUnitsSold', 'Units sold (total)', { props: { type: 'number', inputProps: { min: 0 } } })}
               {T('promotions', 'Promotions', { grid: { sm: 12 } })}
               {T('marketingMaterials', 'Marketing materials', { grid: { sm: 12 } })}
-              {T('remark', 'Remark', { grid: { sm: 12 }, props: { multiline: true, minRows: 2 } })}
+              {T('remark', 'Remark (shown in red as the agency note)', { grid: { sm: 12 }, props: { multiline: true, minRows: 2 } })}
             </Grid>
           )}
 

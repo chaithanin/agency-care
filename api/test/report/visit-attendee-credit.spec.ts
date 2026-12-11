@@ -57,7 +57,7 @@ function db(plans: unknown[]) {
 }
 
 const dash = (plans: unknown[]) =>
-  new ReportService(db(plans) as never, {} as never).sellerPerformanceDashboard('2026-10-01', '2026-10-31');
+  new ReportService(db(plans) as never, {} as never).sellerPerformanceDashboard(MANAGER, '2026-10-01', '2026-10-31');
 
 describe('the rule itself', () => {
   it('names the owner first and never twice', () => {
@@ -152,7 +152,7 @@ describe('plan vs actual', () => {
 describe('the attendee read is actually asked for', () => {
   it('the dashboard query includes attendees — without it the rule cannot apply', async () => {
     const prisma = db([sharedVisit]) as never as { visitPlan: { findMany: jest.Mock } };
-    await new ReportService(prisma as never, {} as never).sellerPerformanceDashboard('2026-10-01', '2026-10-31');
+    await new ReportService(prisma as never, {} as never).sellerPerformanceDashboard(MANAGER, '2026-10-01', '2026-10-31');
     const arg = prisma.visitPlan.findMany.mock.calls[0][0];
     expect(arg.include.attendees).toBeTruthy();
   });

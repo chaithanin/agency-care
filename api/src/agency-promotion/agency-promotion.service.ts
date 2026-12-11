@@ -2,6 +2,9 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException,
 import { AgencyPromotionStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { WorkVisibilityService, type EmployeeHolder } from '../common/work-visibility';
+import { CustomerSightService, NOT_YOUR_AGENCY, agencySightWhere } from '../common/customer-sight';
+import type { RoleHolder } from '../common/role-access';
 import {
   ADMIN_ROLES, APPROVER_ROLES, DEFAULT_BRANDING, DocumentBranding,
   STANDARD_PROMOTION_TERMS, offerDisplayText,
@@ -19,6 +22,9 @@ export interface Actor {
   name?: string;
   role: string;
 }
+
+/** The signed-in person a read is for: whose agencies they may see (common/customer-sight.ts). */
+export type Viewer = RoleHolder & EmployeeHolder;
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -52,6 +58,22 @@ export class AgencyPromotionService {
   /** Master templates (promotion and terms) - their own record type on the same page. */
   private auditedTemplate(actor: Actor, action: 'create' | 'update' | 'delete', id: string | undefined, meta: Record<string, unknown>) {
     void this.audit?.log(actor.id, action, 'promotion_template', id, meta)?.catch(() => {});
+  }
+
+  /** Built here rather than injected, so the specs that build this with one fake keep working. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /**
+   * The agencies this viewer may see, as a `where`; `null` = every agency (owner, 2026-12-10: "every
+   * seller can only see this customer and agency list"). A manager sees every agency; anybody else
+   * the agencies assigned to them, the agencies of their deals, and their team's if they lead one.
+   */
+  private async agencyScope(viewer?: Viewer): Promise<Prisma.AgencyWhereInput | null> {
+    if (!viewer) return null; // internal callers
+    return agencySightWhere(await this.sight.sightFor(viewer));
   }
 
   // ── สิทธิ์ ────────────────────────────────────────────────────────────
@@ -202,10 +224,13 @@ export class AgencyPromotionService {
     return rows;
   }
 
-  async agencies(search?: string) {
+  /** The agency picker on the promotion form and filter - the caller's own agencies (2026-12-10). */
+  async agencies(search?: string, viewer?: Viewer) {
+    const scoped = await this.agencyScope(viewer);
     return this.prisma.agency.findMany({
       where: {
         status: 'active',
+        ...(scoped ? { AND: [scoped] } : {}),
         ...(search
           ? { OR: [
               { name: { contains: search, mode: 'insensitive' as const } },
@@ -279,7 +304,7 @@ export class AgencyPromotionService {
     return { active, upcoming, expiringSoon, expired, draft, pendingApproval: pending };
   }
 
-  async list(q: ListQueryDto, actor: Actor) {
+  async list(q: ListQueryDto, actor: Actor, viewer?: Viewer) {
     await this.refreshStatuses();
 
     const where: Prisma.AgencyPromotionWhereInput = {};
@@ -299,7 +324,11 @@ export class AgencyPromotionService {
         { projects: { some: { projectName: { contains: s, mode: 'insensitive' } } } },
       ];
     }
-    // staff เห็นทุกใบตามสเปค (view promotions) — ไม่กรองตามผู้สร้าง
+    // Since the owner's rule of 2026-12-10 a non-manager sees the promotions of the agencies in their
+    // sight, and any they created themselves (a draft must not vanish when its agency moves on).
+    // In an AND, so the search's OR above cannot replace it.
+    const scoped = await this.agencyScope(viewer);
+    if (scoped) where.AND = [{ OR: [{ agency: scoped }, { createdById: actor.id }] }];
 
     const sortMap: Record<string, string> = {
       agency: 'agencyId', startDate: 'startDate', endDate: 'endDate',
@@ -331,7 +360,9 @@ export class AgencyPromotionService {
     return { total, limit, offset, rows: rows.map((r) => this.shape(r)) };
   }
 
-  async byAgency(agencyId: string) {
+  /** `GET /agencies/:id/promotions` - an agency-profile tab, so whoever may open the agency (2026-12-10). */
+  async byAgency(agencyId: string, viewer?: Viewer) {
+    if (viewer) await this.sight.assertAgency(viewer, agencyId);
     await this.refreshStatuses();
     const rows = await this.prisma.agencyPromotion.findMany({
       where: { agencyId },
@@ -347,7 +378,11 @@ export class AgencyPromotionService {
     return rows.map((r) => this.shape(r));
   }
 
-  async findOne(id: string): Promise<Record<string, any>> {
+  /**
+   * One promotion. With a `viewer` (the `GET /:id` route) it is refused unless its agency is in their
+   * sight or they created it (2026-12-10); without one (after a write) it is the caller's own read.
+   */
+  async findOne(id: string, viewer?: Viewer): Promise<Record<string, any>> {
     const row = await this.prisma.agencyPromotion.findUnique({
       where: { id },
       include: {
@@ -360,6 +395,9 @@ export class AgencyPromotionService {
       },
     });
     if (!row) throw new NotFoundException('Promotion not found');
+    if (viewer && row.createdById !== viewer.id && !(await this.sight.canSeeAgency(viewer, row.agencyId))) {
+      throw new ForbiddenException(NOT_YOUR_AGENCY);
+    }
 
     const fresh = this.computeStatus(row.status, row.startDate, row.endDate);
     if (fresh !== row.status) {

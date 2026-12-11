@@ -28,12 +28,12 @@ const WEB = (...p: string[]) => readFileSync(join(__dirname, '..', '..', '..', '
 describe('GET /agencies/options - finding an agency you do not hold', () => {
   const ctrl = SRC('agency', 'agency.controller.ts');
   const svc = SRC('agency', 'agency.service.ts');
-  const block = /async options\(q\?: string\)[\s\S]*?\n  }/.exec(svc)?.[0] ?? '';
+  const block = /async options\(user: RequestUser, q\?: string\)[\s\S]*?\n  }/.exec(svc)?.[0] ?? '';
 
   it('exists and is reachable by any signed-in user', () => {
     const ep = /@Get\('options'\)[\s\S]*?\n  }/.exec(ctrl)?.[0] ?? '';
     expect(ep).toContain('@Roles()');
-    expect(ep).toContain('this.service.options(q)');
+    expect(ep).toContain('this.service.options(user, q)');
   });
 
   it('is declared ABOVE @Get(:id), or Nest reads "options" as an agency id', () => {
@@ -59,11 +59,30 @@ describe('GET /agencies/options - finding an agency you do not hold', () => {
     }
   });
 
-  it('is NOT scoped to the caller - that is the entire point', () => {
-    // `list()` narrows by assignment for a salesperson. `options()` must not, or the requester
-    // can only find agencies they already have and no transfer can ever be requested.
-    expect(block).not.toContain('assignments: { some: { isActive: true, employeeId:');
+  /**
+   * Owner, 2026-12-10 ("every seller can only see this customer and agency list"): the picker is
+   * now the caller's sight, in full, plus - so a transfer can still be requested - any other agency
+   * by its id and name only. This replaces the test that said it must not be scoped at all.
+   */
+  it('is the caller\'s sight in full, by the shared rule', () => {
+    expect(block).toContain('const mine = await this.viewerScope(user);');
+    expect(block).toContain('where: mine ? { AND: [where, mine] } : where,');
     expect(block).not.toContain('user.role');
+  });
+
+  it('still FINDS somebody else\'s agency, for a transfer - by name or code, id and name only', () => {
+    const others = block.slice(block.indexOf('const others'));
+    expect(others).toContain('{ NOT: mine }');
+    expect(others).toContain("{ name: { contains: term, mode: 'insensitive' } }, { code: { contains: term, mode: 'insensitive' } }");
+    // never by phone or alias: a search must not tell you whose number it is
+    expect(others).not.toContain('phone');
+    expect(others).not.toContain('customerAlias');
+    expect(others).toContain('select: { id: true, name: true }');
+    expect(block).toContain('code: null, name: a.name, alias: null, ownerId: null, ownerName: null, inSight: false');
+  });
+
+  it('a blank query returns only your own agencies', () => {
+    expect(block).toContain('if (!mine || !term || yours.length >= 30) return yours;');
   });
 
   it('returns only what identifies an agency, plus who holds it', () => {
@@ -79,6 +98,7 @@ describe('GET /agencies/options - finding an agency you do not hold', () => {
 
   it('caps the result, so an empty query cannot return the whole table', () => {
     expect(block).toContain('take: 30');
+    expect(block).toContain('take: 30 - yours.length');
   });
 
   it('a blank query still returns a first page rather than nothing', () => {

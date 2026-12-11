@@ -514,10 +514,10 @@ describe('the Scores page is management\'s', () => {
     expect(Reflect.getMetadata(ROLES_KEY, AgencyScoresController)).toEqual(['manager', 'super_admin', 'admin']);
   });
 
-  it('a records request must name an agency and a figure', () => {
+  it('a records request must name an agency and a figure', async () => {
     const ctl = new AgencyScoresController({} as never, { records: jest.fn() } as never);
-    expect(() => ctl.records(undefined, 'visits')).toThrow('Which agency?');
-    expect(() => ctl.records('ag1', 'everything')).toThrow(BadRequestException);
+    await expect(ctl.records(undefined as never, undefined, 'visits')).rejects.toThrow('Which agency?');
+    await expect(ctl.records(undefined as never, 'ag1', 'everything')).rejects.toThrow(BadRequestException);
   });
 
   const web = (p: string) => readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', p), 'utf8');

@@ -1,17 +1,19 @@
-import type { TeamRequest } from '../api/teamRequests';
-import { teamRequestStatusLabel } from './teamRequests';
+import type { AgeLevel, StatusFilter, UnifiedKind, UnifiedRequest, Urgency } from '../api/agencyRequests';
+import type { ChipColor } from './status';
+import { statusColor } from './status';
 
 /**
- * Agency Requests - the one page for everything asked for on an agency's behalf. Pure, so it can
- * be tested (asked for 2026-11-18: "so we can add up here all requests for agency for monitoring").
+ * Agency Requests - the one page for everything asked for on an agency's behalf, and since
+ * 2026-12-10 for the agencies waiting for approval too. Pure, so it can be tested (asked for
+ * 2026-11-18: "so we can add up here all requests for agency for monitoring").
  *
- * Two kinds of request live behind two APIs with two sets of stage names. This file is where they
- * are made into one list, and where a URL is turned into a tab and back - the two places a page
- * like this goes quietly wrong: a row that opens the wrong record, or a link that lands on the
- * wrong tab.
+ * The kinds live behind their own APIs with their own stage names. The server makes them one list
+ * (api/src/agency-requests); this file is where a URL is turned into a tab and back - the place a
+ * page like this goes quietly wrong: a row that opens the wrong record, or a link that lands on the
+ * wrong tab - and where the list's words and colours are decided.
  */
 
-export type RequestTab = 'all' | 'team' | 'advertising' | 'materials' | 'support';
+export type RequestTab = 'all' | 'approvals' | 'team' | 'advertising' | 'materials' | 'support';
 export type RequestKind = 'team' | 'advertising' | 'materials' | 'support';
 
 /**
@@ -24,6 +26,9 @@ export const SUPPORT_CATEGORY = 'general_support';
 
 export const REQUEST_TABS: { key: RequestTab; label: string }[] = [
   { key: 'all', label: 'All' },
+  // Agency Approvals joined this page on 2026-12-10 ("it is the same concept: put together the
+  // activities, records and options"); /agency-approvals is this tab
+  { key: 'approvals', label: 'Agency Approvals' },
   // "New request" on Agency Approvals (owner, 2026-12-08): asked of staff, done when each has finished theirs
   { key: 'team', label: 'Team Requests' },
   { key: 'advertising', label: 'Advertising Support' },
@@ -38,24 +43,29 @@ export const KIND_LABEL: Record<RequestKind, string> = {
   support: 'General support',
 };
 
+/** Every kind the combined list shows, an agency waiting for approval among them. */
+export const UNIFIED_KIND_LABEL: Record<UnifiedKind, string> = { approval: 'Agency approval', ...KIND_LABEL };
+
 /**
  * Which tab a URL means.
  *
  * `/advertising/:id` and `/material-requests/:id` are the links notifications carry, and each
  * opens one request: it must land on the tab that request is on. A bare `/advertising` is the
- * menu entry and shows everything.
+ * menu entry and shows everything; `/agency-approvals`, the other menu entry, is the approvals tab.
  */
 export function tabForPath(pathname: string, search = ''): RequestTab {
   const path = pathname.replace(/\/+$/, '');
+  if (path === '/agency-approvals') return 'approvals';
   if (path === '/material-requests' || path.startsWith('/material-requests/')) return 'materials';
   if (path.startsWith('/advertising/')) return 'advertising';
   const asked = new URLSearchParams(search).get('tab');
-  if (asked === 'team' || asked === 'advertising' || asked === 'materials' || asked === 'support') return asked;
+  if (asked === 'team' || asked === 'advertising' || asked === 'materials' || asked === 'support' || asked === 'approvals') return asked;
   return 'all';
 }
 
 /** Where a tab lives. The inverse of `tabForPath` for the tab clicks. */
 export function pathForTab(tab: RequestTab): string {
+  if (tab === 'approvals') return '/agency-approvals';
   if (tab === 'materials') return '/material-requests';
   if (tab === 'advertising') return '/advertising?tab=advertising';
   if (tab === 'support') return '/advertising?tab=support';
@@ -116,17 +126,6 @@ const SUPPORT_STATUS_LABEL: Record<string, string> = {
 };
 export const supportStatusLabel = (s: string) => SUPPORT_STATUS_LABEL[s] ?? s;
 
-export interface AdvertisingListRow {
-  id: string;
-  requestNo: string;
-  campaignName?: string | null;
-  stage: string;
-  stageLabel?: string | null;
-  agency?: { name: string; code?: string | null } | null;
-  fileCount?: number;
-  createdAt: string;
-}
-
 export interface MaterialListRow {
   id: string;
   requestNo: string;
@@ -140,71 +139,63 @@ export interface MaterialListRow {
   createdAt: string;
 }
 
-export interface AnyRequestRow {
-  /** Kind and id together: the two APIs issue ids independently, so an id alone is not a key. */
-  key: string;
-  kind: RequestKind;
-  id: string;
-  requestNo: string;
-  agencyName: string;
-  agencyCode: string;
-  /** What is being asked for: the campaign, or the items. */
-  what: string;
-  stage: string;
-  stageLabel: string;
-  fileCount: number;
-  createdAt: string;
-  open: boolean;
-}
-
-/** Every list as one, newest first. */
-export function mergeRequests(ads: AdvertisingListRow[], materials: MaterialListRow[], support: SupportListRow[] = [], team: TeamRequest[] = []): AnyRequestRow[] {
-  const rows: AnyRequestRow[] = [
-    ...ads.map((r): AnyRequestRow => ({
-      key: `advertising:${r.id}`, kind: 'advertising', id: r.id, requestNo: r.requestNo,
-      agencyName: r.agency?.name ?? '', agencyCode: r.agency?.code ?? '',
-      what: r.campaignName ?? '', stage: r.stage, stageLabel: r.stageLabel ?? r.stage,
-      fileCount: r.fileCount ?? 0, createdAt: r.createdAt, open: isOpenRequest('advertising', r.stage),
-    })),
-    ...materials.map((r): AnyRequestRow => ({
-      key: `materials:${r.id}`, kind: 'materials', id: r.id, requestNo: r.requestNo,
-      agencyName: r.agency?.name ?? '', agencyCode: r.agency?.code ?? '',
-      what: r.summary || r.purpose || '', stage: r.stage, stageLabel: r.stageLabel ?? r.stage,
-      fileCount: r.fileCount ?? 0, createdAt: r.createdAt, open: isOpenRequest('materials', r.stage),
-    })),
-    ...support.map((r): AnyRequestRow => ({
-      key: `support:${r.id}`, kind: 'support', id: r.id, requestNo: r.requestNo,
-      agencyName: r.agencyName ?? '', agencyCode: '',
-      what: r.subject ?? '', stage: r.status, stageLabel: supportStatusLabel(r.status),
-      fileCount: Array.isArray(r.attachments) ? r.attachments.length : 0, createdAt: r.createdAt,
-      open: isOpenRequest('support', r.status),
-    })),
-    ...team.map((r): AnyRequestRow => ({
-      key: `team:${r.id}`, kind: 'team', id: r.id, requestNo: '', // these are not numbered
-      agencyName: r.agency?.name ?? '', agencyCode: r.agency?.code ?? '',
-      what: r.title, stage: r.status, stageLabel: teamRequestStatusLabel(r),
-      fileCount: r.fileCount, createdAt: r.createdAt, open: isOpenRequest('team', r.status),
-    })),
-  ];
-  // ISO timestamps sort as text. Ties broken by key so the order does not shuffle between loads.
-  return rows.sort((a, b) => (a.createdAt === b.createdAt ? a.key.localeCompare(b.key) : a.createdAt < b.createdAt ? 1 : -1));
-}
-
-/** Each API returns at most this many. A list that reaches it may be missing older requests. */
-export const LIST_CAP = 500;
 /** The help requests list returns at most 200. */
 export const SUPPORT_CAP = 200;
 
+// ─── the combined list (owner, 2026-12-10) ──────────────────────────────────
+
+/** Open, closed or both: closed and past requests are found the same way as open ones. */
+export const STATUS_FILTERS: { key: StatusFilter; label: string; help: string }[] = [
+  { key: 'open', label: 'Open', help: 'Still waiting on somebody' },
+  { key: 'closed', label: 'Closed', help: 'Done, approved, delivered, rejected or cancelled' },
+  { key: 'all', label: 'All', help: 'Open and closed together' },
+];
+
+export const URGENCY_LABEL: Record<Urgency, string> = { urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' };
+
+/** Urgent is red, high amber; normal and low stay quiet so the two that matter stand out. */
+export function urgencyColor(u: Urgency | null | undefined): ChipColor {
+  if (u === 'urgent') return 'error';
+  if (u === 'high') return 'warning';
+  return 'default';
+}
+
+/** The age's text colour: highlighted once it is old, strongly once very old (the server decides which). */
+export function ageColor(level: AgeLevel): string {
+  if (level === 'very_old') return 'error.main';
+  if (level === 'old') return 'warning.dark';
+  return level === 'closed' ? 'text.secondary' : 'text.primary';
+}
+
+/** The stage chip's colour, in the shared status words, for any kind. */
+export function stageColor(r: Pick<UnifiedRequest, 'kind' | 'stage'>): ChipColor {
+  if (r.kind === 'approval') return statusColor(r.stage === 'approved' ? 'approved' : 'pending_approval');
+  if (r.kind === 'materials') return statusColor(materialStageTone(r.stage));
+  if (r.kind === 'support' || r.kind === 'team') return statusColor(r.stage);
+  // the advertising page's own mapping: every approval step is "waiting", running is in progress
+  return statusColor(['marketing', 'agency_support', 'cmo', 'ceo'].includes(r.stage) ? 'pending_approval' : r.stage === 'running' ? 'in_progress' : r.stage);
+}
+
 /**
- * The line above the combined list. It counts what was LOADED, and says so when a list came back
- * full - a total quietly computed from a capped list reads as a fact about the business.
+ * Where a row of the combined list is worked on: the request through the one function every link
+ * uses (`pathForRequest`); an agency waiting for approval on the approvals tab, where it is decided.
  */
-export function monitorLine(rows: AnyRequestRow[], adsLoaded: number, materialsLoaded: number, supportLoaded = 0): string {
+export function workPathFor(r: Pick<UnifiedRequest, 'kind' | 'id'>): string {
+  return r.kind === 'approval' ? pathForTab('approvals') : pathForRequest(r.kind, r.id);
+}
+
+/**
+ * The line above the combined list: what was loaded, how many are old, and - when a kind came
+ * back full - that older ones of it may be missing. A total quietly computed from a capped list
+ * reads as a fact about the business.
+ */
+export function listLine(rows: Pick<UnifiedRequest, 'open' | 'ageLevel'>[], capped: UnifiedKind[] = []): string {
   const open = rows.filter((r) => r.open).length;
-  const capped = adsLoaded >= LIST_CAP || materialsLoaded >= LIST_CAP;
-  const base = `${rows.length} ${rows.length === 1 ? 'request' : 'requests'} · ${open} still open`;
-  if (capped) return `${base} · showing the newest ${LIST_CAP} of each kind`;
-  return supportLoaded >= SUPPORT_CAP ? `${base} · showing the newest ${SUPPORT_CAP} general support requests` : base;
+  const old = rows.filter((r) => r.ageLevel === 'old' || r.ageLevel === 'very_old').length;
+  const parts = [`${rows.length} ${rows.length === 1 ? 'request' : 'requests'}`, `${open} still open`];
+  if (old) parts.push(`${old} waiting longer than they should`);
+  if (capped.length) parts.push(`showing the newest of ${capped.map((k) => UNIFIED_KIND_LABEL[k].toLowerCase()).join(', ')}`);
+  return parts.join(' · ');
 }
 
 // ─── the material request form ────────────────────────────────────────────────

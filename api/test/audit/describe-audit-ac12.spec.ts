@@ -178,7 +178,9 @@ describe('the endpoint sends the sentence', () => {
   const ctrl = SRC('audit-logs', 'audit-logs.controller.ts');
 
   it('it is built on the server, for every consumer', () => {
-    expect(ctrl).toContain('description: describeAudit(l.action, l.entity, l.metadata as Record<string, unknown> | null),');
+    // `ctx` (2026-12-08): what the row is about as it is now - a deal's number and customer, a
+    // note's kind - looked up by the endpoint (audit-scope.ts), so "added a task" names the deal.
+    expect(ctrl).toContain('description: describeAudit(l.action, l.entity, l.metadata as Record<string, unknown> | null, ctx),');
   });
 
   it('the raw metadata is kept beside it, not replaced', () => {

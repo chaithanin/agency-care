@@ -79,12 +79,32 @@ describe('old appointment endpoints', () => {
  *
  * It took no caller at all and returned the report, the attachments and the agency's phone to
  * anyone signed in who could name an id. Nothing linked to it until #323 gave it a caller.
+ *
+ * Rewritten for the owner's rule of 2026-12-10 ("every seller can only see this customer and agency
+ * list, only if we add him to deals he can see and join activities"): the scope is the customer sight
+ * (appointment-access.ts on common/customer-sight.ts), so the closer ROLE no longer opens a team —
+ * only the leader set on one does — and a gallery slot of somebody else's customer opens blanked.
  */
 describe('reading one appointment', () => {
   const whereOf = (db: any) => db.appointment.findFirst.mock.calls.at(-1)[0].where;
+  /** What the shared sight reads: the employee, the teams they lead, their deals, customers and agencies. */
+  const sightDb = (db: any, o: { led?: string[]; members?: { id: string; userId: string }[]; deals?: { leadId: string | null; agencyId: string | null }[]; leads?: string[]; agencies?: string[] } = {}) => {
+    db.employee = {
+      findUnique: jest.fn().mockResolvedValue(null),
+      findFirst: jest.fn().mockResolvedValue({ id: 'e1', teamId: 't-own', position: 'sales' }),
+      findMany: jest.fn().mockResolvedValue(o.members ?? []),
+    };
+    db.team = { findMany: jest.fn().mockResolvedValue((o.led ?? []).map((id) => ({ id }))) };
+    db.booking = { findMany: jest.fn().mockResolvedValue(o.deals ?? []) };
+    db.customerLead = { findMany: jest.fn().mockResolvedValue((o.leads ?? []).map((id) => ({ id }))) };
+    db.agency.findMany = jest.fn().mockResolvedValue((o.agencies ?? []).map((id) => ({ id })));
+    return db;
+  };
+  const as = (role: string) => ({ id: 'u1', role, activeRole: role }) as never;
 
   it('asks the database for a row this person may see, not for the row and then permission', async () => {
     const { ctrl, db } = make(OLD);
+    sightDb(db);
     await ctrl.findOne('a1', USER);
     const where = whereOf(db);
     expect(where.id).toBe('a1');
@@ -95,54 +115,73 @@ describe('reading one appointment', () => {
       { closerId: { in: ['u1'] } },
       { createdById: { in: ['u1'] } },
       { coSaleIds: { hasSome: ['u1'] } },
+      { participantIds: { hasSome: ['u1'] } },
     ]);
   });
 
   it('answers NOT FOUND, not FORBIDDEN, for an appointment outside that scope', async () => {
     // A 403 would confirm the id is real, which is the one fact an id-guesser is after. The filter
     // is in the WHERE, so "not yours" and "not there" are the same answer.
-    const { ctrl } = make(null);
+    const { ctrl, db } = make(null);
+    sightDb(db);
     await expect(ctrl.findOne('someone-elses-id', USER)).rejects.toThrow('Appointment not found');
   });
 
-  it('adds no clause at all for a company-level caller', async () => {
-    const { ctrl, db, visibility } = make(OLD);
-    visibility.levelFor.mockResolvedValue('company');
-    await ctrl.findOne('a1', USER);
+  it('adds no clause at all for a manager, and reads nothing to decide it', async () => {
+    const { ctrl, db } = make(OLD);
+    sightDb(db);
+    await ctrl.findOne('a1', as('manager'));
     expect(whereOf(db).OR).toBeUndefined();
-    // Control: the same call DOES add one at the default level, so this is about 'company' and not
-    // about a handler that stopped filtering.
+    expect(db.booking.findMany).not.toHaveBeenCalled();
+    // Control: the same call DOES add one for a salesperson, so this is about the role.
     const second = make(OLD);
+    sightDb(second.db);
     await second.ctrl.findOne('a1', USER);
     expect(whereOf(second.db).OR).toBeDefined();
   });
 
-  it("widens to the closer's team, which is why the write rule could not be reused here", async () => {
-    const { ctrl, db, visibility } = make(OLD);
-    visibility.levelFor.mockResolvedValue('team');
-    visibility.teamScope.mockResolvedValue(['u1', 'u2', 'u3']);
+  it('the closer ROLE alone no longer opens a team (2026-12-10)', async () => {
+    const { ctrl, db } = make(OLD);
+    sightDb(db, { members: [{ id: 'e2', userId: 'u2' }] }); // a team exists, but they do not lead it
+    await ctrl.findOne('a1', as('closer'));
+    expect(whereOf(db).OR).toContainEqual({ saleId: { in: ['u1'] } });
+  });
+
+  it('the leader set on a team sees that team\'s appointments, whatever their role', async () => {
+    const { ctrl, db } = make(OLD);
+    sightDb(db, { led: ['t1'], members: [{ id: 'e2', userId: 'u2' }, { id: 'e3', userId: 'u3' }] });
     await ctrl.findOne('a1', USER);
     expect(whereOf(db).OR).toContainEqual({ saleId: { in: ['u1', 'u2', 'u3'] } });
-    // `@Patch(':id')` allows only createdById/saleId === the caller. A closer sees a teammate's
-    // appointment on My Day, so that rule would have turned a visible row into a dead link.
   });
 
-  it('a team lead with no team set falls back to their own, never to everyone', async () => {
-    const { ctrl, db, visibility } = make(OLD);
-    visibility.levelFor.mockResolvedValue('team');
-    visibility.teamScope.mockResolvedValue(null); // configuration fault
+  it('"join activities": the appointments of their deals\' customers and agencies, and their own', async () => {
+    const { ctrl, db } = make(OLD);
+    sightDb(db, { deals: [{ leadId: 'L-deal', agencyId: 'A-deal' }], leads: ['L-own'], agencies: ['A-own'] });
     await ctrl.findOne('a1', USER);
     const or = whereOf(db).OR;
-    expect(or).toBeDefined();
-    expect(or).toContainEqual({ saleId: { in: ['u1'] } });
+    expect(or).toContainEqual({ leadId: { in: ['L-deal', 'L-own'] } });
+    expect(or).toContainEqual({ agencyId: { in: ['A-deal', 'A-own'] } });
   });
 
-  it('leaves gallery appointments open to every internal account', async () => {
-    // They are a shared resource — anyone may receive the customer — and narrowing them would take
-    // away a view people already have.
-    const { ctrl, db } = make(GALLERY);
-    await ctrl.findOne('g1', USER);
+  it('keeps every gallery slot findable, and blanks the customer of one that is not theirs', async () => {
+    const theirs = { ...GALLERY, saleId: 'u9', createdById: 'u9', customerName: 'Mr Somchai', contactPerson: 'Somchai', contactPhone: '0812345678', notes: 'VIP', leadId: 'L9', agency: { id: 'ag9', name: 'Rival Agency' }, report: { x: 1 }, attachments: [{ id: 'f' }] };
+    const { ctrl, db } = make(theirs);
+    sightDb(db);
+    const out: any = await ctrl.findOne('g1', USER);
     expect(whereOf(db).OR[0]).toEqual({ meetingMode: { not: null } });
+    expect(out).toMatchObject({ id: 'g1', identityHidden: true, customerName: null, contactPerson: null, contactPhone: null, notes: null, leadId: null, agency: null, report: null, attachments: [] });
+    // the slot itself is still there: when, what kind, who works it
+    expect(out.meetingMode).toBe('marina_office');
+    expect(out.saleId).toBe('u9');
+  });
+
+  it('their own gallery appointment opens in full', async () => {
+    const mine = { ...GALLERY, customerName: 'Mr Somchai', contactPhone: '0812345678' };
+    const { ctrl, db } = make(mine);
+    sightDb(db);
+    const out: any = await ctrl.findOne('g1', USER);
+    expect(out.identityHidden).toBeUndefined();
+    expect(out.customerName).toBe('Mr Somchai');
   });
 });
 

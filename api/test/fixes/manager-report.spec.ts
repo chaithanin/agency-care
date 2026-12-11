@@ -166,6 +166,8 @@ describe('the figures, from the service', () => {
   const bangkok = (day: string) => new Date(`${day}T00:00:00+07:00`);
   const moved = (bookingId: string, newStage: string, at: string) => ({ bookingId, newStage, newSubStatus: null, changedAt: new Date(at), reason: null });
   const deal = (id: string, status: string, over = {}) => ({ id, status, customerName: id, interestedProjects: [], unitCount: 1, sellingPrice: 0, discount: 0, saleId: 'u-thomas', ...over });
+  // The reader is a manager ({ role: 'manager' }): since the owner's 2026-12-10 rule anybody else reads
+  // only their own report or their team's (manager-report.service.ts `reachFor`).
   const build = (answers: Record<string, unknown>) => {
     const index = buildCandidateIndex([{ id: 'u-thomas', name: 'Thomas' }]);
     const links = { resolver: async () => ({ index, links: new Map() }), resolve: (n: string, r: { index: typeof index }) => resolveSeller(n, r.index) };
@@ -203,7 +205,7 @@ describe('the figures, from the service', () => {
         mangoSale({ docno: 'D', saleName: 'MR ROTHERHAM T', bookDate: bangkok('2026-12-01'), netAmount: 9 }), // December
         mangoSale({ docno: 'E', saleName: 'MR ROTHERHAM T', bookDate: bangkok('2026-11-05'), cancelDate: bangkok('2026-11-20'), cancelled: true, netAmount: 2_000_000 }),
       ],
-    }).report({ id: 'boss' } as never, november);
+    }).report({ id: 'boss', role: 'manager' } as never, november);
 
     expect(report.incomplete).toBe(false);
     expect(report.sales.source).toBe('mango');
@@ -231,7 +233,7 @@ describe('the figures, from the service', () => {
         mangoSale({ docno: 'A', saleName: 'MR ROTHERHAM T (THOMAS)', bookDate: bangkok('2026-11-02'), netAmount: 3_400_000 }),
         mangoSale({ docno: 'B', saleName: 'MS SOMEBODY ELSE', bookDate: bangkok('2026-11-03'), netAmount: 1_000_000 }),
       ],
-    }).report({ id: 'boss' } as never, { ...november, employeeId: 'e-thomas' });
+    }).report({ id: 'boss', role: 'manager' } as never, { ...november, employeeId: 'e-thomas' });
     expect(report.sales.sold).toEqual({ units: 1, value: 3_400_000 });
     expect(report.targets.sales.actual).toBe(3_400_000);
     expect(report.targets.salesOther).toBeNull();
@@ -239,7 +241,7 @@ describe('the figures, from the service', () => {
 
   it('without Mango, the deals closed on the board and still closed are the sales', async () => {
     delete process.env.MANGO_USER; delete process.env.MANGO_PASS;
-    const report = await build(board).report({ id: 'boss' } as never, november);
+    const report = await build(board).report({ id: 'boss', role: 'manager' } as never, november);
     expect(report.sales.source).toBe('agency_care');
     expect(report.sales.sold).toEqual({ units: 1, value: 900_000 });
     expect(report.sellers[0].month.sales.actual).toBe(900_000);
@@ -249,7 +251,7 @@ describe('the figures, from the service', () => {
     process.env.MANGO_USER = 'x'; process.env.MANGO_PASS = 'x';
     const syncedAt = new Date('2026-12-08T03:00:00Z');
     const report = await build({ 'mangoSale.findMany': [{ ...mangoSale({ docno: 'A', saleName: 'MR ROTHERHAM T (THOMAS)', bookDate: bangkok('2026-11-30'), netAmount: 1 }), syncedAt }] })
-      .report({ id: 'boss' } as never, { from: '2026-12-08', to: '2026-12-08' });
+      .report({ id: 'boss', role: 'manager' } as never, { from: '2026-12-08', to: '2026-12-08' });
     expect(report.sales.sold.units).toBe(0);
     expect(report.sales.latest.map((r) => [r.date, r.seller])).toEqual([['2026-11-30', 'Thomas']]);
     expect(report.sales.mangoSyncedAt).toBe(syncedAt.toISOString());
@@ -274,7 +276,7 @@ describe('the figures, from the service', () => {
         plan('call', { workflowTemplate: 'call_appointment', communicationType: 'call' }),
       ],
     });
-    const report = await svc.report({ id: 'boss' } as never, november);
+    const report = await svc.report({ id: 'boss', role: 'manager' } as never, november);
     expect(report.agencyVisits).toMatchObject({ done: 2, reported: 1, missing: 1, planned: 3, agencies: 1 });
     expect(report.agencyVisits.rows.map((r) => [r.id, r.reportState, r.seller]).sort()).toEqual([['checked-in', 'missing', 'Thomas'], ['reported', 'written', 'Thomas, Harry']]);
     expect(report.agencyVisits.bySeller).toEqual([
@@ -300,7 +302,7 @@ describe('the figures, from the service', () => {
       'callHistory.findMany': [{ id: 'c1', startedAt: new Date(), createdAt: new Date(), employeeId: null, direction: 'inbound', status: 'missed' }],
       'customerLead.groupBy': [{ onlineChannel: 'facebook', _count: { _all: 1200 } }, { onlineChannel: null, _count: { _all: 34 } }],
       'customerRecord.groupBy': [{ customerLeadId: 'l1', _count: { _all: 600 } }, { customerLeadId: 'l2', _count: { _all: 5 } }],
-    }).report({ id: 'boss' } as never, november);
+    }).report({ id: 'boss', role: 'manager' } as never, november);
     expect(report.calls.log).toMatchObject({ total: 3005, outbound: 2011, missed: 1105 });
     expect(report.calls.log.rows).toHaveLength(1);
     expect(report.sellers[0].callLog).toBe(1900);

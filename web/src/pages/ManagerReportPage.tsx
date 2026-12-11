@@ -65,6 +65,11 @@ type PlanRow = ActivityPlanRow & {
   via?: string | null;
   /** Check-in photos taken on the visit. */
   photos?: number;
+  /**
+   * Where a row that is not a plan opens: an appointment that took place, or a V ticked on the Agency
+   * Matrix (api/src/manager-report/manager-report.rules.ts `ledgerVisitRow`). A plan opens at /visits.
+   */
+  link?: string | null;
 };
 type CallRow = {
   id: string; at: string; employeeId: string | null; seller: string; contact: string; direction: string | null; status: string | null;
@@ -131,8 +136,12 @@ type Report = {
   /** Rooms sold and cancelled from Mango, as CRM 360's Deals Closed; held, reserved and given up from Booking. */
   sales: RoomSalesData;
   deals: { reservation: MoveTotal; holding: MoveTotal; closed: MoveTotal; cancelled: MoveTotal; rows: DealRow[]; now: { holding: number; reservation: number; total: number; value: number } | null };
-  tasks: { open: number; overdue: number; waiting: number; awaiting: number; team: { employeeId: string; name: string; position: string; photoUrl: string | null; active: number; today: number; overdue: number; waiting: number; workload: string }[] };
-  meetings: { id: string; type: string; title: string; date: string; time: string | null; attendees: number; agendaItems: number; actionItems: number }[];
+  tasks: { open: number; overdue: number; waiting: number; awaiting: number; done?: number; team: { employeeId: string; name: string; position: string; photoUrl: string | null; active: number; today: number; overdue: number; waiting: number; done?: number; workload: string }[] };
+  meetings: {
+    id: string; type: string; title: string; date: string; time: string | null; attendees: number; agendaItems: number; actionItems: number;
+    // what was written: the topics with who added them, and the agenda and minutes text
+    agenda?: string | null; minutes?: string | null; topics?: { text: string; topic: string; byId: string; byName: string }[];
+  }[];
   photos: {
     visits: number; photos: number; rows: (PlanRow & { urls: string[] })[];
     customerReports: { total: number; customers: number; cards: { leadId: string; customer: string; by: string; byId?: string | null; date: string; at: string; recordIds: string[] }[] };
@@ -210,6 +219,34 @@ function MetBy({ visits }: { visits: PicVisitRef[] }) {
 
 // ── the page ──────────────────────────────────────────────────────────────────────────────────
 
+/** A meeting's topics, each with who added it, then the agenda and minutes text - all of it. */
+function MeetingWords({ m }: { m: Report['meetings'][number] }) {
+  const topics = m.topics ?? [];
+  if (!topics.length && !m.agenda?.trim() && !m.minutes?.trim()) return <Typography variant="body2" color="text.disabled">Nothing written</Typography>;
+  return (
+    <Stack spacing={0.75} sx={{ minWidth: 260 }}>
+      {topics.map((t, i) => (
+        <Box key={i}>
+          <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            <Box component="span" sx={{ fontWeight: 700 }}>{t.topic}:</Box> {t.text}
+          </Typography>
+          <StaffName name={t.byName} userId={t.byId} size={20} variant="caption" />
+        </Box>
+      ))}
+      {m.agenda?.trim() && (
+        <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          <Box component="span" sx={{ fontWeight: 700 }}>Agenda:</Box> {m.agenda}
+        </Typography>
+      )}
+      {m.minutes?.trim() && (
+        <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          <Box component="span" sx={{ fontWeight: 700 }}>Minutes:</Box> {m.minutes}
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
 export default function ManagerReportPage({ role }: { role?: string }) {
   const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
@@ -268,7 +305,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   })?.key ?? null), [custom, from, to]);
   const rangeText = from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`;
   const scrollTo = (id: string) => document.getElementById(`mr-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const openPlan = (r: { id: string }) => nav(`/visits/${r.id}`);
+  // an appointment or a Matrix tick among the agency visits opens itself; everything else is a plan
+  const openPlan = (r: { id: string; link?: string | null }) => (r.link ? nav(r.link) : nav(`/visits/${r.id}`));
   const visitsDoneBy = (employeeId: string) => (data?.agencyVisits.rows ?? []).filter((v) => v.people.includes(employeeId)).sort(byNewest);
   const openCall = (c: CallRow) => nav(c.leadId ? `/customers/${c.leadId}` : c.agencyId ? `/agencies/${c.agencyId}` : '/calls');
   // a figure shows its own list below the figures and goes to it (2026-12-08: "when we click on the
@@ -798,6 +836,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                   <Fig label="Overdue" value={data.tasks.overdue} tone="#dc2626" to={`/management/tasks?filter=overdue${who}`} />
                   <Fig label="Waiting for information" value={data.tasks.waiting} to={`/management/tasks?filter=waiting${who}`} />
                   <Fig label="Waiting for approval" value={data.tasks.awaiting} to={`/management/tasks?filter=awaiting${who}`} />
+                  {/* finished on the asked days (owner, 2026-12-10: "another report, DONE TASK") */}
+                  <Fig label="Done in the period" value={data.tasks.done ?? 0} tone="#16a34a" to={`/management/tasks?filter=done${who}`} />
                 </Grid>
               );
             })()}
@@ -817,6 +857,11 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                       </CellNumber>
                     ) },
                     { label: 'Waiting', align: 'right', render: (t) => <CellNumber n={t.waiting} label={`waiting tasks of ${t.name}`} onClick={() => nav(`/management/tasks?filter=waiting${personParam(t.employeeId, t.name)}`)} /> },
+                    { label: 'Done', align: 'right', render: (t) => (
+                      <CellNumber n={t.done ?? 0} label={`tasks ${t.name} finished in the period`} onClick={() => nav(`/management/tasks?filter=done${personParam(t.employeeId, t.name)}`)}>
+                        <Box component="span" sx={{ color: t.done ? 'success.main' : undefined }}>{num(t.done ?? 0)}</Box>
+                      </CellNumber>
+                    ) },
                   ]} />
               </Box>
             )}
@@ -826,13 +871,15 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           <Section id="mr-meetings" title="Meetings" hint="Management meetings in the period, with their agenda and action items."
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/management/meetings')}>All meetings</Button>}>
             <RowsTable rows={data.meetings} empty="No meeting in this period." onRow={(m) => nav(`/management/meetings/${m.id}`)}
-              search={{ placeholder: 'Search meeting or type', fields: (m) => [m.title, statusLabel(m.type), formatDate(m.date)] }}
+              search={{ placeholder: 'Search meeting, type, topic or notes', fields: (m) => [m.title, statusLabel(m.type), formatDate(m.date), m.agenda ?? '', m.minutes ?? '', ...(m.topics ?? []).flatMap((t) => [t.text, t.topic, t.byName])] }}
               cols={[
                 { label: 'Date', render: (m) => `${formatDate(m.date)}${m.time ? ` ${m.time}` : ''}`, w: 140 },
                 { label: 'Meeting', render: (m) => m.title },
                 { label: 'Type', render: (m) => statusLabel(m.type) },
                 { label: 'People', align: 'right', render: (m) => num(m.attendees) },
                 { label: 'Agenda', align: 'right', render: (m) => num(m.agendaItems) },
+                // What was written in the meeting, in full (owner, 2026-12-10).
+                { label: 'Topics & notes', render: (m) => <MeetingWords m={m} /> },
                 { label: 'Actions', align: 'right', render: (m) => num(m.actionItems) },
               ]} />
           </Section>

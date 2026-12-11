@@ -8,21 +8,22 @@ import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import EventRoundedIcon from '@mui/icons-material/EventRounded';
 import TaskAltRoundedIcon from '@mui/icons-material/TaskAltRounded';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import EmptyState from '../../../components/EmptyState';
 import LoadError from '../../../components/LoadError';
 import { statusLabel } from '../../../utils/status';
 import { businessToday } from '../../../utils/today';
-import { CONTACTS, STAGES, dayLabel, listTime, stageLabel, stateOf, type ChatItem, type ChatPage, type Setup } from '../../../utils/inbox';
+import { CONTACTS, LINE_SECTIONS, STAGES, dayLabel, hasLineSections, listTime, sectionLabel, stageLabel, stateOf, type ChatItem, type ChatPage, type InboxSpace, type Setup } from '../../../utils/inbox';
 import ChannelAvatar from './ChannelAvatar';
 import DayField from './DayField';
 import LabelMenu from './LabelMenu';
 
 /** The filters of the list. Each is a word in the address, and the server reads the same words. */
-const PANEL_KEYS = ['assignee', 'contact', 'stage', 'label', 'from', 'to'];
+const PANEL_KEYS = ['assignee', 'contact', 'stage', 'label', 'section', 'from', 'to'];
 export const FILTER_KEYS = ['channel', 'state', 'followUp', ...PANEL_KEYS, 'search', 'page'];
 
-export default function ChatList({ setup, data, error, onRetry, params, onFilter, openId, onOpen, onChanged }: {
-  setup: Setup; data: ChatPage | null; error: string; onRetry: () => void; params: URLSearchParams; onFilter: (changes: Record<string, string>) => void;
+export default function ChatList({ space, setup, data, error, onRetry, params, onFilter, openId, onOpen, onChanged }: {
+  space: InboxSpace; setup: Setup; data: ChatPage | null; error: string; onRetry: () => void; params: URLSearchParams; onFilter: (changes: Record<string, string>) => void;
   openId: string | null; onOpen: (id: string) => void; onChanged: () => void;
 }) {
   const get = (k: string) => params.get(k) ?? '';
@@ -49,6 +50,7 @@ export default function ChatList({ setup, data, error, onRetry, params, onFilter
   const clear = () => { asked.current = ''; setSearch(''); onFilter(Object.fromEntries(FILTER_KEYS.map((k) => [k, '']))); };
   const pages = data ? Math.ceil(data.total / data.pageSize) : 0;
   const field = { size: 'small' as const, fullWidth: true, InputLabelProps: { shrink: true }, SelectProps: { displayEmpty: true } };
+  const sections = hasLineSections(setup.channels);
 
   return (
     <Stack sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>
@@ -68,10 +70,13 @@ export default function ChatList({ setup, data, error, onRetry, params, onFilter
             {setup.me.employeeId && <MenuItem value="me">Me</MenuItem>}
             {setup.people.filter((p) => p.id !== setup.me.employeeId).map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
           </TextField>
-          <TextField {...field} select label="Contact" value={get('contact')} onChange={(e) => onFilter({ contact: e.target.value })}>
-            <MenuItem value="">Every contact</MenuItem>
-            {CONTACTS.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
-          </TextField>
+          {/* every chat of the Agency Inbox is with an agency, and none of the Unified Inbox's is */}
+          {space === 'online' && (
+            <TextField {...field} select label="Contact" value={get('contact')} onChange={(e) => onFilter({ contact: e.target.value })}>
+              <MenuItem value="">Every contact</MenuItem>
+              {CONTACTS.filter(([k]) => k !== 'agency').map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+            </TextField>
+          )}
           <TextField {...field} select label="Stage" value={get('stage')} onChange={(e) => onFilter({ stage: e.target.value })}>
             <MenuItem value="">Every stage</MenuItem>
             {STAGES.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
@@ -80,6 +85,13 @@ export default function ChatList({ setup, data, error, onRetry, params, onFilter
             <MenuItem value="">Every label</MenuItem>
             {setup.labels.map((l) => <MenuItem key={l} value={l}>{l}</MenuItem>)}
           </TextField>
+          {(sections || get('section')) && (
+            <TextField {...field} select label="LINE section" value={sectionLabel(get('section')) ? get('section') : ''} onChange={(e) => onFilter({ section: e.target.value })}
+              helperText={get('section') ? 'Only LINE chats of this section' : undefined} sx={{ gridColumn: '1 / -1' }}>
+              <MenuItem value="">Every section</MenuItem>
+              {LINE_SECTIONS.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+            </TextField>
+          )}
           <DayField size="small" fullWidth label="Messages from" value={get('from')} inputProps={{ max: get('to') || undefined }} onDay={(from) => onFilter({ from })} />
           <DayField size="small" fullWidth label="Messages to" value={get('to')} inputProps={{ min: get('from') || undefined }} onDay={(to) => onFilter({ to })} />
         </Box>
@@ -94,7 +106,7 @@ export default function ChatList({ setup, data, error, onRetry, params, onFilter
           ? <EmptyState title="No chats match" message="Change the filters, or clear them to see every chat."><Button onClick={clear}>Clear filters</Button></EmptyState>
           : <EmptyState title="No chats yet" message="A chat appears here when somebody writes to us on a connected channel." />)}
         <Box component="ul" aria-label="Chats" sx={{ listStyle: 'none', m: 0, p: 0 }}>
-          {data?.items.map((c) => <Row key={c.id} chat={c} open={c.id === openId} onOpen={() => onOpen(c.id)} onLabels={(anchor) => setLabelsOf({ chat: c, anchor })} />)}
+          {data?.items.map((c) => <Row key={c.id} chat={c} sections={sections} open={c.id === openId} onOpen={() => onOpen(c.id)} onLabels={(anchor) => setLabelsOf({ chat: c, anchor })} />)}
         </Box>
         {pages > 1 && (
           <Stack alignItems="center" py={1.5}>
@@ -107,7 +119,7 @@ export default function ChatList({ setup, data, error, onRetry, params, onFilter
   );
 }
 
-function Row({ chat: c, open, onOpen, onLabels }: { chat: ChatItem; open: boolean; onOpen: () => void; onLabels: (anchor: HTMLElement) => void }) {
+function Row({ chat: c, sections, open, onOpen, onLabels }: { chat: ChatItem; sections: boolean; open: boolean; onOpen: () => void; onLabels: (anchor: HTMLElement) => void }) {
   const state = stateOf(c);
   const late = !!c.followUpOn && c.followUpOn < businessToday();
   const small = { size: 'small' as const, variant: 'outlined' as const, sx: { height: 22, fontSize: 12, maxWidth: '100%' } };
@@ -128,7 +140,10 @@ function Row({ chat: c, open, onOpen, onLabels }: { chat: ChatItem; open: boolea
       </ButtonBase>
       <Stack direction="row" gap={0.5} flexWrap="wrap" alignItems="center" sx={{ pl: 7.75, pr: 1, pb: 1 }}>
         <Chip {...small} color={state.color} label={state.label} />
+        {c.group && <Chip {...small} color="secondary" icon={<GroupsRoundedIcon />} label={c.group === 'room' ? 'Chat room' : 'Group'} />}
+        {c.left && <Chip {...small} color="warning" label="We left" title="Our LINE account is no longer in this group" />}
         {c.account && <Chip {...small} label={c.account} title={c.account} />}
+        {sections && sectionLabel(c.section) && <Chip {...small} label={sectionLabel(c.section)} title="LINE section" />}
         {c.customer && <Chip {...small} label={stageLabel(c.customer.stage)} />}
         {!c.customer && c.contactType !== 'unknown' && <Chip {...small} label={c.contactType === 'staff' ? 'Our staff' : c.contactType === 'agency' ? 'Agency' : 'Customer'} />}
         {c.followUpOn && <Chip {...small} color={late ? 'error' : 'default'} icon={<EventRoundedIcon />} label={`Follow up ${dayLabel(c.followUpOn, { day: 'numeric', month: 'short' })}`} />}

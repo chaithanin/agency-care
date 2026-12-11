@@ -200,6 +200,8 @@ describe('the report, with a seller taken off', () => {
       },
     }),
   });
+  // The reader is a manager ({ role: 'manager' }): since the owner's 2026-12-10 rule anybody else reads
+  // only their own report or their team's (manager-report.service.ts `reachFor`).
   const build = (answers: Record<string, unknown>) => {
     const index = buildCandidateIndex([]);
     const links = { resolver: async () => ({ index, links: new Map() }), resolve: (n: string, r: { index: typeof index }) => resolveSeller(n, r.index) };
@@ -223,7 +225,7 @@ describe('the report, with a seller taken off', () => {
 
   it('December: Ben is not a row, and his target is not in the whole team\'s sum', async () => {
     delete process.env.MANGO_USER; delete process.env.MANGO_PASS;
-    const report = await build(answers).report({ id: 'boss' } as never, { from: '2026-12-01', to: '2026-12-08' });
+    const report = await build(answers).report({ id: 'boss', role: 'manager' } as never, { from: '2026-12-01', to: '2026-12-08' });
     expect(report.sellers.map((s) => s.name)).toEqual(['Anna']);
     expect(report.targets.visits).toMatchObject({ target: 20, targetFrom: 'sellers' });
     expect(report.targets.sellersWithTargets).toBe(1);
@@ -232,21 +234,21 @@ describe('the report, with a seller taken off', () => {
 
   it('November is as it was: both sellers, both targets', async () => {
     delete process.env.MANGO_USER; delete process.env.MANGO_PASS;
-    const report = await build(answers).report({ id: 'boss' } as never, { from: '2026-11-01', to: '2026-11-30' });
+    const report = await build(answers).report({ id: 'boss', role: 'manager' } as never, { from: '2026-11-01', to: '2026-11-30' });
     expect(report.sellers.map((s) => s.name)).toEqual(['Anna', 'Ben']);
     expect(report.targets.visits).toMatchObject({ target: 50 });
   });
 
   it('his own report still opens, by his id', async () => {
     delete process.env.MANGO_USER; delete process.env.MANGO_PASS;
-    const report = await build({ ...answers, 'employee.findFirst': BEN }).report({ id: 'boss' } as never, { from: '2026-12-01', to: '2026-12-08', employeeId: 'ben' });
+    const report = await build({ ...answers, 'employee.findFirst': BEN }).report({ id: 'boss', role: 'manager' } as never, { from: '2026-12-01', to: '2026-12-08', employeeId: 'ben' });
     expect(report.person).toMatchObject({ employeeId: 'ben', name: 'Ben' });
   });
 
   it('the list unreadable: the report goes on with the sellers by position and says it is incomplete', async () => {
     delete process.env.MANGO_USER; delete process.env.MANGO_PASS;
     const report = await build({ ...answers, 'targetListEntry.findMany': () => { throw new Error('relation "target_list_entries" does not exist'); } })
-      .report({ id: 'boss' } as never, { from: '2026-12-01', to: '2026-12-08' });
+      .report({ id: 'boss', role: 'manager' } as never, { from: '2026-12-01', to: '2026-12-08' });
     expect(report.sellers.map((s) => s.name)).toEqual(['Anna', 'Ben']);
     expect(report.incomplete).toBe(true);
     expect(report.missing).toContain('the target list');

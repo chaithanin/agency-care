@@ -53,7 +53,7 @@ describe('the rules', () => {
     expect(textProblem('ok')).toBeNull();
     expect(tagsOf(['a', 'a', 5, null, ''])).toEqual(['a']);
     expect(tagsOf('a')).toEqual([]);
-    expect(RECORD_TYPES).toEqual(['visit_plan', 'office_visit', 'task']);
+    expect(RECORD_TYPES).toEqual(['visit_plan', 'office_visit', 'task', 'agency_onboarding']);
   });
 });
 

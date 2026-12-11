@@ -105,7 +105,16 @@ interface AgencyFull {
 }
 
 interface EmpOpt { id: string; code: string; name: string; position?: string; }
-interface DupHit { id: string; code: string; name: string; phone?: string; status: string; }
+/**
+ * A possible duplicate. `inSight: false` = somebody else's agency (owner, 2026-12-10): the server
+ * says only that it exists and its name, so code, phone and status are absent.
+ */
+interface DupHit { id: string; code?: string | null; name: string; phone?: string | null; status?: string | null; inSight?: boolean; }
+
+/** "AG001 — Name (phone) [status]", leaving out what the server did not send. */
+const dupLine = (h: DupHit, withStatus = false) =>
+  [h.code ? `${h.code} —` : '', h.name, h.phone ? `(${h.phone})` : '', withStatus && h.status ? `[${h.status}]` : '']
+    .filter(Boolean).join(' ') + (h.inSight === false ? ' (not one of your agencies)' : '');
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -391,7 +400,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
   // duplicate check
   const [dupHits, setDupHits] = useState<DupHit[]>([]);
-  const [taxIdTaken, setTaxIdTaken] = useState<{ id: string; code: string; name: string } | null>(null);
+  const [taxIdTaken, setTaxIdTaken] = useState<{ id: string; code?: string | null; name: string } | null>(null);
   const [phoneDup, setPhoneDup] = useState<DupHit[]>([]);
   const dupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -907,7 +916,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               <Alert severity="error" icon={<Block fontSize="small" />}>
                 <Typography variant="body2" fontWeight={700}>This Tax ID / National ID is already registered</Typography>
                 <Typography variant="caption" display="block">
-                  Used by {taxIdTaken.code} — {taxIdTaken.name}. An ID number must be unique; change it to continue.
+                  Used by {taxIdTaken.code ? `${taxIdTaken.code} — ` : ''}{taxIdTaken.name}. An ID number must be unique; change it to continue.
                 </Typography>
               </Alert>
             )}
@@ -917,7 +926,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               <Alert severity="warning" icon={<WarningAmberIcon />}>
                 <Typography variant="body2" fontWeight={600}>This phone number is already used — you can still save:</Typography>
                 {phoneDup.slice(0, 4).map((h) => (
-                  <Typography key={h.id} variant="caption" display="block">• {h.code} — {h.name} {h.phone ? `(${h.phone})` : ''}</Typography>
+                  <Typography key={h.id} variant="caption" display="block">• {dupLine(h)}</Typography>
                 ))}
               </Alert>
             )}
@@ -930,7 +939,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 </Typography>
                 {dupHits.map((h) => (
                   <Typography key={h.id} variant="caption" display="block">
-                    • {h.code} — {h.name} {h.phone ? `(${h.phone})` : ''} [{h.status}]
+                    • {dupLine(h, true)}
                   </Typography>
                 ))}
                 <Typography variant="caption" color="text.secondary">
@@ -1022,7 +1031,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 onBlur={() => checkDup(form.name, form.phone, form.email, form.taxId)}
                 size="small"
                 error={!!taxIdTaken}
-                helperText={taxIdTaken ? `Already used by ${taxIdTaken.name} (${taxIdTaken.code}) — must be unique` : 'Tax ID / ID card — must not duplicate an existing agency'}
+                helperText={taxIdTaken ? `Already used by ${taxIdTaken.name}${taxIdTaken.code ? ` (${taxIdTaken.code})` : ''} — must be unique` : 'Tax ID / ID card — must not duplicate an existing agency'}
               />
 
               <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>

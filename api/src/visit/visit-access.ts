@@ -49,10 +49,24 @@ import { EXTERNAL_ROLES } from '../common/deal-visibility';
  * `staff` account that cannot open someone else's visit is the rule working, not a bug to report.
  *
  * What this change fixed was the inconsistency: whoever the page admits, the panel admits too.
+ *
+ * ── 2026-12-10: the closer role is no longer a visit manager ──────────────────
+ *
+ * The owner's rule of 2026-12-10 ("every seller can only see this customer and agency list", see
+ * common/customer-sight.ts) ends every place that treated the closer ROLE like a manager. A visit
+ * plan is an agency and what was said there, so it follows the same sight:
+ *
+ *   management (manager, super_admin, admin)   every plan, read and write
+ *   the leader set on a team (Team.leaderId)    their team's plans, read and write, whatever role
+ *   everyone else, closers included             their own (read + write), the ones they attended (read)
+ *
+ * The team is passed in as `ledEmployeeIds` — the members of the teams this person leads, from the
+ * shared sight — because this file is pure and the attachments panel and record chat call it too.
+ * A caller that does not pass it simply gives a team lead their own plans, never someone else's.
  */
 
-/** Sees every plan. The same four roles `attachments.rules` already treats as management. */
-export const VISIT_MANAGER_ROLES = ['manager', 'super_admin', 'admin', 'closer'];
+/** Sees every plan. A closer is no longer one of them (owner, 2026-12-10). */
+export const VISIT_MANAGER_ROLES = ['manager', 'super_admin', 'admin'];
 
 /** The minimum an access decision needs. Both callers can supply it from what they already hold. */
 export type VisitActor = {
@@ -60,6 +74,11 @@ export type VisitActor = {
   role?: string | null;
   /** Null for accounts with no employee record, which many admins have. */
   employeeId?: string | null;
+  /**
+   * The employees of the teams this person LEADS (Team.leaderId), themselves included — from
+   * `CustomerSightService.sightFor`. Empty or absent for everybody who leads no team.
+   */
+  ledEmployeeIds?: readonly string[] | null;
 };
 
 export type PlanForAccess = {
@@ -86,8 +105,9 @@ export function isVisitManager(role?: string | null): boolean {
  * refused the report of a visit that was not theirs. The owner asked for the opposite: a manager
  * or a closer may bring in somebody from another team to do a visit report.
  *
- * So the question is asked of the PERMANENT role, and answered by the same four roles that read
- * and write every plan — manager, super_admin, admin and closer.
+ * So the question is asked of the PERMANENT role, and answered by the roles that read and write
+ * every plan — manager, super_admin and admin (closer left the list on 2026-12-10). "Self" is
+ * widened only by leading a team: see `ledEmployeeIds`.
  */
 export function isSelfScoped(actor: VisitActor): boolean {
   return !isVisitManager(actor.role);
@@ -96,6 +116,11 @@ export function isSelfScoped(actor: VisitActor): boolean {
 /** The plan's own owner. `employeeId` is nullable on both sides, so both must be present. */
 export function ownsPlan(actor: VisitActor, plan: PlanForAccess): boolean {
   return !!actor.employeeId && plan.employeeId === actor.employeeId;
+}
+
+/** A plan of somebody on a team this person leads. */
+export function ledPlan(actor: VisitActor, plan: PlanForAccess): boolean {
+  return !!plan.employeeId && (actor.ledEmployeeIds ?? []).includes(plan.employeeId);
 }
 
 /** Recorded as having attended. `?? []` so a caller that selects the plan differently cannot crash. */
@@ -120,6 +145,7 @@ export function planAccess(actor: VisitActor, plan: PlanForAccess): PlanAccess {
   }
   if (isVisitManager(actor.role)) return { read: true, write: true, refusal: null };
   if (ownsPlan(actor, plan)) return { read: true, write: true, refusal: null };
+  if (ledPlan(actor, plan)) return { read: true, write: true, refusal: null };
   if (attendedPlan(actor, plan)) {
     return {
       read: true,

@@ -110,7 +110,9 @@ describe('no gate decides on activeRole alone any more', () => {
     ['customer-lead/customer-lead.controller.ts'],
   ])('%s asks the shared rule', (file) => {
     const src = read(...file.split('/'));
-    expect(src).toMatch(/from '\.\.?\/(\.\.\/)?common\/role-access'|from '\.\/role-access'/);
+    // route.service.ts now asks the customer sight instead (owner, 2026-12-10): the closer role and
+    // every other non-manager are held to their own route, a team leader to their team's.
+    expect(src).toMatch(/from '\.\.?\/(\.\.\/)?common\/(role-access|customer-sight)'|from '\.\/role-access'/);
     // the three shapes that read the switcher instead of the permanent role
     expect(src).not.toMatch(/activeRole === 'sales'/);
     expect(src).not.toMatch(/includes\(\s*\w+\.user\.activeRole\s*\)/);
