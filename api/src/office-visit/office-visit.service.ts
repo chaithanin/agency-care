@@ -18,7 +18,7 @@ import { activityScope, closerFor } from './activity-scope';
 import { RequestUser } from '../common/current-user.decorator';
 import { CustomerSightService, NOT_YOUR_CUSTOMER } from '../common/customer-sight';
 import { sightService } from '../common/sight-ids';
-import { assertCanSeeDeal, assertInternal, seesEveryDeal, visibleDealOr } from '../common/deal-visibility';
+import { assertCanSeeDeal, assertInternal, seesEveryDeal, visibleDealWhere } from '../common/deal-visibility';
 import {
   OLD_CUSTOMER_PURPOSE_KEYS, PURCHASE_STATUS_LABEL, interestedOnly, isOldCustomerVisit, oldCustomerPatch, purchaseStatusOf,
   purchasedDealWhere, purchasedUnitLabel, reportComplete as reportIsComplete, reportMissing, searchWords,
@@ -274,13 +274,16 @@ export class OfficeVisitService {
     const words = searchWords(q);
     const wordAnd: Record<string, unknown>[] = [];
     for (const w of words) wordAnd.push({ OR: await this.purchasedUnitWordOr(w) });
+    // the deals the board shows them (owner, 2026-12-10: deals/deal-sight.ts) - read only for a search
+    const searching = !!words.length || anchorIsEmpty(anchor);
+    const dealsInSight = searching ? await visibleDealWhere(this.db, user) : null;
 
     const [customerDeals, searched] = await Promise.all([
       this.customerDeals(anchor, [purchased, ...wordAnd], 100),
       // with a customer and no words the list is that customer's - nobody else's recent deals
-      words.length || anchorIsEmpty(anchor)
+      searching
         ? this.db.booking.findMany({
-          where: { AND: [purchased, ...(everyDeal ? [] : [{ OR: await visibleDealOr(this.db, user) }]), ...wordAnd] } as never,
+          where: { AND: [purchased, ...(dealsInSight ? [dealsInSight] : []), ...wordAnd] } as never,
           select: PURCHASED_DEAL_SELECT,
           orderBy: { updatedAt: 'desc' },
           take: PURCHASED_UNIT_LIMIT,

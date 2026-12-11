@@ -30,6 +30,23 @@ role) these now hold. Managers are unchanged: any agency, to anybody.
   after saving.
 - Code: `assignment/assignment.rules.ts` (pure rules) and `assignment/assignment-sight.ts`, which reads the shared
   agency sight (`common/customer-sight.ts`, `deals: false`). On the web, `auth/assignmentAccess.ts`. No schema change.
+## Unreleased — Sellers' own customers and agencies: payments, commission, holding and recruiting leads
+
+- **The rule** is the owner's of 2026-12-10, unchanged (see "Sellers see their own customers and agencies" below).
+  It now reaches the last places that kept a rule of their own.
+- **Payments, Commission, Holding follow-ups, the week card on Home and the purchased-unit picker on an office
+  visit** open the same deals as the deals board. They had a narrower copy of the old rule, so the leader set on a
+  team saw a teammate's deal on the board and was refused its payments, commission and holding follow-ups. Sellers
+  now also see these for the deals they were added to and for their customers' other deals, as on the board. Being a
+  Closer or Online Sale still opens only your own. Agency accounts are still refused. Managers see everything, as on
+  the board.
+- **Agencies › New Acquisition**: the Dashboard tab counts only the prospective agencies you see in the list (it
+  counted the whole company's). Opening, editing, assigning, moving or filling in any step of a prospective agency
+  that is not yours is refused with **This prospective agency is not yours** before anything is saved. Yours are the
+  ones assigned to you or recorded by you, and your team's if you lead it. Managers see and work every one.
+- **CRM 360** already showed each person only their own; it is now tested for each kind of person.
+- Code: `common/deal-visibility.ts` asks `deals/deal-sight.ts`; `AcquisitionService.assertInSight`. No new table,
+  column or setting.
 
 ## Unreleased — A deal's follow-up task on the right day, and it rings at its time
 
