@@ -5,6 +5,9 @@ import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.
 import { AuditService } from '../audit/audit.service';
 import { auditAssignments } from './assignment-audit';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import type { RequestUser } from '../common/current-user.decorator';
+import { assertMayAssign, assertMayUnassign } from './assignment-sight';
+import { BULK_MANAGERS_ONLY, managesAssignments } from './assignment.rules';
 
 @Injectable()
 export class AssignmentService {
@@ -48,6 +51,25 @@ export class AssignmentService {
       .catch(() => null);
     if (isAssignerPosition(emp?.position)) return;
     throw new ForbiddenException('Only Online Sale, Closer or an administrator can assign an agency to a salesperson');
+  }
+
+  /**
+   * Which agency to whom (owner, 2026-12-11 - see assignment.rules.ts): for a non-manager, an agency
+   * that is theirs to change or has no seller yet, never to themselves, and only to an active seller.
+   * After `assertCanAssign`, before anything is written.
+   */
+  assertMayAssign(user: RequestUser, agencyId: string, employeeId: string) {
+    return assertMayAssign(this.prisma, user, [{ agencyId, employeeId }]);
+  }
+
+  /** Taking a seller off: for a non-manager, only an agency that is theirs to change. */
+  assertMayUnassign(user: RequestUser, agencyId: string) {
+    return assertMayUnassign(this.prisma, user, [agencyId]);
+  }
+
+  /** `POST /assignments/bulk` also rewrites every customer's seller at the agency: managers only. */
+  assertMayBulkAssign(user: RequestUser) {
+    if (!managesAssignments(user)) throw new ForbiddenException(BULK_MANAGERS_ONLY);
   }
 
   // Capacity Matrix — เซลแต่ละคนรับได้เท่าไร (capacity) / รับไปแล้วกี่ราย (assigned) / เหลือ (remaining)

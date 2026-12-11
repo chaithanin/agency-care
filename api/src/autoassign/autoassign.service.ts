@@ -6,6 +6,9 @@ import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { AuditService } from '../audit/audit.service';
 import { auditAssignments } from '../assignment/assignment-audit';
+import { assertMayAssign, assertMayUnassign } from '../assignment/assignment-sight';
+import { managesAssignments } from '../assignment/assignment.rules';
+import type { RequestUser } from '../common/current-user.decorator';
 
 class AssignPair {
   @IsString()
@@ -92,6 +95,31 @@ export class AutoAssignService {
           ? `Quota of ${cap} per person reached — ${unassignedAgencies.length} agencies left unassigned (add sales staff or raise the quota)`
           : undefined,
     };
+  }
+
+  /**
+   * The closer role reaches `apply` and `set-exact` through this controller's `@Roles`, so the rules
+   * of `POST /assignments` hold here too for anyone who is not a manager (owner, 2026-12-11 -
+   * assignment/assignment.rules.ts): each agency theirs to change or without a seller, never to
+   * themselves, only to active sellers. Managers are unchanged. Refuses before anything is written.
+   */
+  async assertMayApply(user: RequestUser, dto: ApplyAssignmentDto) {
+    await assertMayAssign(this.prisma, user, (dto.assignments ?? []).filter((p) => p.employeeId));
+  }
+
+  /**
+   * set-exact also takes from this person every agency they hold that is not on the list: for a
+   * non-manager those must be theirs to change as well.
+   */
+  async assertMaySetExact(user: RequestUser, employeeId: string, agencyIds: string[]) {
+    if (managesAssignments(user)) return;
+    const ids = [...new Set(agencyIds.filter(Boolean))];
+    await assertMayAssign(this.prisma, user, ids.map((agencyId) => ({ agencyId, employeeId })), [employeeId]);
+    const held = await this.prisma.agencyAssignment.findMany({
+      where: { employeeId, isActive: true },
+      select: { agencyId: true },
+    });
+    await assertMayUnassign(this.prisma, user, held.map((h) => h.agencyId).filter((a) => !ids.includes(a)));
   }
 
   // ยืนยันการแบ่ง — bulk (เลี่ยง loop รายตัวที่ช้า/timeout กับข้อมูลจำนวนมาก)

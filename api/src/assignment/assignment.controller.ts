@@ -19,11 +19,13 @@ export class AssignmentController {
 
   // `sales`/`staff` are admitted at the guard so an Online Sale can reach this at all — position is
   // an Employee column, not a token claim, so @Roles cannot see it. `assertCanAssign` is what keeps
-  // a plain salesperson out, and it runs before anything is written.
+  // a plain salesperson out, and it runs before anything is written. `assertMayAssign` then decides
+  // which agency to whom for anyone who is not a manager (assignment.rules.ts, 2026-12-11).
   @Roles('admin', 'closer', 'sales', 'staff')
   @Post()
   async assign(@CurrentUser() user: RequestUser, @Body() dto: AssignDto) {
     await this.service.assertCanAssign(user);
+    await this.service.assertMayAssign(user, dto.agencyId, dto.employeeId);
     return this.service.assign(dto.agencyId, dto.employeeId, user.id);
   }
 
@@ -33,9 +35,12 @@ export class AssignmentController {
     return this.service.history(agencyId);
   }
 
-  // bulk import owner mapping (จาก Excel) — assign หลาย agency→seller พร้อม set CustomerLead owner
+  // bulk import owner mapping (จาก Excel) — assign หลาย agency→seller พร้อม set CustomerLead owner.
+  // Managers only (2026-12-11): it also rewrites the seller of every customer at those agencies. The
+  // class @Roles still admits the closer role, so the check is in code - on either role, as the board.
   @Post('bulk')
   bulkAssign(@CurrentUser() user: RequestUser, @Body() body: { items: { agencyId: string; employeeId: string }[] }) {
+    this.service.assertMayBulkAssign(user);
     return this.service.bulkAssign(body.items ?? [], user?.id);
   }
 
@@ -43,6 +48,7 @@ export class AssignmentController {
   @Delete()
   async unassign(@CurrentUser() user: RequestUser, @Body() dto: AssignDto) {
     await this.service.assertCanAssign(user);
+    await this.service.assertMayUnassign(user, dto.agencyId);
     return this.service.unassign(dto.agencyId, dto.employeeId, user.id);
   }
 

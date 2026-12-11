@@ -5,6 +5,32 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Who can give an agency to a seller, and to whom
+
+Being given an agency makes it yours, so the assign route let anyone allowed to assign give any agency in the
+company to anybody, themselves included. For anyone who is not a manager (manager, admin or super_admin on either
+role) these now hold. Managers are unchanged: any agency, to anybody.
+
+- **Assigning** (**Agencies › Add seller**, the **Assigned Seller** picker when adding or editing an agency): only an
+  agency that is already theirs to change (assigned to them, or to their team if they are the leader set on it) or
+  one that has no seller yet, such as a new agency that Online Sale hands to a seller. Being on one of an agency's
+  deals does not count. Never to themselves, and only to an active seller (Sales, Closer or Online Sale). Who may
+  assign at all is unchanged: Online Sale, the Closer role, admins and managers.
+- **Taking a seller off** (the cross on a seller's chip): only on an agency that is theirs to change.
+- **Bulk assignment** (`POST /assignments/bulk`, the spreadsheet mapping that also sets every customer's seller at
+  the agency): managers and administrators only. The Closer role could call it before.
+- **Quick Auto-Assign** and **set exactly these agencies** (`/auto-assign/apply`, `/auto-assign/set-exact`) keep the
+  same rules for the Closer role. A proposal with any agency that is not theirs is refused whole, naming the first
+  five; set-exact also refuses when it would take from the person an agency that is not the caller's.
+- Refusals say why, in English: 403 for an agency that is not theirs, for assigning to themselves and for bulk;
+  400 for an assignee who has left or does not sell.
+- **On screen:** **Add seller** and the cross on a seller's chip show only to those who may assign. The seller picker
+  of a non-manager lists active sellers and leaves out the person themselves. The **Assigned Seller** picker is
+  locked, with the reason, for those who may not assign; before, they could pick a seller and saw the refusal only
+  after saving.
+- Code: `assignment/assignment.rules.ts` (pure rules) and `assignment/assignment-sight.ts`, which reads the shared
+  agency sight (`common/customer-sight.ts`, `deals: false`). On the web, `auth/assignmentAccess.ts`. No schema change.
+
 ## Unreleased — A deal's follow-up task on the right day, and it rings at its time
 
 - **The wrong day:** the follow-up task a deal makes from its **Next follow-up** was put on the day before when the
