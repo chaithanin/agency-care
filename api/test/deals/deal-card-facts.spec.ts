@@ -261,17 +261,14 @@ describe('the card and the deal window use them', () => {
     const svc = readFileSync(join(__dirname, '../../src/deals/deals.service.ts'), 'utf8');
     expect(svc).toContain('for (const list of byStage.values()) list.sort(byLastActivity);');
     expect(svc).toMatch(/followUp: followUpOf\(d\),\s*\/\*\*[^*]*\*\/\s*lastActivity: lastActivity\.get\(d\.id\) \?\? null,/);
-    // the journey step a person says waits for its column; nothing writes it yet
-    expect(svc).not.toContain("set('journeyStatus'");
+    expect(svc).toContain("if (dto.journeyStatus !== undefined) set('journeyStatus', parseJourneyManual(str(dto.journeyStatus)));");
   });
 
-  it('no new column until the owner approves it: the journey picker is held back', () => {
+  it('the new column is made at start-up, added only', () => {
     const boot = readFileSync(join(__dirname, '../../src/prisma/prisma.service.ts'), 'utf8');
-    expect(boot).not.toContain('journey_status');
+    expect(boot).toContain('ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "journey_status" TEXT');
+    expect(boot).toContain('await this.ensureDealJourney();');
     const schema = readFileSync(join(__dirname, '../../prisma/schema.prisma'), 'utf8');
-    expect(schema).not.toMatch(/^\s*journeyStatus\s+String/m);
-    const ui = web('components', 'deal', 'DealJourney.tsx');
-    expect(ui).not.toContain('journeyStatus');
-    expect(ui).not.toContain('<TextField');
+    expect(schema).toMatch(/journeyStatus\s+String\?\s+@map\("journey_status"\)/);
   });
 });

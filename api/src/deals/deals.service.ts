@@ -10,6 +10,7 @@ import { dueAtOf } from '../seller-follow-up/seller-follow-up.rules';
 import { leadSourceOf } from './lead-source.rules';
 import { respondIoHidden } from '../common/feature-flags';
 import { JOURNEY_VISIT_SELECT, loadJourneys } from './deal-journey';
+import { parseJourneyManual } from './journey.rules';
 import { photoUrls } from '../home/feed.rules';
 import { loadSellerReports } from './seller-report';
 import {
@@ -2406,8 +2407,8 @@ export class DealsService {
       }
     }
     set('objection', str(dto.objection));
-    // The journey step only a person can say (journey.rules.ts) waits for its column (`bookings.journey_status`),
-    // which the owner has not approved yet; until then a deal does not keep it.
+    // The journey step only a person can say (journey.rules.ts); anything else is refused, blank clears.
+    if (dto.journeyStatus !== undefined) set('journeyStatus', parseJourneyManual(str(dto.journeyStatus)));
     set('probabilityNote', str(dto.probabilityNote));
     set('customerPhone', str(dto.customerPhone));
     set('closerId', str(dto.closerId));
