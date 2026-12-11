@@ -5,6 +5,18 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — A deal's follow-up task on the right day, and it rings at its time
+
+- **The wrong day:** the follow-up task a deal makes from its **Next follow-up** was put on the day before when the
+  follow-up was set between 00:00 and 06:59 (Bangkok). The task's date is a calendar day, and it was given the
+  moment in UTC. It now gets the Bangkok day.
+- **No ring:** the task now carries the follow-up's **time** as well, so the reminder that rings a task at its time
+  ("⏰ It is 10:00 — Follow up deal: …") rings for deal follow-ups too. It rings once, at that time. Saving the deal
+  again with the same follow-up does not ring it again; moving it to another time does.
+- **Existing tasks:** they are not changed in bulk. Each one is put right the next time its deal's follow-up is
+  saved, moved or handed to another seller.
+- Code: `deals/follow-up-task-when.rules.ts`, used by `DealsService.syncFollowUpTask`. No schema change.
+
 ## Unreleased — Commission: worked out from the Mango sales, day by day
 
 - **Reports › Commission** has a second view for managers and admins, **From Mango sales**, beside **Deal entries**.
