@@ -13,6 +13,9 @@ import { fromSatang, toSatang } from './requisition.pricing';
 
 /** The audit entity every History row about a flow-2 request is written under. */
 export const REQUISITION_ENTITY = 'material_requisition';
+/** What the administrators' changes are filed under in the audit trail (the History drawer on the requisitions page reads these). */
+export const ASSIGNMENT_ENTITY = 'material_role_assignment';
+export const SETTING_ENTITY = 'material_setting';
 
 export const STAGES = [
   'draft', 'pending_l1', 'pending_l2', 'revision_requested', 'approved', 'preparing', 'ready',

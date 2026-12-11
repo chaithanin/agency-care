@@ -14,7 +14,7 @@ const TH: Record<string, string> = {
   'Partly handed over': 'ส่งมอบบางส่วน', 'Handed over — confirm receipt': 'ส่งมอบแล้ว — โปรดยืนยันการรับ', 'Completed': 'เสร็จสมบูรณ์',
   'Rejected': 'ไม่อนุมัติ', 'Cancelled': 'ยกเลิก',
   // availability
-  'Available': 'มีของ', 'Low stock': 'เหลือน้อย', 'Out of stock': 'หมด',
+  'avail.available': 'มีของ', 'avail.low': 'เหลือน้อย', 'avail.out': 'หมด',
   // portal
   'portal.title': 'ขอเบิกสื่อการตลาด', 'portal.catalogue': 'เลือกสื่อ', 'portal.mine': 'ใบขอเบิกของฉัน', 'portal.logout': 'ออกจากระบบ',
   'portal.project': 'โครงการ', 'portal.noProject': 'ยังไม่มีโครงการที่ขอเบิกได้ — โปรดติดต่อทีมการตลาด', 'portal.projectNoStock': 'โครงการนี้ยังไม่เปิดให้เบิก',
@@ -48,6 +48,10 @@ const TH: Record<string, string> = {
   'admin.add': 'เพิ่ม', 'admin.closeIt': 'ปิดสิทธิ์', 'admin.items': 'สื่อที่เปิดให้เอเจนซี่เห็น', 'admin.visible': 'เปิดให้เห็น', 'admin.pricing': 'ราคา', 'admin.unitPrice': 'ราคา/หน่วย',
   'admin.priceIncl': 'ราคารวม VAT', 'admin.vatApplies': 'คิด VAT', 'admin.maxPer': 'สูงสุดต่อใบ', 'admin.lowAt': 'เหลือน้อยเมื่อ ≤', 'admin.warehouses': 'คลังของแต่ละโครงการ', 'admin.linkedProject': 'โครงการ',
   'admin.none': '— ไม่ผูก —', 'admin.approverL1': 'ผู้อนุมัติขั้น 1', 'admin.approverL2': 'ผู้อนุมัติขั้น 2 (การตลาด)', 'admin.finance': 'การเงิน',
+  'rep.title': 'รายงาน', 'rep.from': 'ตั้งแต่วันที่', 'rep.to': 'ถึงวันที่', 'rep.download': 'ดาวน์โหลด', 'rep.requests': 'ใบขอเบิก', 'rep.lines': 'รายการสื่อ', 'rep.payments': 'การชำระเงิน', 'rep.handovers': 'การส่งมอบ',
+  'rep.total': 'ใบขอเบิกในช่วงนี้', 'rep.billed': 'ยอดที่เรียกเก็บ (รวม VAT)', 'rep.paid': 'รับชำระแล้ว', 'rep.paymentStatus': 'สถานะการชำระ (ใบมีค่าใช้จ่าย)', 'rep.unpaid': 'ยังไม่ชำระ', 'rep.partial': 'ชำระบางส่วน', 'rep.settled': 'ชำระครบ',
+  'rep.byStage': 'จำนวนตามสถานะ', 'rep.open': 'งานค้างตอนนี้', 'rep.openNote': 'นับทุกใบที่ยังไม่จบ ไม่ขึ้นกับช่วงวันที่', 'rep.oldest': 'ค้างนานสุด', 'rep.days': 'วัน',
+  'rep.topItems': 'สื่อที่ถูกขอมากสุด', 'rep.topAgencies': 'เอเจนซี่ที่ขอมากสุด', 'rep.requestsCount': 'จำนวนใบ',
   'admin.l1Note': 'ขั้น 1 ใช้ผู้จัดการ Agency Support ที่ดูแลเอเจนซี่นั้นก่อน; รายการที่ตั้งตรงนี้ใช้เมื่อไม่มีผู้ดูแล',
 };
 
@@ -59,6 +63,7 @@ export function useM() {
 
 /** English for the dotted keys (a plain English sentence from the server is its own key). */
 const EN: Record<string, string> = {
+  'avail.available': 'Available', 'avail.low': 'Low stock', 'avail.out': 'Out of stock',
   'portal.title': 'Request marketing materials', 'portal.catalogue': 'Choose materials', 'portal.mine': 'My requests', 'portal.logout': 'Sign out',
   'portal.project': 'Project', 'portal.noProject': 'No project you can request for yet — please contact the marketing team', 'portal.projectNoStock': 'This project is not open for requests yet',
   'portal.search': 'Search materials', 'portal.all': 'All', 'portal.free': 'Free', 'portal.paid': 'Paid', 'portal.exVat': 'excl. VAT', 'portal.inVat': 'incl. VAT',
@@ -89,6 +94,10 @@ const EN: Record<string, string> = {
   'admin.add': 'Add', 'admin.closeIt': 'Close', 'admin.items': 'Materials agencies can see', 'admin.visible': 'Visible', 'admin.pricing': 'Pricing', 'admin.unitPrice': 'Unit price',
   'admin.priceIncl': 'Price includes VAT', 'admin.vatApplies': 'VAT applies', 'admin.maxPer': 'Max per request', 'admin.lowAt': 'Low when ≤', 'admin.warehouses': 'Warehouse of each project', 'admin.linkedProject': 'Project',
   'admin.none': '— not linked —', 'admin.approverL1': 'Level-1 approver', 'admin.approverL2': 'Level-2 approver (Marketing)', 'admin.finance': 'Finance',
+  'rep.title': 'Reports', 'rep.from': 'From', 'rep.to': 'To', 'rep.download': 'Download', 'rep.requests': 'requests', 'rep.lines': 'items', 'rep.payments': 'payments', 'rep.handovers': 'hand-overs',
+  'rep.total': 'Requests in this period', 'rep.billed': 'Billed (incl. VAT)', 'rep.paid': 'Received', 'rep.paymentStatus': 'Payment status (paid requests)', 'rep.unpaid': 'Unpaid', 'rep.partial': 'Part paid', 'rep.settled': 'Settled',
+  'rep.byStage': 'By status', 'rep.open': 'Open work now', 'rep.openNote': 'Every request not yet finished, whatever the dates', 'rep.oldest': 'oldest', 'rep.days': 'days',
+  'rep.topItems': 'Most requested materials', 'rep.topAgencies': 'Agencies asking most', 'rep.requestsCount': 'Requests',
   'admin.l1Note': 'Level 1 uses the Agency Support manager assigned to the agency first; entries here apply when there is none.',
 };
 

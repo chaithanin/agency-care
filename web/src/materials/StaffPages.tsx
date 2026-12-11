@@ -7,6 +7,7 @@ import {
 import { errMsg } from '../api/client';
 import { staff, type StaffAccess, type StaffRequest, type StaffRow } from './api';
 import AdminPanel from './AdminPanel';
+import ReportsPanel from './ReportsPanel';
 import { baht, dateOnly, dateTime, newKey, stageColor } from './format';
 import { useM } from './text';
 
@@ -43,7 +44,7 @@ function RowsTable({ rows }: { rows: StaffRow[] }) {
 export function StaffListPage() {
   const { m } = useM();
   const [access, setAccess] = useState<StaffAccess | null>(null);
-  const [tab, setTab] = useState<'inbox' | 'all' | 'settings'>('inbox');
+  const [tab, setTab] = useState<'inbox' | 'all' | 'reports' | 'settings'>('inbox');
   const [inbox, setInbox] = useState<StaffRow[] | null>(null);
   const [all, setAll] = useState<StaffRow[] | null>(null);
   const [stage, setStage] = useState('');
@@ -63,6 +64,7 @@ export function StaffListPage() {
       <Tabs value={tab} onChange={(_, v) => setTab(v)}>
         <Tab value="inbox" label={`${m('staff.inbox')}${inbox ? ` (${inbox.length})` : ''}`} />
         <Tab value="all" label={m('staff.all')} />
+        {(access.all || access.finance) && <Tab value="reports" label={m('rep.title')} />}
         {access.all && <Tab value="settings" label={m('staff.settings')} />}
       </Tabs>
       {tab === 'inbox' && (inbox ? <RowsTable rows={inbox} /> : <CircularProgress />)}
@@ -75,6 +77,7 @@ export function StaffListPage() {
           {all ? <RowsTable rows={all} /> : <CircularProgress />}
         </Stack>
       )}
+      {tab === 'reports' && (access.all || access.finance) && <ReportsPanel />}
       {tab === 'settings' && access.all && <AdminPanel />}
     </Stack>
   );
@@ -110,6 +113,7 @@ export function StaffDetailPage() {
 
   if (!r) return err ? <Alert severity="error">{err}</Alert> : <CircularProgress />;
   const level = r.can.decideLevel;
+  const nameOf: Record<string, string> = Object.fromEntries(r.lines.map((l) => [l.materialId, l.name]));
   const noteNeeded = dlg === 'return' || dlg === 'reject' || dlg === 'cancel';
   const stage = r.stage;
   const canIssue = r.can.fulfil && ['approved', 'preparing', 'ready', 'partially_issued'].includes(stage);
@@ -208,7 +212,7 @@ export function StaffDetailPage() {
       {r.handovers.length > 0 && (
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="subtitle2">{m('portal.handovers')}</Typography>
-          {r.handovers.map((h) => <Typography key={h.id} variant="body2">{dateTime(h.issuedAt)} — {h.lines.map((x) => `${x.name ?? x.materialId} × ${x.qty}`).join(', ')} · {h.issuedByName}</Typography>)}
+          {r.handovers.map((h) => <Typography key={h.id} variant="body2">{dateTime(h.issuedAt)} — {h.lines.map((x) => `${x.name ?? nameOf[x.materialId ?? ''] ?? x.materialId} × ${x.qty}`).join(', ')} · {h.issuedByName}</Typography>)}
         </Paper>
       )}
       {r.history.length > 0 && (
@@ -219,7 +223,7 @@ export function StaffDetailPage() {
       )}
 
       <Dialog open={dlg !== null} onClose={() => !busy && setDlg(null)} fullWidth maxWidth="sm">
-        <DialogTitle>{dlg === 'approve' ? m('staff.approve') : dlg === 'return' ? m('staff.return') : dlg === 'reject' ? m('staff.reject') : dlg === 'issue' ? m('staff.issue') : dlg === 'pay' ? m('staff.recordPayment') : m('staff.cancelApproved')}</DialogTitle>
+        <DialogTitle>{dlg === 'approve' ? m('staff.approve') : dlg === 'return' ? m('staff.return') : dlg === 'reject' ? m('staff.reject') : dlg === 'issue' ? m('staff.issue') : dlg === 'pay' ? m('staff.recordPayment') : dlg === 'cancel' ? m('staff.cancelApproved') : ''}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             {err && <Alert severity="error">{err}</Alert>}

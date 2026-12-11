@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException, 
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { recordAudit } from '../audit/audit-record';
+import { ASSIGNMENT_ENTITY, SETTING_ENTITY } from './requisition.rules';
 import { checkAssignment, checkItemSettings, checkSetting, SETTING_RULES } from './requisition.approvers';
 import { RequisitionRepo, newId } from './requisition.repo';
 import { toSatang } from './requisition.pricing';
@@ -44,14 +45,14 @@ export class RequisitionAdminService {
     if (dup.length) throw new ConflictException('That assignment already exists');
     const id = newId('r');
     await db.$executeRaw`INSERT INTO "material_role_assignments" ("id","role_key","user_id","agency_id","project_id","created_by") VALUES (${id}, ${roleKey}, ${userId}, ${agencyId}, ${projectId}, ${adminId})`;
-    recordAudit(this.audit, adminId, 'create', 'material_role_assignment', id, { name: roleKey, after: { userId, agencyId, projectId } });
+    recordAudit(this.audit, adminId, 'create', ASSIGNMENT_ENTITY, id, { name: roleKey, after: { userId, agencyId, projectId } });
     return { id, roleKey, userId, agencyId, projectId };
   }
 
   async closeAssignment(adminId: string, id: string) {
     const done = await this.repo.prisma.$executeRaw`UPDATE "material_role_assignments" SET "is_active" = false, "deactivated_by" = ${adminId}, "deactivated_at" = now() WHERE "id" = ${id} AND "is_active"`;
     if (done !== 1) throw new NotFoundException('Assignment not found, or already closed');
-    recordAudit(this.audit, adminId, 'delete', 'material_role_assignment', id, { note: 'closed' });
+    recordAudit(this.audit, adminId, 'delete', ASSIGNMENT_ENTITY, id, { note: 'closed' });
     return { id, isActive: false };
   }
 
@@ -68,7 +69,7 @@ export class RequisitionAdminService {
     await this.repo.prisma.$executeRaw`
       INSERT INTO "material_settings" ("key","value","updated_by") VALUES (${key}, ${c.value}, ${adminId})
       ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value", "updated_by" = EXCLUDED."updated_by", "updated_at" = now()`;
-    recordAudit(this.audit, adminId, 'update', 'material_setting', key, { name: key, changes: ['value'], before: { value: before }, after: { value: c.value } });
+    recordAudit(this.audit, adminId, 'update', SETTING_ENTITY, key, { name: key, changes: ['value'], before: { value: before }, after: { value: c.value } });
     return { key, value: c.value };
   }
 

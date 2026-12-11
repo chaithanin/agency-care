@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Post, Put, Query, Res, UseGuards } from '@nestjs/common';
+import { RequisitionReportService } from './reports.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { InternalOnlyGuard } from '../common/internal-only.guard';
@@ -90,5 +91,25 @@ export class RequisitionAdminController {
   @Get('warehouses') warehouses() { return this.svc.warehouses(); }
   @Put('warehouses/:id/project') link(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() b: { projectId?: unknown }) {
     return this.svc.linkWarehouse(u.id, id, typeof b?.projectId === 'string' && b.projectId.trim() ? b.projectId.trim() : null);
+  }
+}
+
+/** Reports for management and Finance: a dashboard summary and a spreadsheet. Read-only; the service decides who may. */
+@UseGuards(InternalOnlyGuard)
+@Controller('marketing-requisitions-reports')
+export class RequisitionReportController {
+  constructor(private readonly svc: RequisitionReportService, private readonly inv: InventoryService) {}
+
+  @Get('summary')
+  async summary(@CurrentUser() u: RequestUser, @Query('from') from?: string, @Query('to') to?: string) { return this.svc.summary(await staffActor(this.inv, u), from, to); }
+
+  @Get('export.xlsx')
+  async export(@CurrentUser() u: RequestUser, @Query('kind') kind: string, @Query('from') from: string | undefined, @Query('to') to: string | undefined,
+    @Res() res: { setHeader(k: string, v: string): unknown; send(b: Buffer): unknown }) {
+    const out = await this.svc.workbook(await staffActor(this.inv, u), kind, from, to);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${out.fileName}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(out.bytes);
   }
 }

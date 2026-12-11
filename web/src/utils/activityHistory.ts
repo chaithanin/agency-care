@@ -126,6 +126,11 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/(?:assignment-planner|auto-assign|quick-assign)(?:\/|$)/, label: 'Assignments', entities: ['agency', 'assignment_plan'] },
   { re: /^\/advertising\/([^/]+)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'], record: ['advertising_request'] },
   { re: /^\/advertising(?:\/|$)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'] },
+  // Marketing requisitions (flow 2): who approved, handed over and was paid is in the request's own trail; the settings the administrators change are listed beside it
+  { re: /^\/marketing-requisitions\/([^/]+)/, label: 'Marketing requisitions', entities: ['material_requisition', 'material_role_assignment', 'material_setting', 'posm_item', 'stock_location'], record: ['material_requisition'] },
+  { re: /^\/marketing-requisitions(?:\/|$)/, label: 'Marketing requisitions', entities: ['material_requisition', 'material_role_assignment', 'material_setting', 'posm_item', 'stock_location'] },
+  // the one-time sign-in page an agency lands on from the booking system: nothing is recorded there
+  { re: /^\/sso\/booking(?:\/|$)/, label: 'Booking sign-in', entities: NONE },
   { re: /^\/material-requests\/([^/]+)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'], record: ['material_request'] },
   { re: /^\/material-requests(?:\/|$)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'] },
   { re: /^\/promotions(?:\/|$)/, label: 'Promotions', entities: ['promotion'] },
@@ -251,6 +256,7 @@ export function linkOf(entity: string, id: string | null | undefined, pipeline?:
     case 'purchase_request': return `/pr/${e}`;
     case 'advertising_request': return `/advertising/${e}`;
     case 'material_request': return `/material-requests/${e}`;
+    case 'material_requisition': return `/marketing-requisitions/${e}`;
     case 'visit_plan': return `/visits/${e}`;
     case 'ad_draft': return `/marketing/drafts/${e}`;
     case 'agency_promotion': return `/agency-care/promotions/${e}`;
