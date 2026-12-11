@@ -95,6 +95,14 @@ describe('HTTP layer: auth, roles, public flow', () => {
     expect((await call('POST', `/events/${id2}/checkin/scan`, { user: 'read_only', body: { token } })).status).toBe(403); // read-only accounts cannot write
   });
 
+  it('banner: only https or bundled /event-banners paths are accepted and the public page gets it', async () => {
+    const bad = await call('PATCH', `/events/${evId}`, { user: 'admin', body: { bannerUrl: 'javascript:alert(1)' } });
+    expect(bad.status).toBe(400);
+    const ok = await call('PATCH', `/events/${evId}`, { user: 'admin', body: { bannerUrl: '/event-banners/loveit-showroom.webp' } });
+    expect(ok.status).toBe(200);
+    expect((await call('GET', `/public/events/${slug}`)).json.bannerUrl).toBe('/event-banners/loveit-showroom.webp');
+  });
+
   it('reports export is admin-only and the files are well-formed', async () => {
     expect((await call('GET', `/events/${evId}/reports/attendance?format=csv`, { user: 'sales' })).status).toBe(403);
     expect((await call('GET', `/events/${evId}/reports/attendance?format=pdf`, { user: 'admin' })).status).toBe(400);

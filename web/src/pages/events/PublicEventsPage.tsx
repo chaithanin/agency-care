@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { Alert, Button, Card, CardContent, Chip, CircularProgress, Stack, Typography } from '@mui/material';
+import { Alert, Button, Card, CardContent, CardMedia, Chip, CircularProgress, Stack, Typography } from '@mui/material';
 import { pub, fmtDate, evErr, type PublicEvent } from '../../api/events';
 import PublicShell, { usePubLang } from './PublicShell';
 
@@ -16,6 +16,7 @@ function List() {
     <Stack spacing={2}>
       {items.map((e) => (
         <Card key={e.id} variant="outlined">
+          {e.bannerUrl && <CardMedia component="img" image={e.bannerUrl} alt={lang === "th" ? e.nameTh : e.nameEn} />}
           <CardContent>
             <Typography variant="h6">{lang === 'th' ? e.nameTh : e.nameEn}</Typography>
             <Typography color="text.secondary" variant="body2">{fmtDate(e.startsAt, lang)}{e.venue ? ` · ${e.venue}` : ''}</Typography>

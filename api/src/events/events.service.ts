@@ -58,6 +58,9 @@ export class EventsService {
     set('descriptionEn', str(b.descriptionEn, 'descriptionEn', { max: 5000, optional: true }));
     set('venue', str(b.venue, 'venue', { max: 300, optional: true }));
     set('mapUrl', str(b.mapUrl, 'mapUrl', { max: 500, optional: true }));
+    const banner = str(b.bannerUrl, 'bannerUrl', { max: 500, optional: true });
+    if (banner && !/^(https:\/\/|\/event-banners\/)/.test(banner)) throw bad('VALIDATION', 'bannerUrl must be https:// or /event-banners/...', { field: 'bannerUrl' });
+    set('bannerUrl', banner);
     set('startsAt', date(req(b.startsAt, 'startsAt'), 'startsAt', partial));
     set('endsAt', date(req(b.endsAt, 'endsAt'), 'endsAt', partial));
     set('registrationStartsAt', date(b.registrationStartsAt, 'registrationStartsAt', true));
