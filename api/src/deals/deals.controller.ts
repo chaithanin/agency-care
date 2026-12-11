@@ -2,9 +2,11 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestj
 import { DealsService } from './deals.service';
 import { SellerLinkService } from './seller-link.service';
 import { DepartedDealsService } from './departed-deals.service';
+import { DealCalendarService } from './deal-calendar.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 import { CreateTaskDto } from '../task/dto/task.dto';
+import { BOOKING_REGISTER_ROLES } from '../booking/booking-list.rules';
 
 @Controller('deals')
 export class DealsController {
@@ -12,6 +14,7 @@ export class DealsController {
     private service: DealsService,
     private sellerLinks: SellerLinkService,
     private departed: DepartedDealsService,
+    private calendarSvc: DealCalendarService,
   ) {}
 
   /**
@@ -104,6 +107,37 @@ export class DealsController {
   }
 
   /**
+   * The board as a month (owner, 2026-12-09, 57.jpg: "Calendar view in the Online Pipeline: customer
+   * plans, follow-ups and activities"). The board's own filters, and the board's own deals: they are
+   * read through the board's query, sight rule included (deal-calendar.service.ts). Every internal
+   * role that opens the board; an outside agency account does not.
+   */
+  @Roles('admin', 'manager', 'super_admin', 'closer', 'sales', 'staff', 'read_only')
+  @Get('calendar')
+  calendar(
+    @CurrentUser() user: RequestUser,
+    @Query('month') month?: string,
+    @Query('owner') owner?: string,
+    @Query('saleId') saleId?: string,
+    @Query('closerId') closerId?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('project') project?: string,
+    @Query('label') label?: string,
+    @Query('labels') labels?: string,
+    @Query('nextAction') nextAction?: string,
+    @Query('q') q?: string,
+    @Query('probability') probability?: string,
+    @Query('stages') stages?: string,
+    @Query('dateField') dateField?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('missing') missing?: string,
+    @Query('pipeline') pipeline?: string,
+  ) {
+    return this.calendarSvc.month(user, { month, owner, saleId, closerId, agencyId, project, label, labels, nextAction, q, probability, stages, dateField, dateFrom, dateTo, missing, pipeline });
+  }
+
+  /**
    * Who has to fix what before the grace period runs out (owner, 2026-10-29).
    *
    * Read-only and no filters: the whole point is one number everybody argues from, and a summary
@@ -114,8 +148,10 @@ export class DealsController {
     return this.service.incompleteSummary(user);
   }
 
-  // #10 — Closed Deals module
+  // #10 — Closed Deals module. It is the Sold tab of Booking, which is management's (2026-12-09):
+  // the same roles as the rest of that page. A seller's own won deals stay on the Deals board.
   @Get('closed')
+  @Roles(...BOOKING_REGISTER_ROLES)
   closed(
     @CurrentUser() user: RequestUser,
     @Query('q') q?: string,
@@ -143,6 +179,7 @@ export class DealsController {
   }
 
   @Post('closed/:id/restore')
+  @Roles(...BOOKING_REGISTER_ROLES)
   restore(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.service.restoreDeal(user, id);
   }
@@ -155,12 +192,16 @@ export class DealsController {
 
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() body: Record<string, unknown>) {
-    return this.service.create(user, body);
+    // `_system` is the server's own flag (Lead Registration creating a deal): it skips the agency
+    // gate and the customer check, so a request may not claim it.
+    const { _system: _ignored, ...dto } = body ?? {};
+    return this.service.create(user, dto);
   }
 
+  /** Customers to link to a deal: only those in the caller's sight (common/customer-sight.ts). */
   @Get('lead-search')
-  leadSearch(@Query('q') q?: string) {
-    return this.service.leadSearch(q ?? '');
+  leadSearch(@CurrentUser() user: RequestUser, @Query('q') q?: string) {
+    return this.service.leadSearch(user, q ?? '');
   }
 
   @Post('import-venio')
@@ -206,8 +247,15 @@ export class DealsController {
     @Query('dateField') dateField?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
+    /** sales | online | all (default): the board the report is opened from - pipeline.rules.ts */
+    @Query('pipeline') pipeline?: string,
+    /** The board's search words (deal-search.rules.ts). */
+    @Query('q') q?: string,
+    /** The deals behind one number: a row's `key` ('' = the Total line) and a column key or `customers`. */
+    @Query('row') row?: string,
+    @Query('col') col?: string,
   ) {
-    return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo });
+    return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo, pipeline, q, row, col });
   }
 
   // ส่ง deal เข้า CTN Booking system (Google Sheet) — Manager/Admin only (ไม่รวม closer/sales)

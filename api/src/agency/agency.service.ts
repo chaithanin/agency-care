@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
+import { CustomerSightService, agencySightWhere } from '../common/customer-sight';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import { seenBy } from '../task/task-private.rules';
 
@@ -48,9 +49,11 @@ import {
   unpricedOpenDeals,
 } from './relationship.rules';
 import {
-  SALE_DATE_BASIS, STAFF_SALES_BASIS, agentNamedWhere, byAgency, countsByAgency, hasAnyFigure, masterFigures,
-  staffSalesOf, wonDealFigures, type MasterFigures, type WonDealRow,
+  MASTER_BASIS, MASTER_RECORDS_MAX, SALE_DATE_BASIS, STAFF_SALES_BASIS, agentNamedWhere, byAgency, countsByAgency,
+  dealProjectName, hasAnyFigure, masterFigures, masterWhere, saleDateOf, staffSalesOf, wonDealFigures,
+  type ContactKind, type MasterFigures, type MasterRecordKind, type MasterRecordPerson, type MasterRecordRow, type WonDealRow,
 } from './agency-master.rules';
+import { bangkokDayOf, calendarDayOf, dayInPeriod, type MasterPeriod } from './master-period.rules';
 
 /**
  * What the "with us" figures read from a won deal - the agency page, the Master Agency list and the
@@ -222,17 +225,27 @@ export class AgencyService {
   }
 
   /**
-   * Agencies for a picker (FR04). See the controller for why this is not scoped to the caller.
+   * Agencies for a picker (FR04), within the caller's sight since 2026-12-10.
    *
    * Searches the four things a person actually knows when they are looking for an agency: its
    * name, its code, the alias it trades under, and a phone number. `GET /agencies` searches only
    * name and code, which is the second half of the reported complaint - "search by agency name,
    * alias or phone" could not be done because two of those three were not searched.
    *
-   * A blank query returns the first page rather than everything, so the picker opens with
-   * something in it instead of looking broken.
+   * The owner's rule of 2026-12-10 ("every seller can only see this customer and agency list, only
+   * if we add him to deals") narrows it, but one flow still has to FIND an agency that is not yours:
+   * a transfer or share request is a request for somebody else's agency. So:
+   *
+   *   - an agency in your sight comes back as before: code, name, alias and who holds it, matched
+   *     on name, code, alias or phone;
+   *   - any other agency comes back as its id and name only (`inSight: false`), matched on its name
+   *     or code - never on a phone or an alias, so a search cannot tell you whose number it is - and
+   *     with no holder.
+   *
+   * A blank query returns the first page of your own agencies, so the picker opens with something
+   * in it instead of looking broken. A manager sees every agency in full, as before.
    */
-  async options(q?: string) {
+  async options(user: RequestUser, q?: string) {
     const term = String(q ?? '').trim();
     const where: Prisma.AgencyWhereInput = term
       ? {
@@ -244,8 +257,9 @@ export class AgencyService {
           ],
         }
       : {};
+    const mine = await this.viewerScope(user);
     const rows = await this.prisma.agency.findMany({
-      where,
+      where: mine ? { AND: [where, mine] } : where,
       orderBy: { name: 'asc' },
       take: 30,
       select: {
@@ -257,54 +271,57 @@ export class AgencyService {
         },
       },
     });
-    return rows.map((a) => ({
+    const yours = rows.map((a) => ({
       id: a.id,
-      code: a.code,
+      code: a.code as string | null,
       name: a.name,
       alias: a.customerAlias,
       ownerId: a.assignments[0]?.employee?.id ?? null,
       ownerName: a.assignments[0]?.employee?.name ?? null,
+      inSight: true,
     }));
+    if (!mine || !term || yours.length >= 30) return yours;
+
+    // Somebody else's agency, for a transfer request: which one it is, and nothing about it.
+    const others = await this.prisma.agency.findMany({
+      where: {
+        AND: [
+          { NOT: mine },
+          { OR: [{ name: { contains: term, mode: 'insensitive' } }, { code: { contains: term, mode: 'insensitive' } }] },
+        ],
+      },
+      orderBy: { name: 'asc' },
+      take: 30 - yours.length,
+      select: { id: true, name: true },
+    });
+    return [
+      ...yours,
+      ...others.map((a) => ({ id: a.id, code: null, name: a.name, alias: null, ownerId: null, ownerName: null, inSight: false })),
+    ];
+  }
+
+  /** Built here rather than injected, so the many tests that construct this service still can. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
   }
 
   /**
-   * Which agencies this viewer may see, as a `where.assignments` clause — or null for everything.
+   * Which agencies this viewer may see, as a `where` - or null for every agency.
    *
-   * RBAC: sales → own assignments, closer → the team's, manager/super_admin/admin → everything.
-   * The rule itself lives in common/work-visibility.ts; this turns it into a Prisma filter.
+   * The shared sight (common/customer-sight.ts; owner, 2026-12-10): a manager, super_admin or admin
+   * sees every agency; anybody else the agencies assigned to them, the agencies of the deals they
+   * are on, and - only for the leader set on a team (`Team.leaderId`) - that team's. The closer ROLE
+   * no longer widens it: this used to give a closer their whole team by role, which the owner ended
+   * the same day.
    *
-   * It is a method rather than two copies because of what the copies cost last time. This logic
-   * was once the NARROWEST of four hand-written versions: it tested `role === 'closer'` only
-   * (missing a closer by position), read `Employee.teamId` only (missing `Team.leaderId`, so a
-   * closer who LEADS a team they are not filed under saw only their own agencies here while the
-   * Visit Matrix showed them the whole team), and resolved the employee by `userId` alone. A
-   * second endpoint answering the same question is exactly how that happened, so `picker` calls
-   * this and does not re-derive it.
-   *
-   * The no-team fallback is own-assignments rather than an error: `list` answers with a bare array
-   * that `agency-mobile/app/(tabs)/agencies.tsx` also reads, so there is nowhere in the response
-   * to put a reason. It is logged instead — an unplaced closer seeing a short list is the silent
-   * failure, and one line is what makes it findable. `forLog` names the caller so the line says
-   * which endpoint the person was looking at.
+   * One method, so `list`, `picker`, `options` and the other lists here cannot answer differently.
+   * Four hand-written copies of this rule were once how a team lead saw a different set of agencies
+   * on each screen. Put the result in an `AND`, so a search's `OR` cannot replace it.
    */
-  private async viewerScope(
-    user: RequestUser,
-    forLog: string,
-  ): Promise<Prisma.AgencyWhereInput['assignments'] | null> {
-    const level = await this.visibility.levelFor(user);
-    if (level === 'company') return null;
-
-    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
-    const scope = level === 'team' ? await this.visibility.teamEmployeeIds(user) : null;
-    if (scope) return { some: { isActive: true, employeeId: { in: scope } } };
-
-    if (level === 'team') {
-      this.logger.warn(
-        `${forLog}: ${user.id} leads no team — showing only their own agencies. Set a team on their employee record.`,
-      );
-    }
-    // '__none__' keeps an account with no employee record seeing an empty list rather than all
-    return { some: { isActive: true, employeeId: emp?.id ?? '__none__' } };
+  private async viewerScope(user: RequestUser | undefined): Promise<Prisma.AgencyWhereInput | null> {
+    if (!user) return null; // internal callers; every controller route passes the caller
+    return agencySightWhere(await this.sight.sightFor(user));
   }
 
   /**
@@ -315,13 +332,8 @@ export class AgencyService {
    * it reads a 121-column row plus an assignments-and-employee join for every agency. A dropdown
    * that renders `code — name` was paying all of it.
    *
-   * `GET /agencies/options` could not be used instead, for two reasons that are invisible from the
-   * name and would both have lost rows in silence:
-   *
-   *   · it is a type-ahead, capped at **30 rows** in the service, so a dropdown meant to hold
-   *     every agency would quietly have shown thirty;
-   *   · it applies **no visibility rule at all**, so a salesperson would have started seeing every
-   *     agency in the company in a list that is supposed to be theirs.
+   * `GET /agencies/options` could not be used instead: it is a type-ahead, capped at **30 rows**
+   * in the service, so a dropdown meant to hold every agency would quietly have shown thirty.
    *
    * Hence this: the same visibility rule as `list` (shared, above), the three fields a picker
    * renders, and a cap that reports itself.
@@ -331,17 +343,20 @@ export class AgencyService {
    * notice that a name is missing from a dropdown.
    */
   async picker(user: RequestUser, q?: string) {
-    const where: Prisma.AgencyWhereInput = {};
-    const scoped = await this.viewerScope(user, 'agency picker');
-    if (scoped) where.assignments = scoped;
+    const and: Prisma.AgencyWhereInput[] = [];
+    const scoped = await this.viewerScope(user);
+    if (scoped) and.push(scoped);
 
     const term = String(q ?? '').trim();
     if (term) {
-      where.OR = [
-        { name: { contains: term, mode: 'insensitive' } },
-        { code: { contains: term, mode: 'insensitive' } },
-      ];
+      and.push({
+        OR: [
+          { name: { contains: term, mode: 'insensitive' } },
+          { code: { contains: term, mode: 'insensitive' } },
+        ],
+      });
     }
+    const where: Prisma.AgencyWhereInput = { AND: and };
 
     const [items, total] = await Promise.all([
       this.prisma.agency.findMany({
@@ -366,9 +381,10 @@ export class AgencyService {
       ];
     }
 
-    const scoped = await this.viewerScope(user, 'agency list');
-    if (scoped) where.assignments = scoped;
-    // Closer เห็นของทั้งทีม — ต้องแยกได้ว่าอันไหนของตัวเอง อันไหนของลูกทีม
+    // In an AND, so the search's OR above cannot replace it
+    const scoped = await this.viewerScope(user);
+    if (scoped) where.AND = [scoped];
+    // A team lead sees their team's and everybody sees their deals' agencies - tell their own apart
     const meEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
     const myEmployeeId = meEmp?.id ?? null;
 
@@ -422,7 +438,7 @@ export class AgencyService {
       const owners = a.assignments.map((x) => x.employeeId);
       return {
         ...a,
-        // 'mine' = ตัวเองดูแล, 'team' = คนอื่นในทีมดูแล (ใช้แยกรายการฝั่ง closer)
+        // 'mine' = assigned to them; 'team' = somebody else holds it (their team's, or a deal's agency)
         ownership: myEmployeeId && owners.includes(myEmployeeId) ? 'mine' : 'team',
         ownerNames: a.assignments.map((x) => x.employee?.name).filter(Boolean),
         lastVisitDate: a.visitPlans[0]?.planDate?.toISOString().slice(0, 10) ?? null,
@@ -560,12 +576,14 @@ export class AgencyService {
     return { ok: true };
   }
 
-  // Phase 7: สรุป pipeline (จำนวนต่อ stage + tier)
-  async pipelineStats() {
+  // Phase 7: สรุป pipeline (จำนวนต่อ stage + tier) — of the agencies in the caller's sight (2026-12-10)
+  async pipelineStats(user?: RequestUser) {
+    const scoped = await this.viewerScope(user);
+    const where: Prisma.AgencyWhereInput = { AND: [{ status: 'active' }, ...(scoped ? [scoped] : [])] };
     const [byStage, byTier, total] = await Promise.all([
-      this.prisma.agency.groupBy({ by: ['pipelineStage'], where: { status: 'active' }, _count: { _all: true } }),
-      this.prisma.agency.groupBy({ by: ['tier'], where: { status: 'active' }, _count: { _all: true } }),
-      this.prisma.agency.count({ where: { status: 'active' } }),
+      this.prisma.agency.groupBy({ by: ['pipelineStage'], where, _count: { _all: true } }),
+      this.prisma.agency.groupBy({ by: ['tier'], where, _count: { _all: true } }),
+      this.prisma.agency.count({ where }),
     ]);
     return {
       total,
@@ -581,11 +599,14 @@ export class AgencyService {
     return row;
   }
 
-  async focusList() {
+  /** The focus list, of the agencies in the caller's sight (owner, 2026-12-10); a manager's is everybody's. */
+  async focusList(user?: RequestUser) {
+    const scoped = await this.viewerScope(user);
     const rows = await this.prisma.agency.findMany({
       where: {
         status: 'active',
         OR: [{ isFocus: true }, { gradeRelationship: { in: ['A', 'A+'] } }],
+        ...(scoped ? { AND: [scoped] } : {}),
       },
       select: {
         id: true, code: true, name: true, zone: true, tier: true, isFocus: true,
@@ -614,8 +635,14 @@ export class AgencyService {
     });
   }
 
-  // ตรวจ duplicate ก่อนสร้าง — คืน array ของรายการที่น่าสงสัย
-  async checkDuplicate(name: string, phone?: string, email?: string, taxId?: string, excludeId?: string) {
+  /**
+   * ตรวจ duplicate ก่อนสร้าง — คืน array ของรายการที่น่าสงสัย
+   *
+   * It still searches EVERY agency, because a duplicate is a duplicate whoever holds it. Since the
+   * owner's rule of 2026-12-10 a hit outside the caller's sight says only that it exists and its
+   * name (`inSight: false`) - no code, phone, email, status or who added it.
+   */
+  async checkDuplicate(name: string, phone?: string, email?: string, taxId?: string, excludeId?: string, user?: RequestUser) {
     const notSelf = excludeId ? { id: { not: excludeId } } : {};
     const duplicates = (name?.trim() || phone || email)
       ? await this.prisma.agency.findMany({
@@ -655,7 +682,19 @@ export class AgencyService {
         }).catch(() => [] as any[])
       : [];
 
-    return { duplicates, taxIdTaken, phoneDuplicates };
+    const scoped = await this.viewerScope(user);
+    if (!scoped) return { duplicates, taxIdTaken, phoneDuplicates };
+    const ids = [...new Set([...duplicates.map((d) => d.id), ...phoneDuplicates.map((d: { id: string }) => d.id), ...(taxIdTaken ? [taxIdTaken.id] : [])])];
+    const seen = new Set(ids.length
+      ? (await this.prisma.agency.findMany({ where: { AND: [{ id: { in: ids } }, scoped] }, select: { id: true } })).map((a) => a.id)
+      : []);
+    // Out of sight: that it exists and what it is called, nothing more
+    const bare = (d: { id: string; name: string }) => ({ id: d.id, name: d.name, code: null, inSight: false });
+    return {
+      duplicates: duplicates.map((d) => (seen.has(d.id) ? { ...d, inSight: true } : bare(d))),
+      taxIdTaken: taxIdTaken && (seen.has(taxIdTaken.id) ? { ...taxIdTaken, inSight: true } : bare(taxIdTaken)),
+      phoneDuplicates: phoneDuplicates.map((d: { id: string; name: string }) => (seen.has(d.id) ? { ...d, inSight: true } : bare(d))),
+    };
   }
 
   /**
@@ -677,7 +716,8 @@ export class AgencyService {
   }
 
   /** หัวข้อ 3-6 ครบหรือยัง (ใช้ทั้งใน Matrix และหน้า agency) */
-  async profileStatus(id: string) {
+  async profileStatus(id: string, user?: RequestUser) {
+    await this.assertAgencyAccess(id, user);
     const a = await this.prisma.agency.findUnique({ where: { id } });
     if (!a) throw new NotFoundException('Agency not found');
     const missing = missingAgencyProfile(a as never);
@@ -848,18 +888,15 @@ export class AgencyService {
     return files.some((f) => f.path === path);
   }
 
-  /** sales/staff แก้ได้เฉพาะ agency ที่ถูก assign ให้ตัวเอง — manager ขึ้นไปแก้ได้ทุกตัว */
+  /**
+   * Who may edit an agency (`PATCH :id`): managers, the seller it is assigned to, and the leader set
+   * on their team. Being on one of its deals opens it (assertAgencyAccess) but does not let you change
+   * it — the same line as for a customer. Kept as its own name because tests stub it.
+   * Before 2026-12-10 the closer role edited every agency and a seller only their assigned ones.
+   */
   private async assertCanEditAgency(agencyId: string, user?: RequestUser) {
     if (!user) return;
-    const role = (user.role ?? '') as string;
-    if (['manager', 'super_admin', 'admin', 'closer'].includes(role)) return;
-    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
-    const mine = emp && await this.prisma.agencyAssignment.findFirst({
-      where: { agencyId, employeeId: emp.id, isActive: true }, select: { id: true },
-    });
-    if (!mine) {
-      throw new BadRequestException('You can only edit agencies assigned to you');
-    }
+    await this.sight.assertAgency(user, agencyId, { deals: false });
   }
 
   // HR-00046 — log a communication action (WhatsApp / LINE opened) → shows in the agency timeline
@@ -1013,42 +1050,67 @@ export class AgencyService {
    * Management only (the controller), like the list itself: it is every agency's figures side by
    * side, which the owner called confidential. An agency with nothing to show is left out of the
    * answer rather than sent as a row of zeros; the page reads a missing agency as zeros.
+   *
+   * Over a period (2026-12-10, Agencies → Scores: "a from–to date search", "all years, a single
+   * year, or several years"): the same conditions with the period's dates added (`masterWhere`,
+   * master-period.rules), still in ten queries. No period is all time, exactly as before. A won deal
+   * is placed by the day it was sold; one with no date is counted under all time only, and
+   * `undatedWonLeftOut` says how many a period could not place. `lastContact` is the latest contact
+   * of any kind in the period - the Scores page's "no contact for N days".
    */
-  async masterStats() {
+  async masterStats(period: MasterPeriod | null = null) {
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
     const anyAgency = { not: null } as const;
+    const w = masterWhere(anyAgency, period);
     const [won, visits, callText, phone, office, attended, withVisit, leads] = await Promise.all([
       wonKeys.length
-        ? this.prisma.booking.findMany({
-            where: { agencyId: anyAgency, deletedAt: null, status: { in: wonKeys } },
-            select: { agencyId: true, ...WON_DEAL_SELECT },
-          })
+        ? this.prisma.booking.findMany({ where: w.won(wonKeys), select: { agencyId: true, ...WON_DEAL_SELECT } })
         : Promise.resolve([]),
-      this.prisma.visitPlan.groupBy({ by: ['agencyId'], where: physicalVisitWhere(), _count: { _all: true }, _max: { planDate: true } }),
-      this.prisma.visitPlan.groupBy({ by: ['agencyId'], where: callTextWhere(), _count: { _all: true } }),
-      this.prisma.callHistory.groupBy({ by: ['agencyId'], where: phoneCallsWeMadeWhere(anyAgency), _count: { _all: true } }),
-      this.prisma.officeVisit.groupBy({ by: ['agencyId'], where: officeVisitsOfAgencyWhere(anyAgency), _count: { _all: true } }),
-      this.prisma.appointment.findMany({
-        where: { agencyId: anyAgency, deletedAt: null, status: { in: [...ATTENDED_APPOINTMENT_STATUSES] } },
-        select: { id: true, agencyId: true },
-      }),
+      this.prisma.visitPlan.groupBy({ by: ['agencyId'], where: w.visits, _count: { _all: true }, _max: { planDate: true } }),
+      this.prisma.visitPlan.groupBy({ by: ['agencyId'], where: w.callText, _count: { _all: true }, _max: { planDate: true } }),
+      this.prisma.callHistory.groupBy({ by: ['agencyId'], where: w.phone, _count: { _all: true }, _max: { startedAt: true, createdAt: true } }),
+      this.prisma.officeVisit.groupBy({ by: ['agencyId'], where: w.office, _count: { _all: true }, _max: { visitAt: true } }),
+      this.prisma.appointment.findMany({ where: w.attended, select: { id: true, agencyId: true, apptDate: true } }),
       this.prisma.officeVisit.findMany({ where: { deletedAt: null, appointmentId: anyAgency }, select: { appointmentId: true } }),
-      this.prisma.customerLead.groupBy({ by: ['agencyId'], where: { agencyId: anyAgency }, _count: { _all: true } }),
+      this.prisma.customerLead.groupBy({ by: ['agencyId'], where: w.leads, _count: { _all: true }, _max: { createdAt: true } }),
     ]);
 
-    // `plan_date` is a calendar date (UTC midnight), so its day is the UTC one.
+    // A won deal belongs to the period it was SOLD in (SALE_DATE_BASIS). Undated: all time only.
+    const allWon = won as WonDealRow[];
+    const wonInPeriod = period ? allWon.filter((d) => dayInPeriod(saleDateOf(d)?.date, period)) : allWon;
+    const undatedWonLeftOut = period ? allWon.filter((d) => !saleDateOf(d)).length : 0;
+
+    // `plan_date` and `appt_date` are calendar dates (UTC midnight), so their day is the UTC one;
+    // the other columns are instants, read as Bangkok days.
     const lastVisitWeMade = new Map<string, string>();
     for (const g of visits) {
       const d = g._max?.planDate;
       if (g.agencyId && d) lastVisitWeMade.set(g.agencyId, new Date(d).toISOString().slice(0, 10));
     }
     const attendedAppointments = new Map<string, string[]>();
+    const lastAppointment = new Map<string, string>();
     for (const a of attended) {
       if (!a.agencyId) continue;
       attendedAppointments.set(a.agencyId, [...(attendedAppointments.get(a.agencyId) ?? []), a.id]);
+      const day = calendarDayOf(a.apptDate);
+      if (day && day > (lastAppointment.get(a.agencyId) ?? '')) lastAppointment.set(a.agencyId, day);
     }
+    // The latest day of each kind of contact, in lastContactOf's order (a tie is named by the first).
+    const lastContacts = new Map<string, { kind: ContactKind; date: string | null }[]>();
+    const contact = (agencyId: string | null, kind: ContactKind, date: string | null) => {
+      if (!agencyId || !date) return;
+      lastContacts.set(agencyId, [...(lastContacts.get(agencyId) ?? []), { kind, date }]);
+    };
+    for (const [id, day] of lastVisitWeMade) contact(id, 'visit', day);
+    for (const g of callText) contact(g.agencyId, 'call_text', calendarDayOf(g._max?.planDate));
+    // a phone call is dated by when it was made; the phone's upload time only when it sent none
+    for (const g of phone) contact(g.agencyId, 'phone_call', bangkokDayOf(g._max?.startedAt ?? g._max?.createdAt));
+    for (const g of office) contact(g.agencyId, 'visited_us', bangkokDayOf(g._max?.visitAt));
+    for (const [id, day] of lastAppointment) contact(id, 'visited_us', day);
+    for (const g of leads) contact(g.agencyId, 'customer', bangkokDayOf(g._max?.createdAt));
+
     const inputs = {
-      wonDeals: byAgency(await this.withProjectNames(won as WonDealRow[])),
+      wonDeals: byAgency(await this.withProjectNames(wonInPeriod)),
       visitsWeMade: countsByAgency(visits),
       lastVisitWeMade,
       callTextActivities: countsByAgency(callText),
@@ -1057,6 +1119,7 @@ export class AgencyService {
       attendedAppointments,
       appointmentIdsWithOfficeVisit: new Set(withVisit.map((v) => v.appointmentId).filter((x): x is string => !!x)),
       customersBrought: countsByAgency(leads),
+      lastContacts,
     };
     const ids = new Set<string>([
       ...inputs.wonDeals.keys(), ...inputs.visitsWeMade.keys(), ...inputs.callTextActivities.keys(),
@@ -1070,14 +1133,190 @@ export class AgencyService {
     }
     return {
       agencies,
-      basis: {
-        units: 'Won deals only, a deal counting its number of units. A held or cancelled unit is not a sale.',
-        saleDate: SALE_DATE_BASIS,
-        visits: 'Completed visits to the agency, not Call / Text activities.',
-        calls: PHONE_CALLS_BASIS,
-        customers: 'Leads registered to the agency.',
-      },
+      period: period ? { label: period.label, windows: period.windows } : null,
+      undatedWonLeftOut,
+      basis: MASTER_BASIS,
     };
+  }
+
+  /**
+   * The records behind one of an agency's master figures, over the same period (2026-12-10,
+   * Agencies → Scores: "every number clickable, opening the records behind it", "showing who did
+   * it, with faces").
+   *
+   * Read with the SAME conditions the figure was counted with (`masterWhere`), so the list holds
+   * exactly as many rows as the number said - for "calls" the Call / Text activities and the phone
+   * calls together, for "visitedUs" the office visits and the attended appointments without one.
+   * Each row names the people on it by the ids the record holds (employee or login), for their faces.
+   * Capped at MASTER_RECORDS_MAX rows, newest first; `truncated` says when the cap bit.
+   */
+  async masterRecords(agencyId: string, kind: MasterRecordKind, period: MasterPeriod | null = null) {
+    const w = masterWhere(agencyId, period);
+    const take = MASTER_RECORDS_MAX + 1;
+    const person = { select: { id: true, name: true, userId: true } } as const;
+    const empRef = (e: { id: string; name: string; userId: string | null } | null | undefined): MasterRecordPerson[] =>
+      e ? [{ name: e.name, employeeId: e.id, userId: e.userId }] : [];
+    let rows: MasterRecordRow[] = [];
+
+    if (kind === 'visits' || kind === 'calls') {
+      const plans = await this.prisma.visitPlan.findMany({
+        where: kind === 'visits' ? w.visits : w.callText,
+        select: {
+          id: true, planDate: true, planTime: true, workflowTemplate: true, actionType: true, purpose: true, outcome: true,
+          communicationType: true, communicationPlatform: true,
+          employee: person,
+          attendees: { select: { employee: person } },
+          report: { select: { summary: true } },
+        },
+        orderBy: [{ planDate: 'desc' }, { createdAt: 'desc' }],
+        take,
+      });
+      rows = plans.map((p) => ({
+        id: p.id,
+        source: 'plan',
+        date: calendarDayOf(p.planDate),
+        time: p.planTime ?? null,
+        type: kind === 'visits' ? 'Visit' : p.communicationType === 'text' ? 'Text' : 'Call',
+        who: [...empRef(p.employee), ...p.attendees.flatMap((a) => empRef(a.employee))],
+        title: kind === 'calls'
+          ? [p.communicationType === 'text' ? 'Text' : 'Call', p.communicationPlatform].filter(Boolean).join(' · ')
+          : (p.purpose?.length ? p.purpose.join(', ') : p.actionType) || 'Visit',
+        detail: p.report?.summary ?? null,
+        outcome: p.outcome ?? null,
+      }));
+      if (kind === 'calls') {
+        const calls = await this.prisma.callHistory.findMany({
+          where: w.phone,
+          select: { id: true, employeeId: true, contactName: true, startedAt: true, createdAt: true, durationSec: true },
+          orderBy: { createdAt: 'desc' },
+          take,
+        });
+        const emps = await this.employeesById(calls.map((c) => c.employeeId));
+        rows.push(...calls.map((c): MasterRecordRow => {
+          const at = c.startedAt ?? c.createdAt;
+          return {
+            id: c.id,
+            source: 'phone_call',
+            date: bangkokDayOf(at),
+            time: at ? at.toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }) : null,
+            type: 'Phone call',
+            who: empRef(c.employeeId ? emps.get(c.employeeId) : null),
+            title: c.contactName ? `Phone call to ${c.contactName}` : 'Phone call',
+            detail: c.durationSec != null ? `${Math.floor(c.durationSec / 60)} min ${c.durationSec % 60} s` : null,
+            outcome: null,
+          };
+        }));
+      }
+    } else if (kind === 'customers') {
+      const leads = await this.prisma.customerLead.findMany({
+        where: w.leads,
+        select: { id: true, name: true, createdAt: true, ownerIds: true, ownerName: true, primaryType: true, status: true, leadType: true },
+        orderBy: { createdAt: 'desc' },
+        take,
+      });
+      const emps = await this.employeesById(leads.flatMap((l) => l.ownerIds ?? []));
+      rows = leads.map((l) => {
+        const owners = (l.ownerIds ?? []).flatMap((id) => empRef(emps.get(id)));
+        return {
+          id: l.id,
+          source: 'customer',
+          date: bangkokDayOf(l.createdAt),
+          time: null,
+          type: 'Customer',
+          who: owners.length ? owners : l.ownerName ? [{ name: l.ownerName }] : [],
+          title: l.name,
+          detail: [l.primaryType, l.leadType].filter(Boolean).join(' · ') || null,
+          outcome: l.status ?? null,
+        };
+      });
+    } else if (kind === 'units') {
+      const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
+      const deals = wonKeys.length
+        ? await this.prisma.booking.findMany({
+            where: w.won(wonKeys),
+            select: { ...WON_DEAL_SELECT, id: true, bookingNo: true, saleId: true, customerName: true, agentName: true },
+          })
+        : [];
+      const named = await this.withProjectNames(deals);
+      const users = await this.usersById(named.map((d) => d.saleId));
+      rows = named
+        .map((d) => ({ d, on: saleDateOf(d) }))
+        .filter(({ on }) => !period || dayInPeriod(on?.date, period))
+        .map(({ d, on }): MasterRecordRow => ({
+          id: d.id,
+          source: 'deal',
+          date: on?.date ?? null,
+          time: null,
+          type: 'Sale',
+          who: d.saleId && users.get(d.saleId) ? [{ name: users.get(d.saleId) as string, userId: d.saleId }] : [],
+          title: [dealProjectName(d), d.unit ? `unit ${d.unit}` : null, `${d.unitCount ?? 1} unit${(d.unitCount ?? 1) === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+          detail: [d.bookingNo, d.customerName, d.agentName ? `agent ${d.agentName}` : null, on ? `dated by ${on.basis}` : 'no sale date recorded'].filter(Boolean).join(' · '),
+          outcome: null,
+          units: d.unitCount ?? 1,
+        }))
+        .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+    } else {
+      const [visits, appts] = await Promise.all([
+        this.prisma.officeVisit.findMany({
+          where: w.office,
+          select: { id: true, visitAt: true, customerName: true, purpose: true, saleId: true, saleIds: true },
+          orderBy: { visitAt: 'desc' },
+          take,
+        }),
+        this.prisma.appointment.findMany({
+          where: w.attended,
+          select: { id: true, apptDate: true, customerName: true, status: true, saleId: true },
+          orderBy: { apptDate: 'desc' },
+          take,
+        }),
+      ]);
+      const linked = appts.length
+        ? new Set((await this.prisma.officeVisit.findMany({
+            where: { deletedAt: null, appointmentId: { in: appts.map((a) => a.id) } },
+            select: { appointmentId: true },
+          })).map((v) => v.appointmentId))
+        : new Set<string | null>();
+      const users = await this.usersById([...visits.flatMap((v) => [v.saleId, ...(v.saleIds ?? [])]), ...appts.map((a) => a.saleId)]);
+      const userRefs = (ids: (string | null | undefined)[]): MasterRecordPerson[] =>
+        [...new Set(ids.filter((x): x is string => !!x))].flatMap((id) => (users.get(id) ? [{ name: users.get(id) as string, userId: id }] : []));
+      rows = [
+        ...visits.map((v): MasterRecordRow => ({
+          id: v.id, source: 'office_visit', date: bangkokDayOf(v.visitAt), time: null, type: 'Office visit',
+          who: userRefs([v.saleId, ...(v.saleIds ?? [])]), title: v.customerName, detail: v.purpose ?? null, outcome: null,
+        })),
+        // an appointment whose arrival made an office visit is that visit, listed once (theyVisitedUsCount)
+        ...appts.filter((a) => !linked.has(a.id)).map((a): MasterRecordRow => ({
+          id: a.id, source: 'appointment', date: calendarDayOf(a.apptDate), time: null, type: 'Appointment',
+          who: userRefs([a.saleId]), title: a.customerName || 'Appointment', detail: null, outcome: a.status,
+        })),
+      ].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+    }
+
+    const sorted = rows.sort((a, b) => `${b.date ?? ''}${b.time ?? ''}`.localeCompare(`${a.date ?? ''}${a.time ?? ''}`));
+    return {
+      agencyId,
+      kind,
+      period: period ? { label: period.label, windows: period.windows } : null,
+      truncated: sorted.length > MASTER_RECORDS_MAX,
+      rows: sorted.slice(0, MASTER_RECORDS_MAX),
+      basis: MASTER_BASIS,
+    };
+  }
+
+  /** Employees by id, as much as a face needs - one query for every id given. */
+  private async employeesById(ids: (string | null | undefined)[]) {
+    const list = [...new Set(ids.filter((x): x is string => !!x))];
+    const rows = list.length
+      ? await this.prisma.employee.findMany({ where: { id: { in: list } }, select: { id: true, name: true, userId: true } })
+      : [];
+    return new Map(rows.map((e) => [e.id, e]));
+  }
+
+  /** Logins by id, as names - one query for every id given. */
+  private async usersById(ids: (string | null | undefined)[]) {
+    const list = [...new Set(ids.filter((x): x is string => !!x))];
+    const rows = list.length ? await this.prisma.user.findMany({ where: { id: { in: list } }, select: { id: true, name: true } }) : [];
+    return new Map(rows.map((u) => [u.id, u.name]));
   }
 
   /**
@@ -1194,20 +1433,25 @@ export class AgencyService {
   }
 
   /**
-   * สิทธิ์เข้าถึง agency ระดับ record (ดูรายละเอียด/timeline/staff/commission/ไฟล์):
-   *   manager/super_admin/admin/closer → เข้าถึงได้ทั้งหมด
-   *   sales/staff → เฉพาะ agency ที่ถูก assign ให้ตัวเอง (active assignment)
-   * no-op เมื่อไม่ผูก user (internal callers) — controller ต้องส่ง user เข้ามาเสมอ
+   * May this person open this agency? The one question every `GET /agencies/:id` route and every
+   * `:id/*` sub-route asks (profile, ad context, relationship, timeline, staff, staff sales,
+   * commissions, profile status, files, the edit, and the writes a non-manager can reach).
+   *
+   * The shared sight (common/customer-sight.ts; owner, 2026-12-10, "own agencies only", replacing the
+   * 2026-12-09 decision that kept every profile open): managers every agency; anybody else an agency
+   * assigned to them, the agency of a deal they are on, and - for the leader set on a team - the
+   * team's. The closer role no longer opens every agency. Refuses with 403 `NOT_YOUR_AGENCY`.
+   *
+   * No-op without a user (internal callers) - every controller route passes the caller.
    */
   private async assertAgencyAccess(agencyId: string, user?: RequestUser) {
     if (!user) return;
-    const role = (user.role ?? '') as string;
-    if (['manager', 'super_admin', 'admin', 'closer'].includes(role)) return;
-    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
-    const mine = emp && await this.prisma.agencyAssignment.findFirst({
-      where: { agencyId, employeeId: emp.id, isActive: true }, select: { id: true },
-    });
-    if (!mine) throw new ForbiddenException('You can only access agencies assigned to you');
+    await this.sight.assertAgency(user, agencyId);
+  }
+
+  /** {@link assertAgencyAccess} for the controller, ahead of a write that takes no user. */
+  async assertCanOpen(agencyId: string, user: RequestUser): Promise<void> {
+    await this.assertAgencyAccess(agencyId, user);
   }
 
   async update(id: string, dto: UpdateAgencyDto, userId?: string, user?: RequestUser) {
@@ -1298,15 +1542,18 @@ export class AgencyService {
     });
   }
 
-  async getContractExpiryAlerts(): Promise<{ agencyId: string; name: string; expiry: Date; daysLeft: number }[]> {
+  /** Agreements running out within 90 days - of the agencies in the caller's sight (2026-12-10). */
+  async getContractExpiryAlerts(user?: RequestUser): Promise<{ agencyId: string; name: string; expiry: Date; daysLeft: number }[]> {
     const today = new Date();
     const in90 = new Date(today);
     in90.setDate(today.getDate() + 90);
+    const scoped = await this.viewerScope(user);
     const results = await this.prisma.agency.findMany({
       where: {
         agreementActive: true,
         agreementExpiry: { gte: today, lte: in90 },
         status: 'active',
+        ...(scoped ? { AND: [scoped] } : {}),
       },
       select: { id: true, name: true, agreementExpiry: true },
       orderBy: { agreementExpiry: 'asc' },
@@ -2023,9 +2270,11 @@ export class AgencyService {
     return updated;
   }
 
-  async listByApprovalStatus(status: string) {
+  /** The approval queue - of the agencies in the caller's sight; a manager's is everybody's (2026-12-10). */
+  async listByApprovalStatus(status: string, user?: RequestUser) {
+    const scoped = await this.viewerScope(user);
     return this.prisma.agency.findMany({
-      where: { approvalStatus: status },
+      where: { approvalStatus: status, ...(scoped ? { AND: [scoped] } : {}) },
       select: { id: true, code: true, name: true, zone: true, approvalStatus: true,
         createdAt: true, addedBy: { select: { name: true, code: true } } },
       orderBy: { createdAt: 'desc' },

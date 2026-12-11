@@ -28,6 +28,8 @@
  */
 import { MERGED_STAGE, LEGACY_STAGES } from '../common/report-status-stage';
 import { holdingSideOf } from '../deals/holding-bucket.rules';
+import { clean } from '../integrations/mango-re/mango-sales.rules';
+import { indexMango, matchDeal } from '../integrations/mango-re/deal-match.rules';
 
 /** Why an old customer came in. Order is the order the form shows them. */
 export const OLD_CUSTOMER_PURPOSES = [
@@ -164,6 +166,45 @@ export function reportComplete(
   return generic.length >= 1 && hasNote && !!text(v.result);
 }
 
+/**
+ * What a visit that is not Completed still lacks, in words - so the list says WHY it is pending
+ * (owner, 2026-12-10: "Lennie already made the report but it still shows as pending").
+ *
+ * Same fields as `reportComplete`. When every one of them is written and the visit is still open,
+ * what it lacks is its follow-up: since 2026-12-08 the save that finishes a report also needs the
+ * follow-up day and time (visit-follow-up.rules.ts), unless an old customer answered "No follow-up".
+ * With both already there, saving the report again finishes it. A Completed visit lacks nothing.
+ */
+export function reportMissing(
+  v: {
+    status?: string | null; purpose?: string | null; customerKind?: string | null; customerPurposes?: unknown;
+    note?: string | null; result?: string | null; followUpRequired?: boolean | null;
+    nextVisitDate?: Date | string | null; nextVisitTime?: string | null;
+  },
+  entryKeys: readonly string[],
+): string[] {
+  if (v.status === 'completed') return [];
+  const generic = String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+    .filter((t) => !entryKeys.includes(t));
+  const out: string[] = [];
+  if (isOldCustomerVisit(v)) {
+    const own = Array.isArray(v.customerPurposes) ? v.customerPurposes.filter((k) => !!text(k)) : [];
+    if (!own.length && !generic.length) out.push('purpose');
+    if (!text(v.note)) out.push('visit report');
+  } else {
+    if (!generic.length) out.push('purpose');
+    if (!text(v.note)) out.push('visit report');
+    if (!text(v.result)) out.push('result');
+  }
+  if (out.length) return out;
+  // Every part is written: what is left is the follow-up, or only the save that finishes it.
+  if (isOldCustomerVisit(v) && v.followUpRequired === false) return ['save again to finish'];
+  const hasDate = !!v.nextVisitDate && !(v.nextVisitDate instanceof Date && Number.isNaN(v.nextVisitDate.getTime()));
+  const hasTime = !!text(v.nextVisitTime);
+  if (!hasDate) return [hasTime ? 'follow-up date' : 'follow-up date and time'];
+  return [hasTime ? 'save again to finish' : 'follow-up time'];
+}
+
 // ── The purchased unit ───────────────────────────────────────────────────────
 
 export type PurchaseStatus = 'purchased' | 'reserved';
@@ -248,4 +289,345 @@ export function purchasedUnitLabel(u: {
     u.unit ? `Unit ${u.unit}` : 'Unit not recorded',
     u.propertyType || null,
   ].filter(Boolean).join(' · ');
+}
+
+/** One purchased unit, as the Office Visit form offers it and the report shows it. */
+export type PurchasedUnitView = {
+  /**
+   * The deal's id for a deal. For a sale that exists only in Mango it is the picker's key for that
+   * sale (`mango:<maincode>:<docno>`, see `mangoKeyOf`): the form sends it back as it sends a deal id,
+   * and the save turns it into the visit's unit text - it is never written to `bookingId`.
+   */
+  bookingId: string;
+  /** The deal's booking number; for a Mango sale its contract number, else its booking number. */
+  bookingNo: string;
+  leadId: string | null;
+  customerName: string | null;
+  customerPhone: string | null;
+  projectName: string | null;
+  /** Only when the deal has no project: the projects it was interested in. Never the project bought. */
+  interestedProjects: string[];
+  unit: string | null;
+  building: string | null;
+  floor: string | null;
+  propertyType: string | null;
+  purchaseStatus: PurchaseStatus | null;
+  purchaseStatusLabel: string | null;
+  label: string;
+  /** The deal was deleted since - or, for a Mango sale, it is no longer in the Mango copy. */
+  dealDeleted: boolean;
+  /** Where the unit was found: a deal entered here, or a sale only Mango has. */
+  source: 'deal' | 'mango';
+};
+
+// ── Whose units: the visit's customer (2026-12-10) ───────────────────────────
+//
+// "The purchased-unit dropdown does not find the customer's unit." It searched deals only, only the
+// ones the person recording the visit is on, and with an empty search only the deals filed under the
+// visit's lead. The people who record an old customer's visit are usually not the seller on that deal
+// (the customer walks into the office), the same person is often on two lead records, a deal can have
+// no lead at all, and a good share of sales exist only in Mango. Each of those showed an empty list.
+//
+// The rule now: whoever records a visit for a customer may see the units sold to THAT customer -
+// recognised by the lead the visit names, by an exact phone number, or by the exact name (titles and
+// word order aside). Recognising is not searching: a name has to be the customer's whole name, so a
+// person who is not management cannot list other customers' units by typing part of a name.
+
+/** Leading titles: English, the "K." / "Khun" the team writes, and Thai (often written joined on). */
+const NAME_TITLE = /^(?:(?:mr|mrs|ms|miss|mister|madam|dr|khun|kh|k)\.\s*|(?:mr|mrs|ms|miss|mister|madam|dr|khun)\s+|(?:นางสาว|นาง|นาย|คุณ|น\.ส\.)\s*)/i;
+
+/** What a form fills in when nobody typed a name - never anybody's identity. */
+const PLACEHOLDER_NAMES = ['walk-in customer', 'walk in customer', 'walk-in', 'customer', 'unknown', 'guest'];
+
+/**
+ * A customer's name as a comparable key: no title, no bracketed nickname, no punctuation, lower case,
+ * the words in a fixed order ("ZHURAVLEV GLEB" is "Mr. Gleb Zhuravlev"). Deliberately not fuzzy - a
+ * near match is a different person until somebody says otherwise. '' when there is nothing to compare:
+ * under three letters, or a placeholder such as "Walk-in customer".
+ *
+ * Thai vowels and tone marks are Unicode marks (`\p{M}`), so they are kept with the letters.
+ */
+export function customerNameKey(raw: unknown): string {
+  let s = clean(raw).replace(/\([^)]*\)/g, ' ').trim();
+  if (PLACEHOLDER_NAMES.includes(s.toLowerCase())) return '';
+  let before = '';
+  while (before !== s) { before = s; s = s.replace(NAME_TITLE, '').trim(); }
+  const words = s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+  const key = [...words].sort().join(' ');
+  return key.replace(/\s/g, '').length >= 3 ? key : '';
+}
+
+/**
+ * A phone number as a comparable key: its digits, with Thailand's country code read as the leading 0
+ * ("+66 81 234 5678" is "081-234-5678"). '' under eight digits - too short to be one person's number.
+ */
+export function phoneKey(raw: unknown): string {
+  let d = String(raw ?? '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('66') && d.length >= 10) d = `0${d.slice(2)}`;
+  return d.length >= 8 ? d : '';
+}
+
+/** The visit's customer, as the picker recognises them. */
+export interface CustomerAnchor {
+  /** The lead the visit names, and the other lead records of the same person. */
+  leadIds: string[];
+  nameKeys: string[];
+  phoneKeys: string[];
+}
+
+export function anchorOf(people: { name?: unknown; phones?: unknown[] }[], leadIds: (string | null | undefined)[] = []): CustomerAnchor {
+  return {
+    leadIds: [...new Set(leadIds.filter(Boolean) as string[])],
+    nameKeys: [...new Set(people.map((p) => customerNameKey(p.name)).filter(Boolean))],
+    phoneKeys: [...new Set(people.flatMap((p) => (p.phones ?? []).map(phoneKey)).filter(Boolean))],
+  };
+}
+
+export function anchorIsEmpty(a: CustomerAnchor): boolean {
+  return !a.leadIds.length && !a.nameKeys.length && !a.phoneKeys.length;
+}
+
+/**
+ * Is this person the visit's customer?
+ *
+ *  - the same lead, or the same phone number: yes.
+ *  - the same name: yes, unless both sides have a phone and the numbers differ - two "Mr. Sun"s with
+ *    two numbers are two customers. Only where a name may count at all (`nameCounts`): a deal filed
+ *    under a lead belongs to that lead's customer, so for a deal the name counts only when it has no
+ *    lead; the lead records themselves, and Mango (which keeps no phone), are matched by name.
+ */
+export function isAnchorCustomer(
+  p: { leadId?: string | null; name?: unknown; phones?: unknown[] },
+  a: CustomerAnchor,
+  nameCounts: boolean,
+): boolean {
+  if (p.leadId && a.leadIds.includes(p.leadId)) return true;
+  const phones = (p.phones ?? []).map(phoneKey).filter(Boolean);
+  if (phones.some((k) => a.phoneKeys.includes(k))) return true;
+  if (!nameCounts) return false;
+  const name = customerNameKey(p.name);
+  if (!name || !a.nameKeys.includes(name)) return false;
+  return !(phones.length && a.phoneKeys.length);
+}
+
+/**
+ * What the database is asked first, before the exact comparison above is made in memory: the longest
+ * word of each name (a stored name carries a title and punctuation the key does not), and the last
+ * four digits of each phone (a stored phone carries dashes and spaces; four digits in a row survive
+ * every way it is written).
+ */
+export function anchorPrefilter(a: CustomerAnchor): { nameWords: string[]; phoneTails: string[] } {
+  const nameWords = a.nameKeys
+    .map((k) => k.split(' ').sort((x, y) => y.length - x.length)[0])
+    .filter((w): w is string => !!w && w.length >= 3);
+  return {
+    nameWords: [...new Set(nameWords)],
+    phoneTails: [...new Set(a.phoneKeys.map((k) => k.slice(-4)))],
+  };
+}
+
+/**
+ * A search word that is a building letter and a room ("B320", "A-1203", "c 114"), split - the unit
+ * master and Mango keep the building apart from the room, so the whole word matched neither.
+ */
+export function roomSplit(word: string): { building: string; room: string } | null {
+  const m = String(word ?? '').trim().match(/^([a-z]{1,3})\s*[-/]?\s*(\d{2,})$/i);
+  return m ? { building: m[1], room: m[2] } : null;
+}
+
+// ── Sales that exist only in Mango ───────────────────────────────────────────
+
+/** The Mango fields a purchased unit is read from. */
+export type MangoSaleForUnit = {
+  maincode: string; docno: string;
+  bookNumber: string | null; contractNumber: string | null;
+  projectName: string | null; unitCode: string | null; room: string | null; building: string | null; roomType: string | null;
+  customerName: string | null; saleName: string | null;
+  bookDate: Date | null; contractDate: Date | null; transferDate: Date | null;
+  cancelled: boolean;
+};
+
+export type MangoRef = { maincode: string; docno: string };
+
+export const MANGO_KEY_PREFIX = 'mango:';
+
+/** The picker's key for a Mango sale. `maincode` + `docno` is Mango's own unique key. */
+export function mangoKeyOf(r: MangoRef): string {
+  return `${MANGO_KEY_PREFIX}${r.maincode}:${r.docno}`;
+}
+
+export function parseMangoKey(v: unknown): MangoRef | null {
+  const s = typeof v === 'string' ? v : '';
+  if (!s.startsWith(MANGO_KEY_PREFIX)) return null;
+  const rest = s.slice(MANGO_KEY_PREFIX.length);
+  const i = rest.indexOf(':');
+  if (i <= 0 || i === rest.length - 1) return null;
+  return { maincode: rest.slice(0, i), docno: rest.slice(i + 1) };
+}
+
+/**
+ * Mango's word for how far a sale got. A row in Mango is at least booked - money is down, which is
+ * what `purchaseStatusOf` calls reserved; a signed contract or a transfer is a purchase. A cancelled
+ * transaction is not a sale (mango-sales.rules), so it is not a unit the customer owns.
+ */
+export function mangoPurchaseStatusOf(r: Pick<MangoSaleForUnit, 'cancelled' | 'contractDate' | 'transferDate'>): PurchaseStatus | null {
+  if (r.cancelled) return null;
+  return r.contractDate || r.transferDate ? 'purchased' : 'reserved';
+}
+
+/**
+ * The room as the team writes it: a building code joined on ("B320"), a building name apart
+ * ("อาคาร A 909"), else Mango's unit code.
+ */
+export function mangoUnitOf(r: Pick<MangoSaleForUnit, 'building' | 'room' | 'unitCode'>): string | null {
+  const room = clean(r.room);
+  const building = clean(r.building);
+  if (room) return building ? `${building}${/^[a-z0-9]{1,3}$/i.test(building) ? '' : ' '}${room}` : room;
+  return clean(r.unitCode) || null;
+}
+
+/**
+ * May this person see this Mango sale in the picker? Management sees every sale; anybody else sees
+ * the visit's customer's (Mango keeps no phone, so by the exact name) and their own sales - the
+ * seller resolved the way imported sales are credited (`resolveSeller`), passed in as `sellerId`.
+ */
+export function mangoSaleVisible(
+  r: Pick<MangoSaleForUnit, 'customerName'>, anchor: CustomerAnchor,
+  who: { everyDeal: boolean; userId: string; sellerId: string | null },
+): boolean {
+  if (who.everyDeal) return true;
+  if (who.sellerId && who.sellerId === who.userId) return true;
+  return isAnchorCustomer({ name: r.customerName }, anchor, true);
+}
+
+/** A Mango sale as a purchased unit. Labelled as Mango's, so nobody takes it for a deal entered here. */
+export function mangoUnitView(r: MangoSaleForUnit): PurchasedUnitView {
+  const purchaseStatus = mangoPurchaseStatusOf(r);
+  const view = {
+    bookingId: mangoKeyOf(r),
+    bookingNo: clean(r.contractNumber) || clean(r.bookNumber) || clean(r.docno),
+    leadId: null,
+    customerName: clean(r.customerName) || null,
+    customerPhone: null,
+    projectName: clean(r.projectName) || null,
+    interestedProjects: [] as string[],
+    unit: mangoUnitOf(r),
+    building: clean(r.building) || null,
+    floor: null,
+    propertyType: clean(r.roomType) || null,
+    purchaseStatus,
+    purchaseStatusLabel: purchaseStatus ? PURCHASE_STATUS_LABEL[purchaseStatus] : null,
+    dealDeleted: false,
+    source: 'mango' as const,
+  };
+  return { ...view, label: `${purchasedUnitLabel(view)} · Mango` };
+}
+
+/**
+ * A Mango sale that is the same sale as a deal in the list is shown once, as the deal: the deal is
+ * what a visit links to, and the deal board already reconciles it against Mango. The match is the one
+ * Closed Deals uses (`matchDeal`) - contract number, then project and unit - read only for WHICH row;
+ * the money comparison it also makes is beside the point here.
+ */
+export function mangoNotOnADeal<M extends MangoSaleForUnit>(
+  rows: M[],
+  deals: Pick<PurchasedUnitView, 'bookingId' | 'bookingNo' | 'projectName' | 'unit' | 'customerName'>[],
+): M[] {
+  if (!rows.length || !deals.length) return rows;
+  const index = indexMango(rows);
+  const health = { connected: true, rows: rows.length };
+  const taken = new Set<string>();
+  for (const d of deals) {
+    const m = matchDeal({ id: d.bookingId, bookingNo: d.bookingNo, projectName: d.projectName, unit: d.unit, customerName: d.customerName, value: 0 }, index, health);
+    if (m.maincode && m.docno) taken.add(`${m.maincode}|${m.docno}`);
+  }
+  return rows.filter((r) => !taken.has(`${r.maincode}|${r.docno}`));
+}
+
+/** The visit's customer's units first, then the rest as found; each once, at most `limit`. */
+export function customerFirst(views: PurchasedUnitView[], isCustomer: (v: PurchasedUnitView) => boolean, limit: number): PurchasedUnitView[] {
+  const seen = new Set<string>();
+  const ordered = [...views.filter(isCustomer), ...views.filter((v) => !isCustomer(v))];
+  const out: PurchasedUnitView[] = [];
+  for (const v of ordered) {
+    if (seen.has(v.bookingId)) continue;
+    seen.add(v.bookingId);
+    out.push(v);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+// ── Saving a Mango sale as the visit's unit ──────────────────────────────────
+//
+// `bookingId` is "the deal this visit belongs to": the deal page, the Office Visits report and the
+// deal sync all read it as a deal id, and the deal sync MOVES the deal it names. A Mango sale has no
+// deal, so it is never written there. It is written to the visit's own Unit (`unit_no`) as readable
+// text that carries Mango's key at the end - "LOVE IT WONGAMAT B 320 [Mango MG1/BK6512001]" - so any
+// screen that shows the unit shows something a person can read, and the report can find the sale again.
+
+const MANGO_UNIT_REF = /\[Mango ([^/\]\s]+)\/([^\]]+)\]\s*$/;
+
+/** The marker every stored Mango unit carries, for a filter that wants only those. */
+export const MANGO_UNIT_MARK = '[Mango ';
+
+export function mangoUnitNo(r: MangoSaleForUnit): string {
+  const text = [clean(r.projectName), mangoUnitOf(r)].filter(Boolean).join(' ') || 'Unit not recorded';
+  return `${text} [Mango ${r.maincode}/${r.docno}]`;
+}
+
+export function mangoRefOfUnitNo(unitNo: unknown): MangoRef | null {
+  const m = typeof unitNo === 'string' ? unitNo.match(MANGO_UNIT_REF) : null;
+  return m ? { maincode: m[1], docno: m[2].trim() } : null;
+}
+
+/** A visit's Mango unit whose sale has left the Mango copy: what was stored, marked as gone. */
+export function storedMangoUnitView(unitNo: string, ref: MangoRef): PurchasedUnitView {
+  const text = unitNo.replace(MANGO_UNIT_REF, '').trim();
+  return {
+    bookingId: mangoKeyOf(ref), bookingNo: ref.docno, leadId: null, customerName: null, customerPhone: null,
+    projectName: null, interestedProjects: [], unit: text || null, building: null, floor: null, propertyType: null,
+    purchaseStatus: null, purchaseStatusLabel: null, label: `${text || 'Unit not recorded'} · Mango`, dealDeleted: true, source: 'mango',
+  };
+}
+
+/**
+ * What a save does with the purchased unit, besides what it already did with a deal id.
+ *
+ *  - A Mango key that is not the one already stored: `bookingId` becomes null and the caller checks the
+ *    sale and writes its unit text (`mango`). The one already stored is not re-judged, the same as a deal.
+ *  - A Mango key on a visit that is not an old customer's: refused by name rather than written anywhere.
+ *  - A visit holding a Mango unit that gets a deal, no unit, or stops being an old customer's: the Mango
+ *    unit is cleared - the rule this report already follows for what the form no longer shows. Unless
+ *    the client sent a Unit of its own, which is then its to keep.
+ *
+ * `undefined` in the result means "leave as it is".
+ */
+export function purchasedUnitWrite(p: {
+  sent: unknown; sentProvided: boolean; storedUnitNo?: string | null; unitNoSent?: boolean; oldCustomer: boolean;
+}): { bookingId?: null; unitNo?: null; mango?: MangoRef; error?: string } {
+  const stored = mangoRefOfUnitNo(p.storedUnitNo);
+  const chosen = p.sentProvided ? parseMangoKey(p.sent) : null;
+  if (chosen) {
+    if (!p.oldCustomer) return { error: 'A sale from Mango can only be the purchased unit of an old customer\'s visit.' };
+    if (stored && stored.maincode === chosen.maincode && stored.docno === chosen.docno) return { bookingId: null };
+    return { bookingId: null, mango: chosen };
+  }
+  if (stored && !p.unitNoSent && (p.sentProvided || !p.oldCustomer)) return { unitNo: null };
+  return {};
+}
+
+/** Where one search word may match a Mango sale: its buyer, project, room, building or numbers. */
+export function mangoWordWhere(w: { word: string }): Record<string, unknown> {
+  const like = (v: string) => ({ contains: v, mode: 'insensitive' });
+  const t = w.word;
+  const split = roomSplit(t);
+  return {
+    OR: [
+      { customerName: like(t) }, { projectName: like(t) }, { room: like(t) }, { unitCode: like(t) }, { building: like(t) },
+      { bookNumber: like(t) }, { contractNumber: like(t) }, { docno: like(t) },
+      ...(split ? [{ AND: [{ building: like(split.building) }, { room: like(split.room) }] }] : []),
+    ],
+  };
 }

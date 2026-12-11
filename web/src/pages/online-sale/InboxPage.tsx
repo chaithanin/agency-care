@@ -12,16 +12,19 @@ import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../../auth/roleAccess';
 import LoadError from '../../components/LoadError';
-import type { Setup } from '../../utils/inbox';
+import { INBOX_PAGE, spaceParams, type InboxSpace, type Setup } from '../../utils/inbox';
 import ListView from './inbox/ListView';
 import PipelineView from './inbox/PipelineView';
 import FollowUpCalendar from './inbox/FollowUpCalendar';
 import InboxHistoryDialog from './inbox/InboxHistoryDialog';
 
 /**
- * Online Sale → Unified Inbox (owner, 2026-12-08, from their own document). Every chat with customers,
- * agencies and our staff in one place: WhatsApp, Facebook, Instagram, LINE, and what is in respond.io.
- * Answer them, give them to somebody, set a follow-up, and make a message into a task.
+ * Online Sale → Unified Inbox (owner, 2026-12-08, from their own document). Every chat with customers
+ * and our staff in one place: WhatsApp, Facebook, Instagram, LINE, and what is in respond.io. Answer
+ * them, give them to somebody, set a follow-up, and make a message into a task.
+ *
+ * Agency → Agency Inbox (owner, 2026-12-10) is the same page for the chats with agencies (`space`):
+ * the agencies' sellers see their own agencies' chats, managers every one. The server decides which.
  *
  * What is open is in the address (view, chat, filters), so a link from a notification lands on the
  * right chat and the browser's Back works.
@@ -33,7 +36,7 @@ const VIEWS: { key: View; label: string; icon: JSX.Element }[] = [
   { key: 'calendar', label: 'Calendar', icon: <CalendarMonthRoundedIcon fontSize="small" /> },
 ];
 
-export default function InboxPage() {
+export default function InboxPage({ space = 'online' }: { space?: InboxSpace }) {
   const { user } = useAuth();
   const [sp, setSp] = useSearchParams();
   const view = (VIEWS.some((v) => v.key === sp.get('view')) ? sp.get('view') : 'list') as View;
@@ -43,8 +46,8 @@ export default function InboxPage() {
 
   const loadSetup = useCallback(() => {
     setError('');
-    api.get<Setup>('/online-sale/inbox/setup').then((r) => setSetup(r.data)).catch((e) => setError(errMsg(e)));
-  }, []);
+    api.get<Setup>('/online-sale/inbox/setup', { params: spaceParams(space) }).then((r) => setSetup(r.data)).catch((e) => setError(errMsg(e)));
+  }, [space]);
   useEffect(loadSetup, [loadSetup]);
 
   // the other views keep the list's filters, so coming back to it shows the same chats
@@ -56,7 +59,7 @@ export default function InboxPage() {
       {/* on a phone an open chat has the whole page; its Back button returns here */}
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" mb={1.5} sx={{ display: { xs: view === 'list' && sp.get('chat') ? 'none' : 'flex', md: 'flex' } }}>
         <ForumRoundedIcon color="primary" />
-        <Typography variant="h5" component="h1" fontWeight={800}>Unified Inbox</Typography>
+        <Typography variant="h5" component="h1" fontWeight={800}>{INBOX_PAGE[space].title}</Typography>
         <Box sx={{ flex: 1 }} />
         <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && show(v)} aria-label="View">
           {VIEWS.map((v) => <ToggleButton key={v.key} value={v.key} sx={{ textTransform: 'none', fontWeight: 700, gap: 0.75, px: 1.5 }}>{v.icon}{v.label}</ToggleButton>)}
@@ -69,10 +72,10 @@ export default function InboxPage() {
 
       {error && <LoadError what="the inbox" error={error} onRetry={loadSetup} />}
       {!setup && !error && <Skeleton variant="rounded" height={480} aria-label="Loading the inbox" />}
-      {setup && view === 'list' && <ListView setup={setup} onSetupChanged={loadSetup} />}
-      {setup && view === 'pipeline' && <PipelineView onOpenChat={openChat} />}
-      {setup && view === 'calendar' && <FollowUpCalendar onOpenChat={openChat} />}
-      {history && <InboxHistoryDialog onClose={() => setHistory(false)} />}
+      {setup && view === 'list' && <ListView space={space} setup={setup} onSetupChanged={loadSetup} />}
+      {setup && view === 'pipeline' && <PipelineView space={space} onOpenChat={openChat} />}
+      {setup && view === 'calendar' && <FollowUpCalendar space={space} onOpenChat={openChat} />}
+      {history && <InboxHistoryDialog space={space} onClose={() => setHistory(false)} />}
     </Box>
   );
 }

@@ -3091,6 +3091,11 @@ model Booking {
   holdNote           String?   @map("hold_note")
   holdNoteAt         DateTime? @map("hold_note_at")
   holdNoteById       String?   @map("hold_note_by_id")
+  /// Where the customer stands that only a person can say (owner, 2026-12-10, 54.jpg): deciding |
+  /// waiting_to_buy, or null when nobody has said. The rest of the journey - seen a project, talking
+  /// online, waiting for an appointment - is read from the visits and appointments. See
+  /// deals/journey.rules.ts. Null on every existing deal; nothing is backfilled.
+  journeyStatus      String?   @map("journey_status")
   createdById        String?   @map("created_by_id")
   // Follow-up / Report Status — Sales เลือกเองตอนลงรายงาน (แยกจาก pipeline stage 13 ขั้น)
   // holding|reservation|open|first_follow_up|second_follow_up|third_follow_up|missed
@@ -3294,6 +3299,9 @@ model CallHistory {
   // (called | no_answer | busy | invalid_number | call_back) - see special-task.rules.ts
   campaignTargetId   String? @map("campaign_target_id")
   campaignCallStatus String? @map("campaign_call_status")
+  // how many people are coming, told with a confirmed / interested answer (the invitee included) -
+  // see call-campaign.rules.ts readGuestCount. On the attempt, like the answer it belongs to.
+  campaignGuestCount Int?    @map("campaign_guest_count")
   createdById    String?   @map("created_by_id")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")

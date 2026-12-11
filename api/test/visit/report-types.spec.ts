@@ -105,9 +105,11 @@ describe('what counted every plan before these types still counts the same plans
   });
 
   const src = (p: string) => readFileSync(join(__dirname, '../../src', p), 'utf8');
+  // agency-scores.controller.ts left this list on 2026-12-10: the Scores page no longer counts plans
+  // itself - it reads the Master Agency figures (agency-master.rules), which count physical visits.
   it.each([
     ['notification/notification.service.ts', 6], ['agency/agency.service.ts', 3], ['agency/agency-score.service.ts', 2],
-    ['agency-scores/agency-scores.controller.ts', 2], ['home/home.service.ts', 2],
+    ['home/home.service.ts', 2],
   ])('%s asks for that in each of its %i counts', (file, n) => {
     expect(src(file).match(/notReportOnlyWhere\(\)/g)).toHaveLength(n);
   });

@@ -27,12 +27,19 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import ProjectMultiSelect from '../components/ProjectMultiSelect';
+import { DealAdded, DealFollowUp, DealJourneyChip, DealLastActivity, DealSourceBadge } from '../components/deal/DealCardFacts';
+import { DEAL_DATE_OPTIONS, type CardFollowUp, type CardJourney, type CardLastActivity, type CardLeadSource } from '../components/deal/dealCard';
+import DealJourney, { type DealJourneyData } from '../components/deal/DealJourney';
 import ReasonDialog from '../components/ReasonDialog';
 import { uploadLeadPhoto, createLeadPhotoRecord, validatePhoto, PHOTO_ACCEPT } from '../api/leadPhotos';
 import { COUNTRIES } from '../utils/countries';
+import DealFollowUpReport from '../components/deal/DealFollowUpReport';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanban';
 import TableRowsIcon from '@mui/icons-material/TableRows';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import PipelineCalendar from '../components/deal/PipelineCalendar';
+import { boardViewOf, type BoardView } from '../components/deal/boardCalendar';
 import ClearIcon from '@mui/icons-material/Clear';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
@@ -61,6 +68,7 @@ import InlineEdit from '../components/InlineEdit';
 import StaffName from '../components/StaffName';
 import DealHistory from '../components/deal/DealHistory';
 import DealKeyFacts from '../components/deal/DealKeyFacts';
+import DealChatButton from '../components/deal/DealChatButton';
 import type { DealActivityData } from '../components/deal/dealActivity';
 import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
@@ -126,6 +134,14 @@ type Deal = {
   latestVisit?: { id: string; at: string; photos: string[]; report: string | null; completed: boolean } | null;
   /** The newest thing a seller wrote about this deal or its customer, wherever it was written (2026-12-08). */
   sellerReport?: { kind: SellerReportKind; text: string; at: string; by: string | null } | null;
+  /** The earliest open follow-up, wherever it was set, and how late (2026-12-10). */
+  followUp?: CardFollowUp | null;
+  /** When somebody last worked on it - the order of each column (2026-12-10). */
+  lastActivity?: CardLastActivity | null;
+  /** Manual, automatic or imported, and the channel (2026-12-10). */
+  leadSource?: CardLeadSource | null;
+  /** The furthest step of the customer's journey (2026-12-10). */
+  journey?: CardJourney | null;
 };
 type SellerReportKind = 'visit' | 'follow_up' | 'hold' | 'note' | 'conversation';
 const REPORT_KIND_LABEL: Record<SellerReportKind, string> = {
@@ -146,6 +162,8 @@ type Board = {
   cap?: number;
   /** Only while searching: how many deals the same search finds on the OTHER pipeline. */
   elsewhere?: { pipeline: 'sales' | 'online'; count: number };
+  /** "Worked on" in the chosen dates named more deals than the server reads: the dates may miss some. */
+  dateCut?: boolean;
 };
 type DealsMeta = {
   owners: { id: string; name: string; role?: string }[];
@@ -250,6 +268,7 @@ function SellerPanel({ deal, names }: { deal: Deal; names?: Map<string, string> 
   const r = deal.sellerReport;
   return (
     <Box sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover', minWidth: 0 }}>
+      {deal.lastActivity && <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.5 }}><DealLastActivity last={deal.lastActivity} /></Box>}
       {people.length === 0
         ? <Typography fontSize={12} color="text.secondary">No seller assigned</Typography>
         : (
@@ -319,7 +338,6 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
   const [dateField, setDateField] = useState(''); // '' = Any (inert until a From/To range is set)
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [view, setView] = useState<'kanban' | 'list'>(() => (localStorage.getItem('deals_view') as any) || 'kanban');
   const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [], tags: [] });
   const [stagesOpen, setStagesOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -328,6 +346,10 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
   // เปิดดีลจากลิงก์ (?open=<id>) — เช่น หลังกด Create Deal จากหน้าลูกค้า
   // และ (?q=<คำค้น>) — เช่น มาจาก Dashboard Holding drill (pre-filter board by booking no.)
   const [sp, setSp] = useSearchParams();
+  // Board, table or calendar: kept in the address (?view=), so a link and Back keep it, and remembered
+  // on this device for the next visit. Switching adds a history entry, like the Appointment views.
+  const view: BoardView = boardViewOf(sp.get('view')) ?? boardViewOf(localStorage.getItem('deals_view')) ?? 'kanban';
+  const setView = (v: BoardView) => setSp((p) => { const n = new URLSearchParams(p); n.set('view', v); return n; });
   useEffect(() => {
     const o = sp.get('open');
     const qParam = sp.get('q');
@@ -357,29 +379,39 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
     api.get('/agencies?q=&limit=500').then((r) => setAgencies(Array.isArray(r.data) ? r.data : (r.data?.items ?? []))).catch(() => {});
   }, []);
 
+  // Only the newest request may fill the board: typing a search or changing the dates sends one
+  // request per change, and an older, slower answer arriving last used to put the wrong deals back.
+  const loadSeq = useRef(0);
+  // The board's filters as its query - the calendar view asks with the very same ones.
+  const boardParams = useMemo(() => {
+    const params: Record<string, string> = { pipeline };
+    if (q.trim()) params.q = q.trim();
+    if (nextAction) params.nextAction = nextAction;
+    // owner ค้นทั้ง sale และ closer — backend จับ OR ให้ผ่านพารามิเตอร์ owner
+    if (ownerId) params.owner = ownerId;
+    if (agencyId) params.agencyId = agencyId;
+    if (project) params.project = project;
+    if (labelSel.length) params.labels = labelSel.join(',');
+    if (probability) params.probability = probability;
+    if (missing) params.missing = missing;
+    if (stageSel.length) params.stages = stageSel.join(',');
+    if (dateFrom || dateTo) { params.dateField = dateField; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
+    return params;
+  }, [pipeline, q, nextAction, ownerId, agencyId, project, labelSel, probability, missing, stageSel, dateField, dateFrom, dateTo]);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       setError('');
-      const params: Record<string, string> = { pipeline };
-      if (q.trim()) params.q = q.trim();
-      if (nextAction) params.nextAction = nextAction;
-      // owner ค้นทั้ง sale และ closer — backend จับ OR ให้ผ่านพารามิเตอร์ owner
-      if (ownerId) params.owner = ownerId;
-      if (agencyId) params.agencyId = agencyId;
-      if (project) params.project = project;
-      if (labelSel.length) params.labels = labelSel.join(',');
-      if (probability) params.probability = probability;
-      if (missing) params.missing = missing;
-      if (stageSel.length) params.stages = stageSel.join(',');
-      if (dateFrom || dateTo) { params.dateField = dateField; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
-      const { data } = await api.get<Board>('/deals/board', { params });
+      const { data } = await api.get<Board>('/deals/board', { params: boardParams });
+      if (seq !== loadSeq.current) return;
       setBoard(data);
     } catch (e) {
+      if (seq !== loadSeq.current) return;
       setError(errMsg(e));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
-  }, [q, nextAction, ownerId, agencyId, project, labelSel, probability, missing, stageSel, dateField, dateFrom, dateTo]);
+  }, [boardParams]);
 
   useEffect(() => {
     api.get<DealsMeta>('/deals/meta').then((r) => setMeta(r.data)).catch(() => {});
@@ -530,6 +562,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
         <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)}>
           <ToggleButton value="kanban" aria-label="Kanban view"><Tooltip title="Kanban"><ViewKanbanIcon fontSize="small" /></Tooltip></ToggleButton>
           <ToggleButton value="list" aria-label="Table view"><Tooltip title="Table"><TableRowsIcon fontSize="small" /></Tooltip></ToggleButton>
+          <ToggleButton value="calendar" aria-label="Calendar view"><Tooltip title="Calendar: plans, follow-ups and activities"><CalendarMonthIcon fontSize="small" /></Tooltip></ToggleButton>
         </ToggleButtonGroup>
         <Tooltip title="Report"><IconButton aria-label="Report" onClick={() => setReportOpen(true)}><AssessmentIcon /></IconButton></Tooltip>
         <Tooltip title="Refresh"><IconButton aria-label="Refresh" onClick={load}><RefreshIcon /></IconButton></Tooltip>
@@ -540,6 +573,11 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
       {/* The board reads at most `cap` deals and sums THOSE into the chip above, so a cut list
           would understate the pipeline with nothing on screen to say so. */}
       {board?.truncated && <TruncatedNotice cap={board.cap ?? 2000} what="deals" />}
+      {board?.dateCut && (
+        <Alert severity="warning" sx={{ mb: 1.5 }}>
+          So much was worked on in these dates that the board could not check all of it. Choose fewer days to be sure every deal is shown.
+        </Alert>
+      )}
       {/* The search found something on the other board (owner, 2026-11-30: "search is not working"
           - the deal was an online lead, so it was on the Online Pipeline, not here). */}
       {!!q.trim() && !!board?.elsewhere?.count && (
@@ -670,13 +708,9 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                 </MenuItem>
               ))}
             </TextField>
-            <Tooltip title="Filters which deals appear on the board; the stage each deal is shown in is always its current, live stage.">
-              <TextField size="small" select label="Show deals by" value={dateField} onChange={(e) => setDateField(e.target.value)} sx={{ minWidth: 150 }}>
-                <MenuItem value=""><em>Any date</em></MenuItem>
-                <MenuItem value="created">Created</MenuItem>
-                <MenuItem value="deal">Deal Date</MenuItem>
-                <MenuItem value="expected">Expected Close</MenuItem>
-                <MenuItem value="stage">Stage Changed</MenuItem>
+            <Tooltip title={`${DEAL_DATE_OPTIONS.find((o) => o.value === dateField)?.hint ?? ''}. The stage each deal is shown in is always its current, live stage.`}>
+              <TextField size="small" select label="Show deals by" value={dateField} onChange={(e) => setDateField(e.target.value)} sx={{ minWidth: 170 }}>
+                {DEAL_DATE_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.value ? o.label : <em>{o.label}</em>}</MenuItem>)}
               </TextField>
             </Tooltip>
             <TextField size="small" type="date" label="From" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 145 }} />
@@ -685,11 +719,12 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
           </Stack>
 
       {error && <LoadError what="deals" error={error} onRetry={load} />}
-      {loading && !error && (view === 'list'
+      {view === 'calendar' && <PipelineCalendar params={boardParams} onOpen={setOpenDealId} />}
+      {loading && !error && view !== 'calendar' && (view === 'list'
         ? <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={DEAL_COLS.length + 2} /></TableBody></Table></Paper>
         : <CardSkeleton count={4} height={260} />)}
 
-      {board && !loading && (
+      {board && !loading && view !== 'calendar' && (
         <>
           {board.orphans.length > 0 && (
             <Alert severity="warning" sx={{ mb: 2 }}>
@@ -744,7 +779,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                 onClick={() => setOpenDealId(d.id)}
                                 sx={{
                                   mb: 0.75, boxShadow: ds.isDragging ? 4 : 0, cursor: 'pointer',
-                                  border: '1px solid', borderColor: d.overdue ? 'error.light' : 'divider',
+                                  border: '1px solid', borderColor: (d.followUp ? d.followUp.overdue : d.overdue) ? 'error.light' : 'divider',
                                   '&:hover': { borderColor: 'primary.main' },
                                 }}
                               >
@@ -810,6 +845,8 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                       {d.labels.slice(0, 2).map((l) => (
                                         <TagChip key={l} label={l} color={tagColor(l)} />
                                       ))}
+                                      <DealJourneyChip journey={d.journey} />
+                                      <DealSourceBadge source={d.leadSource} />
                                     </Box>
                                     <Chip size="small" label={sourceMeta(d.source).label} color={sourceMeta(d.source).color}
                                       sx={{ height: 18, fontSize: 10, flex: 'none' }} />
@@ -823,11 +860,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                   {/* When, and what happened (owner, 2026-11-26): the time the customer was
                                       recorded, and the latest visit's photos and report — on the card,
                                       so a seller does not open every deal to see where it stands. */}
-                                  {d.createdAt && (
-                                    <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 0.5 }}>
-                                      Added {fmtDateTime(d.createdAt)}
-                                    </Typography>
-                                  )}
+                                  <DealAdded at={d.createdAt} />
                                   {d.latestVisit && (
                                     <Box sx={{ mt: 0.5, p: 0.5, borderRadius: 1, bgcolor: 'action.hover' }}>
                                       <Typography fontSize={10.5} fontWeight={700} color="text.secondary">
@@ -844,14 +877,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                       )}
                                     </Box>
                                   )}
-                                  {d.nextFollowUpAt && (
-                                    <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.5 }}>
-                                      <EventBusyIcon sx={{ fontSize: 13, color: d.overdue ? 'error.main' : 'text.disabled' }} />
-                                      <Typography fontSize={10.5} color={d.overdue ? 'error.main' : 'text.secondary'}>
-                                        {d.overdue ? 'Overdue ' : 'Next follow-up '}{fmtDate(d.nextFollowUpAt)}
-                                      </Typography>
-                                    </Stack>
-                                  )}
+                                  <DealFollowUp followUp={d.followUp} />
                                   {/* What is still blank, named. A count alone ("3 missing") sends
                                       somebody hunting; the names are what gets them filled in. */}
                                   {(d.missingFields?.length ?? 0) > 0 && (
@@ -891,7 +917,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
 
       {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} onSettingsSaved={load} />}
       {venioOpen && <VenioImportDialog onClose={() => setVenioOpen(false)} onDone={() => { load(); }} />}
-      {reportOpen && <DealReport owners={meta.owners} initialOwner={ownerId} dateField={dateField} dateFrom={dateFrom} dateTo={dateTo} onClose={() => setReportOpen(false)} />}
+      {reportOpen && <DealReport owners={meta.owners} initialOwner={ownerId} dateField={dateField} dateFrom={dateFrom} dateTo={dateTo} pipeline={pipeline} onClose={() => setReportOpen(false)} onOpenDeal={setOpenDealId} />}
       {lostDrag && (
         <LostReasonDialog
           stageLabel={lostDrag.stageLabel}
@@ -1072,10 +1098,11 @@ const DEAL_COLS: ColumnDef[] = [
 function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
   board: Board; onOpen: (id: string) => void; onChanged: () => void; filtered?: boolean; onClearFilters?: () => void;
 }) {
-  // แผ่ทุก deal จากทุกคอลัมน์เป็นแถวเดียว เรียงตามอัปเดตล่าสุด
+  // แผ่ทุก deal จากทุกคอลัมน์เป็นแถวเดียว — most recently worked on first, as on the board
   const rows = useMemo(() => {
     const all = board.columns.flatMap((c) => c.deals.map((d) => ({ ...d, stageLabel: c.label, stageColor: c.color })));
-    all.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+    const at = (d: Deal) => d.lastActivity?.at ?? d.updatedAt;
+    all.sort((a, b) => (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0));
     return all;
   }, [board]);
   const pg = usePagination(rows, 'deals-list');
@@ -1328,6 +1355,8 @@ type DetailResp = {
   leadActivityCount?: Record<string, number>;
   /** The sellers' reports and everything that changed, in words: the top of the dialog. */
   activity?: DealActivityData;
+  /** Where the customer stands on the way to buying (api/src/deals/journey.rules.ts). */
+  journey?: DealJourneyData | null;
   leadRecords?: {
     tasks: LeadRec[]; notes: LeadRec[]; documents: LeadRec[]; appointments: LeadRec[]; conversations: LeadRec[];
   } | null;
@@ -1576,6 +1605,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
   const isAgencyUser = user?.role === 'agency_user';
   const canEditConv = isManager || !isAgencySupport; // Management + Sales edit/delete; Agency Support view-only
   const [noteText, setNoteText] = useState('');
+  // An online deal's note is its follow-up report (DealFollowUpReport; owner, 2026-12-09, 53.jpg)
+  const [onlineReport, setOnlineReport] = useState(false);
   const [editConvId, setEditConvId] = useState<string | null>(null);
   const [editConvText, setEditConvText] = useState('');
   const [busyRec, setBusyRec] = useState(false);
@@ -1740,7 +1771,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
       <DialogTitle sx={{ pr: 1, py: 1.5 }}>
         <Stack direction="row" alignItems="center" spacing={1}>
           <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }} noWrap>
-            {d?.customerName || d?.dealName || d?.bookingNo || 'Deal'}
+            {/* the customer's name as it is now, as on the card: the copy on the deal is never renamed */}
+            {data?.lead?.name || d?.customerName || d?.dealName || d?.bookingNo || 'Deal'}
           </Typography>
           {(isManager || (d && user && (d as any).createdById === user.id)) && (
             <Tooltip title="Remove card (for a misclick/mistake — use the Cancelled stage for a real lost deal)">
@@ -1765,6 +1797,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   <Tooltip title="Open customer in a new tab">
                     <IconButton aria-label="Open customer in a new tab" onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}><OpenInNewIcon fontSize="small" /></IconButton>
                   </Tooltip>
+                  {/* request 52: a small chat window with the customer, for the people who use the Unified Inbox */}
+                  {seesOnlineSale(user) && <DealChatButton leadId={data.lead.id} name={data.lead.name} />}
                   {isManager && (
                     <Tooltip title="Change linked customer (you can cancel)">
                       <IconButton aria-label="Change linked customer" disabled={linking} onClick={() => setChangingLink(true)}><SwapHorizIcon fontSize="small" /></IconButton>
@@ -1772,6 +1806,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   )}
                 </>
               ) : undefined} />
+            <DealJourney dealId={id} journey={data.journey} onSaved={load} />
 
             {(!data.lead || changingLink) && (
               <Stack spacing={1} sx={{ mb: 2 }}>
@@ -2156,7 +2191,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   ))}
                   {data.leadRecords.conversations.length === 0 && <Typography fontSize={14} color="text.secondary">No notes yet.</Typography>}
                 </Stack>
-                {canEditConv ? (
+                <DealFollowUpReport dealId={id} canWrite={canEditConv} onOnline={setOnlineReport} onSaved={load} />
+                {onlineReport ? null : canEditConv ? (
                   <Stack direction="row" spacing={1}>
                     <TextField size="small" fullWidth multiline maxRows={4} placeholder="Add a general note (shared with the team; also shows in the customer's General Note tab)"
                       value={noteText} onChange={(e) => setNoteText(e.target.value)} />
@@ -2310,7 +2346,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         owners={owners}
         onClose={() => setConvertOpen(false)}
         onCreated={() => { void load(); onSaved(); }}
-        onViewSoldDeal={() => { setConvertOpen(false); navigate('/bookings/sold'); }}
+        // The Sold tab is management's (2026-12-09): a seller is not offered a page that would refuse them.
+        onViewSoldDeal={canSendBooking ? () => { setConvertOpen(false); navigate('/bookings/sold'); } : undefined}
       />
     )}
     <ReasonDialog
@@ -2345,6 +2382,8 @@ function TeamNames({ names, bold }: { names: string; bold?: boolean }) {
 }
 
 type SalesRow = {
+  /** The row's identity (Sales team | Closer team), sent back to ask for the deals behind a number. */
+  key: string;
   saleId: string | null; salesName: string; closerId: string | null; closerName: string;
   customers: number; holding: number; reservation: number; open: number;
   followUp1: number; followUp2: number; followUp3: number; followUp4: number; missed: number;
@@ -2357,7 +2396,23 @@ type ReportResp = {
   /** The report sums at most `cap` deals. True = there are more, so the totals are not the whole set. */
   truncated?: boolean;
   cap?: number;
+  /** The deals behind one number, when `row` and `col` were asked (deals/report-cell.rules.ts). */
+  list?: ReportCellListData;
 };
+type ReportCellListData = {
+  row: string; col: string; total: number; customers: number;
+  deals: { id: string; leadId: string | null; customerName: string; projectName: string | null; dealNo: string | null; column: ReportColumnKey; salesName: string; closerName: string; since: string | null }[];
+};
+/** One number of the report: which row ('' = Total) and column, and how to title its list. */
+type ReportCell = { row: string; col: ReportColumnKey | 'customers'; title: string };
+
+/** The figures shown above the table (B2: the reservation and closed counts at a glance). */
+const REPORT_SUMMARY: { key: 'customers' | 'holding' | 'reservation' | 'closedDeals'; label: string }[] = [
+  { key: 'customers', label: 'Customers' },
+  { key: 'holding', label: 'Holding' },
+  { key: 'reservation', label: 'Reservation' },
+  { key: 'closedDeals', label: 'Closed deals' },
+];
 
 const REPORT_COL_LABELS: Record<ReportColumnKey, string> = {
   customers: 'No. of Customer',
@@ -2377,11 +2432,21 @@ const REPORT_COL_LABELS: Record<ReportColumnKey, string> = {
 const REPORT_COLS: { key: keyof ReportResp['totals']; label: string }[] =
   REPORT_COLUMN_ORDER.map((key) => ({ key, label: REPORT_COL_LABELS[key] }));
 
-function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose }: {
+function DealReport({ owners, initialOwner, dateField: boardDateField, dateFrom: boardFrom, dateTo: boardTo, pipeline, onClose, onOpenDeal }: {
   owners: { id: string; name: string }[]; initialOwner?: string;
-  dateField?: string; dateFrom?: string; dateTo?: string; onClose: () => void;
+  dateField?: string; dateFrom?: string; dateTo?: string; pipeline?: 'sales' | 'online'; onClose: () => void;
+  /** Opens a deal's window over the report (a row of a number's list). */
+  onOpenDeal?: (id: string) => void;
 }) {
   const [data, setData] = useState<ReportResp | null>(null);
+  // B2 (owner, 2026-12-09, 64.jpg): the report's own dates and search, starting from the board's
+  const [dateField, setDateField] = useState(boardDateField ?? '');
+  const [dateFrom, setDateFrom] = useState(boardFrom ?? '');
+  const [dateTo, setDateTo] = useState(boardTo ?? '');
+  const [qInput, setQInput] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => { const t = setTimeout(() => setQ(qInput.trim()), 350); return () => clearTimeout(t); }, [qInput]);
+  const [cell, setCell] = useState<ReportCell | null>(null);
   // Multi-select Salesperson + Closer. Rule: at most ONE side may hold >1 selection — when a 2nd is
   // picked on one side, the other trims to a single value (A1: shared deals stay one combined row).
   const [ownerIds, setOwnerIds] = useState<string[]>(initialOwner ? [initialOwner] : []);
@@ -2405,18 +2470,24 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
   const displayRows = useMemo(() => (data ? sortReportRows(data.salesRows, sort) : []), [data, sort]);
   const toggleSort = (key: ReportSortKey) => setSort((cur) => nextSort(cur, key));
 
+  // One set of filters for the table and for the list behind a number, so the two always agree.
+  const params = useMemo(() => {
+    const p: Record<string, string> = {};
+    if (ownerIds.length) p.owner = ownerIds.join(',');
+    if (closerIds.length) p.closer = closerIds.join(',');
+    // the "Show deals by" choice, "Any date" included, as the board counts it
+    if (dateFrom || dateTo) { p.dateField = dateField ?? ''; if (dateFrom) p.dateFrom = dateFrom; if (dateTo) p.dateTo = dateTo; }
+    if (pipeline) p.pipeline = pipeline;
+    if (q) p.q = q;
+    return p;
+  }, [ownerIds, closerIds, dateField, dateFrom, dateTo, pipeline, q]);
   const load = useCallback(async () => {
     try {
       setErr('');
-      // Inherit the Lead Status filters (Salesperson + date range) so the report matches the filtered board.
-      const params: Record<string, string> = {};
-      if (ownerIds.length) params.owner = ownerIds.join(',');
-      if (closerIds.length) params.closer = closerIds.join(',');
-      if (dateFrom || dateTo) { params.dateField = dateField || 'created'; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
       const { data } = await api.get<ReportResp>('/deals/report', { params });
       setData(data);
     } catch (e) { setErr(errMsg(e)); }
-  }, [ownerIds, closerIds, dateField, dateFrom, dateTo]);
+  }, [params]);
   useEffect(() => { load(); }, [load]);
 
   const exportCsv = () => {
@@ -2431,9 +2502,20 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
     downloadCsv(headers, rows, 'lead-status-quantitative-report.csv');
   };
 
-  const numCell = (v: number) => (
-    <TableCell align="center" sx={{ fontVariantNumeric: 'tabular-nums' }}>{v || 0}</TableCell>
+  const openCell = (row: string, col: ReportColumnKey | 'customers', who: string) =>
+    setCell({ row, col, title: `${col === 'customers' ? 'All deals' : REPORT_COL_LABELS[col]} · ${who}` });
+  // a number opens the deals behind it (B2: "clicking a number opens the list")
+  const numCell = (v: number, row: string, col: ReportColumnKey | 'customers', who: string, bold = false) => (
+    <TableCell key={col} align="center" sx={{ fontVariantNumeric: 'tabular-nums', ...(bold ? { fontWeight: 800 } : {}) }}>
+      {v ? (
+        <Link component="button" type="button" underline="hover" onClick={() => openCell(row, col, who)}
+          sx={{ fontWeight: bold ? 800 : 600, fontVariantNumeric: 'tabular-nums', verticalAlign: 'baseline' }}>
+          {v}
+        </Link>
+      ) : 0}
+    </TableCell>
   );
+  const firstName = (names: string) => names.split(' · ')[0] || names;
 
   return (
     <Dialog open onClose={onClose} maxWidth="xl" fullWidth>
@@ -2463,6 +2545,18 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
               sx={{ minWidth: 220, maxWidth: 320 }}
             />
           </Stack>
+          <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
+            <TextField size="small" label="Search" placeholder="Customer, phone, project, agency, seller" value={qInput}
+              onChange={(e) => setQInput(e.target.value)} sx={{ minWidth: 260, flex: 1, maxWidth: 380 }} />
+            <TextField size="small" select label="Show deals by" value={dateField} onChange={(e) => setDateField(e.target.value)} sx={{ minWidth: 170 }}>
+              {DEAL_DATE_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.value ? o.label : <em>{o.label}</em>}</MenuItem>)}
+            </TextField>
+            <TextField size="small" type="date" label="From" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 150 }} />
+            <TextField size="small" type="date" label="To" value={dateTo} onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 150 }} />
+            {(qInput || dateFrom || dateTo) && (
+              <Button size="small" onClick={() => { setQInput(''); setDateFrom(''); setDateTo(''); }}>Clear</Button>
+            )}
+          </Stack>
           {note && <Typography variant="caption" color="warning.main">{note}</Typography>}
         </Stack>
       </DialogTitle>
@@ -2478,6 +2572,18 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
           // horizontal scroll now lives on the DialogContent, and the PDF (html2canvas of this
           // element) captures all columns instead of clipping to the old inner-scroll width.
           <Box id="deal-activity-print" sx={{ bgcolor: 'background.paper', display: 'inline-block', minWidth: '100%' }}>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+              {REPORT_SUMMARY.map((f) => {
+                const v = data.totals[f.key] || 0;
+                return (
+                  <Paper key={f.key} variant="outlined" onClick={v ? () => openCell('', f.key, 'Everyone') : undefined}
+                    sx={{ px: 1.5, py: 0.75, minWidth: 120, cursor: v ? 'pointer' : 'default', '&:hover': v ? { borderColor: 'primary.main' } : {} }}>
+                    <Typography fontSize={11} fontWeight={700} color="text.secondary">{f.label}</Typography>
+                    <Typography fontSize={20} fontWeight={800} sx={{ fontVariantNumeric: 'tabular-nums' }}>{v}</Typography>
+                  </Paper>
+                );
+              })}
+            </Stack>
             <Typography fontWeight={800} fontSize={15} sx={{ mb: 1 }}>Sale Assist</Typography>
             <TableContainer component={Paper} variant="outlined" sx={{ overflow: 'visible' }}>
               <Table size="small" sx={{ '& th, & td': { whiteSpace: 'nowrap' } }}>
@@ -2498,10 +2604,10 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
                 </TableHead>
                 <TableBody>
                   {displayRows.map((r, i) => (
-                    <TableRow key={`${r.saleId ?? 'x'}-${r.closerId ?? 'x'}-${i}`} hover>
+                    <TableRow key={r.key ?? `${r.saleId ?? 'x'}-${r.closerId ?? 'x'}-${i}`} hover>
                       <TableCell sx={{ fontWeight: 600 }}><TeamNames names={r.salesName} bold /></TableCell>
                       <TableCell><TeamNames names={r.closerName} /></TableCell>
-                      {REPORT_COLS.map((c) => numCell(r[c.key] as number))}
+                      {REPORT_COLS.map((c) => numCell(r[c.key] as number, r.key, c.key, firstName(r.salesName)))}
                     </TableRow>
                   ))}
                   {data.salesRows.length === 0 && (
@@ -2515,9 +2621,7 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
                     <TableRow sx={{ '& td': { fontWeight: 800, borderTop: '2px solid', borderColor: 'divider' } }}>
                       <TableCell>Total</TableCell>
                       <TableCell />
-                      {REPORT_COLS.map((c) => (
-                        <TableCell key={c.key} align="center" sx={{ fontVariantNumeric: 'tabular-nums' }}>{data.totals[c.key] || 0}</TableCell>
-                      ))}
+                      {REPORT_COLS.map((c) => numCell(data.totals[c.key] || 0, '', c.key, 'Everyone', true))}
                     </TableRow>
                   </TableBody>
                 )}
@@ -2525,8 +2629,72 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
             </TableContainer>
             <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 1 }}>
               Each deal is counted once, in the column matching its current Kanban stage — so this report always agrees with the board ({data.dealCount} deals).
+              {' '}Click a number to see its deals.
             </Typography>
           </Box>
+        )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+      {cell && <ReportCellList params={params} cell={cell} onClose={() => setCell(null)} onOpenDeal={onOpenDeal} />}
+    </Dialog>
+  );
+}
+
+/** The deals behind one number of the report, newest stage move first; a row opens the deal. */
+function ReportCellList({ params, cell, onClose, onOpenDeal }: {
+  params: Record<string, string>; cell: ReportCell; onClose: () => void; onOpenDeal?: (id: string) => void;
+}) {
+  const [list, setList] = useState<ReportCellListData | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let live = true;
+    setList(null); setErr('');
+    api.get<ReportResp>('/deals/report', { params: { ...params, row: cell.row, col: cell.col } })
+      .then(({ data }) => { if (live) setList(data.list ?? { row: cell.row, col: cell.col, total: 0, customers: 0, deals: [] }); })
+      .catch((e) => { if (live) setErr(errMsg(e)); });
+    return () => { live = false; };
+  }, [params, cell]);
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  return (
+    <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
+      <DialogTitle>
+        {cell.title}
+        {list && <Typography component="span" color="text.secondary" sx={{ ml: 1 }}>{plural(list.total, 'deal')}, {plural(list.customers, 'customer')}</Typography>}
+      </DialogTitle>
+      <DialogContent dividers sx={{ overflowX: 'auto' }}>
+        {err && <Alert severity="error">{err}</Alert>}
+        {!list && !err && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
+        {list && (
+          <Table size="small" sx={{ '& th, & td': { whiteSpace: 'nowrap' } }}>
+            <TableHead>
+              <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
+                <TableCell>#</TableCell><TableCell>Customer</TableCell><TableCell>Project</TableCell><TableCell>Stage</TableCell>
+                <TableCell>Sales</TableCell><TableCell>Closer</TableCell><TableCell>In this stage since</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {list.deals.map((d, i) => (
+                <TableRow key={d.id} hover onClick={onOpenDeal ? () => onOpenDeal(d.id) : undefined} sx={{ cursor: onOpenDeal ? 'pointer' : 'default' }}>
+                  <TableCell sx={{ color: 'text.secondary' }}>{i + 1}</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>
+                    {d.customerName}
+                    {d.dealNo && <Typography component="span" fontSize={11} color="text.secondary"> · {d.dealNo}</Typography>}
+                  </TableCell>
+                  <TableCell>{d.projectName ?? '—'}</TableCell>
+                  <TableCell>{REPORT_COL_LABELS[d.column] ?? d.column}</TableCell>
+                  <TableCell><TeamNames names={d.salesName} /></TableCell>
+                  <TableCell><TeamNames names={d.closerName} /></TableCell>
+                  <TableCell>{d.since ? fmtDateTime(d.since) : '—'}</TableCell>
+                </TableRow>
+              ))}
+              {!list.deals.length && (
+                <TableRow><TableCell colSpan={7}><Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>No deals.</Typography></TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        )}
+        {list && list.total > list.deals.length && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>Showing the newest {list.deals.length} of {list.total}.</Typography>
         )}
       </DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>

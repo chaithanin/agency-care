@@ -1,4 +1,5 @@
-import { BLANK, WORK_KINDS, WORK_KIND_INFO, byAgency, byPerson, dealKind, matchesWords, newestFirst, officeVisitKinds, planKinds, sumOf, withoutRepeats, type WorkItem, type WorkKind } from '../../src/work-ledger/work-ledger.rules';
+import { APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE } from '../../src/agency-matrix/matrix-letters.rules';
+import { BLANK, WORK_KINDS, WORK_KIND_INFO, appointmentKinds, byAgency, byPerson, dealKind, markKinds, matchesWords, newestFirst, officeVisitKinds, planKinds, sumOf, withoutRepeats, type WorkItem, type WorkKind } from '../../src/work-ledger/work-ledger.rules';
 
 /**
  * The one list of the sales team's work that the Seller Report, Agency Performance, KPI and the Manager
@@ -133,5 +134,64 @@ describe('the list behind a number', () => {
     expect(matchesWords('siam  PRICE', ['Siam Homes', 'Asked for the price list'])).toBe(true);
     expect(matchesWords('siam pool', ['Siam Homes', 'Asked for the price list'])).toBe(false);
     expect(matchesWords('', [])).toBe(true);
+  });
+});
+
+/**
+ * 2026-12-10, Agency Performance → "We visited" for one seller: "not integrated, data not showing".
+ * A visit can be recorded on a plan, on an appointment, or by a tick on the Agency Matrix, and the
+ * ledger read plans only: an appointment that took place and a V ticked straight on the Matrix were in
+ * no figure. Now all three are read, and one visit recorded in more than one of them is counted once.
+ */
+describe('a visit, a call or a text recorded outside a plan', () => {
+  it('a done tick on the Matrix is the kind of its letter; a planned one, a P, or one the appointment wrote is not', () => {
+    const mark = (activityType: string, over = {}) => markKinds({ activityType, status: 'done', note: null, ...over });
+    expect(mark('visit')).toEqual(['visit_agency']);
+    expect(mark('visit_us')).toEqual(['agency_visits_us']);
+    expect(mark('bring_customer')).toEqual(['have_customer']);
+    expect(mark('call')).toEqual(['call_or_text']); // C is "Call / Text": it never says which
+    expect(mark('line')).toEqual(['text_agency']); // L had no plan behind it at all
+    expect(mark('plan')).toEqual([]);              // a P is an intention, not a visit
+    expect(mark('event')).toEqual([]);
+    expect(mark('visit', { status: 'planned' })).toEqual([]);
+    expect(mark('visit', { note: APPOINTMENT_MARK_NOTE })).toEqual([]); // the appointment is read itself
+  });
+
+  it('an appointment that took place is what the Matrix shows for it; a gallery meeting or one without an agency is not', () => {
+    const appt = (apptType: string | null, over = {}) => appointmentKinds({ apptType, status: 'completed', meetingMode: null, agencyId: 'a1', ...over });
+    expect(appt('site_visit')).toEqual(['visit_agency']);
+    expect(appt('showroom')).toEqual(['agency_visits_us']);
+    expect(appt('call')).toEqual(['call_or_text']);
+    expect(appt('bring_customer')).toEqual(['have_customer']);
+    for (const status of APPOINTMENT_DONE_STATUSES) expect(appt('site_visit', { status })).toEqual(['visit_agency']);
+    expect(appt('site_visit', { status: 'confirmed' })).toEqual([]);
+    expect(appt('site_visit', { status: 'cancelled' })).toEqual([]);
+    expect(appt('site_visit', { meetingMode: 'gallery' })).toEqual([]); // counted by its own flow
+    expect(appt('site_visit', { agencyId: null })).toEqual([]);
+  });
+
+  it('one visit on a plan, an appointment and a tick is one visit, the plan first', () => {
+    const plan = item('p', ['visit_agency']);
+    const appt = item('ap', ['visit_agency'], { source: 'appointment' });
+    const tick = item('m', ['visit_agency'], { source: 'matrix' });
+    expect(withoutRepeats([tick, appt, plan]).map((i) => i.id)).toEqual(['p']);
+    expect(withoutRepeats([tick, appt]).map((i) => i.id)).toEqual(['ap']);
+    expect(withoutRepeats([tick]).map((i) => i.id)).toEqual(['m']);
+    // another seller, another day or another agency is another visit
+    for (const over of [{ people: ['e2'] }, { date: '2026-12-04' }, { agencyId: 'a2' }]) {
+      expect(withoutRepeats([plan, item('m', ['visit_agency'], { source: 'matrix', ...over })])).toHaveLength(2);
+    }
+    // two plans of one day stay two: each was planned and reported on its own
+    expect(withoutRepeats([plan, item('p2', ['visit_agency'])])).toHaveLength(2);
+  });
+
+  it('a C tick and a reported call of the same day are one contact, and it uses up the logged call', () => {
+    const left = (items: WorkItem[]) => withoutRepeats(items).map((i) => i.id).sort();
+    const tickC = item('m', ['call_or_text'], { source: 'matrix' });
+    expect(left([item('p', ['call_agency']), tickC])).toEqual(['p']);
+    expect(left([item('p', ['text_agency']), tickC])).toEqual(['p']); // the C tick is the same contact
+    expect(left([tickC, item('c1', ['call_agency'], { source: 'phone' })])).toEqual(['m']);
+    // a visit and a call to one agency on one day are two things
+    expect(left([item('p', ['visit_agency']), tickC])).toEqual(['m', 'p']);
   });
 });

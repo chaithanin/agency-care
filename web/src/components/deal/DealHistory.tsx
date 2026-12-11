@@ -1,10 +1,13 @@
 import { useState } from 'react';
-import { Alert, Avatar, Box, Button, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { Alert, Avatar, Box, Button, Dialog, IconButton, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { formatDate, formatDateTime } from '../../utils/format';
 import { initialsOf } from '../PersonChip';
 import SearchField from '../SearchField';
 import StaffName from '../StaffName';
 import WrittenReport from '../WrittenReport';
+import PhotoStrip from '../PhotoStrip';
+import { AuthPhoto } from '../LeadPhotosTab';
 import { HISTORY_SHOWS, findActivity, lastReportOf, type ActivityEntry, type DealActivityData, type HistoryShow } from './dealActivity';
 
 const FEW = 8;
@@ -71,6 +74,24 @@ export default function DealHistory({ activity, unreported = 0 }: { activity: De
 }
 
 /** `above`: the last report, whose words are already in full over the history. */
+/** A customer's photo: private, so fetched with the viewer's login; opens larger on a tap. */
+function PrivatePhoto({ recordId }: { recordId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Box sx={{ width: 120, height: 90, my: 0.5, borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+        <AuthPhoto recordId={recordId} onClick={() => setOpen(true)} />
+      </Box>
+      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="lg">
+        <Box sx={{ position: 'relative', bgcolor: 'background.paper' }}>
+          <IconButton aria-label="Close" onClick={() => setOpen(false)} sx={{ position: 'absolute', top: 4, right: 4, zIndex: 1, bgcolor: 'rgba(0,0,0,0.4)', color: '#fff' }}><CloseRoundedIcon /></IconButton>
+          {open && <AuthPhoto recordId={recordId} style={{ objectFit: 'contain', maxWidth: '90vw', maxHeight: '85vh', width: 'auto', height: 'auto', cursor: 'default' }} />}
+        </Box>
+      </Dialog>
+    </>
+  );
+}
+
 function Entry({ e, query, above }: { e: ActivityEntry; query: string; above: boolean }) {
   const quiet = e.type === 'edits';
   return (
@@ -81,6 +102,9 @@ function Entry({ e, query, above }: { e: ActivityEntry; query: string; above: bo
       <Box sx={{ minWidth: 0, flex: 1 }}>
         <Typography sx={{ fontSize: quiet ? 15 : 17, fontWeight: quiet ? 400 : 700, lineHeight: 1.35, overflowWrap: 'anywhere' }} color={quiet ? 'text.secondary' : 'text.primary'}>{e.title}</Typography>
         {e.lines.map((l, i) => <Typography key={i} variant="body1" sx={{ overflowWrap: 'anywhere' }}>{l}</Typography>)}
+        {/* the photos themselves, not their file names (owner, 2026-12-10, 59.jpg) */}
+        {!!e.photos?.length && <Box sx={{ my: 0.5 }}><PhotoStrip photos={e.photos} size={88} limit={6} label={e.title} wrap /></Box>}
+        {e.photoRecordId && <PrivatePhoto recordId={e.photoRecordId} />}
         {above ? <Typography variant="body2" color="text.secondary">This is the last report, shown above.</Typography>
           : e.text && <Box sx={{ my: 0.25 }}><WrittenReport text={e.text} lines={5} query={query} fontSize={16} /></Box>}
         <Typography variant="body2" color="text.secondary">

@@ -84,9 +84,11 @@ import { StaffScheduleModule } from './staff-schedule/staff-schedule.module';
 import { AutomationModule } from './automation/automation.module';
 import { AdvertisingModule } from './advertising/advertising.module';
 import { MaterialRequestModule } from './material-request/material-request.module';
+import { AgencyRequestsModule } from './agency-requests/agency-requests.module';
 import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
 import { DealsModule } from './deals/deals.module';
+import { OnlineFollowUpModule } from './deals/online-follow-up.module';
 import { UnitHoldModule } from './deals/unit-hold.module';
 import { Crm360Module } from './crm360/crm360.module';
 import { ManagerReportModule } from './manager-report/manager-report.module';
@@ -241,10 +243,13 @@ import { SocialCenterModule } from './social-center/social-center.module';
     AutomationModule,
     AdvertisingModule,
     MaterialRequestModule,
+    // Agency Requests and Agency Approvals as one list, with each request's activity (2026-12-10)
+    AgencyRequestsModule,
     LocationModule,
     BookingModule,
     UnitHoldModule,
     DealsModule,
+    OnlineFollowUpModule,
     Crm360Module,
     ManagerReportModule,
     WorkLedgerModule,

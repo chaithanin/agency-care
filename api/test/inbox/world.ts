@@ -4,6 +4,9 @@ import { InboxHistoryService } from '../../src/inbox/inbox-history.service';
 import { InboxIntakeService } from '../../src/inbox/inbox-intake.service';
 import { InboxFileService } from '../../src/inbox/inbox-file.service';
 import { InboxRespondIoService } from '../../src/inbox/inbox-respondio.service';
+import { InboxSpaceService } from '../../src/inbox/inbox-space.service';
+import { CustomerSightService } from '../../src/common/customer-sight';
+import { WorkVisibilityService } from '../../src/common/work-visibility';
 import { OnlineSaleService } from '../../src/online-sale/online-sale.service';
 import { TaskService } from '../../src/task/task.service';
 import { MetaWhatsAppService } from '../../src/integrations/meta/meta-whatsapp.service';
@@ -67,10 +70,12 @@ export function world(seed: Record<string, Record<string, unknown>[]> = {}, opts
   const online = new OnlineSaleService(prisma, outbox, audit, customers);
   const files = new InboxFileService(prisma, storage, line, wa, intake, lineAccounts);
   const rio = new InboxRespondIoService(prisma, intake);
-  const inbox = new InboxService(prisma, config, audit, outbox, online, customers, tasks, line, conn, wa, dm, intake, files, rio, lineAccounts);
-  const board = new InboxBoardService(prisma, online, inbox, intake, rio);
-  const history = new InboxHistoryService(prisma, online);
-  return { db, sent, line, conn, bytes, intake, rio, tasks, wa, dm, online, files, inbox, board, history, audit, lineAccounts, settle: async () => { await Promise.all(settled); } };
+  const visibility = new WorkVisibilityService(prisma);
+  const spaces = new InboxSpaceService(prisma, online, new CustomerSightService(prisma, visibility), visibility);
+  const inbox = new InboxService(prisma, config, audit, outbox, online, customers, tasks, line, conn, wa, dm, intake, files, rio, spaces, lineAccounts);
+  const board = new InboxBoardService(prisma, online, inbox, intake, rio, spaces);
+  const history = new InboxHistoryService(prisma, spaces);
+  return { db, sent, line, conn, bytes, intake, rio, tasks, wa, dm, online, files, inbox, board, history, spaces, audit, lineAccounts, settle: async () => { await Promise.all(settled); } };
 }
 
 const HOUR = 3600_000;

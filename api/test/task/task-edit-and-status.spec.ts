@@ -380,9 +380,14 @@ describe('the list tells the page what each person may do', () => {
     expect(byId.get('T')).toMatchObject({ canEdit: true, allowedStatuses: ['in_progress', 'done', 'cancelled'], managedIn: null });
     expect(byId.get('M')).toMatchObject({ canEdit: true, allowedStatuses: [], managedIn: 'management' });
     expect(byId.get('H')).toMatchObject({ canEdit: true, allowedStatuses: ['done'], managedIn: 'help_request' });
-    // a salesperson only lists their own work, so check someone else's row from a manager's list
-    const all = new Map(((await w.svc.list(HANA, {})) as Row[]).map((r) => [r.id, r]));
-    expect(all.get('X')).toMatchObject({ canEdit: false, allowedStatuses: [] });
+    // This read someone else's row from HR's list, which used to hold every task in the company.
+    // Since 2026-12-10 (owner: "every seller can only see this customer and agency list") only
+    // management lists every task; HR lists the tasks it is on or assigned, so Max's is not there.
+    // The "seen but not editable" answer is still pinned by canChangeTask above.
+    const hr = new Map(((await w.svc.list(HANA, {})) as Row[]).map((r) => [r.id, r]));
+    expect(hr.has('X')).toBe(false);
+    const all = new Map(((await w.svc.list(MAX, {})) as Row[]).map((r) => [r.id, r]));
+    expect(all.has('X')).toBe(true);
   });
 });
 

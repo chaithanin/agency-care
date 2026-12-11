@@ -95,6 +95,7 @@ import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
 import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
 import { seesOnlineSale } from '../auth/onlineSaleAccess';
+import { seesAgencyInbox } from '../auth/agencyInboxAccess';
 import { seesSpecialTasks } from '../auth/specialTaskAccess';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
@@ -339,7 +340,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/management/sales-tasks', label: 'Sales Team Tasks', icon: <AssignmentRoundedIcon /> },
       // Booking (owner, 2026-11-20): Bookings, Holding and Sold Deals are ONE entry and one page with
       // three tabs (BookingHubPage). /holdings and /closed-deals still answer and hand over to the tab.
-      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
+      // Management only since 2026-12-09 — not closers, not the sales menu (auth/managementAccess.tsx).
+      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon />, adminOnly: true },
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon />, hidden: HIDDEN_FOR_NOW },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true , hidden: HIDDEN_FOR_NOW },
       { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> , hidden: HIDDEN_FOR_NOW },
@@ -350,8 +352,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'agencies', label: 'Agency', items: [
       { to: '/agencies', label: 'Agencies', icon: <StorefrontRoundedIcon /> },
+      // the chats with agencies, out of the Unified Inbox (owner, 2026-12-10); whose chats: the server's rule
+      { to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon /> },
       { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
-      { to: '/agency-approvals', label: 'Agency Approvals', icon: <HowToRegRoundedIcon /> },
       { to: '/agency-transfers', label: 'Agency Transfers', icon: <SwapHorizRoundedIcon /> },
       { to: '/agency-location-verification', label: 'Location Verification', icon: <MyLocationRoundedIcon /> },
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
@@ -360,6 +363,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       // Agency Requests sits with the other agency pages (requested 2026-12-03). It was under
       // Requests & Documents, where staff looking for something to do with an agency did not look.
       { to: '/advertising', label: 'Agency Requests', icon: <CampaignRoundedIcon /> },
+      // Agency Approvals is a tab of the same page since 2026-12-10 ("the same concept"): two entries,
+      // side by side, each landing on its own tab - Requests on All, Approvals on the approvals tab
+      { to: '/agency-approvals', label: 'Agency Approvals', icon: <HowToRegRoundedIcon /> },
     ] },
     { key: 'activity', label: 'Activity', items: [
       // Visits is the one record set — Site Visit Report and Visit Summary Report fold into it
@@ -465,11 +471,12 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
     { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
+    // the chats of their own agencies (owner, 2026-12-10). Read-only, support and agency logins share this menu
+    { to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon />, hidden: !seesAgencyInbox(user) },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
-    // One entry for Bookings, Holding and Sold Deals (owner, 2026-11-20). A seller sees the
-    // holdings and sold deals they are on; the server decides that.
-    { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
+    // Booking is not here since 2026-12-09: it is management's (owner: "restriction sales team cannot
+    // enter this page only managment"). A seller's own deals, holds and sales are on Leads.
     { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     // My Day and Task are one page since 2026-12-04 (it opens on Today)

@@ -701,7 +701,7 @@ export default function SiteVisitReportPage() {
     : ownVisitsOnly
     ? <EmptyState
         title="No visits of your own"
-        message="This report shows only the visits you carried out yourself, so the date range is not what is limiting it. Managers and closers see everyone's — if you lead a team, ask an admin to check the Role on your user account, which is a separate field from your Position."
+        message="This report shows only your own visits (and your team's, if you are set as its leader), so the date range is not what is limiting it. Managers see everyone's, and the leader set on a team sees that team's — if you lead a team, ask an admin to set you as its leader on the Team page, which is a separate field from your Position."
       />
     : <EmptyState title={t('svr.noData')} message="No visits in this date range. Pick another date, or use This Month in the filters." />;
 

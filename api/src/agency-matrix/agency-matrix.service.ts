@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { Prisma } from '@prisma/client';
 import { markFirstContact } from '../online-sale/first-contact';
@@ -12,9 +12,45 @@ import { checkCallOrText } from '../common/call-or-text';
 import { REPORT_ONLY_KEYS, REPORT_ONLY_TYPES, reportOnlyType } from '../common/report-types';
 import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
-import { WorkVisibilityService } from '../common/work-visibility';
+import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
+import { APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE, apptTypeToMatrix } from './matrix-letters.rules';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import {
+  HISTORY_CAP, HISTORY_DEFAULT_DAYS, HISTORY_MAX_DAYS, MatrixScope, PlanEvidence, RecordedActivity, TAG_WORDS,
+  historyMatches, historyWords, inMatrixScope, matrixTarget, unplannedActivityIds,
+} from './agency-matrix.rules';
+
+/** One cell of the grid: a mark of its own, or a plan, appointment or task shown in its column. */
+export interface MatrixCell {
+  id: string;
+  agencyId: string;
+  date: string;
+  activityType: string;
+  status: string;
+  note: string | null;
+  reason: string | null;
+  purpose: string | null;
+  customerName: string | null;
+  tags: string[];
+  hasPhoto: boolean;
+  photoUrl: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  substituteForId: string | null;
+  preCheck: unknown;
+  recordedAt: Date | null;
+  visitPlanId: string | null;
+  taskId: string | null;
+  /** Done with no plan made before it — see `unplannedActivityIds`. Only a mark of its own can be. */
+  unplanned: boolean;
+}
+
+/** The agency columns a row of the grid needs. */
+const AGENCY_ROW = {
+  id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true, officeType: true,
+} as const;
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -39,13 +75,7 @@ function ymd(d: Date): string {
 // The same value as everywhere else, from one place.
 const bkkToday = bangkokToday;
 
-// Appointment.apptType → ช่องใน Matrix (ตรงกับตัวเลือกในฟอร์มสร้างนัด)
-function apptTypeToMatrix(apptType?: string | null): 'visit' | 'visit_us' | 'call' | 'bring_customer' {
-  if (apptType === 'site_visit') return 'visit';            // V — เราไปหา agency
-  if (apptType === 'call') return 'call';                   // C — นัดคุยทางโทร/LINE
-  if (apptType === 'bring_customer') return 'bring_customer'; // B — agency พาลูกค้ามา
-  return 'visit_us';                                        // U — showroom/อื่นๆ = agency มาหาเรา
-}
+// Appointment.apptType → ช่องใน Matrix: matrix-letters.rules.ts, which the work ledger reads too
 
 // Flags a mark can carry (follow-up needs). Accepts array, JSON string, or comma-separated string.
 const ALLOWED_TAGS = ['need_answer', 'need_contract', 'report'];
@@ -71,7 +101,24 @@ export class AgencyMatrixService {
     private visibility: WorkVisibilityService,
     // History drawer (owner, 2026-12-01). Optional so the specs that build this with fakes keep working.
     @Optional() private audit?: AuditService,
+    // The seller's onboardings on their matrix (owner, 2026-12-10). Optional, like the audit above.
+    @Optional() private onboarding?: AgencyOnboardingService,
   ) {}
+
+  /**
+   * The seller's onboardings, beside the marks rather than among them (owner, 2026-12-10: "what is
+   * marked in onboarding needs to show in the agency matrix page also, as the plan of the seller").
+   * Kept apart from the cell letters on purpose: it adds no activity type and changes no mark, so the
+   * letters stay one concern. An agency of theirs the matrix does not list yet gets its row.
+   */
+  private async onboardingOf(employeeId: string, dayKeys: string[], agencies: Array<{ id: string } | null>) {
+    if (!this.onboarding) return null;
+    const got = await this.onboarding.onMatrix(employeeId, dayKeys).catch(() => null);
+    if (!got) return null;
+    const listed = new Set(agencies.map((a) => a?.id));
+    for (const a of got.agencies) if (!listed.has(a.id)) agencies.push(a as never);
+    return { rows: got.rows, cells: got.cells };
+  }
 
   /**
    * One History row for a person's own change to the Matrix, against the agency (the Matrix's
@@ -93,16 +140,34 @@ export class AgencyMatrixService {
     return days;
   }
 
-  /** manager/closer เช็คจาก role ถาวร (role switcher เป็น UI-only ไม่ลดสิทธิ์ backend) */
-  private isManager(user: RequestUser): boolean {
-    const roles = ['manager', 'super_admin', 'admin', 'closer'];
-    return roles.includes(user.role) || roles.includes(user.activeRole);
+  /**
+   * Management (manager, admin, super admin) — everybody's matrix, and the only people who may change
+   * a day after it has passed. A closer is NOT here: a closer leads a team and sees that team
+   * (`scopeFor`), and the past-day lock holds for them as it does for a seller (owner, 2026-12-09).
+   * Decided from the roles alone, the same way `workVisibility` decides the company level.
+   */
+  private isFullManager(user: RequestUser): boolean {
+    return workVisibility(user) === 'company';
   }
 
-  /** ผู้บริหารเต็ม (เห็นทุกคน) — ไม่รวม closer */
-  private isFullManager(user: RequestUser): boolean {
-    const roles = ['manager', 'super_admin', 'admin'];
-    return roles.includes(user.role) || roles.includes(user.activeRole);
+  /**
+   * The caller's level, own employee and (for a closer) team: the input to every rule in
+   * agency-matrix.rules.ts. One place, so reading and writing cannot ask different questions.
+   */
+  private async scopeFor(user: RequestUser): Promise<MatrixScope> {
+    const level = this.isFullManager(user) ? 'company' : await this.visibility.levelFor(user);
+    const me = await this.myEmployeeId(user);
+    const team = level === 'team' ? await this.visibility.teamEmployeeIds(user) : null;
+    return { level, me, team };
+  }
+
+  /**
+   * May the caller change rows that belong to these employees? Management always may, and is
+   * answered without a lookup; anybody else only inside their own scope.
+   */
+  private async mayTouch(user: RequestUser, ownerEmployeeIds: (string | null | undefined)[]): Promise<boolean> {
+    if (this.isFullManager(user)) return true;
+    return inMatrixScope(await this.scopeFor(user), ownerEmployeeIds);
   }
 
   private async meEmployee(user: RequestUser) {
@@ -169,30 +234,29 @@ export class AgencyMatrixService {
     return a?.employeeId ?? null;
   }
 
-  /** resolve employeeId ที่จะดู — manager/closer เลือกได้, ที่เหลือเห็นของตัวเอง */
+  /**
+   * Whose matrix this request reads or writes — every read and every write goes through here.
+   *
+   * Management may name anybody; a closer anybody on their team; a seller only themselves. A request
+   * for somebody outside that is refused with the reason (see `matrixTarget`), and a login with no
+   * employee record no longer gets whichever `employeeId` it sent.
+   */
   private async resolveEmployeeId(user: RequestUser, requested?: string): Promise<string> {
-    if (requested && this.isManager(user)) return requested;
-    const mine = await this.myEmployeeId(user);
-    if (mine) return mine;
-    if (requested) return requested; // เผื่อ sales ส่ง employeeId ของตัวเองมา
-    if (this.isManager(user)) {
-      const d = await this.defaultEmployeeId();
-      if (d) return d;
-    }
+    // Management naming a seller needs no lookup at all — the rule's first answer, taken early.
+    if (this.isFullManager(user) && requested?.trim()) return requested.trim();
+    const target = matrixTarget(await this.scopeFor(user), requested);
+    if ('employeeId' in target) return target.employeeId;
+    if ('refused' in target) throw new ForbiddenException(target.refused);
+    const d = await this.defaultEmployeeId();
+    if (d) return d;
     throw new BadRequestException('No employee linked to this user; please provide employeeId');
   }
 
   /** ข้อมูล matrix: วัน + agency (ชื่อ+เบอร์) + marks */
   async getMatrix(user: RequestUser, params: { employeeId?: string; start?: string; days?: number }) {
+    // Scope is checked inside: an out-of-scope seller is refused, not swapped for the caller's own
+    // matrix (which used to come back under the other person's name in the picker).
     let employeeId = await this.resolveEmployeeId(user, params.employeeId);
-    // RBAC: ที่ไม่ใช่ manager เต็ม (sale/closer) ห้ามดูเซลนอกสิทธิ์ — บังคับกลับมาที่ที่ดูได้
-    if (!this.isFullManager(user)) {
-      const vis = await this.visibleSellers(user);
-      if (!vis.some((v) => v.id === employeeId)) {
-        const me = await this.meEmployee(user);
-        employeeId = me?.id ?? vis[0]?.id ?? employeeId;
-      }
-    }
     // manager ไม่ได้เลือกเซล + employee ตัวเองไม่มี agency → เด้งไปเซล default (ที่มีร้าน) กันหน้าว่าง
     if (!params.employeeId && this.isFullManager(user)) {
       const cnt = await this.prisma.agencyAssignment.count({ where: { employeeId, isActive: true } });
@@ -223,10 +287,8 @@ export class AgencyMatrixService {
     const assignments = await this.prisma.agencyAssignment.findMany({
       where: { employeeId, isActive: true },
       select: {
-        agency: {
-          // officeType — โชว์ต่อท้ายเบอร์โทร + สรุปรวมบนหัวตาราง
-          select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true, officeType: true },
-        },
+        // officeType — โชว์ต่อท้ายเบอร์โทร + สรุปรวมบนหัวตาราง
+        agency: { select: AGENCY_ROW },
       },
     });
     const agencies = assignments
@@ -234,14 +296,47 @@ export class AgencyMatrixService {
       .filter(Boolean)
       .sort((x, y) => (x!.name || '').localeCompare(y!.name || '', 'th'));
 
-    // marks ในช่วง
     const from = new Date(dayKeys[0] + 'T00:00:00.000Z');
     const to = new Date(dayKeys[dayKeys.length - 1] + 'T00:00:00.000Z');
+    const { cells, taskAgencies } = await this.cellsFor(user, employee, from, to);
+    // A task given under an agency the seller does not look after still gets its row, so the task is seen.
+    const listed = new Set(agencies.map((a) => a!.id));
+    for (const ag of taskAgencies) {
+      if (!listed.has(ag.id)) { agencies.push(ag as never); listed.add(ag.id); }
+    }
+
+    const onboarding = await this.onboardingOf(employeeId, dayKeys, agencies);
+
+    return {
+      employee,
+      onboarding,
+      days: dayKeys.map((d) => {
+        const dt = new Date(d + 'T00:00:00.000Z');
+        return { date: d, dow: dt.getUTCDay(), dom: dt.getUTCDate() };
+      }),
+      agencies,
+      marks: cells,
+      meta: ACTIVITY_META,
+      // The header's "N activities without a plan" for the days on screen.
+      unplannedCount: cells.filter((c) => c.unplanned).length,
+    };
+  }
+
+  /**
+   * Every cell of one seller's matrix between two days: their own marks, then the plans, appointments
+   * and tasks shown in a column of their own. Shared by the grid and the history search, so a past
+   * activity is found by the same rules that draw it.
+   */
+  private async cellsFor(
+    user: RequestUser, employee: { id: string; userId: string | null }, from: Date, to: Date,
+  ): Promise<{ cells: MatrixCell[]; taskAgencies: { id: string; name: string; code: string; phone: string | null }[] }> {
+    const employeeId = employee.id;
+    // marks ในช่วง
     const marks = await this.prisma.agencyActivityMark.findMany({
       where: { employeeId, date: { gte: from, lte: to } },
     });
 
-    const out = marks.map((m) => ({
+    const out: MatrixCell[] = marks.map((m) => ({
       id: m.id,
       agencyId: m.agencyId,
       date: ymd(m.date),
@@ -265,6 +360,7 @@ export class AgencyMatrixService {
       visitPlanId: null as string | null,
       // a task given under the agency (owner, 2026-12-05): the cell opens the task
       taskId: null as string | null,
+      unplanned: false,
     }));
 
     // เชื่อมข้อมูล (อ่าน): แสดง VisitPlan (จาก Sale Plan/Calendar/scheduler) เป็นมาร์คใน matrix ด้วย
@@ -297,7 +393,7 @@ export class AgencyMatrixService {
         status: vp.status === 'done' ? 'done' : 'planned',
         note: vp.note, reason: null, purpose: null, customerName: null, tags: [],
         hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: vp.createdAt as Date | null,
-        visitPlanId: navigable ? vp.id : null, taskId: null,
+        visitPlanId: navigable ? vp.id : null, taskId: null, unplanned: false,
       });
     }
     // #visit-agency-fix — a completed Visit Agency VisitPlan re-keys from 'plan' → 'visit' because
@@ -342,6 +438,21 @@ export class AgencyMatrixService {
       }
     }
 
+    // What planned an agency on a day, for "done without a plan" below. Collected while the cells are
+    // built, from the same rows, so the flag and the grid cannot disagree about what was there.
+    const plans: PlanEvidence[] = [];
+    for (const m of marks) {
+      if (m.activityType === 'plan' && m.status !== 'cancelled') plans.push({ agencyId: m.agencyId, date: ymd(m.date), createdAt: m.createdAt });
+    }
+    // A plan made elsewhere (Sale Plan, My Day, the calendar, a workflow template) is a plan. A plan
+    // the Matrix mirrored from a call / Visit Us / Bring Customer / Other mark is not — it is that
+    // activity's own record — and it carries neither a template nor a visit-family action.
+    for (const vp of vps) {
+      if (vp.workflowTemplate || isVisitFamilyAction(vp.actionType)) {
+        plans.push({ agencyId: vp.agencyId, date: ymd(vp.planDate), createdAt: vp.createdAt });
+      }
+    }
+
     // เชื่อมข้อมูล: Appointment (นัด showroom/site visit) → โผล่ใน Matrix (U=visit us, V=site visit)
     if (employee?.userId) {
       const appts = await this.prisma.appointment.findMany({
@@ -360,35 +471,40 @@ export class AgencyMatrixService {
         if (!ap.agencyId) continue;
         const type = apptTypeToMatrix(ap.apptType);
         const dstr = ymd(ap.apptDate);
+        // an appointment is a plan for its agency and day, whichever column it lands in
+        plans.push({ agencyId: ap.agencyId, date: dstr, createdAt: ap.createdAt });
         const key = `${ap.agencyId}|${dstr}|${type}`;
         if (seen.has(key)) continue;
         seen.add(key);
         out.push({
           id: `ap:${ap.id}`, agencyId: ap.agencyId, date: dstr, activityType: type,
-          status: ['completed', 'done', 'checked_in'].includes(ap.status) ? 'done' : 'planned',
+          status: APPOINTMENT_DONE_STATUSES.includes(ap.status) ? 'done' : 'planned',
           note: `Appointment${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, purpose: null, customerName: ap.customerName ?? null, tags: [],
           hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: ap.createdAt as Date | null,
-          visitPlanId: null, taskId: null,
+          visitPlanId: null, taskId: null, unplanned: false,
         });
       }
     }
 
     // Tasks given under an agency (owner, 2026-12-05: "when we assign task it needs to show in seller
     // calendar schedule and agency matrix as well"), on the matrix of everybody on the task, on its
-    // due date. An agency the seller does not look after still gets its row, so the task is seen.
+    // due date. An agency the seller does not look after still gets its row, so the task is seen —
+    // the caller adds those rows from `taskAgencies`.
     const seenTasks = await seenBy(this.prisma, user.id);
     const tasks = await Promise.resolve()
       .then(() => this.prisma.task.findMany({
         where: { ...onTaskWhere(employeeId), AND: [seenTasks], agencyId: { not: null }, dueDate: { gte: from, lte: to }, status: { not: 'cancelled' } },
-        select: { id: true, agencyId: true, dueDate: true, tag: true, title: true, status: true, customerName: true, createdAt: true, agency: { select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true, officeType: true } } },
+        select: { id: true, agencyId: true, dueDate: true, tag: true, title: true, status: true, customerName: true, createdAt: true, agency: { select: AGENCY_ROW } },
       }))
       .catch(() => [] as never[]);
-    const listed = new Set(agencies.map((a) => a!.id));
+    const taskAgencies: { id: string; name: string; code: string; phone: string | null }[] = [];
     for (const tk of tasks) {
       if (!tk.agencyId || !tk.dueDate) continue;
-      if (tk.agency && !listed.has(tk.agency.id)) { agencies.push(tk.agency as never); listed.add(tk.agency.id); }
+      if (tk.agency) taskAgencies.push(tk.agency);
       const type = taskMatrixType(tk.tag, tk.status === 'done');
       const dstr = ymd(tk.dueDate);
+      // a task given for the agency on that day is work somebody planned for the seller
+      plans.push({ agencyId: tk.agencyId, date: dstr, createdAt: tk.createdAt });
       const key = `${tk.agencyId}|${dstr}|${type}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -397,19 +513,87 @@ export class AgencyMatrixService {
         status: tk.status === 'done' ? 'done' : 'planned',
         note: `Task: ${tk.title}`, reason: null, purpose: null, customerName: tk.customerName ?? null, tags: [],
         hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: tk.createdAt as Date | null,
-        visitPlanId: null, taskId: tk.id,
+        visitPlanId: null, taskId: tk.id, unplanned: false,
       });
     }
 
+    // Done without a plan (owner, 2026-12-09). Only the seller's own marks can be: a cell drawn from a
+    // plan, an appointment or a task is planned work by what it is.
+    const activities: RecordedActivity[] = marks.map((m) => ({
+      id: m.id, agencyId: m.agencyId, date: ymd(m.date), activityType: m.activityType, status: m.status,
+      createdAt: m.createdAt, createdDay: bkkToday(m.createdAt), fromAppointment: m.note === APPOINTMENT_MARK_NOTE,
+    }));
+    const unplanned = unplannedActivityIds(activities, plans);
+    for (const c of out) if (unplanned.has(c.id)) c.unplanned = true;
+
+    return { cells: out, taskAgencies };
+  }
+
+  /**
+   * Search one seller's past activities by agency name, code, phone or any word written on the cell
+   * (owner, 2026-12-09: "search box with any key words or agency name finder ... and also be able to
+   * search history").
+   *
+   * The grid shows twenty days; this reads up to a year of the same cells, built by `cellsFor`, so
+   * a past activity is found exactly as the grid would draw it — marks, plans, appointments and
+   * tasks, with the same "done without a plan" flag. Whose history is decided by the same rule as
+   * the grid: a seller searches their own, a closer their team's, management anybody's.
+   */
+  async history(
+    user: RequestUser,
+    params: { employeeId?: string; q?: string; from?: string; to?: string; unplanned?: string },
+  ) {
+    const employeeId = await this.resolveEmployeeId(user, params.employeeId);
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { id: true, name: true, code: true, userId: true },
+    });
+    if (!employee) throw new NotFoundException('Employee not found');
+
+    const to = params.to ? requireDayUTC(params.to, 'to') : new Date(bkkToday() + 'T00:00:00.000Z');
+    const from = params.from
+      ? requireDayUTC(params.from, 'from')
+      : new Date(to.getTime() - (HISTORY_DEFAULT_DAYS - 1) * 86400000);
+    if (from > to) throw new BadRequestException('"From" must be on or before "to"');
+    if ((to.getTime() - from.getTime()) / 86400000 + 1 > HISTORY_MAX_DAYS) {
+      throw new BadRequestException(`Search at most ${HISTORY_MAX_DAYS} days at a time`);
+    }
+
+    const { cells } = await this.cellsFor(user, employee, from, to);
+    const agencyIds = [...new Set(cells.map((c) => c.agencyId))];
+    const agencies = agencyIds.length
+      ? await this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, code: true, name: true, phone: true } })
+      : [];
+    const byId = new Map(agencies.map((a) => [a.id, a]));
+    const words = historyWords(params.q);
+    const onlyUnplanned = params.unplanned === 'true' || params.unplanned === '1';
+    const order = (t: string) => ACTIVITY_TYPES.indexOf(t as ActivityType);
+
+    const matched = cells
+      .filter((c) => {
+        if (onlyUnplanned && !c.unplanned) return false;
+        const a = byId.get(c.agencyId);
+        return historyMatches([
+          a?.name, a?.code, a?.phone, c.note, c.customerName, c.purpose, c.reason,
+          ACTIVITY_META[c.activityType as ActivityType]?.label,
+          ...c.tags.map((t) => TAG_WORDS[t] ?? t),
+        ], words);
+      })
+      .sort((x, y) => y.date.localeCompare(x.date)
+        || (byId.get(x.agencyId)?.name ?? '').localeCompare(byId.get(y.agencyId)?.name ?? '', 'th')
+        || order(x.activityType) - order(y.activityType));
+
     return {
-      employee,
-      days: dayKeys.map((d) => {
-        const dt = new Date(d + 'T00:00:00.000Z');
-        return { date: d, dow: dt.getUTCDay(), dom: dt.getUTCDate() };
-      }),
-      agencies,
-      marks: out,
-      meta: ACTIVITY_META,
+      employee: { id: employee.id, name: employee.name, code: employee.code },
+      from: ymd(from),
+      to: ymd(to),
+      rows: matched.slice(0, HISTORY_CAP).map((c) => ({ ...c, agency: byId.get(c.agencyId) ?? null })),
+      total: matched.length,
+      // `truncated` says there were more matches than the rows sent; `total` says how many.
+      truncated: matched.length > HISTORY_CAP,
+      cap: HISTORY_CAP,
+      // across the whole window, whatever the words — the same count the grid's header shows
+      unplannedCount: cells.filter((c) => c.unplanned).length,
     };
   }
 
@@ -529,7 +713,9 @@ export class AgencyMatrixService {
     // already established that `body.date` is a canonical `yyyy-mm-dd`: in that form, and only in
     // that form, lexicographic order is chronological order. Before the parse, `'2026-11-3'` sorted
     // AFTER `'2026-11-03'` and walked straight through this lock.
-    if (body.date < bkkToday() && !this.isManager(user)) {
+    // Management only may change a past day; a closer is held to the lock like the team they lead
+    // (owner, 2026-12-09) — the old check let every closer rewrite any past day.
+    if (body.date < bkkToday() && !this.isFullManager(user)) {
       throw new BadRequestException(
         `${body.date} is already past midnight — a day can only be changed on that day. Ask your manager to change it.`,
       );
@@ -730,7 +916,7 @@ export class AgencyMatrixService {
 
     const setMark = (activityType: string) => this.prisma.agencyActivityMark.upsert({
       where: { agencyId_employeeId_date_activityType: { agencyId: agencyId, employeeId, date, activityType } },
-      create: { agencyId: agencyId, employeeId, date, activityType, status: 'done', note: '[appointment]', createdById: userId },
+      create: { agencyId: agencyId, employeeId, date, activityType, status: 'done', note: APPOINTMENT_MARK_NOTE, createdById: userId },
       update: { status: 'done' },
     });
     // ล้างต้อง clear ทั้ง mark + VisitPlan ไม่งั้น matrix synth กลับมาโชว์ใหม่
@@ -742,7 +928,7 @@ export class AgencyMatrixService {
     } else if (action === 'edit') {
       await clearCells(['call', 'visit', 'visit_us']);         // Rule 3 — แผนใหม่ ต้องโทรยืนยันใหม่
       await setMark('plan');
-    } else if (['completed', 'checked_in', 'done'].includes(appt.status)) {
+    } else if (APPOINTMENT_DONE_STATUSES.includes(appt.status)) {
       const actual = apptTypeToMatrix(appt.apptType);           // V / U / C / B ตามประเภทนัด
       await setMark('plan');
       await setMark('call');                                   // Rule 2 — มีนัดได้ = โทรนัดมาแล้ว
@@ -927,7 +1113,24 @@ export class AgencyMatrixService {
   async removeMark(user: RequestUser, id: string) {
     // มาร์คที่ synth มาจาก Appointment (id ขึ้นต้น ap:) → ยกเลิกนัด
     if (id.startsWith('ap:')) {
-      const appt = await this.prisma.appointment.update({ where: { id: id.slice(3) }, data: { status: 'cancelled' } }).catch(() => null);
+      const apptId = id.slice(3);
+      // This path cancelled ANY appointment for anybody who sent its id. The cell is on the matrix of
+      // the appointment's seller, closer or creator, so cancelling it is theirs — or their closer's,
+      // or management's — and nobody else's.
+      if (!this.isFullManager(user)) {
+        const appt = await this.prisma.appointment.findUnique({
+          where: { id: apptId }, select: { saleId: true, closerId: true, createdById: true },
+        });
+        if (!appt) throw new NotFoundException('Item not found');
+        const owners = [appt.saleId, appt.closerId, appt.createdById].filter((x): x is string => !!x);
+        const emps = owners.length
+          ? await this.prisma.employee.findMany({ where: { userId: { in: owners } }, select: { id: true } })
+          : [];
+        if (!(await this.mayTouch(user, emps.map((e) => e.id)))) {
+          throw new ForbiddenException('You do not have permission to cancel this appointment');
+        }
+      }
+      const appt = await this.prisma.appointment.update({ where: { id: apptId }, data: { status: 'cancelled' } }).catch(() => null);
       if (appt) {
         void this.audit?.log(user.id, 'update', 'appointment', appt.id, { via: 'matrix', changes: ['status'], after: { status: 'cancelled' } })?.catch(() => {});
       }
@@ -939,9 +1142,9 @@ export class AgencyMatrixService {
       const vpId = id.slice(3);
       const vp = await this.prisma.visitPlan.findUnique({ where: { id: vpId }, select: { id: true, employeeId: true, status: true } });
       if (!vp) throw new NotFoundException('Item not found');
-      if (!this.isManager(user)) {
-        const myEmp = await this.myEmployeeId(user);
-        if (vp.employeeId !== myEmp) throw new BadRequestException('You do not have permission to delete this item');
+      // a seller their own plans, a closer their team's (it was every closer, any plan), management any
+      if (!(await this.mayTouch(user, [vp.employeeId]))) {
+        throw new BadRequestException('You do not have permission to delete this item');
       }
       await this.prisma.visitPlan.update({ where: { id: vpId }, data: { status: 'cancelled' } });
       void this.audit?.log(user.id, 'update', 'visit_plan', vpId, { via: 'matrix', changes: ['status'], before: { status: vp.status ?? null }, after: { status: 'cancelled' } })?.catch(() => {});
@@ -954,17 +1157,19 @@ export class AgencyMatrixService {
     // history: Sales cannot silently delete it (the cancellation reason stays viewable). Scoped
     // strictly to a cancelled 'call' mark backed by a call_appointment plan — a direct-recorded
     // call_followup cancelled mark is NOT affected and keeps its existing delete behavior.
-    if (!this.isManager(user) && mark.activityType === 'call' && mark.status === 'cancelled') {
+    // Management only may remove it; a closer is held to it like the team (owner, 2026-12-09).
+    if (!this.isFullManager(user) && mark.activityType === 'call' && mark.status === 'cancelled') {
       const ct = await this.prisma.visitPlan.findFirst({
         where: { agencyId: mark.agencyId, employeeId: mark.employeeId, planDate: mark.date, workflowTemplate: 'call_appointment' },
         select: { id: true },
       });
       if (ct) throw new BadRequestException('A cancelled Call / Text cannot be deleted — the cancellation is kept for history.');
     }
-    // ใช้ employee ของผู้ใช้ที่ resolve จาก userId (RequestUser.employeeId ว่างเสมอ)
-    if (!this.isManager(user)) {
-      const myEmp = await this.myEmployeeId(user);
-      if (mark.employeeId !== myEmp) throw new BadRequestException('You do not have permission to delete this item');
+    // a seller their own marks, a closer their team's, management any — and only management past midnight
+    if (!this.isFullManager(user)) {
+      if (!(await this.mayTouch(user, [mark.employeeId]))) {
+        throw new BadRequestException('You do not have permission to delete this item');
+      }
       // ล็อกเดียวกับการแก้ไข: ข้ามเที่ยงคืน (เวลาไทย) แล้วลบไม่ได้
       if (ymd(mark.date) < bkkToday()) {
         throw new BadRequestException('The date has passed midnight — can only delete within the same day; contact your manager to change it');
@@ -983,9 +1188,8 @@ export class AgencyMatrixService {
     }
     const mark = await this.prisma.agencyActivityMark.findUnique({ where: { id }, select: { id: true, employeeId: true, agencyId: true, tags: true, date: true, activityType: true } });
     if (!mark) throw new NotFoundException('Item not found');
-    if (!this.isManager(user)) {
-      const myEmp = await this.myEmployeeId(user);
-      if (mark.employeeId !== myEmp) throw new BadRequestException('You do not have permission to edit this item');
+    if (!(await this.mayTouch(user, [mark.employeeId]))) {
+      throw new BadRequestException('You do not have permission to edit this item');
     }
     const saved = await this.prisma.agencyActivityMark.update({
       where: { id }, data: { tags: parseTags(tags) ?? [] },

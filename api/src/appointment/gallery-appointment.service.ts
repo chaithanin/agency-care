@@ -5,9 +5,12 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RequestUser } from '../common/current-user.decorator';
-import { appointmentReadOr } from './appointment-access';
+import {
+  AppointmentSight, appointmentInSight, appointmentReadOr, appointmentSightFor, appointmentSightOr, maskAppointment,
+} from './appointment-access';
 import { assertInternal } from '../common/deal-visibility';
 import { WorkVisibilityService } from '../common/work-visibility';
+import { CustomerSightService, NOT_YOUR_CUSTOMER, leadSightWhere } from '../common/customer-sight';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import {
   Message, alarmDue, alarmMessage, alarmRecipients, arrivedMessage, assignedMessage, cancelledMessage,
@@ -60,8 +63,11 @@ const EDITABLE: (keyof GalleryFields)[] = [
  *   · postponing and cancelling need a reason; a postpone keeps the first booked date;
  *   · nothing here writes to the Agency Matrix — gallery appointments are not agency planning.
  *
- * Every internal account can see every gallery appointment (reception needs today's list, whoever
- * booked it). Every internal account except read-only can change one.
+ * Every internal account can see every gallery appointment as a SLOT (reception needs today's list,
+ * whoever booked it), but since 2026-12-10 a slot whose customer is outside the caller's sight comes
+ * back with the customer blanked (appointment-access.ts). Every internal account except read-only
+ * can postpone, cancel or mark one arrived; EDITING it — the people on it, the customer, the details
+ * — is for managers and the appointment's own people.
  */
 @Injectable()
 export class GalleryAppointmentService {
@@ -72,6 +78,7 @@ export class GalleryAppointmentService {
     private audit: AuditService,
     private realtime: RealtimeGateway,
     private outbox: OutboxService,
+    // kept for the injector and the specs that pass it; the rules now read the customer sight
     private visibility: WorkVisibilityService,
   ) {}
 
@@ -106,43 +113,49 @@ export class GalleryAppointmentService {
     return due.map((r, i) => ({ message: alarmMessage(views[i], now), recipients: alarmRecipients(r) }));
   }
 
+  /** The shared customer sight, built lazily: the specs construct this service by hand. */
+  private sightSvc?: CustomerSightService;
+  private get sights(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
   /**
-   * Which of today's appointments this person may see on the Dashboard (owner, 2026-11-10:
-   * "เอาข้อมูลมาแสดงด้วย ตาม role เลเวลสูงสามารถมองเห็นเลเวลตำกว่าได้").
+   * Which appointments this person may see, and which in full (appointment-access.ts).
    *
-   * ── What was actually wrong ─────────────────────────────────────────────
-   *
-   * The Dashboard read "Today's Appointments (0)" and the natural reading is that a filter is
-   * hiding things. It was not: `today()` had NO role filter at all — `assertInternal` only keeps
-   * external accounts out — and every internal account saw the same rows. The block was empty
-   * because it asked for `meetingMode: { not: null }`, which is ONLY gallery appointments. The
-   * ordinary appointments the team actually books have no meeting mode and could never appear.
-   *
-   * So the request has two halves and only one of them was a permission: show the other
-   * appointments, and scope them by level.
-   *
-   * ── Why this only ever widens ───────────────────────────────────────────
-   *
-   * Gallery appointments are a shared resource and every internal account can see them today —
-   * `appointment.controller` says so explicitly, with `{ meetingMode: { not: null } }` as its own
-   * OR-branch beside the per-person ones. Applying the ladder to everything would TAKE AWAY a view
-   * salespeople already have, which nobody asked for. So they stay open, and the ladder decides
-   * only the appointments that were never shared:
-   *
-   *   company (manager/super_admin/admin)  every appointment
-   *   team    (closer, by role OR position) their team's, plus their own
-   *   self    everyone else                 their own
-   *
-   * Returns `null` for "no restriction", so a company-level caller adds no clause at all rather
-   * than an OR over every user id in the business.
+   * History: the Dashboard's Today block (2026-11-10) asked for gallery appointments only and so read
+   * (0) while the team had a full day booked; it now lists every appointment the person may see. The
+   * ladder that decides which moved to appointment-access.ts on 2026-11-11, so `GET /appointments/:id`
+   * gates on the same rule rather than a third copy of it, and became the customer sight on
+   * 2026-12-10: management every appointment; everyone else their own, a team lead's team, and the
+   * appointments of their customers and agencies — plus every gallery slot, blanked when its
+   * customer is not theirs.
    */
-  private async visibleTodayOr(user: RequestUser): Promise<Prisma.AppointmentWhereInput[] | null> {
-    // The ladder itself moved to `appointment-access.ts` (2026-11-11) so that `GET /appointments/:id`
-    // could gate on THE SAME rule rather than a third copy of it. The body is unchanged; what used
-    // to be a `logger.warn` in the middle of it is passed in, because the message names the
-    // Dashboard and the other caller is not the Dashboard.
-    return appointmentReadOr(this.visibility, user, (userId) =>
-      this.logger.warn(`Dashboard appointments: ${userId} is a team lead with no team set — showing own only`));
+  private sightOf(user: RequestUser): Promise<AppointmentSight> {
+    return appointmentSightFor(this.prisma, user, this.sights);
+  }
+
+  /** Views as this person may see them: in full when in sight, blanked when only the slot is. */
+  private shownTo<V extends object>(sight: AppointmentSight, rows: Row[], views: V[]): V[] {
+    return sight.all ? views : views.map((v, i) => (appointmentInSight(sight, rows[i]) ? v : maskAppointment(v)));
+  }
+
+  /**
+   * Editing a booking is for managers and the appointment's own people: its salesperson, closer,
+   * co-sales, whoever booked it, and its participants (owner, 2026-12-10). Any internal account
+   * could change the seller, the closer or the customer of anybody's appointment before.
+   */
+  private assertMayEdit(user: RequestUser, sight: AppointmentSight, row: Row) {
+    if (sight.all) return;
+    const people = [row.saleId, row.closerId, row.createdById, ...(row.coSaleIds ?? []), ...(row.participantIds ?? [])];
+    if (!people.includes(user.id)) {
+      throw new ForbiddenException('Only a manager or the people on this appointment can edit it.');
+    }
+  }
+
+  /** A customer put on a booking must be one the person may see: the form fills in their name and phone from it. */
+  private async assertLeadInSight(user: RequestUser, leadId: string | null | undefined) {
+    if (!leadId) return;
+    if (!(await this.sights.canSeeLead(user, leadId))) throw new ForbiddenException(NOT_YOUR_CUSTOMER);
   }
 
   private assertWriter(user: RequestUser) {
@@ -157,6 +170,7 @@ export class GalleryAppointmentService {
     q: { from?: string; to?: string; status?: string; mode?: string; source?: string; saleId?: string; search?: string; limit?: string; offset?: string },
   ) {
     assertInternal(user, 'Appointments');
+    const sight = await this.sightOf(user);
     const where: Prisma.AppointmentWhereInput = { meetingMode: { not: null }, deletedAt: null };
     const and: Prisma.AppointmentWhereInput[] = [];
     const appt = dayRangeFilter(q.from, q.to, 'The appointment date range');
@@ -167,12 +181,18 @@ export class GalleryAppointmentService {
     if (q.saleId) and.push({ OR: [{ saleId: q.saleId }, { closerId: q.saleId }, { coSaleIds: { has: q.saleId } }] });
     if (q.search?.trim()) {
       const s = q.search.trim();
-      and.push({ OR: [
+      const identity: Prisma.AppointmentWhereInput[] = [
         { customerName: { contains: s, mode: 'insensitive' } },
         { contactPerson: { contains: s, mode: 'insensitive' } },
         { contactPhone: { contains: s } },
-        { apptNo: { contains: s, mode: 'insensitive' } },
         { agency: { name: { contains: s, mode: 'insensitive' } } },
+      ];
+      // The customer's name, phone or agency finds only the slots whose customer the person may see;
+      // otherwise a search would confirm that somebody else's customer is booked (2026-12-10).
+      const inSight = appointmentSightOr(sight);
+      and.push({ OR: [
+        { apptNo: { contains: s, mode: 'insensitive' } },
+        ...(inSight ? [{ AND: [{ OR: inSight }, { OR: identity }] }] : identity),
       ] });
     }
     if (and.length) where.AND = and;
@@ -184,19 +204,23 @@ export class GalleryAppointmentService {
         where, include: ROW_INCLUDE, orderBy: [{ apptDate: 'asc' }, { startTime: 'asc' }, { id: 'asc' }], take, skip,
       }),
     ]);
-    return { total, items: await this.views(rows) };
+    return { total, items: this.shownTo(sight, rows, await this.views(rows)) };
   }
 
   async get(user: RequestUser, id: string) {
     assertInternal(user, 'Appointments');
     const row = await this.load(id);
-    const [view] = await this.views([row]);
+    const sight = await this.sightOf(user);
+    const open = appointmentInSight(sight, row);
+    const [view] = this.shownTo(sight, [row], await this.views([row]));
     const events = await this.prisma.appointmentEvent.findMany({ where: { appointmentId: id }, orderBy: { at: 'desc' } });
     const names = await this.userNames(events.map((e) => e.byUserId));
     return {
       ...view,
+      // the history keeps the customer's before/after values and free-text reasons: a blanked slot
+      // shows who did what and when, not what it said
       events: events.map((e) => ({
-        id: e.id, action: e.action, changes: e.changes, reason: e.reason, at: e.at,
+        id: e.id, action: e.action, changes: open ? e.changes : null, reason: open ? e.reason : null, at: e.at,
         by: { id: e.byUserId, name: names.get(e.byUserId) ?? 'Unknown user' },
       })),
     };
@@ -204,12 +228,14 @@ export class GalleryAppointmentService {
 
   /**
    * Leads to pick from on the form. `hasSoldDeal` drives the New / Existing default: a customer who
-   * has already bought from us is "existing". Leads are visible company-wide, so no ownership filter.
+   * has already bought from us is "existing". Only the customers in the person's sight (owner,
+   * 2026-12-10) — this searched every lead in the company by name and phone.
    */
   async leadOptions(user: RequestUser, search?: string) {
     assertInternal(user, 'Appointments');
     const s = search?.trim();
     if (!s || s.length < 2) return [];
+    const inSight = leadSightWhere(await this.sights.sightFor(user));
     const leads = await this.prisma.customerLead.findMany({
       where: {
         OR: [
@@ -217,6 +243,7 @@ export class GalleryAppointmentService {
           { phone: { contains: s } },
           { mobile: { contains: s } },
         ],
+        ...(inSight ? { AND: [inSight] } : {}),
       },
       select: { id: true, name: true, phone: true, mobile: true, leadType: true, onlineChannel: true, agencyId: true },
       orderBy: { updatedAt: 'desc' },
@@ -236,6 +263,7 @@ export class GalleryAppointmentService {
     const fields = this.fieldsOrThrow(body);
     const t = parseTimes(body);
     if ('error' in t) throw new BadRequestException(t.error);
+    await this.assertLeadInSight(user, fields.leadId);
     await this.checkReferences(fields);
 
     const created = await this.withApptNo((apptNo) =>
@@ -269,6 +297,7 @@ export class GalleryAppointmentService {
   async update(user: RequestUser, id: string, body: GalleryInput) {
     this.assertWriter(user);
     const before = await this.load(id);
+    this.assertMayEdit(user, await this.sightOf(user), before);
     const blocked = stateError(before.status, 'edit');
     if (blocked) throw new BadRequestException(blocked);
     if (body.apptDate !== undefined || body.startTime !== undefined || body.endTime !== undefined) {
@@ -281,6 +310,7 @@ export class GalleryAppointmentService {
     // The form sends the whole booking, so validate it as a whole — hidden fields come back cleared.
     const merged: GalleryInput = { ...this.asInput(before), ...body };
     const fields = this.fieldsOrThrow(merged);
+    if (fields.leadId !== before.leadId) await this.assertLeadInSight(user, fields.leadId);
     await this.checkReferences(fields);
 
     const changes = diff(pick(before, EDITABLE), pick(fields, EDITABLE));
@@ -390,6 +420,11 @@ export class GalleryAppointmentService {
     const before = await this.load(id);
     const blocked = arrivalError(before);
     if (blocked) throw new BadRequestException(blocked);
+    // Somebody who sees this slot blanked was shown no customer name, so the empty name their form
+    // sends back is not a correction: the booked name stands (2026-12-10).
+    if (body.customerName !== undefined && !appointmentInSight(await this.sightOf(user), before)) {
+      body = { ...body, customerName: undefined };
+    }
     const c = cleanArrival(before, body);
     if ('error' in c) throw new BadRequestException(c.error);
 
@@ -503,10 +538,11 @@ export class GalleryAppointmentService {
    */
   async myDay(user: RequestUser, saleId?: string) {
     assertInternal(user, 'Appointments');
-    // The same rule as /scheduling/my-day, which this list sits on the same page as. Two copies of
-    // the gate on one screen is how a closer would come to see a colleague's visits beside their own
-    // appointments. See common/work-visibility.ts.
-    const { userId: who } = await this.visibility.resolveTarget(user, saleId);
+    // Another person's day is for management, or the leader set on that person's team — the shared
+    // customer sight (2026-12-10), which no longer lets the closer ROLE open a team. Anybody else
+    // asking gets their own, as before. (/scheduling/my-day, beside this list, still reads
+    // common/work-visibility.ts; it belongs to another module.)
+    const who = await this.dayOf(user, saleId);
     const today = bangkokDate();
     const rows = await this.prisma.appointment.findMany({
       where: {
@@ -519,6 +555,12 @@ export class GalleryAppointmentService {
       orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
     });
     return this.views(rows);
+  }
+
+  private async dayOf(user: RequestUser, saleId?: string): Promise<string> {
+    if (!saleId || saleId === user.id) return user.id;
+    const s = await this.sights.sightFor(user, { deals: false });
+    return s.all || s.userIds.includes(saleId) ? saleId : user.id;
   }
 
   // ── Dashboard ────────────────────────────────────────────────────────────────
@@ -534,8 +576,9 @@ export class GalleryAppointmentService {
     const dayStart = new Date(`${day}T00:00:00.000Z`);
     const dayEnd = new Date(`${day}T23:59:59.999Z`);
     // No longer `meetingMode: { not: null }`: that counted gallery appointments only, which is why
-    // this block read (0) while the team had a full day booked. See visibleTodayOr().
-    const visible = await this.visibleTodayOr(user);
+    // this block read (0) while the team had a full day booked. See sightOf().
+    const sight = await this.sightOf(user);
+    const visible = appointmentReadOr(sight);
     const scoped = visible ? { OR: visible } : {};
     const [rows, movedAway] = await Promise.all([
       this.prisma.appointment.findMany({
@@ -553,7 +596,7 @@ export class GalleryAppointmentService {
       }),
     ]);
     const now = new Date();
-    const views = await this.views(rows);
+    const views = this.shownTo(sight, rows, await this.views(rows));
     return {
       date: day,
       figures: todayFigures(rows, movedAway, now),
@@ -574,7 +617,8 @@ export class GalleryAppointmentService {
      * nothing on screen to say they are measuring different things. The 30-day figures and the
      * funnel below them will move as a result, and they should: they were a slice all along.
      */
-    const visible = await this.visibleTodayOr(user);
+    const sight = await this.sightOf(user);
+    const visible = appointmentReadOr(sight);
     const scoped = visible ? { OR: visible } : {};
     const rows = await this.prisma.appointment.findMany({
       where: {
@@ -586,8 +630,11 @@ export class GalleryAppointmentService {
       select: {
         id: true, apptNo: true, status: true, source: true, directChannel: true, meetingMode: true, saleId: true,
         startTime: true, checkInAt: true, postponeCount: true, leadId: true,
+        closerId: true, createdById: true, coSaleIds: true, participantIds: true, agencyId: true,
       },
     });
+    // the reasons are free text about the customer: only those of appointments in sight
+    const reasonIds = rows.filter((r) => appointmentInSight(sight, r)).map((r) => r.id);
     const leadIds = [...new Set(rows.filter((r) => r.leadId && (r.status === 'checked_in' || r.status === 'completed')).map((r) => r.leadId as string))];
     const [deals, events] = await Promise.all([
       leadIds.length
@@ -596,9 +643,9 @@ export class GalleryAppointmentService {
             select: { leadId: true, createdAt: true, soldAt: true },
           })
         : [],
-      rows.length
+      reasonIds.length
         ? this.prisma.appointmentEvent.findMany({
-            where: { appointmentId: { in: rows.map((r) => r.id) }, action: { in: ['postponed', 'cancelled'] }, reason: { not: null } },
+            where: { appointmentId: { in: reasonIds }, action: { in: ['postponed', 'cancelled'] }, reason: { not: null } },
             orderBy: { at: 'desc' },
             take: 10,
           })

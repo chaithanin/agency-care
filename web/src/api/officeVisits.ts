@@ -53,6 +53,8 @@ export interface OfficeVisit {
   // ── Which report this row belongs in, and the deal behind it (owner, 2026-10-29) ──
   // The server decides both; the page never re-derives them. See api/src/office-visit/activity-scope.ts.
   activityScope?: 'agency' | 'customer' | 'unclassified';
+  /** Why a visit is still Pending, in words (server: old-customer.rules reportMissing); empty once Completed. */
+  pendingFor?: string[];
   dealId?: string | null;
   dealNo?: string | null;
   dealUnit?: string | null;
@@ -78,6 +80,10 @@ export interface OfficeVisit {
 
 /** A unit the customer bought (or reserved), as the Old Customer section offers it. */
 export interface PurchasedUnit {
+  /**
+   * The deal's id - or, for a sale only Mango has, its key (`mango:<company>:<doc no>`). The server
+   * stores a Mango sale as the visit's unit text, never as a deal, so send it back exactly as received.
+   */
   bookingId: string;
   bookingNo: string;
   leadId: string | null;
@@ -94,7 +100,10 @@ export interface PurchasedUnit {
   purchaseStatusLabel: string | null;
   /** "Project · Unit X · Property type", made by the server so every screen reads the same */
   label: string;
+  /** The deal was deleted since - or the Mango sale is no longer in Mango. */
   dealDeleted: boolean;
+  /** A deal entered here, or a sale that exists only in Mango (2026-12-10). */
+  source?: 'deal' | 'mango';
 }
 
 /** Old Customer - Purpose of Visit. Same keys and order as the server (old-customer.rules.ts). */
@@ -304,9 +313,11 @@ export const officeVisitsApi = {
     api.patch<OfficeVisit>(`/office-visits/${id}`, dto).then((r) => r.data),
   complete: (id: string) => api.post<OfficeVisit>(`/office-visits/${id}/complete`).then((r) => r.data),
   /** Old Customer: units the customer bought, searched by customer name, phone, project or unit. */
-  purchasedUnits: (q: string, leadId?: string) =>
-    api.get<PurchasedUnit[]>('/office-visits/purchased-units', { params: { q: q || undefined, leadId: leadId || undefined } })
-      .then((r) => r.data),
+  /** `leadId`, `name` and `phone` are the visit's customer: their units are listed for whoever records the visit. */
+  purchasedUnits: (q: string, leadId?: string, name?: string, phone?: string) =>
+    api.get<PurchasedUnit[]>('/office-visits/purchased-units', {
+      params: { q: q || undefined, leadId: leadId || undefined, name: name?.trim() || undefined, phone: phone?.trim() || undefined },
+    }).then((r) => r.data),
   remove: (id: string, reason: string) => api.delete(`/office-visits/${id}`, { data: { reason } }).then((r) => r.data),
   uploadPhoto: (file: File) => {
     const fd = new FormData();
@@ -366,4 +377,15 @@ export function dealText(v: Pick<OfficeVisit, 'dealNo' | 'dealUnit' | 'dealAmbig
   if (v.dealNo) return v.dealUnit ? `${v.dealNo} · ${v.dealUnit}` : v.dealNo;
   if (v.dealAmbiguous && v.dealAmbiguous > 1) return `${v.dealAmbiguous} deals — not linked`;
   return '-';
+}
+
+/**
+ * A visit's status in words. Pending says WHAT it still needs (owner, 2026-12-10: "Lennie already
+ * made the report but it still shows as pending"): e.g. "Pending: follow-up time" when the report
+ * is written but its follow-up has no time yet.
+ */
+export function visitStatusText(v: Pick<OfficeVisit, 'status' | 'pendingFor'>): string {
+  if (v.status === 'completed') return '✓ Completed';
+  const need = v.pendingFor ?? [];
+  return need.length ? `● Pending: ${need.join(', ')}` : '● Pending';
 }

@@ -111,6 +111,7 @@ export default function GalleryAppointmentDetail({
 
   const who = useMemo(() => {
     if (!a) return '';
+    if (a.identityHidden) return 'Customer hidden — not one of yours';
     if (a.source === 'agency') return a.agency?.name ?? 'Agency';
     return a.customerName ?? a.lead?.name ?? 'Direct customer';
   }, [a]);
@@ -200,7 +201,9 @@ export default function GalleryAppointmentDetail({
                 {arrivalLabel(a)}
               </Button>
             )}
-            <Button size="small" startIcon={<Edit />} onClick={() => setEditOpen(true)} disabled={busy}>Edit</Button>
+            {!a.identityHidden && (
+              <Button size="small" startIcon={<Edit />} onClick={() => setEditOpen(true)} disabled={busy}>Edit</Button>
+            )}
             <Button size="small" startIcon={<EventRepeat />} onClick={() => setPostponeOpen(true)} disabled={busy}>Postpone</Button>
             {started && <Button size="small" startIcon={<PersonOff />} onClick={() => setNoShowOpen(true)} disabled={busy}>No-show</Button>}
             <Box flex={1} />

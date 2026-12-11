@@ -22,6 +22,12 @@ export interface PageRule {
   entities: string[];
   /** On a record's own page: the entities whose `entityId` is that record's id. */
   record?: string[];
+  /**
+   * The page is one pipeline's board: the server narrows `entities` to that pipeline's deals and
+   * customers (api/src/audit-logs/audit-scope.rules.ts). Without it the Online Pipeline's History
+   * showed every deal on both boards.
+   */
+  pipeline?: 'online';
 }
 
 const AGENCY_FAMILY = [
@@ -46,6 +52,15 @@ const ZOHO_FAMILY = ['integration_connection', 'zoho_sync', 'zoho_import', 'zoho
 const META_FAMILY = ['meta_connection', 'meta_asset', 'meta_assets', 'meta_leads'];
 const CUSTOMER_FAMILY = ['customer_lead', 'customer_record', 'customer_duplicate_override', 'customer_import'];
 const PRICE_LIST_FAMILY = ['price_list_file', 'unit', 'price_list_import', 'unit_request'];
+/**
+ * What the online team does on the Online Pipeline (owner, 2026-12-08: "Activity history shows wrong
+ * data"): its deals, and its customers - edited, handed to a colleague, given a note or a photo, a
+ * visit, a task or an appointment. Only the deal family was here, so all of that was missing.
+ */
+const ONLINE_WORK = [
+  'deal', 'deal_commission', 'deal_promotion_value', 'deal_payment_plan',
+  'customer_lead', 'customer_record', 'office_visit', 'task', 'appointment',
+];
 const NONE: string[] = [];
 
 /**
@@ -54,10 +69,13 @@ const NONE: string[] = [];
  */
 export const PAGE_RULES: PageRule[] = [
   // ── Sales ──
-  { re: /^\/online-sale\/pipeline(?:\/|$)/, label: 'Online pipeline', entities: DEAL_FAMILY },
+  { re: /^\/online-sale\/pipeline(?:\/|$)/, label: 'Online pipeline', entities: ONLINE_WORK, pipeline: 'online' },
   { re: /^\/online-sale\/dashboard(?:\/|$)/, label: 'Online sale', entities: ['customer_lead', 'deal'] },
   { re: /^\/online-sale\/inbox(?:\/|$)/, label: 'Unified Inbox', entities: ['inbox_conversation', 'inbox_message', 'inbox_pipeline', 'inbox_card', 'wa_message'] },
-  { re: /^\/online-sale(?:\/|$)/, label: 'Online leads', entities: ['customer_lead', 'customer_record'] },
+  // the chats with agencies have a page of their own (2026-12-10); their records are the Inbox's
+  { re: /^\/agency-inbox(?:\/|$)/, label: 'Agency Inbox', entities: ['inbox_conversation', 'inbox_message', 'inbox_pipeline', 'inbox_card', 'wa_message'] },
+  // the online-lead rules are changed from Online Leads (2026-12-10)
+  { re: /^\/online-sale(?:\/|$)/, label: 'Online leads', entities: ['customer_lead', 'customer_record', 'online_lead_rules'] },
   { re: /^\/deals\/departed(?:\/|$)/, label: 'Departed deals', entities: ['deal', 'legacy_activate_deal'] },
   { re: /^\/deals\/hidden(?:\/|$)/, label: 'Hidden deals', entities: ['deal'] },
   { re: /^\/deals-venio(?:\/|$)/, label: 'Venio', entities: NONE },
@@ -193,6 +211,8 @@ export interface PageEntity {
   entities: string[];
   /** On a record's own page, its id and the entities keyed by it. */
   record: { id: string; entities: string[] } | null;
+  /** One pipeline's board: the page scope is narrowed to it on the server. */
+  pipeline?: 'online';
 }
 
 /** The rule a path falls under, or `undefined` when no rule covers it (a test fails on that). */
@@ -206,15 +226,25 @@ export function pageEntityOf(pathname: string): PageEntity | null {
   if (!rule || !rule.entities.length) return null;
   const m = rule.re.exec(pathname);
   const id = rule.record && m && m[1] ? decodeURIComponent(m[1]) : null;
-  return { label: rule.label, entities: rule.entities, record: id && rule.record ? { id, entities: rule.record } : null };
+  return {
+    label: rule.label, entities: rule.entities, record: id && rule.record ? { id, entities: rule.record } : null,
+    ...(rule.pipeline ? { pipeline: rule.pipeline } : {}),
+  };
 }
 
-/** Where a record opens, when this app has a screen for it. */
-export function linkOf(entity: string, id: string | null | undefined): string | null {
+/**
+ * Where a record opens, when this app has a screen for it.
+ *
+ * `pipeline` is the board a deal is on, as the server reads it for each row (`GET /audit-logs`): an
+ * online deal opens on the Online Pipeline, where it is a card, rather than on the Sales team's board
+ * behind its dialog (owner, 2026-12-08: "Open the record" always went to the Sales board).
+ */
+export function linkOf(entity: string, id: string | null | undefined, pipeline?: 'online' | 'sales' | null): string | null {
   if (!id) return null;
   const e = encodeURIComponent(id);
   switch (entity) {
-    case 'deal': case 'booking': case 'deal_commission': case 'deal_promotion_value': return `/deals?open=${e}`;
+    case 'deal': case 'booking': case 'deal_commission': case 'deal_promotion_value': case 'deal_payment_plan':
+      return pipeline === 'online' ? `/online-sale/pipeline?open=${e}` : `/deals?open=${e}`;
     case 'agency': case 'agency_onboarding': case 'agency_matrix': return `/agencies/${e}`;
     case 'customer_lead': return `/customers/${e}`;
     case 'task': return `/management/tasks/${e}`;
@@ -315,6 +345,8 @@ export function historyParams(opts: {
     p.entityId = opts.page.record.id;
   } else if (opts.scope !== 'all' && opts.page) {
     p.entity = opts.page.entities.join(',');
+    // one pipeline's board: the server keeps only that pipeline's deals and customers
+    if (opts.page.pipeline) p.pipeline = opts.page.pipeline;
   }
   if (opts.userId) p.userId = opts.userId;
   const q = (opts.search ?? '').trim();

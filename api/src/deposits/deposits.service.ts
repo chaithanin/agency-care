@@ -1,4 +1,8 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { CustomerSightService, NOT_YOUR_AGENCY, type Sight } from '../common/customer-sight';
+import { WorkVisibilityService } from '../common/work-visibility';
+import type { RequestUser } from '../common/current-user.decorator';
 import { Cron } from '@nestjs/schedule';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -20,6 +24,18 @@ const DEPOSIT_FIELDS = ['depositAmount', 'depositDate', 'depositStatus', 'paymen
 // สถานะที่ถือว่า "ยังไม่ปิด" — ต้องติดตาม
 const OPEN_STATUSES = ['pending', 'partial'];
 
+/**
+ * The agency leads whose deposits a person may see (owner, 2026-12-10: a seller sees only their own
+ * agencies). A deposit belongs to an AGENCY LEAD - an agency being signed up (acquisition) - not to a
+ * deal or a customer, so the rule is the agency one of `common/customer-sight.ts` read on the agency
+ * lead's own fields: the lead is assigned to them (`assignedToId`, an Employee id) or they recorded it
+ * (`recordedById`, a User id); a team leader's team counts as theirs. `null` = no limit (a manager).
+ */
+export function agencyLeadSightWhere(s: Sight): Prisma.AgencyLeadWhereInput | null {
+  if (s.all) return null;
+  return { OR: [{ assignedToId: { in: s.employeeIds } }, { recordedById: { in: s.userIds } }] };
+}
+
 @Injectable()
 export class DepositsService {
   private logger = new Logger(DepositsService.name);
@@ -29,11 +45,41 @@ export class DepositsService {
     private line: LineService,
     private gate: NotificationGate,
     @Optional() private readonly audit?: AuditService,
+    // Who sees which agency (common/customer-sight.ts). Global in the app; optional for the bare tests.
+    @Optional() private sightService?: CustomerSightService,
   ) {}
 
+  private get sight(): CustomerSightService {
+    return (this.sightService ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /** The deposits this person may see, as a `where`; `{}` for a manager or an in-process caller. */
+  private async depositsInSight(user?: RequestUser): Promise<Prisma.AgencyDepositWhereInput> {
+    if (!user) return {};
+    const lead = agencyLeadSightWhere(await this.sight.sightFor(user, { deals: false }));
+    return lead ? { lead } : {};
+  }
+
+  /** Refuse an agency lead outside this person's sight (403). No user = an in-process caller. */
+  private async assertLead(user: RequestUser | undefined, leadId: string) {
+    if (!user) return;
+    const where = agencyLeadSightWhere(await this.sight.sightFor(user, { deals: false }));
+    if (!where) return;
+    const hit = await this.prisma.agencyLead.findFirst({ where: { AND: [{ id: leadId }, where] }, select: { id: true } });
+    if (!hit) throw new ForbiddenException(NOT_YOUR_AGENCY);
+  }
+
+  /** The same, for a deposit by its id; a missing deposit is left to the caller's own "not found". */
+  private async assertDeposit(user: RequestUser | undefined, depositId: string) {
+    if (!user) return;
+    const d = await this.prisma.agencyDeposit.findUnique({ where: { id: depositId }, select: { leadId: true } });
+    if (d) await this.assertLead(user, d.leadId);
+  }
+
   // รายการเงินจองทั้งหมด (สำหรับหน้า Tracking) — เรียงตามความเสี่ยงมาก→น้อย
-  async listDeposits() {
+  async listDeposits(user?: RequestUser) {
     const deposits = await this.prisma.agencyDeposit.findMany({
+      where: await this.depositsInSight(user),
       include: {
         lead: {
           select: {
@@ -54,7 +100,8 @@ export class DepositsService {
     });
   }
 
-  async createDeposit(leadId: string, dto: any, userId?: string) {
+  async createDeposit(leadId: string, dto: any, userId?: string, user?: RequestUser) {
+    await this.assertLead(user, leadId);
     const created = await this.prisma.agencyDeposit.create({
       data: {
         leadId,
@@ -75,7 +122,8 @@ export class DepositsService {
     return created;
   }
 
-  async getDeposit(leadId: string) {
+  async getDeposit(leadId: string, user?: RequestUser) {
+    await this.assertLead(user, leadId);
     return this.prisma.agencyDeposit.findUnique({
       where: { leadId },
       include: {
@@ -85,7 +133,8 @@ export class DepositsService {
   }
 
   /** `userId` is the person editing; the internal call from `addTransaction` passes none, so it is not logged twice. */
-  async updateDeposit(id: string, dto: any, userId?: string) {
+  async updateDeposit(id: string, dto: any, userId?: string, user?: RequestUser) {
+    await this.assertDeposit(user, id);
     const deposit = await this.prisma.agencyDeposit.findUnique({ where: { id } });
     if (!deposit) throw new Error('Deposit not found');
 
@@ -110,7 +159,8 @@ export class DepositsService {
     return updated;
   }
 
-  async addTransaction(depositId: string, recordedById: string, dto: any) {
+  async addTransaction(depositId: string, recordedById: string, dto: any, user?: RequestUser) {
+    await this.assertDeposit(user, depositId);
     const deposit = await this.prisma.agencyDeposit.findUnique({
       where: { id: depositId },
     });
@@ -138,8 +188,10 @@ export class DepositsService {
     return transaction;
   }
 
-  async getDashboard() {
+  // Counted over the same deposits the list shows, so the figures and the table agree.
+  async getDashboard(user?: RequestUser) {
     const deposits = await this.prisma.agencyDeposit.findMany({
+      where: await this.depositsInSight(user),
       include: { transactions: true },
     });
 
@@ -164,7 +216,8 @@ export class DepositsService {
     };
   }
 
-  async getRiskAnalysis(id: string) {
+  async getRiskAnalysis(id: string, user?: RequestUser) {
+    await this.assertDeposit(user, id);
     const deposit = await this.prisma.agencyDeposit.findUnique({
       where: { id },
       include: { transactions: true, lead: true },
@@ -239,7 +292,8 @@ export class DepositsService {
 
   // ─── ส่งแจ้งเตือนติดตามเงินจองผ่าน LINE + อัปเดต risk/lastFollowupDate ──────
   /** `userId` is set when a person pressed Follow-up; the daily job passes none and is not logged. */
-  async sendFollowup(depositId: string, userId?: string) {
+  async sendFollowup(depositId: string, userId?: string, user?: RequestUser) {
+    await this.assertDeposit(user, depositId);
     const deposit = await this.prisma.agencyDeposit.findUnique({
       where: { id: depositId },
       include: { lead: { include: { assignedTo: true } } },

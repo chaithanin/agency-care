@@ -1,10 +1,13 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { leadAssignedTitle, leadCreatedTitle, leadLink, leadNoticeBody, taskAssignedBody, taskLink } from '../notification/notify-templates';
 import { markFirstContact } from '../online-sale/first-contact';
 import { SETTLED_PLAN_STATUS } from '../common/overdue-plan';
 import { businessDay, businessDayStart } from '../common/day-range';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
+import type { RequestUser } from '../common/current-user.decorator';
+import { CustomerSightService, NOT_YOUR_CUSTOMER, leadInSight } from '../common/customer-sight';
+import { sightService } from '../common/sight-ids';
 
 /**
  * Workflow Automation Engine — core.
@@ -99,6 +102,10 @@ export class WorkflowService {
     const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { name: true, ownerIds: true } });
     const ownerEmpId = lead?.ownerIds?.[0];
     if (!ownerEmpId) return;
+    // One live follow-up task per deal (owner, 2026-12-09, 53.jpg): an online deal's 3-day follow-up
+    // has already given it one, due today, to the same seller (deals/online-follow-up.rules.ts).
+    const followUp = await this.prisma.task.findFirst({ where: { dealId, type: 'auto', status: { notIn: ['done', 'cancelled'] as never } }, select: { id: true } }).catch(() => null);
+    if (followUp) return;
     // idempotent — อย่าสร้าง auto call-task ซ้ำถ้ายังเปิดค้างอยู่
     const dup = await this.prisma.task.findFirst({
       where: { tag: 'auto_call', assignedToId: ownerEmpId, customerName: lead!.name, status: { in: ['pending', 'in_progress'] as never } },
@@ -235,7 +242,32 @@ export class WorkflowService {
   }
 
   // ── read APIs ──
-  listTimeline(entity: string, entityId: string) {
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= sightService(this.prisma));
+  }
+
+  /**
+   * The timeline of one lead or deal — for whoever may see it (owner, 2026-12-10 —
+   * common/customer-sight.ts). A manager reads any. Anyone else: a lead in their sight; a deal they
+   * are on, or whose customer is in their sight. It used to read any lead's timeline for anybody.
+   */
+  async listTimeline(entity: string, entityId: string, user: RequestUser) {
+    const sight = await this.sight.sightFor(user);
+    if (!sight.all) {
+      let ok = false;
+      if (entity === 'lead') {
+        const lead = await this.prisma.customerLead.findUnique({ where: { id: entityId }, select: { id: true, ownerIds: true, closerIds: true, teamId: true } });
+        ok = !!lead && leadInSight(sight, lead);
+      } else if (entity === 'deal') {
+        const deal = await this.prisma.booking.findUnique({ where: { id: entityId }, select: { saleId: true, closerId: true, createdById: true, leadId: true } });
+        const lead = deal?.leadId
+          ? await this.prisma.customerLead.findUnique({ where: { id: deal.leadId }, select: { id: true, ownerIds: true, closerIds: true, teamId: true } })
+          : null;
+        ok = !!deal && ([deal.saleId, deal.closerId, deal.createdById].some((id) => !!id && sight.userIds.includes(id)) || (!!lead && leadInSight(sight, lead)));
+      }
+      if (!ok) throw new ForbiddenException(NOT_YOUR_CUSTOMER);
+    }
     return this.prisma.dealTimeline.findMany({ where: { entity, entityId }, orderBy: { createdAt: 'asc' }, take: 500 });
   }
   listEvents(limit = 100) {

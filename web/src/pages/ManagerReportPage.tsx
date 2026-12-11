@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Avatar, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, Link, MenuItem, Paper, Stack, TextField, Tooltip, Typography,
+  Alert, Avatar, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, Link, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import FlagRoundedIcon from '@mui/icons-material/FlagRounded';
@@ -22,6 +22,7 @@ import OnlineLeads, { type LeadRow } from '../components/manager/OnlineLeads';
 import RoomSales, { bookingRead, type RoomList, type RoomSalesData } from '../components/manager/RoomSales';
 import SellerCallCard, { type SellerCallsList, type SellerCallsRow } from '../components/manager/SellerCalls';
 import { SellersTable, TeamTargets, type SellerRow, type TeamTargetsData } from '../components/manager/SellerTargets';
+import AgencyTeamReport from '../components/manager/AgencyTeamReport';
 import { WorkListDialog, type WorkListOpen } from '../components/WorkList';
 import { CardSkeleton } from '../components/Skeletons';
 import { presetRange } from '../components/dateRangePresets';
@@ -65,6 +66,11 @@ type PlanRow = ActivityPlanRow & {
   via?: string | null;
   /** Check-in photos taken on the visit. */
   photos?: number;
+  /**
+   * Where a row that is not a plan opens: an appointment that took place, or a V ticked on the Agency
+   * Matrix (api/src/manager-report/manager-report.rules.ts `ledgerVisitRow`). A plan opens at /visits.
+   */
+  link?: string | null;
 };
 type CallRow = {
   id: string; at: string; employeeId: string | null; seller: string; contact: string; direction: string | null; status: string | null;
@@ -131,8 +137,12 @@ type Report = {
   /** Rooms sold and cancelled from Mango, as CRM 360's Deals Closed; held, reserved and given up from Booking. */
   sales: RoomSalesData;
   deals: { reservation: MoveTotal; holding: MoveTotal; closed: MoveTotal; cancelled: MoveTotal; rows: DealRow[]; now: { holding: number; reservation: number; total: number; value: number } | null };
-  tasks: { open: number; overdue: number; waiting: number; awaiting: number; team: { employeeId: string; name: string; position: string; photoUrl: string | null; active: number; today: number; overdue: number; waiting: number; workload: string }[] };
-  meetings: { id: string; type: string; title: string; date: string; time: string | null; attendees: number; agendaItems: number; actionItems: number }[];
+  tasks: { open: number; overdue: number; waiting: number; awaiting: number; done?: number; team: { employeeId: string; name: string; position: string; photoUrl: string | null; active: number; today: number; overdue: number; waiting: number; done?: number; workload: string }[] };
+  meetings: {
+    id: string; type: string; title: string; date: string; time: string | null; attendees: number; agendaItems: number; actionItems: number;
+    // what was written: the topics with who added them, and the agenda and minutes text
+    agenda?: string | null; minutes?: string | null; topics?: { text: string; topic: string; byId: string; byName: string }[];
+  }[];
   photos: {
     visits: number; photos: number; rows: (PlanRow & { urls: string[] })[];
     customerReports: { total: number; customers: number; cards: { leadId: string; customer: string; by: string; byId?: string | null; date: string; at: string; recordIds: string[] }[] };
@@ -149,6 +159,9 @@ const PRESET_KEYS: { key: string; label: string }[] = [
   { key: 'last_month', label: 'Last month' },
 ];
 const TARGET_ROLES = ['super_admin', 'admin', 'manager', 'closer'];
+/** The Agency sales team tab is management's (owner, 2026-12-09, B15); the API refuses anybody else. */
+const AGENCY_TEAM_ROLES = ['super_admin', 'admin', 'manager'];
+type View = 'day' | 'agency-team';
 const MOVE_META: Record<DealMove, { label: string; color: 'primary' | 'warning' | 'success' | 'error' }> = {
   reservation: { label: 'Reservation', color: 'primary' },
   holding: { label: 'Holding', color: 'warning' },
@@ -210,6 +223,34 @@ function MetBy({ visits }: { visits: PicVisitRef[] }) {
 
 // ── the page ──────────────────────────────────────────────────────────────────────────────────
 
+/** A meeting's topics, each with who added it, then the agenda and minutes text - all of it. */
+function MeetingWords({ m }: { m: Report['meetings'][number] }) {
+  const topics = m.topics ?? [];
+  if (!topics.length && !m.agenda?.trim() && !m.minutes?.trim()) return <Typography variant="body2" color="text.disabled">Nothing written</Typography>;
+  return (
+    <Stack spacing={0.75} sx={{ minWidth: 260 }}>
+      {topics.map((t, i) => (
+        <Box key={i}>
+          <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            <Box component="span" sx={{ fontWeight: 700 }}>{t.topic}:</Box> {t.text}
+          </Typography>
+          <StaffName name={t.byName} userId={t.byId} size={20} variant="caption" />
+        </Box>
+      ))}
+      {m.agenda?.trim() && (
+        <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          <Box component="span" sx={{ fontWeight: 700 }}>Agenda:</Box> {m.agenda}
+        </Typography>
+      )}
+      {m.minutes?.trim() && (
+        <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          <Box component="span" sx={{ fontWeight: 700 }}>Minutes:</Box> {m.minutes}
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
 export default function ManagerReportPage({ role }: { role?: string }) {
   const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
@@ -235,6 +276,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const [workList, setWorkList] = useState<WorkListOpen | null>(null);
   const [visitModal, setVisitModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
   const canSetTargets = !!role && TARGET_ROLES.includes(role);
+  const canAgencyTeam = !!role && AGENCY_TEAM_ROLES.includes(role);
+  const view: View = canAgencyTeam && sp.get('mrView') === 'agency-team' ? 'agency-team' : 'day';
 
   // URL-backed filters: replace, so a date change is not a history step (HubTabs pushes sections).
   const setParams = useCallback((patch: Record<string, string | null>) => {
@@ -243,8 +286,15 @@ export default function ManagerReportPage({ role }: { role?: string }) {
     setSp(n, { replace: true });
   }, [sp, setSp]);
   const setRange = (f: string, t: string) => setParams({ mrFrom: f, mrTo: t });
+  // a tab is a history step, so Back returns to the tab you were reading (history-push-vs-replace)
+  const setView = (v: View) => {
+    const n = new URLSearchParams(sp);
+    if (v === 'day') n.delete('mrView'); else n.set('mrView', v);
+    setSp(n);
+  };
 
   useEffect(() => {
+    if (view !== 'day') { setLoading(false); return; } // the Agency sales team tab reads its own report
     if (from > to) return; // the To picker cannot go before From; a typed URL can - wait for a real range
     let alive = true;
     setLoading(true); setError('');
@@ -253,7 +303,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
       .catch((e) => { if (alive) setError(errMsg(e)); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [from, to, personId, reload]);
+  }, [from, to, personId, reload, view]);
 
   // the person picker lists every seller, also when the report is narrowed to one of them
   useEffect(() => {
@@ -268,7 +318,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   })?.key ?? null), [custom, from, to]);
   const rangeText = from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`;
   const scrollTo = (id: string) => document.getElementById(`mr-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const openPlan = (r: { id: string }) => nav(`/visits/${r.id}`);
+  // an appointment or a Matrix tick among the agency visits opens itself; everything else is a plan
+  const openPlan = (r: { id: string; link?: string | null }) => (r.link ? nav(r.link) : nav(`/visits/${r.id}`));
   const visitsDoneBy = (employeeId: string) => (data?.agencyVisits.rows ?? []).filter((v) => v.people.includes(employeeId)).sort(byNewest);
   const openCall = (c: CallRow) => nav(c.leadId ? `/customers/${c.leadId}` : c.agencyId ? `/agencies/${c.agencyId}` : '/calls');
   // a figure shows its own list below the figures and goes to it (2026-12-08: "when we click on the
@@ -352,10 +403,12 @@ export default function ManagerReportPage({ role }: { role?: string }) {
       <Paper variant="outlined" sx={{ p: { xs: 2, md: 2.5 }, mb: 2.5, borderRadius: 2 }}>
         <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" gap={1.5}>
           <Box>
-            <Typography component="h1" sx={{ fontSize: { xs: 26, md: 32 }, fontWeight: 800, lineHeight: 1.15 }}>Manager Report</Typography>
+            <Typography component="h1" sx={{ fontSize: { xs: 26, md: 32 }, fontWeight: 800, lineHeight: 1.15 }}>
+              {view === 'agency-team' ? 'Manager Report · Agency sales team' : 'Manager Report'}
+            </Typography>
             <Typography sx={{ fontSize: 17, color: 'text.secondary', mt: 0.5 }}>
-              {rangeText}{data?.person ? ` · ${data.person.name}` : ' · Everyone'}
-              {loadedAt && <> · live, loaded {loadedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</>}
+              {rangeText}{personId ? ` · ${people.find((p) => p.employeeId === personId)?.name ?? data?.person?.name ?? 'One person'}` : ' · Everyone'}
+              {view === 'day' && loadedAt && <> · live, loaded {loadedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</>}
             </Typography>
           </Box>
           <Stack direction="row" spacing={1} alignItems="flex-start" flexWrap="wrap" useFlexGap>
@@ -364,7 +417,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                 Set targets
               </Button>
             )}
-            <Button variant="outlined" startIcon={<RefreshRoundedIcon />} onClick={() => setReload((n) => n + 1)} disabled={loading} sx={{ minHeight: 44 }}>
+            <Button variant="outlined" startIcon={<RefreshRoundedIcon />} onClick={() => setReload((n) => n + 1)} disabled={view === 'day' && loading} sx={{ minHeight: 44 }}>
               Refresh
             </Button>
           </Stack>
@@ -396,14 +449,23 @@ export default function ManagerReportPage({ role }: { role?: string }) {
             <Tooltip title="Back to everyone"><IconButton onClick={() => setParams({ mrPerson: null })} aria-label="Show everyone"><CloseRoundedIcon /></IconButton></Tooltip>
           )}
         </Stack>
+        {canAgencyTeam && (
+          <Tabs value={view} onChange={(_, v: View) => setView(v)} sx={{ mt: 1.5, borderBottom: 1, borderColor: 'divider' }} aria-label="Which report">
+            <Tab value="day" label="Day report" sx={{ fontWeight: 700, fontSize: 15 }} />
+            <Tab value="agency-team" label="Agency sales team" sx={{ fontWeight: 700, fontSize: 15 }} />
+          </Tabs>
+        )}
       </Paper>
 
-      {loading && <LinearProgress sx={{ mb: 2 }} />}
-      {error && <LoadError what="the Manager Report" error={error} onRetry={() => setReload((n) => n + 1)} />}
-      {!data && loading && <CardSkeleton />}
-      {data?.incomplete && <IncompleteNotice missing={data.missing} onReload={() => setReload((n) => n + 1)} />}
+      {view === 'agency-team' && (
+        <AgencyTeamReport from={from} to={to} employeeId={personId} reload={reload} onPerson={(id) => setParams({ mrPerson: id })} />
+      )}
+      {view === 'day' && loading && <LinearProgress sx={{ mb: 2 }} />}
+      {view === 'day' && error && <LoadError what="the Manager Report" error={error} onRetry={() => setReload((n) => n + 1)} />}
+      {view === 'day' && !data && loading && <CardSkeleton />}
+      {view === 'day' && data?.incomplete && <IncompleteNotice missing={data.missing} onReload={() => setReload((n) => n + 1)} />}
 
-      {data && h && (
+      {view === 'day' && data && h && (
         <>
           {/* ── the day at a glance ── */}
           <Box sx={{ display: 'grid', gap: 1.5, mb: 2.5, gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)', lg: 'repeat(5, 1fr)' } }}>
@@ -798,6 +860,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                   <Fig label="Overdue" value={data.tasks.overdue} tone="#dc2626" to={`/management/tasks?filter=overdue${who}`} />
                   <Fig label="Waiting for information" value={data.tasks.waiting} to={`/management/tasks?filter=waiting${who}`} />
                   <Fig label="Waiting for approval" value={data.tasks.awaiting} to={`/management/tasks?filter=awaiting${who}`} />
+                  {/* finished on the asked days (owner, 2026-12-10: "another report, DONE TASK") */}
+                  <Fig label="Done in the period" value={data.tasks.done ?? 0} tone="#16a34a" to={`/management/tasks?filter=done${who}`} />
                 </Grid>
               );
             })()}
@@ -817,6 +881,11 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                       </CellNumber>
                     ) },
                     { label: 'Waiting', align: 'right', render: (t) => <CellNumber n={t.waiting} label={`waiting tasks of ${t.name}`} onClick={() => nav(`/management/tasks?filter=waiting${personParam(t.employeeId, t.name)}`)} /> },
+                    { label: 'Done', align: 'right', render: (t) => (
+                      <CellNumber n={t.done ?? 0} label={`tasks ${t.name} finished in the period`} onClick={() => nav(`/management/tasks?filter=done${personParam(t.employeeId, t.name)}`)}>
+                        <Box component="span" sx={{ color: t.done ? 'success.main' : undefined }}>{num(t.done ?? 0)}</Box>
+                      </CellNumber>
+                    ) },
                   ]} />
               </Box>
             )}
@@ -826,13 +895,15 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           <Section id="mr-meetings" title="Meetings" hint="Management meetings in the period, with their agenda and action items."
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/management/meetings')}>All meetings</Button>}>
             <RowsTable rows={data.meetings} empty="No meeting in this period." onRow={(m) => nav(`/management/meetings/${m.id}`)}
-              search={{ placeholder: 'Search meeting or type', fields: (m) => [m.title, statusLabel(m.type), formatDate(m.date)] }}
+              search={{ placeholder: 'Search meeting, type, topic or notes', fields: (m) => [m.title, statusLabel(m.type), formatDate(m.date), m.agenda ?? '', m.minutes ?? '', ...(m.topics ?? []).flatMap((t) => [t.text, t.topic, t.byName])] }}
               cols={[
                 { label: 'Date', render: (m) => `${formatDate(m.date)}${m.time ? ` ${m.time}` : ''}`, w: 140 },
                 { label: 'Meeting', render: (m) => m.title },
                 { label: 'Type', render: (m) => statusLabel(m.type) },
                 { label: 'People', align: 'right', render: (m) => num(m.attendees) },
                 { label: 'Agenda', align: 'right', render: (m) => num(m.agendaItems) },
+                // What was written in the meeting, in full (owner, 2026-12-10).
+                { label: 'Topics & notes', render: (m) => <MeetingWords m={m} /> },
                 { label: 'Actions', align: 'right', render: (m) => num(m.actionItems) },
               ]} />
           </Section>

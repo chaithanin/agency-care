@@ -6,6 +6,7 @@ import {
 import SearchIcon from '@mui/icons-material/Search';
 import { api, errMsg } from '../api/client';
 import TruncatedNotice from '../components/TruncatedNotice';
+import { RowNoCell, RowNoHead } from '../components/RowNo';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -255,9 +256,9 @@ export default function ClosedDealsPage({ embedded = false }: { embedded?: boole
       )}
 
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-        {/* 14 headers now that Mango is two of them, plus the Restore column for managers */}
+        {/* the number, 14 headers now that Mango is two of them, plus the Restore column for managers */}
         {loading ? (
-          <Table size="small"><TableBody><TableSkeleton cols={canManage ? 15 : 14} /></TableBody></Table>
+          <Table size="small"><TableBody><TableSkeleton cols={canManage ? 16 : 15} /></TableBody></Table>
         ) : loadErr ? (
           <Box sx={{ px: 1.5 }}><LoadError what="closed deals" error={loadErr} onRetry={load} /></Box>
         ) : shown.length === 0 ? (
@@ -270,13 +271,16 @@ export default function ClosedDealsPage({ embedded = false }: { embedded?: boole
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                <RowNoHead />
                 {['Booking No', 'Deal', 'Outcome', 'Customer', 'Nationality', 'Agency', 'Sale', 'Closer', 'Units', 'Value', 'Mango', 'Mango value', 'Reason', 'Closed'].map((h) => <TableCell key={h}>{h}</TableCell>)}
                 {canManage && <TableCell />}
               </TableRow>
             </TableHead>
             <TableBody>
-              {pg.pageRows.map((d) => (
+              {/* numbered over the whole list, not from 1 on each page — the last number is the count found */}
+              {pg.pageRows.map((d, i) => (
                 <TableRow key={d.id} hover>
+                  <RowNoCell n={pg.pager.page * pg.pager.rowsPerPage + i + 1} />
                   <TableCell>{d.bookingNo}</TableCell>
                   <TableCell>{d.dealName ?? '—'}</TableCell>
                   <TableCell><Chip size="small" label={statusLabel(d.outcome)} color={statusColor(d.outcome)} variant="outlined" /></TableCell>

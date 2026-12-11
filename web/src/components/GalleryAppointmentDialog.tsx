@@ -50,6 +50,30 @@ const blank = (): Form => ({
   saleId: '', closerId: '', coSaleIds: [], notes: '',
 });
 
+/**
+ * A new appointment started from a record, already filled in with what that record knows (a deal of
+ * the Online Pipeline: a direct, online customer, the lead and the seller). Everything stays editable.
+ */
+export interface AppointmentPreset {
+  lead?: { id: string; name: string } | null;
+  customerName?: string;
+  saleId?: string | null;
+  online?: boolean;
+  onlineChannel?: string | null;
+}
+
+function fromPreset(p: AppointmentPreset): Form {
+  const f = blank();
+  const oc = p.onlineChannel ?? '';
+  return {
+    ...f,
+    ...(p.online ? { source: 'direct' as const, directChannel: 'online' as const, onlineChannel: oc ? (ONLINE_CHANNEL_KEYS.has(oc) ? oc : 'other') : '', onlineChannelOther: oc && !ONLINE_CHANNEL_KEYS.has(oc) ? oc : '' } : {}),
+    lead: p.lead ?? null,
+    customerName: p.customerName ?? p.lead?.name ?? '',
+    saleId: p.saleId ?? '',
+  };
+}
+
 function fromAppointment(a: GalleryAppointment): Form {
   const oc = a.onlineChannel ?? '';
   return {
@@ -128,10 +152,12 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 export default function GalleryAppointmentDialog({
-  open, editing, onClose, onSaved,
+  open, editing, preset, onClose, onSaved,
 }: {
   open: boolean;
   editing?: GalleryAppointment | null;
+  /** A new appointment's starting values (ignored when editing). */
+  preset?: AppointmentPreset | null;
   onClose: () => void;
   onSaved: (a: GalleryAppointment) => void;
 }) {
@@ -151,12 +177,15 @@ export default function GalleryAppointmentDialog({
   const dirty = open && JSON.stringify(form) !== JSON.stringify(initial);
   const guard = useUnsavedGuard(dirty);
 
+  // by value, so a caller that builds the preset on every render does not reset the form while typing
+  const presetKey = JSON.stringify(preset ?? null);
   useEffect(() => {
     if (!open) return;
-    const start = editing ? fromAppointment(editing) : blank();
+    const start = editing ? fromAppointment(editing) : preset ? fromPreset(preset) : blank();
     setForm(start); setInitial(start); setError('');
     if (editing?.agency) setAgencyOpts([{ id: editing.agency.id, name: editing.agency.name, code: editing.agency.code }]);
-  }, [open, editing]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editing, presetKey]);
 
   useEffect(() => {
     if (!open) return;

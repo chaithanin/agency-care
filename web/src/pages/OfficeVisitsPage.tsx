@@ -27,7 +27,7 @@ import { exportOfficeVisitsPdf } from '../utils/exportOfficeVisitsPdf';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import RecordChat from '../components/RecordChat';
 import StaffName from '../components/StaffName';
-import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel,
+import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel, visitStatusText,
   ACTIVITY_SCOPES, ActivityScopeFilter, scopeLabel, closerText, dealText } from '../api/officeVisits';
 import { Link as RouterLink } from 'react-router-dom';
 import { nextPlanStatusLabel, canEditOfficeVisit } from '../api/officeVisits';
@@ -173,7 +173,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         // an old customer's purchased unit, with its project and type; otherwise the deal as before
         deal: r.purchasedUnit ? `${r.purchasedUnit.bookingNo} · ${r.purchasedUnit.label}` : dealText(r),
         photos: String(r.photoCount ?? r.photos?.length ?? 0),
-        status: r.deletedAt ? 'Deleted' : (r.status === 'completed' ? 'Completed' : 'Pending'),
+        status: r.deletedAt ? 'Deleted' : visitStatusText(r).replace(/^[✓●]\s*/u, ''),
       })),
       (summary ? 'office-visits-summary' : 'office-visits') + (scope === 'all' ? '' : `-${scope}`),
       (summary ? 'Office Visits Summary' : 'Office Visits Report') + scoped,
@@ -324,7 +324,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                   <Chip size="small" variant="filled" color="default" label="🗑 Deleted" sx={{ fontWeight: 700 }} />
                 ) : (
                   <Chip size="small" variant="filled" color={statusColor(r.status === 'completed' ? 'completed' : 'pending')}
-                    label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
+                    label={visitStatusText(r)} sx={{ fontWeight: 700 }} />
                 )}
               </Stack>
               <Stack spacing={0.5} mt={1}>
@@ -466,9 +466,9 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                     ) : (
                       <>
                         <Chip className="pdf-hide" size="small" variant="filled" color={statusColor(r.status === 'completed' ? 'completed' : 'pending')}
-                          label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
+                          label={visitStatusText(r)} sx={{ fontWeight: 700 }} />
                         <span className={`pdf-only ${r.status === 'completed' ? 'pdf-st-ok' : 'pdf-st-warn'}`}>
-                          {r.status === 'completed' ? '✓ Completed' : '● Pending'}
+                          {visitStatusText(r)}
                         </span>
                       </>
                     )}

@@ -32,6 +32,7 @@ import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchFiel
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import StaffName from '../components/StaffName';
 import AgencyRequestTaskLine from '../components/AgencyRequestTaskLine';
+import { RequestActivitySection } from '../components/agency/RequestActivity';
 
 /**
  * Marketing Material Requests - the third tab of Agency Requests (2026-11-18).
@@ -358,15 +359,9 @@ function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
         <Attachments entity="material_request" id={req.id} dense
           label="The agency's request, delivery proof" onChanged={onChanged} />
 
-        <Divider sx={{ my: 2 }}><Typography variant="caption">History</Typography></Divider>
-        <Stack spacing={0.5}>
-          {(req.approvals ?? []).length === 0 && <Typography variant="caption" color="text.secondary">Not submitted yet.</Typography>}
-          {(req.approvals ?? []).map((a, i) => (
-            <Typography key={i} variant="caption">
-              <b>{a.action}</b> — {a.byName ? <StaffName name={a.byName} userId={a.byId} inline variant="caption" size={18} /> : 'somebody'} · {formatDateTime(a.at)}{a.note ? ` · ${a.note}` : ''}
-            </Typography>
-          ))}
-        </Stack>
+        {/* the activity record every request opens with (owner, 2026-12-10) - the same as on the combined list */}
+        <Divider sx={{ my: 2 }}><Typography variant="caption">Activity</Typography></Divider>
+        <RequestActivitySection kind="materials" id={req.id} refreshKey={`${req.stage}:${(req.approvals ?? []).length}`} />
 
         {showReject && (
           <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>

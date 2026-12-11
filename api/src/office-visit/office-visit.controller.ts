@@ -33,6 +33,7 @@ export class OfficeVisitController {
 
   @Get()
   list(
+    @CurrentUser() user: RequestUser,
     @CurrentUser('id') userId: string,
     @CurrentUser('role') role: string,
     @Query('from') from?: string,
@@ -51,17 +52,21 @@ export class OfficeVisitController {
   ) {
     return this.svc.list(userId, role, {
       from, to, saleId, agencyId, purpose, status, search, limit, leadId, customerKind, customerPurpose, project, unit,
-    });
+    }, user);
   }
 
   /**
    * Old Customer report (2026-12-03): the units a customer bought, for the form's searchable
    * dropdown. Declared before `:id` so it is not read as a visit id. Who sees which deal is the
-   * shared deal-visibility rule; agency accounts are refused.
+   * shared deal-visibility rule, plus the visit's customer's units - the lead, name and phone the
+   * form holds (2026-12-10); agency accounts are refused.
    */
   @Get('purchased-units')
-  purchasedUnits(@CurrentUser() user: RequestUser, @Query('q') q?: string, @Query('leadId') leadId?: string) {
-    return this.svc.purchasedUnits(user, q, leadId);
+  purchasedUnits(
+    @CurrentUser() user: RequestUser, @Query('q') q?: string, @Query('leadId') leadId?: string,
+    @Query('name') name?: string, @Query('phone') phone?: string,
+  ) {
+    return this.svc.purchasedUnits(user, q, leadId, name, phone);
   }
 
   @Get(':id')
@@ -70,8 +75,8 @@ export class OfficeVisitController {
   }
 
   @Get(':id/history')
-  history(@Param('id') id: string) {
-    return this.svc.history(id);
+  history(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    return this.svc.history(id, user);
   }
 
   @Patch(':id')

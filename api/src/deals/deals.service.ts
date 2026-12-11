@@ -1,12 +1,23 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { carryAfterRedate } from '../task/task-overdue.rules';
-import { parsePipeline, pipelineWhere } from './pipeline.rules';
+import { NOT_LEGACY, parsePipeline, pipelineWhere } from './pipeline.rules';
+import { dateCondition, needsActivity, needsLeadsCreated, parseDateOption } from './board-dates.rules';
+import { dealRowTerms, dealSearchSql, dealSearchWords } from './deal-search.rules';
+import { lastActivities, workedBetween } from './last-activity';
+import { byLastActivity } from './last-activity.rules';
+import { cardFollowUp, planOpen, type FollowUpSource } from './card-follow-up.rules';
+import { dueAtOf } from '../seller-follow-up/seller-follow-up.rules';
+import { leadSourceOf } from './lead-source.rules';
+import { respondIoHidden } from '../common/feature-flags';
+import { JOURNEY_VISIT_SELECT, loadJourneys } from './deal-journey';
+import { parseJourneyManual } from './journey.rules';
 import { photoUrls } from '../home/feed.rules';
 import { loadSellerReports } from './seller-report';
 import {
   MERGED_STAGE, RS_TO_STAGE, bucketForStage, isSubStatus, needsSubStatus, normaliseStageFilter,
-  reportStatusForStage, subStatusForReportStatus,
+  reportStatusForStage, subStatusForReportStatus, type ReportBucket,
 } from '../common/report-status-stage';
+import { reportCellList } from './report-cell.rules';
 import {
   QUOTA_CATEGORIES, SoldDealInput, agentMismatch, clearAgencyWhenDirect, conversionError,
   missingForSoldDeal, unitBlockedBy,
@@ -45,9 +56,25 @@ import {
   CandidateIndex, SellerLink, buildCandidateIndex, resolveSeller,
 } from './seller-link.rules';
 import { seenBy } from '../task/task-private.rules';
+import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight, leadSightWhere } from '../common/customer-sight';
+import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
+import { can } from '../common/role-access';
+import { assertDealInSight, assertMayAttach, dealSightWhere } from './deal-sight';
+import { followUpOwner, nextFollowUpProblem, sameMinute } from '../task/task-due.rules';
+import { startPlans } from './online-follow-up.plans';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
+
+/** The board's filters, as its query string names them; the calendar takes the same. */
+export interface BoardFilters {
+  owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
+  q?: string; label?: string; labels?: string; nextAction?: string;
+  probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
+  missing?: string;
+  /** sales | online | all (default) - see pipeline.rules.ts */
+  pipeline?: string;
+}
 
 /**
  * Deals = Booking ที่ขยายให้ครอบคลุมต้นน้ำ (Open → … → Completed)
@@ -75,15 +102,41 @@ export class DealsService {
     // The unit hold. Global in the app; optional so the bare unit tests need not supply it - see
     // `unitHolds()`, which builds one from the same database handle when it is absent.
     @Optional() private unitHold?: UnitHoldService,
+    // Who sees which customer (common/customer-sight.ts). Global in the app; optional so the bare
+    // unit tests need not supply it - see `sight`, which builds one from the same database handle.
+    @Optional() private sightService?: CustomerSightService,
   ) {}
 
   private unitHolds(): UnitHoldService {
     return this.unitHold ?? new UnitHoldService(this.prisma, this.realtime);
   }
 
+  private get sight(): CustomerSightService {
+    return (this.sightService ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /**
+   * Sees every deal: manager, admin, super_admin (owner, 2026-12-10). The closer ROLE used to be on
+   * this list, which opened every deal and customer in the company to every closer; a closer now
+   * reads the deals in their sight like anybody else (`dealsInSight`). What a closer may CHANGE on
+   * a deal they can see is kept - see `writesLikeManager`.
+   */
   private isManager(user: RequestUser) {
-    const roles = ['manager', 'super_admin', 'admin', 'closer'];
-    return roles.includes(user.role) || roles.includes(user.activeRole);
+    return workVisibility(user) === 'company';
+  }
+
+  /**
+   * The closer's write rights, kept (owner, 2026-12-10: keep the closer's right to write what they
+   * could write, on the deals they can see): restore a closed deal, convert to a Sold Deal, change
+   * the deal's seller or agency. Every caller first checks that the deal is in their sight.
+   */
+  private writesLikeManager(user: RequestUser) {
+    return this.isManager(user) || can(user, ['closer']);
+  }
+
+  /** The deals this person may see, as a `where` for an `AND`; `null` for a manager. */
+  private async dealsInSight(user: RequestUser): Promise<Record<string, unknown> | null> {
+    return dealSightWhere(this.prisma, await this.sight.sightFor(user));
   }
 
   // ── Multiple-assignee support ──────────────────────────────────────────
@@ -100,14 +153,6 @@ export class DealsService {
       select: { id: true },
     }).catch(() => []);
     return leads.map((l) => l.id);
-  }
-
-  /** OR-clause for "deals I can see": my sale/closer/creator, OR any lead I'm assigned to. */
-  private async visibleOr(userId: string): Promise<any[]> {
-    const or: any[] = [{ saleId: userId }, { closerId: userId }, { createdById: userId }];
-    const leadIds = await this.myAssignedLeadIds(userId);
-    if (leadIds.length) or.push({ leadId: { in: leadIds } });
-    return or;
   }
 
   /**
@@ -172,21 +217,17 @@ export class DealsService {
     return or;
   }
 
-  private async isLeadAssignee(userId: string, leadId: string | null): Promise<boolean> {
-    if (!leadId) return false;
-    const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
-    if (!emp) return false;
-    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { ownerIds: true, closerIds: true } }).catch(() => null);
-    if (!lead) return false;
-    return (lead.ownerIds ?? []).includes(emp.id) || (lead.closerIds ?? []).includes(emp.id);
-  }
-
-  /** Deny unless manager, the deal's sale/closer/creator, or an assignee of the linked lead. */
+  /**
+   * Deny (403) unless the deal is in this person's sight (deals/deal-sight.ts): a manager; the deal's
+   * sale, closer or creator; anyone whose customer it is (seller or closer on the linked customer,
+   * or on another deal of theirs); the leader set on the team of any of those. Reading and working
+   * a deal take the same rule - a co-sale who may open it may also save it.
+   */
   private async assertDealAccess(user: RequestUser, d: { saleId: string | null; closerId: string | null; createdById: string | null; leadId: string | null }) {
     if (this.isManager(user)) return;
+    // the deal names them: no sight read needed
     if (d.saleId === user.id || d.closerId === user.id || d.createdById === user.id) return;
-    if (await this.isLeadAssignee(user.id, d.leadId)) return;
-    throw new BadRequestException('This is not your deal');
+    await assertDealInSight(this.prisma, await this.sight.sightFor(user), d);
   }
 
   // ── Stages (ปรับเองได้) ────────────────────────────────────────────────
@@ -241,10 +282,23 @@ export class DealsService {
    * คอลัมน์: No. of Customer / Holding(reserve+booking) / Reservation / Open /
    *          1st-2nd-3rd Follow Up (นับจำนวนครั้งที่ติดตาม/คุยในดีล) / Missed(not_meet_closer+cancelled)
    */
-  async report(user: RequestUser, f: { period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string }) {
+  /**
+   * The Lead Status Quantitative Report.
+   *
+   * B2 (owner, 2026-12-09, 64.jpg: "add date range and keyword search", "clicking a number opens the
+   * list"): `q` is the board's own search (searchTerms), and `row` + `col` ask for the deals behind one
+   * number - `row` is a row's `key` ('' = every row, the Total line), `col` a column key or
+   * `customers`. The list is cut from the same deals the counts come from, so it always adds up.
+   */
+  async report(user: RequestUser, f: {
+    period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string; pipeline?: string;
+    q?: string; row?: string; col?: string;
+  }) {
     const where: any = { deletedAt: null };
     const and: any[] = [];
-    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    // the deals in this person's sight (deals/deal-sight.ts); nothing for a manager
+    const inSight = await this.dealsInSight(user);
+    if (inSight) and.push(inSight);
     // Salesperson filter (Item 3): primary Sales OR co-sales (lead.ownerIds) — closer-only never matches.
     // owner/closer may be a comma-separated list (multi-select) → match ANY of the selected people.
     const ownerIds = (f.owner ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -261,32 +315,23 @@ export class DealsService {
     }
     if (and.length) where.AND = and;
 
-    // Date range — SAME semantics as the Kanban board, so the report matches the filtered Lead Status view.
-    if (f.dateFrom || f.dateTo) {
-      const range: any = dayRangeFilter(f.dateFrom, f.dateTo) ?? {};
-      // Bangkok days (owner, 2026-11-19): `createdAt` and `stageChangedAt` are timestamps and take
-      // the instants; `bookingDate` and `expireDate` are `@db.Date` and keep the keys.
-      const instants: any = businessInstants(range) ?? {};
-      const dateField = f.dateField ?? 'created';
-      if (dateField === 'created') {
-        // "Created" = the linked Lead's created_at (deal without a lead falls back to its own createdAt).
-        const dLeadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: instants }, select: { id: true } })).map((l) => l.id);
-        (where.AND = where.AND ?? []).push({
-          OR: [
-            ...(dLeadIds.length ? [{ leadId: { in: dLeadIds } }] : []),
-            { AND: [{ leadId: null }, { createdAt: instants }] },
-          ],
-        });
-      } else {
-        const field = ({ deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[dateField] ?? 'createdAt';
-        where[field] = field === 'bookingDate' || field === 'expireDate' ? range : instants;
-      }
-    }
+    // Date range — the SAME function as the board (board-dates.rules.ts), so the report counts the
+    // deals the board beside it shows for the same "Show deals by".
+    await this.applyDateFilter(where, f);
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
-    (where as any).dataScope = { not: 'legacy' };
+    (where.AND = where.AND ?? []).push(NOT_LEGACY);
+    // the board's search, word for word (customer, phone, project, agency, seller, deal no., tags)
+    if (f.q?.trim()) where.AND.push(...(await this.searchTerms(f.q)));
     const reportFloor = await this.startDateWhere();
     if (reportFloor) (where.AND = where.AND ?? []).push(reportFloor);
+    // The board it sits under, when it is one of the two (owner, 2026-11-30): the Online Pipeline's
+    // report counted the Sales board's deals too.
+    const reportPipeline = parsePipeline(f.pipeline);
+    if (reportPipeline !== 'all') {
+      const onlineLeadIds = (await this.prisma.customerLead.findMany({ where: { leadType: 'online' }, select: { id: true } })).map((l) => l.id);
+      where.AND.push(pipelineWhere(reportPipeline, onlineLeadIds)!);
+    }
     const reportRead = applyCap(
       await this.prisma.booking.findMany({ where, take: cappedTake(LIST_CAP.dealReport) }),
       LIST_CAP.dealReport,
@@ -335,10 +380,13 @@ export class DealsService {
 
     // หนึ่งแถวต่อทีม (Sales team × Closer team) — ดีลหนึ่งเข้าได้แค่แถวเดียว (ไม่นับซ้ำ)
     interface Row {
+      key: string;
       saleId: string | null; salesName: string; closerId: string | null; closerName: string;
       customerKeys: Set<string>; holding: number; reservation: number; open: number;
       followUp1: number; followUp2: number; followUp3: number; followUp4: number; missed: number;
       closedDeals: number; cancelled: number;
+      /** The deals behind the numbers, with the column each is counted in. */
+      cells: { deal: (typeof deals)[number]; col: ReportBucket }[];
     }
     const rows = new Map<string, Row>();
     for (const d of deals) {
@@ -356,12 +404,14 @@ export class DealsService {
       let r = rows.get(key);
       if (!r) {
         r = {
+          key,
           saleId: salesTeam[0] ?? null,
           salesName: salesTeam.length ? salesTeam.map(nameOf).join(' · ') : 'Unassigned',
           closerId: closerTeam[0] ?? null,
           closerName: closerTeam.length ? closerTeam.map(nameOf).join(' · ') : '—',
           customerKeys: new Set(), holding: 0, reservation: 0, open: 0,
           followUp1: 0, followUp2: 0, followUp3: 0, followUp4: 0, missed: 0, closedDeals: 0, cancelled: 0,
+          cells: [],
         };
         rows.set(key, r);
       }
@@ -370,11 +420,12 @@ export class DealsService {
       // Never uses stale reportStatus. Unmapped/inactive stages fall in no bucket (still counted as a customer).
       // Holding and Reservation stay two columns after the merge — the sub status decides which.
       const col = bucketForStage(d.status, d.subStatus);
-      if (col) r[col]++;
+      if (col) { r[col]++; r.cells.push({ deal: d, col }); }
     }
 
     const salesRows = [...rows.values()]
       .map((r) => ({
+        key: r.key,
         saleId: r.saleId, salesName: r.salesName, closerId: r.closerId, closerName: r.closerName,
         customers: r.customerKeys.size, holding: r.holding, reservation: r.reservation, open: r.open,
         followUp1: r.followUp1, followUp2: r.followUp2, followUp3: r.followUp3, followUp4: r.followUp4, missed: r.missed,
@@ -388,7 +439,12 @@ export class DealsService {
       COLS.map((c) => [c, salesRows.reduce((n, r) => n + (r[c] as number), 0)]),
     ) as Record<(typeof COLS)[number], number>;
 
-    return { salesRows, totals, dealCount: deals.length, truncated: reportRead.truncated, cap: LIST_CAP.dealReport };
+    // the deals behind one number, when asked (row '' = the Total line)
+    const list = f.col !== undefined
+      ? reportCellList([...rows.values()], f.row ?? '', f.col)
+      : undefined;
+
+    return { salesRows, totals, dealCount: deals.length, truncated: reportRead.truncated, cap: LIST_CAP.dealReport, ...(list ? { list } : {}) };
   }
 
   /**
@@ -452,32 +508,47 @@ export class DealsService {
    *   Booking holds only the scalar `leadId` with no relation to filter through, so the matching
    *   leads are looked up first. The nationality filter in `closedDeals` does the same.
    *
+   * · Everything else that is not on the deal row (owner, 2026-12-08, 65.jpg: "harry" found
+   *   nothing): the customer's CURRENT name - the card shows it, and the copy on the deal is never
+   *   renamed - their first and last name, phone and mobile by digits, the projects asked about, the
+   *   agency and the seller. One query per word in deal-search.rules.ts, answered as deal ids.
+   *
    * All of it lands in the `WHERE`, so a match on page nine is found; a filter applied in the
    * browser would only ever cover the page already loaded.
    */
   private async searchTerms(q: string): Promise<{ OR: Record<string, unknown>[] }[]> {
-    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const terms = dealSearchWords(q);
     return Promise.all(terms.map(async (t) => {
-      const [tagHits, leadIds] = await Promise.all([
+      const [tagHits, leadIds, dealIds] = await Promise.all([
         this.tags ? this.tags.searchLabels(t, 'deal').catch(() => [] as string[]) : Promise.resolve([] as string[]),
         this.leadIdsByEmail(t),
+        this.dealIdsElsewhere(t),
       ]);
       return {
         OR: [
-          { customerName: { contains: t, mode: 'insensitive' } },
-          { dealName: { contains: t, mode: 'insensitive' } },
-          { bookingNo: { contains: t, mode: 'insensitive' } },
-          { customerPhone: { contains: t } },
-          { projectName: { contains: t, mode: 'insensitive' } },
-          // The unit, as people refer to it: "A-1201" is the room, "A" the building, "12" the floor.
-          { unit: { contains: t, mode: 'insensitive' } },
-          { building: { contains: t, mode: 'insensitive' } },
-          { roomType: { contains: t, mode: 'insensitive' } },
+          ...dealRowTerms(t),
           ...(tagHits.length ? [{ labels: { hasSome: tagHits } }] : []),
           ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
+          ...(dealIds.length ? [{ id: { in: dealIds } }] : []),
         ] as Record<string, unknown>[],
       };
     }));
+  }
+
+  /**
+   * Deals one search word finds on their customer, agency or people (deal-search.rules.ts). A failed
+   * lookup finds nothing rather than failing the board: the deal's own columns are still searched.
+   */
+  private async dealIdsElsewhere(word: string): Promise<string[]> {
+    const query = dealSearchSql(word);
+    if (!query) return [];
+    try {
+      const rows = await this.prisma.$queryRawUnsafe<{ id: string }[]>(query.sql, ...query.params);
+      return (rows ?? []).map((r) => r.id);
+    } catch (e) {
+      this.logger.warn(`Deal search: the lookup beyond the deal row failed - ${(e as Error).message}`);
+      return [];
+    }
   }
 
   /**
@@ -500,7 +571,8 @@ export class DealsService {
   // ── ตัวเลือกฟิลเตอร์ (เฉพาะที่มีจริงบนบอร์ด) ──────────────────────────────
   async meta(user: RequestUser) {
     const where: any = { deletedAt: null };
-    if (!this.isManager(user)) where.OR = await this.visibleOr(user.id);
+    const inSight = await this.dealsInSight(user);
+    if (inSight) where.AND = [inSight];
     const deals = await this.prisma.booking.findMany({
       where,
       select: { saleId: true, closerId: true, agencyId: true, projectName: true, interestedProjects: true, labels: true },
@@ -566,9 +638,13 @@ export class DealsService {
     if (!phone && name.length < 2) return { alreadyLinked: false, suggestions: [] };
 
     // ดึงผู้สมัครแบบกว้าง ๆ แล้วให้คะแนนในโค้ด (เบอร์เก็บหลายรูปแบบ เทียบ digit-only ใน DB ตรง ๆ ไม่ได้)
+    // Only customers in this person's sight are suggested (owner, 2026-12-10): a suggestion shows a
+    // name and a phone, and linking one would hand them the customer.
+    const inSight = leadSightWhere(await this.sight.sightFor(user));
     const cands = await this.prisma.customerLead.findMany({
       where: {
         dataScope: { not: 'legacy' },
+        ...(inSight ? { AND: [inSight] } : {}),
         OR: [
           name.length >= 2 ? { name: { contains: name.split(/\s+/)[0], mode: 'insensitive' } } : {},
           d.agencyId ? { agencyId: d.agencyId } : {},
@@ -664,6 +740,9 @@ export class DealsService {
   async convertLeadToDeal(user: RequestUser, leadId: string, dto: Record<string, unknown> = {}) {
     const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId } });
     if (!lead) throw new NotFoundException('Lead not found');
+    // Only a customer in their sight (owner, 2026-12-10): a deal on any lead id would put that
+    // customer in their sight. Asked before the open-deal check, which names the existing deal.
+    if (!leadInSight(await this.sight.sightFor(user), lead)) throw new ForbiddenException(NOT_YOUR_CUSTOMER);
 
     // 1 Lead = 1 Active Deal — มีดีลที่ยังเปิดอยู่แล้วไม่สร้างซ้ำ (เว้นแต่สั่ง force)
     if (!dto.force) {
@@ -696,7 +775,8 @@ export class DealsService {
     const created = await this.create(user, {
       dealName: (dto.dealName as string) || null, // blank by default — Sales enters a unique deal name
       customerName: lead.name,
-      customerPhone: lead.phone ?? undefined,
+      // the mobile when there is no phone, as Lead Registration's own deals do (customer-lead.service.ts)
+      customerPhone: lead.phone || lead.mobile || undefined,
       agencyId: lead.agencyId ?? undefined,
       projectName: (dto.projectName as string) ?? repeatProjects[0],
       interestedProjects: repeatProjects,
@@ -709,6 +789,12 @@ export class DealsService {
       isRepeat: repeat,
       sellingPrice: dto.sellingPrice ?? (lead as any).dealValue ?? undefined,
       stage: (dto.stage as string) || 'open',
+    }, {
+      // the customer was checked above, and the agency is the customer's
+      attachChecked: true,
+      // ONE row for the deal being made, saying it came from the customer: a second 'create' row
+      // here showed every converted deal twice in the Activity history (owner, 2026-12-08, 55.jpg).
+      audit: { after: { fromLead: lead.id, leadName: lead.name, repeat }, remark: repeat ? 'Customer Repeat — new cycle' : 'Converted from lead' },
     });
 
     // General Note (this cycle) → append to the shared per-lead note thread, don't overwrite anything
@@ -724,14 +810,26 @@ export class DealsService {
       await this.prisma.customerLead.update({ where: { id: lead.id }, data: { primaryType: 'prospect' } }).catch(() => {});
     }
 
-    void this.audit.log(user.id, 'create', 'deal', created.id, {
-      after: { fromLead: lead.id, leadName: lead.name, repeat },
-      remark: repeat ? 'Customer Repeat — new cycle' : 'Converted from lead',
-    });
     return { dealId: created.id, bookingNo: created.bookingNo };
   }
 
-  async create(user: RequestUser, dto: Record<string, unknown>) {
+  /**
+   * `_system` in `dto` is the in-process flag Lead Registration sets (customer-lead.service.ts); the
+   * controller strips it from a request, so only the server can claim it. `attachChecked`: the
+   * caller has already checked the customer and agency against the sight (convertLeadToDeal).
+   * `audit`: what the caller knows about where the deal came from, written on its one 'create' row.
+   */
+  async create(
+    user: RequestUser, dto: Record<string, unknown>,
+    opts: { attachChecked?: boolean; audit?: { after?: Record<string, unknown>; remark?: string } } = {},
+  ) {
+    const audit = opts.audit;
+    // A deal puts its customer and agency in the creator's sight, so a non-manager may create one
+    // only for a customer and an agency already in theirs (owner, 2026-12-10; deal-sight.ts).
+    if (!dto._system && !opts.attachChecked) {
+      const str0 = (v: unknown) => (v == null ? null : String(v).trim() || null);
+      await assertMayAttach(this.prisma, await this.sight.sightFor(user), { leadId: str0(dto.leadId), agencyId: str0(dto.agencyId) });
+    }
     // #5 — ต้องมีข้อมูล agency ครบก่อนสร้าง Booking (กติกาเดียวกับ Plan/Call/LINE/Visit)
     // _system: auto lead→deal linkage from Lead Registration must NOT be blocked by the agency gate
     if (dto.agencyId && !dto._system && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
@@ -792,10 +890,16 @@ export class DealsService {
       },
     });
     void this.audit.log(user.id, 'create', 'deal', created.id, {
-      after: { stage: stageKey, customerName: created.customerName, bookingNo },
-      remark: 'Created new deal',
+      after: { stage: stageKey, customerName: created.customerName, bookingNo, ...(audit?.after ?? {}) },
+      remark: audit?.remark ?? 'Created new deal',
     });
     this.realtime.emitChange('deals', { id: created.id });
+    // An online deal made with its seller starts the 3-day follow-up. Lead Registration's own deal
+    // names whoever registered the lead when nobody is assigned; that is not a seller's plan.
+    if (created.saleId && created.leadId && !created.agencyId) {
+      await this.startOnlinePlans(user, [created.id], { sellerMustOwnCustomer: !!dto._system })
+        .catch((e) => this.logger.warn(`online follow-up plan of ${created.id} failed: ${(e as Error).message}`));
+    }
     return created;
   }
 
@@ -1058,11 +1162,15 @@ export class DealsService {
   }
 
   // ── ค้นลูกค้า (CustomerLead) เพื่อผูกกับดีล ────────────────────────────────
-  async leadSearch(q: string) {
+  // Only the customers in this person's sight (owner, 2026-12-10): it returned any customer's name
+  // and phone to anyone who typed two letters, and picking one attached it to their deal.
+  async leadSearch(user: RequestUser, q: string) {
     const term = (q ?? '').trim();
     if (term.length < 2) return [];
+    const inSight = leadSightWhere(await this.sight.sightFor(user));
     const rows = await this.prisma.customerLead.findMany({
       where: {
+        ...(inSight ? { AND: [inSight] } : {}),
         OR: [
           { name: { contains: term, mode: 'insensitive' } },
           { firstName: { contains: term, mode: 'insensitive' } },
@@ -1143,6 +1251,28 @@ export class DealsService {
     };
   }
 
+  /**
+   * "Show deals by" and its range, on the board and on its report - one function, so the two count
+   * the same deals (board-dates.rules.ts says what each option means). Bangkok days (owner,
+   * 2026-11-19): timestamps take the instants, the `@db.Date` columns keep the day keys.
+   * `cut`: a source of "worked on" had more rows in the range than are read.
+   */
+  private async applyDateFilter(where: any, f: { dateField?: string; dateFrom?: string; dateTo?: string }): Promise<{ cut: boolean }> {
+    if (!f.dateFrom && !f.dateTo) return { cut: false };
+    const range: any = dayRangeFilter(f.dateFrom, f.dateTo) ?? {};
+    const instants: any = businessInstants(range) ?? {};
+    const option = parseDateOption(f.dateField);
+    // Booking has only the scalar `leadId`, no relation to filter through, so the customers are found first.
+    const leadsCreated = needsLeadsCreated(option)
+      ? (await this.prisma.customerLead.findMany({ where: { createdAt: instants }, select: { id: true } })).map((l) => l.id)
+      : [];
+    const worked = needsActivity(option) ? await workedBetween(this.prisma, instants) : { dealsWorked: [], leadsWorked: [], cut: false };
+    const c = dateCondition(option, range, instants, { leadsCreated, dealsWorked: worked.dealsWorked, leadsWorked: worked.leadsWorked });
+    if (c.set) Object.assign(where, c.set);
+    if (c.and) (where.AND = where.AND ?? []).push(c.and);
+    return { cut: worked.cut };
+  }
+
   // ── Kanban board ───────────────────────────────────────────────────────
   /**
    * Who has to fix what, before the grace period runs out (owner, 2026-10-29).
@@ -1206,20 +1336,20 @@ export class DealsService {
     };
   }
 
-  async board(user: RequestUser, f: {
-    owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
-    q?: string; label?: string; labels?: string; nextAction?: string;
-    probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
-    missing?: string;
-    /** sales | online | all (default) - see pipeline.rules.ts */
-    pipeline?: string;
-  }) {
-    const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
-
+  /**
+   * The deals the board reads, with its filters: the viewer's sight (`dealsInSight`), the legacy
+   * filter, the start-date floor, the pipeline, its order and its cap. The board and its calendar
+   * (deal-calendar.service.ts) both read through here, so the calendar can never show a deal the board
+   * would not. `missing` is applied after the read, by each caller, with `matchesMissingFilter`.
+   * `elsewhere: false` skips counting a search on the other pipeline, which only the board says.
+   */
+  async boardRows(user: RequestUser, f: BoardFilters, opts: { elsewhere?: boolean } = {}) {
     const where: any = { deletedAt: null }; // ดีลที่ถูกลบไม่ขึ้นบอร์ดและไม่ถูกนับในยอด
     const and: any[] = [];
     // multi-assignee: a deal shows on every assigned Sales/Closer's board (via the linked lead's owner/closer lists)
-    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    // the deals in this person's sight (deals/deal-sight.ts); nothing for a manager
+    const inSight = await this.dealsInSight(user);
+    if (inSight) and.push(inSight);
     if (f.owner) and.push({ OR: await this.ownerOr(f.owner) }); // owner = sale หรือ closer
     if (f.saleId) where.saleId = f.saleId;
     if (f.closerId) where.closerId = f.closerId;
@@ -1270,31 +1400,10 @@ export class DealsService {
       }
     }
 
-    // date range ตามชนิดวันที่ที่เลือก
-    if (f.dateFrom || f.dateTo) {
-      const range: any = dayRangeFilter(f.dateFrom, f.dateTo) ?? {};
-      // Bangkok days (owner, 2026-11-19): `createdAt` and `stageChangedAt` are timestamps and take
-      // the instants; `bookingDate` and `expireDate` are `@db.Date` and keep the keys.
-      const instants: any = businessInstants(range) ?? {};
-      const dateField = f.dateField ?? 'created';
-      if (dateField === 'created') {
-        // #9 — "Created" ต้องนับจากวันสร้าง Lead จริง (lead.created_at) ไม่ใช่ createdAt ของ deal
-        // Booking ไม่มี relation ไป CustomerLead (มีแค่ leadId) → หา leadId ในช่วงก่อน แล้ว fallback
-        // สำหรับ deal ที่ไม่มี lead ให้ใช้ createdAt ของ deal เอง (deal import เก็บวันสร้างจากชีต)
-        const leadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: instants }, select: { id: true } })).map((l) => l.id);
-        (where.AND = where.AND ?? []).push({
-          OR: [
-            ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
-            { AND: [{ leadId: null }, { createdAt: instants }] },
-          ],
-        });
-      } else {
-        const field = ({ deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[dateField] ?? 'createdAt';
-        where[field] = field === 'bookingDate' || field === 'expireDate' ? range : instants;
-      }
-    }
+    // date range ตามชนิดวันที่ที่เลือก — board-dates.rules.ts
+    const dated = await this.applyDateFilter(where, f);
 
-    (where as any).dataScope = { not: 'legacy' };
+    (where.AND = where.AND ?? []).push(NOT_LEGACY);
     // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้)
     const startFloor = await this.startDateWhere();
     if (startFloor) (where.AND = where.AND ?? []).push(startFloor);
@@ -1309,7 +1418,7 @@ export class DealsService {
       // split it sat on the Online Pipeline). Count the same search there, with every other filter
       // and the viewer's own visibility, so the page can say where it is. Skipped under `missing`,
       // the one filter applied after the query, where a count would overstate.
-      if (f.q?.trim() && !f.missing) {
+      if (f.q?.trim() && !f.missing && opts.elsewhere !== false) {
         const other = pipeline === 'sales' ? 'online' : 'sales';
         const count = await this.prisma.booking.count({ where: { AND: [{ ...where, AND: [...(where.AND ?? [])] }, pipelineWhere(other, onlineLeadIds)!] } });
         elsewhere = { pipeline: other, count };
@@ -1322,7 +1431,14 @@ export class DealsService {
       await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: cappedTake(LIST_CAP.board) }),
       LIST_CAP.board,
     );
+    return { read, pipeline, elsewhere, dated };
+  }
+
+  async board(user: RequestUser, f: BoardFilters) {
+    const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
+    const { read, pipeline, elsewhere, dated } = await this.boardRows(user, f);
     const deals = read.rows;
+    const now = new Date();
 
     // ชื่อ sale/closer/agency
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
@@ -1334,7 +1450,11 @@ export class DealsService {
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       leadIds.length ? this.prisma.customerLead.findMany({
         where: { id: { in: leadIds } },
-        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true, nationality: true, qualBudget: true },
+        select: {
+          id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true, nationality: true, qualBudget: true,
+          // the card's follow-up and where the customer came from
+          nextFollowUpAt: true, onlineChannel: true, dataSource: true,
+        },
       }) : [],
     ]);
     const leadMap = new Map(leads.map((l) => [l.id, l]));
@@ -1369,7 +1489,11 @@ export class DealsService {
     // and a missing model (an older client, a test fake) throws before there is a promise to catch.
     // The board without them is still the board; the board as a 500 is not.
     const dealIds = deals.map((d) => d.id);
-    type CardVisit = { id: string; visitAt: Date; bookingId: string | null; leadId: string | null; saleId: string | null; createdById: string; photos: unknown; result: string | null; note: string | null; feedback: string | null; status: string };
+    type CardVisit = {
+      id: string; visitAt: Date; bookingId: string | null; leadId: string | null; saleId: string | null; createdById: string; photos: unknown; result: string | null; note: string | null; feedback: string | null; status: string;
+      nextVisitDate: Date | null; nextVisitTime: string | null; nextPlanStatus: string | null;
+      meetingMode: string | null; visitType: string | null; visitProjectIds: string[]; projectId: string | null;
+    };
     let visits: CardVisit[] = [];
     try {
       visits = dealIds.length
@@ -1377,7 +1501,10 @@ export class DealsService {
             where: { deletedAt: null, OR: [{ bookingId: { in: dealIds } }, ...(leadIds.length ? [{ leadId: { in: leadIds } }] : [])] },
             orderBy: { visitAt: 'desc' },
             take: 3000,
-            select: { id: true, visitAt: true, bookingId: true, leadId: true, saleId: true, createdById: true, photos: true, result: true, note: true, feedback: true, status: true },
+            select: {
+              id: true, visitAt: true, bookingId: true, leadId: true, saleId: true, createdById: true, photos: true, result: true, note: true, feedback: true, status: true,
+              nextVisitDate: true, nextVisitTime: true, nextPlanStatus: true, ...JOURNEY_VISIT_SELECT,
+            },
           })
         : [];
     } catch (e) {
@@ -1413,6 +1540,53 @@ export class DealsService {
       const r = reports.get(d.id);
       return r ? { kind: r.kind, text: r.text, at: r.at, by: r.byId ? uName.get(r.byId) ?? null : null } : null;
     };
+
+    // When somebody last worked on each deal (last-activity.rules.ts): the card says it, and each
+    // column is ordered by it rather than by `updatedAt`, which the hourly reminder also moves.
+    const lastActivity = await lastActivities(this.prisma, deals).catch((e) => {
+      this.logger.warn(`Deal board: last activity unavailable — ${(e as Error).message}`);
+      return new Map();
+    });
+    // Seller follow-ups still open on the visits above, which ring until somebody reports
+    // (card-follow-up.rules.ts). Wrapped like the visits: extra information, never a 500.
+    let openSellerFollowUps: { originId: string; dueAt: Date }[] = [];
+    try {
+      openSellerFollowUps = visits.length
+        ? await this.prisma.sellerFollowUp.findMany({
+            where: { originType: 'office_visit', originId: { in: visits.map((v) => v.id) }, closedAt: null },
+            select: { originId: true, dueAt: true },
+          })
+        : [];
+    } catch (e) {
+      this.logger.warn(`Deal board: seller follow-ups unavailable — ${(e as Error).message}`);
+    }
+    const sellerDue = new Map<string, Date>(openSellerFollowUps.map((r) => [r.originId, r.dueAt]));
+    const closedStage = new Set(stages.filter((s) => s.isWon || s.isLost).map((s) => s.key));
+    const followUpOf = (d: (typeof deals)[number]) => {
+      const lead = d.leadId ? leadMap.get(d.leadId) : null;
+      const last = visitByDeal.get(d.id) ?? (d.leadId ? visitByLead.get(d.leadId) : undefined);
+      const mine = visits.filter((v) => v.bookingId === d.id || (d.leadId && v.leadId === d.leadId));
+      const candidates: { at: Date | null | undefined; source: FollowUpSource }[] = [
+        { at: d.nextFollowUpAt, source: 'deal' },
+        { at: lead?.nextFollowUpAt, source: 'customer' },
+        {
+          at: last?.nextVisitDate && planOpen(last.nextPlanStatus)
+            // a plan with a day and no time is owed by the end of that day, not from its first minute
+            ? dueAtOf(last.nextVisitDate, /^\d{2}:\d{2}$/.test(last.nextVisitTime ?? '') ? last.nextVisitTime! : '23:59')
+            : null,
+          source: 'visit',
+        },
+        ...mine.map((v) => ({ at: sellerDue.get(v.id), source: 'seller' as FollowUpSource })),
+      ];
+      return cardFollowUp(candidates, now, closedStage.has(d.status) || !!d.soldAt);
+    };
+    const showRespondIo = !respondIoHidden();
+    const journeys = await loadJourneys(
+      this.prisma, deals as never, (id) => leadMap.get(id)?.leadType, now, visits,
+    ).catch((e) => {
+      this.logger.warn(`Deal board: journeys unavailable — ${(e as Error).message}`);
+      return new Map();
+    });
 
     const card = (d: (typeof deals)[number]) => ({
       customerKind: customerKindOf(d),
@@ -1458,6 +1632,14 @@ export class DealsService {
       nextFollowUpAt: d.nextFollowUpAt,
       overdue: !!d.nextFollowUpAt && d.nextFollowUpAt < now,
       updatedAt: d.updatedAt,
+      /** The earliest open follow-up wherever it was written, and how late (card-follow-up.rules.ts). */
+      followUp: followUpOf(d),
+      /** When somebody last worked on it, and what that was (last-activity.rules.ts). */
+      lastActivity: lastActivity.get(d.id) ?? null,
+      /** Manual, automatic or imported, and the channel (lead-source.rules.ts). */
+      leadSource: leadSourceOf(d.leadId ? leadMap.get(d.leadId) : null, showRespondIo),
+      /** The furthest step of the customer's journey (journey.rules.ts). */
+      journey: journeys.get(d.id)?.current ?? null,
       // ── เชื่อมกับ Leads ──
       leadId: d.leadId ?? null,
       lead: d.leadId && leadMap.get(d.leadId)
@@ -1489,6 +1671,8 @@ export class DealsService {
       if (!byStage.has(d.status)) byStage.set(d.status, []);
       byStage.get(d.status)!.push(card(d));
     }
+    // Most recently worked on first (owner, 2026-12-10, 62.jpg).
+    for (const list of byStage.values()) list.sort(byLastActivity);
 
     const columns = stages.map((s) => {
       const list = byStage.get(s.key) ?? [];
@@ -1517,6 +1701,9 @@ export class DealsService {
       columns,
       orphans,
       ...(elsewhere ? { elsewhere } : {}),
+      // "Worked on" in this range named more deals or customers than are read (last-activity.ts):
+      // the page says the date filter may be missing some, rather than present a short board as whole.
+      ...(dated.cut ? { dateCut: true } : {}),
       // `truncated` means there is at least one more deal than these rows — never a count of how
       // many more. A figure presented as a total when it is not is the thing this guards against.
       truncated: read.truncated,
@@ -1536,9 +1723,14 @@ export class DealsService {
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((s) => s.key);
     const lostKeys = (await this.prisma.dealStage.findMany({ where: { isLost: true }, select: { key: true } })).map((s) => s.key);
     const statusKeys = f.status === 'lost' ? lostKeys : f.status === 'all' ? [...wonKeys, ...lostKeys] : wonKeys;
-    const where: any = { deletedAt: null, status: { in: statusKeys.length ? statusKeys : ['completed'] } };
+    // Imported history (`legacy`) is left out, as on the board and the other Booking tabs
+    // (2026-12-09): it is on /venio, and here nothing kept it out of "Won deals".
+    // The start date does not apply: a sale made is a sale made, whenever its customer arrived.
+    const where: any = { deletedAt: null, dataScope: { not: 'legacy' }, status: { in: statusKeys.length ? statusKeys : ['completed'] } };
     const and: any[] = [];
-    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    // the deals in this person's sight (deals/deal-sight.ts); nothing for a manager
+    const inSight = await this.dealsInSight(user);
+    if (inSight) and.push(inSight);
     if (f.owner) and.push({ OR: await this.ownerOr(f.owner) });
     if (f.agencyId) where.agencyId = f.agencyId;
     // Project (owner, 2026-10-02). A deal carries the unit's project and the projects the customer was
@@ -1732,9 +1924,13 @@ export class DealsService {
   }
 
   async restoreDeal(user: RequestUser, id: string) {
-    if (!this.isManager(user)) throw new NotFoundException('Only Management can restore deals');
-    const deal = await this.prisma.booking.findUnique({ where: { id }, select: { id: true } });
+    // A closer keeps the right to restore - on a deal in their sight (owner, 2026-12-10).
+    if (!this.writesLikeManager(user)) throw new NotFoundException('Only Management can restore deals');
+    const deal = await this.prisma.booking.findUnique({
+      where: { id }, select: { id: true, saleId: true, closerId: true, createdById: true, leadId: true },
+    });
     if (!deal) throw new NotFoundException('Deal not found');
+    await this.assertDealAccess(user, deal);
     const restored = await this.prisma.booking.update({
       where: { id },
       data: { status: 'open', stageChangedAt: new Date(), lostReason: null },
@@ -1755,10 +1951,20 @@ export class DealsService {
   async soldDealContext(user: RequestUser, id: string, agencyId?: string) {
     const deal = await this.prisma.booking.findUnique({ where: { id } });
     if (!deal || deal.deletedAt) throw new NotFoundException('Deal not found');
-    const [agencies, agents, units] = await Promise.all([
-      this.prisma.agency.findMany({ where: { status: 'active' }, select: { id: true, name: true, code: true }, orderBy: { name: 'asc' } }),
-      agencyId
-        ? this.prisma.agencyStaff.findMany({ where: { agencyId }, select: { id: true, name: true, phone: true, agencyId: true }, orderBy: { name: 'asc' } })
+    // The wizard shows the deal's customer, so it takes the deal's own read rule.
+    await this.assertDealAccess(user, deal);
+    // The agency dropdown: the agencies in this person's sight, plus the deal's own (owner,
+    // 2026-12-10) - it listed every active agency in the company. A manager still gets them all.
+    const inSight = agencySightWhere(await this.sight.sightFor(user));
+    const agencyWhere = inSight
+      ? { status: 'active', OR: [inSight, ...(deal.agencyId ? [{ id: deal.agencyId }] : [])] }
+      : { status: 'active' };
+    const agencies = await this.prisma.agency.findMany({ where: agencyWhere as never, select: { id: true, name: true, code: true }, orderBy: { name: 'asc' } });
+    // agents only of an agency that is offered, so the query string cannot open another agency's people
+    const agentsOf = agencyId && (agencyId === deal.agencyId || agencies.some((a) => a.id === agencyId)) ? agencyId : null;
+    const [agents, units] = await Promise.all([
+      agentsOf
+        ? this.prisma.agencyStaff.findMany({ where: { agencyId: agentsOf }, select: { id: true, name: true, phone: true, agencyId: true }, orderBy: { name: 'asc' } })
         : Promise.resolve([]),
       deal.projectName
         ? this.prisma.unit.findMany({
@@ -1802,9 +2008,17 @@ export class DealsService {
     const before = await this.prisma.booking.findUnique({ where: { id } });
     if (!before || before.deletedAt) throw new NotFoundException('Deal not found');
     // Deliberately NOT widened to co-sales: creating a sale stays with the deal's own salesperson,
-    // its closer, or a manager (the brief: an authorised approver confirms the sale).
-    if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
+    // its closer, or a manager (the brief: an authorised approver confirms the sale). The closer
+    // ROLE keeps it too, but only on a deal in their sight (owner, 2026-12-10).
+    const ownDeal = before.saleId === user.id || before.closerId === user.id || before.createdById === user.id;
+    if (!ownDeal && !this.writesLikeManager(user)) {
       throw new BadRequestException("Only this deal's salesperson, its closer or a manager can convert it to a Sold Deal.");
+    }
+    if (!ownDeal) await this.assertDealAccess(user, before);
+    // The agency the sale is credited to: one in their sight, or the deal's own - the wizard's
+    // dropdown offers exactly those (soldDealContext). Direct sales clear it below.
+    if (body.leadSource !== 'direct') {
+      await assertMayAttach(this.prisma, await this.sight.sightFor(user), { agencyId: body.agencyId ?? undefined }, { leadId: before.leadId, agencyId: before.agencyId });
     }
     if (before.soldAt) throw new BadRequestException(`This deal was already converted on ${before.soldAt.toISOString().slice(0, 10)}`);
 
@@ -2068,7 +2282,8 @@ export class DealsService {
             select: { id: true, name: true, firstName: true, lastName: true, phone: true, mobile: true, email: true,
               primaryType: true, status: true, source: true, tags: true, ownerIds: true, closerIds: true,
               languageTag: true, nationality: true, qualBudget: true,
-              lastContactedAt: true, nextFollowUpAt: true, createdAt: true },
+              lastContactedAt: true, nextFollowUpAt: true, createdAt: true,
+              leadType: true, onlineChannel: true, dataSource: true },
           })
         : null,
     ]);
@@ -2165,6 +2380,9 @@ export class DealsService {
       leadRecords, // Tasks/Notes/Documents/Appointments ที่แชร์จาก lead
       // what the sellers wrote and everything that changed, in words: the top of the deal dialog
       activity: await loadDealActivity(this.prisma, d, seenTasks, stage),
+      // Where the customer stands (journey.rules.ts) and where they came from (lead-source.rules.ts).
+      journey: (await loadJourneys(this.prisma, [d], () => lead?.leadType, new Date()).catch(() => new Map())).get(d.id) ?? null,
+      leadSource: leadSourceOf(lead, !respondIoHidden()),
     };
   }
 
@@ -2212,6 +2430,8 @@ export class DealsService {
       }
     }
     set('objection', str(dto.objection));
+    // The journey step only a person can say (journey.rules.ts); anything else is refused, blank clears.
+    if (dto.journeyStatus !== undefined) set('journeyStatus', parseJourneyManual(str(dto.journeyStatus)));
     set('probabilityNote', str(dto.probabilityNote));
     set('customerPhone', str(dto.customerPhone));
     set('closerId', str(dto.closerId));
@@ -2270,11 +2490,34 @@ export class DealsService {
         : (Array.isArray(dto.labels) ? dto.labels.map(String) : []));
     }
     if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);
-    if (dto.nextFollowUpAt !== undefined) set('nextFollowUpAt', dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null);
+    if (dto.nextFollowUpAt !== undefined) {
+      const at = dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null;
+      // A follow-up moved to another time may not be in the past (owner, 2026-12-09, 53.jpg). One left
+      // as it was is not asked again: the dialog sends it back on every save, overdue or not.
+      if (!sameMinute(at, before.nextFollowUpAt)) {
+        const why = nextFollowUpProblem(at);
+        if (why) throw new BadRequestException(why);
+      }
+      set('nextFollowUpAt', at);
+    }
     // โอน/เปลี่ยนผู้รับผิดชอบ (เซลส์) และย้าย agency — เฉพาะ manager+ (เป็นการโอนกรรมสิทธิ์ดีล)
-    if (this.isManager(user)) {
+    // The closer role keeps this on a deal in their sight (asserted at the top of this method).
+    if (this.writesLikeManager(user)) {
       set('saleId', str(dto.saleId));
       set('agencyId', str(dto.agencyId));
+    }
+    // Being on a deal puts its customer and agency in your sight, so a non-manager may attach only a
+    // customer or an agency already in theirs (owner, 2026-12-10; deal-sight.ts `assertMayAttach`).
+    // Adding a person (closer, seller) stays open: that is how the owner gives somebody a deal.
+    if (changes.includes('leadId') || changes.includes('agencyId')) {
+      await assertMayAttach(
+        this.prisma, await this.sight.sightFor(user),
+        {
+          leadId: changes.includes('leadId') ? (data.leadId as string | null) : undefined,
+          agencyId: changes.includes('agencyId') ? (data.agencyId as string | null) : undefined,
+        },
+        { leadId: before.leadId, agencyId: before.agencyId },
+      );
     }
     // Commission PR 2: moving the deal to another agency re-fills the rate from the new agency — but only
     // while the rate is still the one the system filled in (or empty). A rate typed by hand is kept.
@@ -2334,6 +2577,10 @@ export class DealsService {
       await this.syncFollowUpTask(user, updated).catch((e) =>
         this.logger.warn(`syncFollowUpTask(${id}) failed: ${(e as Error).message}`),
       );
+    }
+    // A new seller on an online deal: its 3-day follow-up starts (online-follow-up.rules.ts)
+    if (changes.includes('saleId') && updated.saleId) {
+      await this.startOnlinePlans(user, [id]).catch((e) => this.logger.warn(`online follow-up plan of ${id} failed: ${(e as Error).message}`));
     }
 
     void this.audit.log(user.id, 'update', 'deal', id, {
@@ -2412,11 +2659,13 @@ export class DealsService {
       return;
     }
 
-    // หา Employee เจ้าของงาน: sale ก่อน แล้วค่อยผู้แก้ไข
+    // หา Employee เจ้าของงาน: sale ก่อน แล้วค่อยผู้แก้ไข. One `findFirst` over both, with no order, gave
+    // the task to whichever row the database returned first - often the person saving, not the
+    // deal's seller (owner, 2026-12-09, 53.jpg). Both are read and the seller is chosen.
     const ownerUserIds = [deal.saleId, user.id].filter(Boolean) as string[];
-    const emp = ownerUserIds.length
-      ? await this.prisma.employee.findFirst({ where: { userId: { in: ownerUserIds } }, select: { id: true, userId: true } })
-      : null;
+    const emp = followUpOwner(ownerUserIds, ownerUserIds.length
+      ? await this.prisma.employee.findMany({ where: { userId: { in: ownerUserIds } }, select: { id: true, userId: true } })
+      : []);
     if (!emp) return; // ไม่มี Employee ผูก → สร้าง Task ไม่ได้ (ดีลยังบันทึกวันนัดไว้ปกติ)
 
     const title = `Follow up deal: ${deal.customerName || deal.bookingNo || 'no name'}`;
@@ -2437,6 +2686,29 @@ export class DealsService {
         },
       });
     }
+  }
+
+  /**
+   * An online deal given a seller starts its 3-day follow-up (owner, 2026-12-09, 53.jpg;
+   * online-follow-up.rules.ts): day 1 is today, the Next follow-up moves to it, and the one follow-up
+   * task of the deal moves with it - to the new seller. Any other deal is left as it is. Public: the
+   * customer page and Online Sale give sellers through CustomerLeadService.
+   */
+  async startOnlinePlans(user: RequestUser, dealIds: string[], opts: { sellerMustOwnCustomer?: boolean } = {}) {
+    const started = await startPlans(this.prisma, this.audit, user.id, dealIds, opts);
+    for (const d of started) {
+      await this.syncFollowUpTask(user, d).catch((e) => this.logger.warn(`syncFollowUpTask(${d.id}) for the online plan failed: ${(e as Error).message}`));
+      this.realtime.emitChange('deals', { id: d.id });
+    }
+    return started.map((d) => d.id);
+  }
+
+  /** A deal this person may work on, by the deal's own rule (`assertDealAccess`), for the services beside this one. */
+  async dealToWorkOn(user: RequestUser, id: string) {
+    const d = await this.prisma.booking.findUnique({ where: { id } });
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
+    await this.assertDealAccess(user, d);
+    return d;
   }
 
   /**

@@ -27,6 +27,13 @@ export function pipelineOfSource(source: 'agency' | 'online' | 'walk_in' | 'othe
   return source === 'online' ? 'online' : 'sales';
 }
 
+/**
+ * Working deals only; imported history (`legacy`) lives on /venio. Written with the NULL named:
+ * `{ dataScope: { not: 'legacy' } }` is SQL `data_scope <> 'legacy'`, which is not true for NULL,
+ * so a deal whose scope was never written dropped off both boards, their report and every search.
+ */
+export const NOT_LEGACY = { OR: [{ dataScope: null }, { dataScope: { not: 'legacy' } }] };
+
 const NO_OWN_SOURCE = { OR: [{ customerSource: null }, { customerSource: '' }] };
 
 /**

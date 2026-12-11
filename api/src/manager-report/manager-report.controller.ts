@@ -4,6 +4,7 @@ import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guard';
 import { bangkokToday } from '../common/day-range';
 import { ManagerReportService } from './manager-report.service';
+import { AgencyTeamService } from './agency-team.service';
 
 /**
  * The Manager Report (owner, 2026-12-05): the day, week or month across sales, agency and
@@ -11,7 +12,8 @@ import { ManagerReportService } from './manager-report.service';
  * targets.
  *
  * Managers and admins, and closers (who lead the sales teams and already set KPI targets). Never an
- * external agency login: it names customers, sellers and money.
+ * external agency login: it names customers, sellers and money. A closer reads their own report, or
+ * their team's when they are the leader set on a team (owner, 2026-12-10; the service's `reachFor`).
  *
  * A seller's targets are WRITTEN through the KPI routes (POST /kpi/target/:employeeId, POST
  * /kpi/target-bulk), which own the kpi_targets table; this controller reads them. A team's targets
@@ -23,7 +25,7 @@ import { ManagerReportService } from './manager-report.service';
 @InternalSection('Manager Report')
 @Roles('admin', 'super_admin', 'manager', 'closer')
 export class ManagerReportController {
-  constructor(private readonly service: ManagerReportService) {}
+  constructor(private readonly service: ManagerReportService, private readonly agencyTeamReport: AgencyTeamService) {}
 
   @Get()
   report(
@@ -38,13 +40,14 @@ export class ManagerReportController {
   /** The calls behind one phone-log figure: `?kind=all|outbound|missed`, a page at a time with `?skip=`. */
   @Get('call-log')
   callLog(
+    @CurrentUser() user: RequestUser,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('employeeId') employeeId?: string,
     @Query('kind') kind?: string,
     @Query('skip') skip?: string,
   ) {
-    return this.service.callLog({ from, to, employeeId: employeeId?.trim() || undefined, kind, skip });
+    return this.service.callLog(user, { from, to, employeeId: employeeId?.trim() || undefined, kind, skip });
   }
 
   /** The online leads of one channel or one seller, a page at a time with `?skip=`. */
@@ -62,14 +65,28 @@ export class ManagerReportController {
 
   /**
    * The records behind a number of the sellers' table or a target: `?kind=visit_agency,call_agency`
-   * (work-ledger.rules.ts), `?employeeId=`, `?search=`, a page at a time with `?skip=`.
+   * (work-ledger.rules.ts), `?employeeId=`, `?search=`, a page at a time with `?skip=`. `?team=agency`:
+   * a total of the Agency sales team report; `?agenciesOnly=true`: only the records that name an agency.
    */
   @Get('work')
-  work(@Query() q: Record<string, string | undefined>) {
-    return this.service.work({
+  work(@CurrentUser() user: RequestUser, @Query() q: Record<string, string | undefined>) {
+    return this.service.work(user, {
       from: q.from, to: q.to, employeeId: q.employeeId?.trim() || undefined, teamId: q.teamId?.trim() || undefined, agencyId: q.agencyId?.trim() || undefined,
-      kind: q.kind, search: q.search, skip: q.skip, report: q.report,
+      kind: q.kind, search: q.search, skip: q.skip, report: q.report, agenciesOnly: q.agenciesOnly, team: q.team?.trim() || undefined,
     });
+  }
+
+  /**
+   * The Agency sales team report (owner, 2026-12-09, B15): every seller of the agency team - agencies,
+   * visits, calls, customers brought with and without an appointment, repeat customers, appointments,
+   * rooms sold and the deals that did not close and why - in total, per seller, per agency and by
+   * `?group=day|week|month`, over `?from=&to=` (Bangkok days), or `?employeeId=` one person's.
+   * Management only: a closer reads the rest of this report for their team, not this.
+   */
+  @Get('agency-team')
+  @Roles('admin', 'super_admin', 'manager')
+  agencyTeam(@CurrentUser() user: RequestUser, @Query() q: Record<string, string | undefined>) {
+    return this.agencyTeamReport.report(user, { from: q.from, to: q.to, group: q.group, employeeId: q.employeeId?.trim() || undefined });
   }
 
   @Get('targets')

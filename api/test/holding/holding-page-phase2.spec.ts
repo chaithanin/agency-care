@@ -32,13 +32,15 @@ const stripCommentLines = (src: string) => src
 
 describe('the page is reachable, as the Holding tab of Booking (owner, 2026-11-20)', () => {
   it('the old address still answers and hands over to the tab', () => {
-    expect(APP).toContain('<Route path="/holdings" element={<FoldedRoute to="/bookings/holding" legacy={<HoldingUnitsPage />} />} />');
+    // behind ?legacy=1 the old page is management's, like the Booking page (2026-12-09)
+    expect(APP).toContain('<Route path="/holdings" element={<FoldedRoute to="/bookings/holding" legacy={<ManagementOnly page="Booking"><HoldingUnitsPage /></ManagementOnly>} />} />');
     expect(APP).toContain('<Route path="/bookings/holding" element={<BookingHubPage />} />');
   });
 
   it('has no menu entry of its own any more: Booking is the entry', () => {
     expect(LAYOUT).not.toMatch(/to: '\/holdings'/);
-    expect(LAYOUT.match(/to: '\/bookings', label: 'Booking'/g) ?? []).toHaveLength(2);
+    // one entry since 2026-12-09: the management menu's; the sales menu has none
+    expect(LAYOUT.match(/to: '\/bookings', label: 'Booking'/g) ?? []).toHaveLength(1);
   });
 });
 

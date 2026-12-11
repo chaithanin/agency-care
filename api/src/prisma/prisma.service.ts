@@ -530,6 +530,21 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * WhatsApp messages on an enabled business number (2026-11-26, Meta Ads Management Center phase 2).
    * Additive only. To undo: DROP TABLE "wa_messages";
    */
+  /**
+   * Settings managers change in the app, one row per key (2026-12-10; the online-lead rules are the
+   * first, common/app-settings.ts). Empty until somebody saves: no row means every default, so adding
+   * the table changes nothing. Additive only. To undo: DROP TABLE "app_settings";
+   */
+  private async ensureAppSettings() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "app_settings" (
+         "key" TEXT PRIMARY KEY,
+         "value" JSONB NOT NULL,
+         "updated_by_id" TEXT,
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`app_settings table: ${(e as Error).message}`));
+  }
+
   /** Marketing Center phase 3 (2026-11-27): budgets, ad drafts, and the two-step approval of both. */
   private async ensureMarketingPlan() {
     const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`${what}: ${(e as Error).message}`));
@@ -1132,6 +1147,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureInbox();
     await this.ensureLineAccounts();
     await this.ensureMarketingPlan();
+    await this.ensureAppSettings();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม
@@ -2781,6 +2797,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ['visit_escalate', 'Escalate No Plan', '0 10 * * *', false],
       ['visit_sla', 'Pending Reports (SLA)', '0 14 * * *', false],
       ['deal_digest', 'Deals to Follow Up', '5 8 * * *', false],
+      // its time can be changed on the Notification Center page (deals/follow-up-daily.service.ts)
+      ['follow_up_daily', 'Daily Follow-up List', '10 8 * * *', false],
       ['dpc_l1', 'Daily Planning · L1 Notify Sales', '30 7 * * *', true],
       ['dpc_l2', 'Daily Planning · L2 Notify Manager', '45 7 * * *', true],
       ['dpc_l3', 'Daily Planning · L3 Re-alert', '0 8 * * *', true],
@@ -3214,6 +3232,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Commission · PR 2 — the rate a deal was pre-filled with ──
     await this.ensureDealRatePrefill();
+
+    // ── Deal journey (owner, 2026-12-10) — the one step only a person can say ──
+    await this.ensureDealJourney();
 
     // ── Commission · PR 3 — the Cash Bonus line ──
     await this.$executeRawUnsafe(
@@ -4275,6 +4296,20 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * To undo: roll the container back — or
    *   ALTER TABLE "bookings" DROP COLUMN "commission_pct_prefill", DROP COLUMN "commission_pct_prefill_source";
    */
+  /**
+   * Where the customer stands that no record can show: still deciding, or planning to buy and
+   * waiting (owner, 2026-12-10). One nullable column; every existing deal reads NULL ("nobody has
+   * said"), and nothing is backfilled. See deals/journey.rules.ts.
+   *
+   * To undo: roll the container back - nothing else reads it. Or:
+   *   ALTER TABLE "bookings" DROP COLUMN "journey_status";
+   */
+  private async ensureDealJourney() {
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "journey_status" TEXT`)
+      .catch((e) => this.logger.warn(`bookings.journey_status: ${(e as Error).message}`));
+    this.logger.log('Deal journey column ready');
+  }
+
   private async ensureDealRatePrefill() {
     const stmts = [
       `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "commission_pct_prefill" DOUBLE PRECISION`,
@@ -6238,6 +6273,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_target_id" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_call_status" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_campaign_target_id_idx" ON "call_history"("campaign_target_id")`).catch(() => {});
+    /**
+     * How many people are coming (owner, 2026-12-10: "how many people will attened under each
+     * agency"). One nullable column on the attempt that recorded the answer; every existing call reads
+     * as "headcount not given". A failure is logged: without the column every read of a call fails.
+     * To undo: ALTER TABLE "call_history" DROP COLUMN "campaign_guest_count".
+     */
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_guest_count" INTEGER`)
+      .catch((e) => this.logger.error(`Call guest count column: ${(e as Error).message}`));
     this.logger.log('Call campaign tables ready');
 
     /**

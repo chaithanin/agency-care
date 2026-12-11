@@ -20,6 +20,22 @@ export class AgencyMatrixController {
     return this.service.getMatrix(user, { employeeId, start, days: days ? Number(days) : undefined });
   }
 
+  /**
+   * Past activities of one seller by agency name, code, phone or any word on the cell, over up to a
+   * year (owner, 2026-12-09). Whose history follows the grid's own rule; see the service.
+   */
+  @Get('history')
+  history(
+    @CurrentUser() user: RequestUser,
+    @Query('employeeId') employeeId?: string,
+    @Query('q') q?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('unplanned') unplanned?: string,
+  ) {
+    return this.service.history(user, { employeeId, q, from, to, unplanned });
+  }
+
   // RBAC: รายชื่อเซลที่ผู้ใช้เห็นได้ (manager=ทุกคน, closer=ทีม, sale=ตัวเอง)
   @Get('sellers')
   sellers(@CurrentUser() user: RequestUser) {

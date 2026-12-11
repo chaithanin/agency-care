@@ -1,5 +1,8 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import type { RequestUser } from '../common/current-user.decorator';
+import { CustomerSightService, agencySightWhere } from '../common/customer-sight';
+import { sightService } from '../common/sight-ids';
 import {
   missingVenioConfig, venioAuthError, venioConfigError, venioConfigured,
 } from './venio.rules';
@@ -338,6 +341,28 @@ export class VenioService {
     const deals = this.normalizeDeals(j);
     await this.enrichWithBooking(deals); // เติม Interested(โครงการ) + Unit จาก Booking ที่ import ไว้
     return { scopeReady: true, deals };
+  }
+
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= sightService(this.prisma));
+  }
+
+  /**
+   * The Venio deals this person may read (owner, 2026-12-10 — common/customer-sight.ts). A manager:
+   * all of them, as before. Anyone else: the deals of the agencies in their sight. A Venio deal's
+   * "customer" IS the referring agency, matched to ours by code exactly as the import matches it; its
+   * seller is only a display name typed in Venio, which cannot say who a person is here, so it does
+   * not open a deal. A deal whose agency is not one of ours is a manager's. It used to be every deal,
+   * live, for every role.
+   */
+  async dealsFor(user: RequestUser) {
+    const res = await this.fetchDeals();
+    const sight = await this.sight.sightFor(user);
+    if (sight.all) return res;
+    const mine = await this.prisma.agency.findMany({ where: agencySightWhere(sight) ?? {}, select: { code: true } });
+    const codes = new Set(mine.map((a) => (a.code ?? '').trim()).filter(Boolean));
+    return { ...res, deals: res.deals.filter((d) => codes.has((d.customerCode || '').trim())) };
   }
 
   // join Booking ตาม venioDealNo → เติมโครงการที่สนใจ + เลขห้อง (มีเฉพาะดีลที่ import เข้ามาแล้ว)

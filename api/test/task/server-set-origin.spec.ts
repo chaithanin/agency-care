@@ -41,11 +41,13 @@ function make() {
 }
 
 const USER = { id: 'u1', role: 'manager', activeRole: 'manager' } as never;
+/** A task for a deal or a customer has its follow-up day and time (task-due.rules.ts). */
+const WHEN = { dueDate: '2099-01-15', dueTime: '10:00' };
 
 describe('an origin the flow owns', () => {
   it('lands on the row when the server passes it', async () => {
     const { service, writes } = make();
-    await service.create(USER, { title: 'Call the buyer' } as never, { dealId: 'bk1' });
+    await service.create(USER, { title: 'Call the buyer', ...WHEN } as never, { dealId: 'bk1' });
     expect(writes).toHaveLength(1);
     expect(writes[0].dealId).toBe('bk1');
   });
@@ -63,13 +65,13 @@ describe('an origin the flow owns', () => {
     // is one layer, not two, and a reader deciding whether the order matters should not have to
     // work that out from a passing test.
     const { service, writes } = make();
-    await service.create(USER, { title: 'x', dealId: 'someone-elses' } as never, { dealId: 'bk1' });
+    await service.create(USER, { title: 'x', dealId: 'someone-elses', ...WHEN } as never, { dealId: 'bk1' });
     expect(writes[0].dealId).toBe('bk1');
   });
 
   it('does not disturb the origins a client IS allowed to set', async () => {
     const { service, writes } = make();
-    await service.create(USER, { title: 'x', customerLeadId: 'lead1' } as never, { dealId: 'bk1' });
+    await service.create(USER, { title: 'x', customerLeadId: 'lead1', ...WHEN } as never, { dealId: 'bk1' });
     expect(writes[0]).toMatchObject({ customerLeadId: 'lead1', dealId: 'bk1' });
   });
 });

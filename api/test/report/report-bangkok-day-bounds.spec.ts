@@ -74,12 +74,14 @@ describe('every timestamp column in the file takes the instant pair', () => {
 
   const TIMESTAMP = ['visitAt', 'doneAt', 'stageChangedAt', 'startedAt', 'occurredAt'];
 
-  it('finds the sixteen converted bounds and no leftovers', () => {
+  it('finds the eighteen converted bounds and no leftovers', () => {
     // 17 from the #327 sweep, +1 on 2026-11-26: the period-snapshot drill-down lists the office
     // visits behind "Customers", bounded by the same `visitAt: tsRange` as the figure itself.
     const converted = [...code.matchAll(/:\s*(tsRange|inRange|businessRange\(from, to\))/g)];
     // -2 on 2026-12-08: Sale Status bounds its rooms and deals with `businessInstants`, checked below.
-    expect(converted).toHaveLength(16);
+    // +2 on 2026-12-10: Deals Closed reads only Mango's rows booked or cancelled in the period
+    // (`bookDate: tsRange`, `cancelDate: tsRange`), both stored as the Bangkok midnight instant.
+    expect(converted).toHaveLength(18);
     expect(code).toMatch(/businessInstants\(dayRangeFilter\(/);
     expect(code).toMatch(/stageChangedAt: instants/);
   });
@@ -108,8 +110,10 @@ describe('every timestamp column in the file takes the instant pair', () => {
 
 describe('the date-only columns keep their midnights', () => {
   it('periodDate and planDate still read the gte/lte pair in the seller dashboard', () => {
-    expect(code).toContain('where: { periodDate: { gte, lte } }');
-    expect(code).toContain('where: { planDate: { gte, lte } }');
+    // The `where` gained the reader's sight beside the date (owner, 2026-12-10), so the pair is
+    // matched as a clause rather than as the whole `where`.
+    expect(code).toContain('where: { periodDate: { gte, lte },');
+    expect(code).toMatch(/where: \{\s*planDate: \{ gte, lte \},/);
   });
 
   it('bookingDate and depositDate still read fromD/toD', () => {

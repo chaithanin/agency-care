@@ -31,7 +31,7 @@ export interface LeadJourney {
   contacts: { total: number; chatDays: number };
   assignment:
     | { state: 'waiting'; minutes: number }
-    | { state: 'assigned'; how: LeadAssigned['how'] | null; by: string | null; at: Date | null; minutes: number | null };
+    | { state: 'assigned'; how: LeadAssigned['how'] | null; by: string | null; at: Date | null; minutes: number | null; rule?: string };
   appointment: { state: 'came' | 'booked' | 'no_show' | 'not_came' | 'none'; at: string | null; booked: number; came: number };
 }
 
@@ -96,7 +96,10 @@ export function shapeJourney(
   if (!lead.hasSeller) assignment = { state: 'waiting', minutes: minutesBetween(lead.arrivedAt, now) };
   else {
     const at = r.first_assign ? new Date(r.first_assign) : assigned?.how === 'registration' && assigned.at ? new Date(assigned.at) : null;
-    assignment = { state: 'assigned', how: assigned?.how ?? null, by: assigned?.by ?? null, at, minutes: at ? minutesBetween(lead.arrivedAt, at) : null };
+    assignment = {
+      state: 'assigned', how: assigned?.how ?? null, by: assigned?.by ?? null, at, minutes: at ? minutesBetween(lead.arrivedAt, at) : null,
+      ...(assigned?.rule ? { rule: assigned.rule } : {}),
+    };
   }
   const cameAt = [day(r.came_at), day(r.last_visit)].filter(Boolean).sort().pop() ?? null;
   const appointment: LeadJourney['appointment'] = r.came > 0 || r.visits > 0 ? { state: 'came', at: cameAt, booked: r.booked, came: r.came || r.visits }
@@ -139,7 +142,7 @@ export function historySql(id: string, now: Date, showRespondIo: boolean): { sql
   SELECT 'appointment', a."created_at", a."status", s."name", to_char(a."appt_date", 'YYYY-MM-DD'), NULL, false, false, NULL
   FROM "appointments" a LEFT JOIN "users" s ON s."id" = a."sale_id" WHERE a."lead_id" = ANY (${$ids}) AND a."deleted_at" IS NULL
   UNION ALL
-  SELECT 'assigned', x."created_at", NULL, w."name", x."metadata"->>'sales', NULL, false, false, NULL
+  SELECT 'assigned', x."created_at", x."metadata"->>'rule', w."name", x."metadata"->>'sales', NULL, false, false, NULL
   FROM "audit_logs" x LEFT JOIN "users" w ON w."id" = x."user_id"
   WHERE x."entity" = 'customer_lead' AND x."entity_id" = ANY (${$ids}) AND x."action" = 'assign' AND COALESCE(x."metadata"->>'sales', '') <> ''
 )
@@ -156,7 +159,12 @@ export function shapeHistory(rows: HistoryRow[], arrived: { at: Date; how: strin
     if (r.src === 'appointment') {
       return { at: new Date(r.at), how: 'Appointment', by: r.by_name, kind: 'appointment', text: `For ${r.text ?? 'a day not recorded'}: ${APPOINTMENT_STATUS[r.how ?? ''] ?? r.how ?? 'status not recorded'}` };
     }
-    if (r.src === 'assigned') return { at: new Date(r.at), how: 'Seller changed', by: r.by_name, kind: 'assigned', text: r.text };
+    // `how` holds the online-lead rule that gave it (2026-12-10); a person's change has none
+    if (r.src === 'assigned') {
+      return r.how
+        ? { at: new Date(r.at), how: 'Seller given by the online rules', by: r.by_name, kind: 'assigned', text: `${r.text} (${r.how})` }
+        : { at: new Date(r.at), how: 'Seller changed', by: r.by_name, kind: 'assigned', text: r.text };
+    }
     const how = howLabel(r.src, r.how);
     if (r.chat) return { at: new Date(r.at), how: `${how} chat`, by: r.by_name, kind: 'chat', text: `${r.messages ?? 0} message${r.messages === 1 ? '' : 's'} answered that day` };
     return { at: new Date(r.at), how, by: r.by_name, kind: r.reached ? 'contact' : 'note', text: excerpt(r.parts ? officeVisitWritten(r.parts) : r.text, []) };

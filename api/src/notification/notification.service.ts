@@ -16,6 +16,9 @@ import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { bangkokToday, businessDayStart } from '../common/day-range';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
 
+/** Where an onboarding opens: the Onboarding page, on that agency. */
+const onboardingLink = (agencyId: string) => `/onboarding?agency=${encodeURIComponent(agencyId)}`;
+
 @Injectable()
 export class NotificationService {
   private readonly logger = new Logger(NotificationService.name);
@@ -31,7 +34,20 @@ export class NotificationService {
     // reminder are the figures on the screen. Optional for the same reason as the gate: a bare
     // unit test constructs this service with neither.
     @Optional() private onboarding?: AgencyOnboardingService,
-  ) {}
+  ) {
+    // A seller given an onboarding's plan task is rung at once (owner, 2026-12-10: "send a push /
+    // ringing notification to the seller to complete the onboarding plan"). The onboarding service
+    // cannot call this one - this one depends on it - so it tells whoever registers.
+    this.onboarding?.onPlanTaskOpened?.((e) => this.planTaskOpened(e));
+  }
+
+  private async planTaskOpened(e: { employeeId: string; agencyId: string; agencyName: string; taskId: string }) {
+    const emp = await this.prisma.employee.findUnique({ where: { id: e.employeeId }, select: { userId: true } });
+    if (!emp?.userId) return;
+    await this.createInAppFor('task_assigned', emp.userId, `📋 Onboarding to complete: ${e.agencyName}`,
+      'You are its seller. Open it and work through the onboarding plan; it is in your tasks until it is completed.',
+      'task_assigned', onboardingLink(e.agencyId), { tag: `onboarding-${e.agencyId}`, ring: 'bell' });
+  }
 
   private get token(): string | undefined {
     return this.config.get<string>('LINE_CHANNEL_ACCESS_TOKEN');
@@ -533,9 +549,14 @@ export class NotificationService {
         : [];
       const userOf = new Map(users.map((e) => [e.id, e.userId]));
 
+      // One message per open onboarding per day, to the page of that onboarding, and it rings: the
+      // seller is to finish it (owner, 2026-12-10). The job runs once a day under the cron lease, so
+      // an onboarding is reminded about at most once a day; its plan task carries no due date, so the
+      // overdue nags never add to it.
       let obSent = 0;
       for (const msg of reminders(open, userOf)) {
-        await this.createInApp(msg.userId, msg.title, msg.body, 'onboarding_reminder', '/onboarding').catch(() => {});
+        await this.createInApp(msg.userId, msg.title, msg.body, 'onboarding_reminder', msg.agencyId ? onboardingLink(msg.agencyId) : '/onboarding',
+          { tag: msg.agencyId ? `onboarding-${msg.agencyId}` : 'onboarding_reminder', ring: 'bell' }).catch(() => {});
         obSent++;
       }
       // Counted, not hidden: an onboarding with no seller has nobody to remind, and the only way
