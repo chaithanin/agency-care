@@ -5,19 +5,13 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
-## Unreleased — Agency Matrix search and marks, Booking for management, Grand Opening headcount
+## Unreleased — Lead Status Quantitative Report: its own dates and search, and every number opens its deals
 
-- **Agency Matrix**: a seller reads and writes only their own matrix, a closer their team's, management anybody's;
-  only management changes a day that has passed. Each cell shows its letter with a tick or cross, a photo badge,
-  and an amber dot when the activity was done with no plan made before it. The header has a search over agency
-  name, code, phone and the words on the cells, a count of activities without a plan, and History (up to a year).
-- **Booking**: management only (manager, admin, super admin), with its menu and quick links. Tabs are All Deals /
-  On Hold / Sold, each with a line saying what it holds; running numbers, newest booking first.
-- **Special tasks (Grand Opening)**: "People coming" on a Confirmed or Interested result; the report and Excel file
-  list the agencies invited by name, with their results and how many people.
-- **Office visit, existing customer**: the purchased-unit list finds the customer's units by lead, exact phone or
-  exact name, Mango sales included.
-- New nullable column `call_history.campaign_guest_count`, added at start-up.
+- **Search** (customer, phone, project, agency, seller - the board's own search) and **Show deals by / From / To**
+  inside the report. They start from the board's filters and can be changed without closing it.
+- **Customers, Holding, Reservation and Closed deals** at the top of the report.
+- **Every number opens the deals behind it** - a seller's row, the Total line or a figure at the top: customer,
+  deal no., project, stage, sales, closer and since when, newest first. A row opens the deal.
 
 ## Unreleased — Report figures: customers who came, Mango's age, on hold now, every visit counted once
 
@@ -58,6 +52,20 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   is sent again later without asking a second time that day.
 - New table `data_notice_acceptances`, created at startup. New routes `GET /api/data-notice/today` and
   `POST /api/data-notice/accept`. No new setting or secret.
+
+## Unreleased — Agency Matrix search and marks, Booking for management, Grand Opening headcount
+
+- **Agency Matrix**: a seller reads and writes only their own matrix, a closer their team's, management anybody's;
+  only management changes a day that has passed. Each cell shows its letter with a tick or cross, a photo badge,
+  and an amber dot when the activity was done with no plan made before it. The header has a search over agency
+  name, code, phone and the words on the cells, a count of activities without a plan, and History (up to a year).
+- **Booking**: management only (manager, admin, super admin), with its menu and quick links. Tabs are All Deals /
+  On Hold / Sold, each with a line saying what it holds; running numbers, newest booking first.
+- **Special tasks (Grand Opening)**: "People coming" on a Confirmed or Interested result; the report and Excel file
+  list the agencies invited by name, with their results and how many people.
+- **Office visit, existing customer**: the purchased-unit list finds the customer's units by lead, exact phone or
+  exact name, Mango sales included.
+- New nullable column `call_history.campaign_guest_count`, added at start-up.
 
 ## Unreleased — Sellers see their own customers and agencies
 

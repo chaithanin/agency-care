@@ -216,8 +216,13 @@ export class DealsController {
     @Query('dateTo') dateTo?: string,
     /** sales | online | all (default): the board the report is opened from - pipeline.rules.ts */
     @Query('pipeline') pipeline?: string,
+    /** The board's search words (deal-search.rules.ts). */
+    @Query('q') q?: string,
+    /** The deals behind one number: a row's `key` ('' = the Total line) and a column key or `customers`. */
+    @Query('row') row?: string,
+    @Query('col') col?: string,
   ) {
-    return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo, pipeline });
+    return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo, pipeline, q, row, col });
   }
 
   // ส่ง deal เข้า CTN Booking system (Google Sheet) — Manager/Admin only (ไม่รวม closer/sales)
