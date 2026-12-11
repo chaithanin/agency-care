@@ -5,18 +5,13 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
-## Unreleased — Online leads: rules that give a lead a seller, and the online team's figures
+## Unreleased — Lead Status Quantitative Report: its own dates and search, and every number opens its deals
 
-- **Online Leads → Rules** (managers): Off (the default), Propose only, or Automatic on arrival; the online
-  team; and a person, or "share across the team", for Thai, Russian-speaking, other foreign and
-  language-not-known leads. Shared leads go to whoever holds the fewest online leads of the last 30 days.
-- **No seller yet → Propose sellers**: a preview of whom each lead would go to and why; untick and give.
-  It goes through Assign, so the deals, the assign entry and the messages are the same as by hand.
-- **Automatic on arrival**: Meta Lead Ads, WhatsApp, Facebook/Instagram, the Zoho sync and the respond.io sync
-  give a fresh lead with no seller by the rules. With the rules Off nothing changes.
-- **Online Dashboard → Online team**: per person over chosen days: leads, how they were given, answered in
-  1 hour, contacts per lead, next plan, overdue, appointments and deals won.
-- New table `app_settings` (key, JSON value), made at start-up, additive. Rule changes are in History.
+- **Search** (customer, phone, project, agency, seller - the board's own search) and **Show deals by / From / To**
+  inside the report. They start from the board's filters and can be changed without closing it.
+- **Customers, Holding, Reservation and Closed deals** at the top of the report.
+- **Every number opens the deals behind it** - a seller's row, the Total line or a figure at the top: customer,
+  deal no., project, stage, sales, closer and since when, newest first. A row opens the deal.
 
 ## Unreleased — Report figures: customers who came, Mango's age, on hold now, every visit counted once
 
@@ -31,6 +26,19 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   U / V / C / B kind that took place and done ticks on the Agency Matrix. One visit on a plan, an appointment and
   a tick counts once. The Manager Report's "We visited agencies" lists them, so its numbers match the sellers' table.
 - No new table or column.
+
+## Unreleased — Online leads: rules that give a lead a seller, and the online team's figures
+
+- **Online Leads → Rules** (managers): Off (the default), Propose only, or Automatic on arrival; the online
+  team; and a person, or "share across the team", for Thai, Russian-speaking, other foreign and
+  language-not-known leads. Shared leads go to whoever holds the fewest online leads of the last 30 days.
+- **No seller yet → Propose sellers**: a preview of whom each lead would go to and why; untick and give.
+  It goes through Assign, so the deals, the assign entry and the messages are the same as by hand.
+- **Automatic on arrival**: Meta Lead Ads, WhatsApp, Facebook/Instagram, the Zoho sync and the respond.io sync
+  give a fresh lead with no seller by the rules. With the rules Off nothing changes.
+- **Online Dashboard → Online team**: per person over chosen days: leads, how they were given, answered in
+  1 hour, contacts per lead, next plan, overdue, appointments and deals won.
+- New table `app_settings` (key, JSON value), made at start-up, additive. Rule changes are in History.
 
 ## Unreleased — A refused staff save writes nothing
 

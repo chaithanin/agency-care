@@ -14,8 +14,9 @@ import { photoUrls } from '../home/feed.rules';
 import { loadSellerReports } from './seller-report';
 import {
   MERGED_STAGE, RS_TO_STAGE, bucketForStage, isSubStatus, needsSubStatus, normaliseStageFilter,
-  reportStatusForStage, subStatusForReportStatus,
+  reportStatusForStage, subStatusForReportStatus, type ReportBucket,
 } from '../common/report-status-stage';
+import { reportCellList } from './report-cell.rules';
 import {
   QUOTA_CATEGORIES, SoldDealInput, agentMismatch, clearAgencyWhenDirect, conversionError,
   missingForSoldDeal, unitBlockedBy,
@@ -268,7 +269,18 @@ export class DealsService {
    * คอลัมน์: No. of Customer / Holding(reserve+booking) / Reservation / Open /
    *          1st-2nd-3rd Follow Up (นับจำนวนครั้งที่ติดตาม/คุยในดีล) / Missed(not_meet_closer+cancelled)
    */
-  async report(user: RequestUser, f: { period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string; pipeline?: string }) {
+  /**
+   * The Lead Status Quantitative Report.
+   *
+   * B2 (owner, 2026-12-09, 64.jpg: "add date range and keyword search", "clicking a number opens the
+   * list"): `q` is the board's own search (searchTerms), and `row` + `col` ask for the deals behind one
+   * number - `row` is a row's `key` ('' = every row, the Total line), `col` a column key or
+   * `customers`. The list is cut from the same deals the counts come from, so it always adds up.
+   */
+  async report(user: RequestUser, f: {
+    period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string; pipeline?: string;
+    q?: string; row?: string; col?: string;
+  }) {
     const where: any = { deletedAt: null };
     const and: any[] = [];
     // the deals in this person's sight (deals/deal-sight.ts); nothing for a manager
@@ -296,6 +308,8 @@ export class DealsService {
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
     (where.AND = where.AND ?? []).push(NOT_LEGACY);
+    // the board's search, word for word (customer, phone, project, agency, seller, deal no., tags)
+    if (f.q?.trim()) where.AND.push(...(await this.searchTerms(f.q)));
     const reportFloor = await this.startDateWhere();
     if (reportFloor) (where.AND = where.AND ?? []).push(reportFloor);
     // The board it sits under, when it is one of the two (owner, 2026-11-30): the Online Pipeline's
@@ -353,10 +367,13 @@ export class DealsService {
 
     // หนึ่งแถวต่อทีม (Sales team × Closer team) — ดีลหนึ่งเข้าได้แค่แถวเดียว (ไม่นับซ้ำ)
     interface Row {
+      key: string;
       saleId: string | null; salesName: string; closerId: string | null; closerName: string;
       customerKeys: Set<string>; holding: number; reservation: number; open: number;
       followUp1: number; followUp2: number; followUp3: number; followUp4: number; missed: number;
       closedDeals: number; cancelled: number;
+      /** The deals behind the numbers, with the column each is counted in. */
+      cells: { deal: (typeof deals)[number]; col: ReportBucket }[];
     }
     const rows = new Map<string, Row>();
     for (const d of deals) {
@@ -374,12 +391,14 @@ export class DealsService {
       let r = rows.get(key);
       if (!r) {
         r = {
+          key,
           saleId: salesTeam[0] ?? null,
           salesName: salesTeam.length ? salesTeam.map(nameOf).join(' · ') : 'Unassigned',
           closerId: closerTeam[0] ?? null,
           closerName: closerTeam.length ? closerTeam.map(nameOf).join(' · ') : '—',
           customerKeys: new Set(), holding: 0, reservation: 0, open: 0,
           followUp1: 0, followUp2: 0, followUp3: 0, followUp4: 0, missed: 0, closedDeals: 0, cancelled: 0,
+          cells: [],
         };
         rows.set(key, r);
       }
@@ -388,11 +407,12 @@ export class DealsService {
       // Never uses stale reportStatus. Unmapped/inactive stages fall in no bucket (still counted as a customer).
       // Holding and Reservation stay two columns after the merge — the sub status decides which.
       const col = bucketForStage(d.status, d.subStatus);
-      if (col) r[col]++;
+      if (col) { r[col]++; r.cells.push({ deal: d, col }); }
     }
 
     const salesRows = [...rows.values()]
       .map((r) => ({
+        key: r.key,
         saleId: r.saleId, salesName: r.salesName, closerId: r.closerId, closerName: r.closerName,
         customers: r.customerKeys.size, holding: r.holding, reservation: r.reservation, open: r.open,
         followUp1: r.followUp1, followUp2: r.followUp2, followUp3: r.followUp3, followUp4: r.followUp4, missed: r.missed,
@@ -406,7 +426,12 @@ export class DealsService {
       COLS.map((c) => [c, salesRows.reduce((n, r) => n + (r[c] as number), 0)]),
     ) as Record<(typeof COLS)[number], number>;
 
-    return { salesRows, totals, dealCount: deals.length, truncated: reportRead.truncated, cap: LIST_CAP.dealReport };
+    // the deals behind one number, when asked (row '' = the Total line)
+    const list = f.col !== undefined
+      ? reportCellList([...rows.values()], f.row ?? '', f.col)
+      : undefined;
+
+    return { salesRows, totals, dealCount: deals.length, truncated: reportRead.truncated, cap: LIST_CAP.dealReport, ...(list ? { list } : {}) };
   }
 
   /**
