@@ -5,6 +5,22 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Chat with the customer from the deal window
+
+- **Chat**, beside the customer's name in a deal's window (Online Pipeline and Leads), with the logos of the
+  channels the customer writes on. Online Sale staff and managers see it - the people who use the Unified Inbox -
+  and only for a customer in their sight; nobody else does.
+- It opens a **small chat window** (full screen on a phone): the Unified Inbox's own chat, with its own box to
+  answer, so a reply goes out exactly as it does from the Inbox, and a respond.io chat is still answered in
+  respond.io. With more than one chat, a picker on top names the channel, the account they wrote to and the time
+  of the last message, newest first. **Open in Inbox** opens the chat there. It refreshes as the Inbox does.
+- A chat is the customer's only when the Inbox has linked it to them (WhatsApp, Facebook, Instagram, LINE,
+  respond.io); nothing is guessed from a name or a number. With none, the window says **No chat with this customer
+  yet** and **Open Inbox** searches the Inbox for their number.
+- New route `GET /online-sale/inbox/lead/:leadId/conversations` (the Inbox's roles; Online Sale or a manager; a
+  customer out of sight is "not found"). It only reads: no message is sent and Meta, LINE and respond.io are not
+  asked. No new table or column.
+
 ## Unreleased — Agencies → Scores: real figures, a score you can check, management only
 
 - **Agencies → Scores** is for managers and admins only, like All Agencies; nobody else sees the tab, and the server
