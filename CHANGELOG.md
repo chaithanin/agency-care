@@ -30,6 +30,7 @@ role) these now hold. Managers are unchanged: any agency, to anybody.
   after saving.
 - Code: `assignment/assignment.rules.ts` (pure rules) and `assignment/assignment-sight.ts`, which reads the shared
   agency sight (`common/customer-sight.ts`, `deals: false`). On the web, `auth/assignmentAccess.ts`. No schema change.
+
 ## Unreleased — Sellers' own customers and agencies: payments, commission, holding and recruiting leads
 
 - **The rule** is the owner's of 2026-12-10, unchanged (see "Sellers see their own customers and agencies" below).
