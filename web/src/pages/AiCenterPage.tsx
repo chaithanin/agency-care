@@ -17,7 +17,7 @@ const AI_MODULES = [
   { key: 'assignment', label: 'AI Assignment', icon: <Psychology />, desc: 'Automatically assign staff to Agency by level', color: '#4F46E5', route: '/auto-assign' },
   { key: 'route', label: 'AI Route', icon: <Route />, desc: 'Optimal visit routes', color: '#2563EB', route: '/route' },
   { key: 'performance', label: 'AI Performance', icon: <Assessment />, desc: 'Analyze team and individual performance', color: '#16A34A', route: '/analytics' },
-  { key: 'score', label: 'AI Agency Score', icon: <Stars />, desc: 'Auto-calculate Agency scores', color: '#D97706', route: '/agencies' },
+  { key: 'score', label: 'Agency Score', icon: <Stars />, desc: 'Every agency scored and graded from its figures', color: '#D97706', route: '/agencies?section=scores' },
   { key: 'risk', label: 'AI Risk Analysis', icon: <Warning />, desc: 'Analyze Agency and staff risk', color: '#DC2626', route: '/ai-risk' },
   { key: 'forecast', label: 'AI Forecast', icon: <TrendingUp />, desc: 'Forecast KPI, Workload, and Scenarios', color: '#0891B2', route: '/ai-forecast' },
   { key: 'health', label: 'AI Health Score', icon: <Favorite />, desc: 'Health score 0–100 for org/team/Agency/staff', color: '#059669', route: '/ai-health' },
@@ -61,8 +61,9 @@ export default function AiCenterPage() {
     setCalcLoading(true);
     setCalcResult(null);
     try {
-      const res = await api.post<{ calculated: number }>('/agency-scores/bulk-calculate', { month, year });
-      setCalcResult({ ok: true, msg: `Calculated ${res.data.calculated} Agency` });
+      const res = await api.post<{ calculated: number; period?: string }>('/agency-scores/bulk-calculate', { month, year });
+      const n = res.data.calculated;
+      setCalcResult({ ok: true, msg: `Saved the scores of ${n} ${n === 1 ? 'agency' : 'agencies'}${res.data.period ? ` for ${res.data.period}` : ''}` });
     } catch (e) {
       setCalcResult({ ok: false, msg: errMsg(e) });
     }
@@ -105,7 +106,7 @@ export default function AiCenterPage() {
 
       <Paper>
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ borderBottom: '1px solid #E2E8F0', px: 2 }}>
-          {['Overview', 'AI Agency Score', 'AI Daily Summary', 'AI Recommendations'].map((t, i) => <Tab key={i} label={t} />)}
+          {['Overview', 'Agency Score', 'AI Daily Summary', 'AI Recommendations'].map((t, i) => <Tab key={i} label={t} />)}
         </Tabs>
 
         {/* Overview */}
@@ -173,10 +174,10 @@ export default function AiCenterPage() {
           </Box>
         )}
 
-        {/* AI Agency Score */}
+        {/* Agency Score: saves a month's scores for AI Health and AI Risk (2026-12-11: the Scores page's rule, no AI) */}
         {tab === 1 && (
           <Box p={3}>
-            <Typography variant="subtitle1" fontWeight={700} mb={2}>Auto-Calculate Agency Score</Typography>
+            <Typography variant="subtitle1" fontWeight={700} mb={2}>Save a month's agency scores</Typography>
             <Box display="flex" gap={2} alignItems="center" mb={3}>
               <FormControl size="small" sx={{ minWidth: 100 }}>
                 <InputLabel>Month</InputLabel>
@@ -186,17 +187,16 @@ export default function AiCenterPage() {
               </FormControl>
               <TextField size="small" label="Year" type="number" value={year} onChange={e => setYear(Number(e.target.value))} sx={{ width: 100 }} />
               <Button variant="contained" onClick={calcAgencyScores} disabled={calcLoading} startIcon={<Speed />}>
-                {calcLoading ? 'Calculating...' : 'Calculate Agency Score'}
+                {calcLoading ? 'Saving...' : "Save the month's scores"}
               </Button>
               {calcResult && <Alert severity={calcResult.ok ? 'success' : 'error'} sx={{ py: 0.5 }}>{calcResult.msg}</Alert>}
             </Box>
             <Paper variant="outlined" sx={{ p: 2, bgcolor: 'action.hover' }}>
-              <Typography variant="subtitle2" mb={1}>AI Agency Scoring Algorithm</Typography>
+              <Typography variant="subtitle2" mb={1}>What this saves</Typography>
               {[
-                { label: 'Visit Score (40%)', desc: 'Consistency of visits vs. target' },
-                { label: 'Sales Score (30%)', desc: 'Sales vs. target and YoY growth' },
-                { label: 'Growth Score (20%)', desc: 'Growth trend over the past 3 months' },
-                { label: 'Risk Score (10%)', desc: 'Risk factors: contract expiry, declining sales, complaints' },
+                { label: 'The same score as Agencies → Scores', desc: 'Visits, calls and texts, customers brought, units sold, growth and risk, counted for the month. Plain arithmetic, no AI: the Score List shows how each part is worked out.' },
+                { label: 'One row per active agency for the month', desc: 'Saving the month again replaces that month\'s rows.' },
+                { label: 'Read by AI Health and AI Risk', desc: 'They average an agency\'s saved months. The Scores page itself works out every period live and needs nothing saved.' },
               ].map((item, i) => (
                 <Box key={i} display="flex" gap={1} mb={1}>
                   <CheckCircle sx={{ color: '#16A34A', fontSize: 18, mt: 0.3 }} />
@@ -206,6 +206,7 @@ export default function AiCenterPage() {
                   </Box>
                 </Box>
               ))}
+              <Button size="small" onClick={() => navigate('/agencies?section=scores')} sx={{ mt: 0.5 }}>Open Agencies → Scores</Button>
             </Paper>
           </Box>
         )}
