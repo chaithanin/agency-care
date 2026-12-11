@@ -125,9 +125,14 @@ const STATEMENTS: string[] = [
 
 export const EVENTS_MIGRATION_STATEMENTS = STATEMENTS;
 
+/** Set once the evt_* tables exist; background jobs wait for it so they never query tables that are still being created at startup. */
+let ready = false;
+export const eventsTablesReady = () => ready;
+
 export async function applyEventsMigrations(db: Exec, logger = new Logger('EventsMigrations')) {
   for (const sql of STATEMENTS) {
     await db.$executeRawUnsafe(sql); // fail loudly: a half-applied schema must not look healthy
   }
+  ready = true;
   logger.log(`Events tables ready (${STATEMENTS.length} statements)`);
 }

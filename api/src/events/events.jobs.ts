@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron, Interval } from '@nestjs/schedule';
 import { EventsSenderService } from './sender.service';
 import { eventsEnabled } from './events.enabled';
+import { eventsTablesReady } from './events.migrations';
 
 /** In-process schedulers (Agency Care already runs min-instances=1 for its own @Cron). Every job is a no-op unless EVENTS_ENABLED=1. */
 @Injectable()
@@ -12,14 +13,14 @@ export class EventsJobs {
 
   @Interval(10_000)
   async deliver() {
-    if (!eventsEnabled() || this.busy) return;
+    if (!eventsEnabled() || !eventsTablesReady() || this.busy) return;
     this.busy = true;
     try { await this.sender.runOnce(); } catch (e) { this.log.error(`delivery pass failed: ${(e as Error).message}`); } finally { this.busy = false; }
   }
 
   @Cron('0 */10 * * * *')
   async schedule() {
-    if (!eventsEnabled()) return;
+    if (!eventsEnabled() || !eventsTablesReady()) return;
     try {
       const [r, t] = [await this.sender.scheduleReminders(), await this.sender.scheduleThankYous()];
       if (r || t) this.log.log(`queued ${r} reminders, ${t} thank-yous`);
