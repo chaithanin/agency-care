@@ -80,6 +80,8 @@ export const SETTING_RULES: Record<string, { check: (v: string) => boolean; hint
   require_payment_before_issue: { check: (v) => v === 'true' || v === 'false', hint: 'true or false' },
   // the person who hands stock over or records a payment may not be the one who gave the level-2 approval of the same round
   separate_duties: { check: (v) => v === 'true' || v === 'false', hint: 'true or false' },
+  // a hand-over needs at least one photo or scan of the signed note (the Distribution log's rule); on unless switched off
+  require_handover_evidence: { check: (v) => v === 'true' || v === 'false', hint: 'true or false' },
 };
 
 export function checkSetting(key: string, value: unknown): { ok: true; value: string } | { ok: false; error: string } {

@@ -74,6 +74,11 @@ export class RequisitionRepo {
     return (await this.setting('require_payment_before_issue', db)) !== 'false';
   }
 
+  /** On unless an administrator switched it off: a hand-over carries at least one file as proof. */
+  async requireHandoverEvidence(db: Db = this.prisma): Promise<boolean> {
+    return (await this.setting('require_handover_evidence', db)) !== 'false';
+  }
+
   /** On unless an administrator switched it off: nobody both approves (level 2) and hands over / takes the money for one round. */
   async separateDuties(db: Db = this.prisma): Promise<boolean> {
     return (await this.setting('separate_duties', db)) !== 'false';

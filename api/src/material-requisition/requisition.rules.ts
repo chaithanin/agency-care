@@ -13,6 +13,7 @@ import { fromSatang, toSatang } from './requisition.pricing';
 
 /** The audit entity every History row about a flow-2 request is written under. */
 export const REQUISITION_ENTITY = 'material_requisition';
+
 /** What the administrators' changes are filed under in the audit trail (the History drawer on the requisitions page reads these). */
 export const ASSIGNMENT_ENTITY = 'material_role_assignment';
 export const SETTING_ENTITY = 'material_setting';
@@ -333,4 +334,37 @@ export function paymentProblem(p: { kind: 'payment' | 'refund'; amountSatang: nu
   if (!(REFUNDABLE_STAGES as readonly string[]).includes(r.stage)) return 'A refund can be recorded once the request has been approved';
   if (p.amountSatang > r.paidNet) return `That is more than was paid — ${fromSatang(r.paidNet)} has been received`;
   return null;
+}
+
+// ── proof of hand-over (phase P9) ────────────────────────────────────────────
+
+/** At most this many files with one hand-over, each at most 20 MB (the Distribution log's own limits). */
+export const EVIDENCE_MAX_FILES = 10;
+export const EVIDENCE_MAX_BYTES = 20 * 1024 * 1024;
+
+export interface EvidenceFile { buffer: Buffer; originalname: string; mimetype: string; size: number }
+
+/**
+ * Which files may go with a hand-over: photos and PDFs only (the same list the Distribution log has), a bounded
+ * number, none empty. `required` is the administrators' setting: when it is on, a hand-over with no file is refused.
+ */
+export function checkEvidence(files: readonly { mimetype?: string; size?: number; originalname?: string }[], required: boolean, allowed: (mime: string | undefined) => boolean): { ok: true } | { ok: false; error: string } {
+  if (files.length > EVIDENCE_MAX_FILES) return { ok: false, error: `At most ${EVIDENCE_MAX_FILES} files with one hand-over` };
+  for (const f of files) {
+    if (!allowed(f.mimetype)) return { ok: false, error: `${f.originalname ?? 'A file'}: only photos (JPEG, PNG, WebP, HEIC) and PDF files are accepted as proof` };
+    if (!f.size || f.size <= 0) return { ok: false, error: `${f.originalname ?? 'A file'} is empty` };
+    if (f.size > EVIDENCE_MAX_BYTES) return { ok: false, error: `${f.originalname ?? 'A file'} is larger than ${EVIDENCE_MAX_BYTES / 1024 / 1024} MB` };
+  }
+  if (required && files.length === 0) return { ok: false, error: 'Attach at least one photo or scan of the signed delivery note as proof of hand-over' };
+  return { ok: true };
+}
+
+/**
+ * A hand-over arrives either as JSON or, with files, as a form: there `lines` is a JSON text. Anything that
+ * does not parse is left as it is, so the ordinary line check refuses it in its own words.
+ */
+export function issueBodyOf(body: unknown): unknown {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  if (typeof b.lines !== 'string') return b;
+  try { return { ...b, lines: JSON.parse(b.lines) }; } catch { return { ...b, lines: undefined }; }
 }

@@ -4,6 +4,26 @@ import { api, tokenStore } from '../api/client';
 import { useM } from './text';
 
 /**
+ * The exchange is started once per page load, outside the component. React runs an effect twice in development
+ * (and may remount at any time): the first run strips the ticket from the address bar, so a second run would find
+ * nothing and show a failure while the first run's exchange was succeeding. Both runs now share this one attempt.
+ */
+let attempt: Promise<void> | null = null;
+function startExchange(): Promise<void> {
+  if (attempt) return attempt;
+  const raw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+  const ticket = new URLSearchParams(raw).get('ticket');
+  window.history.replaceState(null, '', window.location.pathname);
+  attempt = !ticket
+    ? Promise.reject(new Error('no ticket'))
+    : api.post('/auth/sso/booking/exchange', { ticket }).then(({ data }) => {
+        tokenStore.set(data.accessToken, data.refreshToken);
+        window.location.replace('/agency-portal');
+      });
+  return attempt;
+}
+
+/**
  * Where the booking system sends an agency's person. The one-time ticket is in the URL FRAGMENT
  * (`#ticket=…`), which the browser never sends to any server and which is removed from the address bar
  * before anything else happens, so it cannot end up in history, a log or a referrer.
@@ -15,24 +35,7 @@ export default function SsoBookingPage() {
   const { m } = useM();
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    const raw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
-    const ticket = new URLSearchParams(raw).get('ticket');
-    window.history.replaceState(null, '', window.location.pathname);
-    if (!ticket) { setFailed(true); return; }
-    let live = true;
-    (async () => {
-      try {
-        const { data } = await api.post('/auth/sso/booking/exchange', { ticket });
-        if (!live) return;
-        tokenStore.set(data.accessToken, data.refreshToken);
-        window.location.replace('/agency-portal');
-      } catch {
-        if (live) setFailed(true);
-      }
-    })();
-    return () => { live = false; };
-  }, []);
+  useEffect(() => { startExchange().catch(() => setFailed(true)); }, []);
 
   return (
     <Box component="main" sx={{ display: 'grid', placeItems: 'center', minHeight: '100vh', p: 2 }}>
