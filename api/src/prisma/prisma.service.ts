@@ -530,6 +530,21 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * WhatsApp messages on an enabled business number (2026-11-26, Meta Ads Management Center phase 2).
    * Additive only. To undo: DROP TABLE "wa_messages";
    */
+  /**
+   * Settings managers change in the app, one row per key (2026-12-10; the online-lead rules are the
+   * first, common/app-settings.ts). Empty until somebody saves: no row means every default, so adding
+   * the table changes nothing. Additive only. To undo: DROP TABLE "app_settings";
+   */
+  private async ensureAppSettings() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "app_settings" (
+         "key" TEXT PRIMARY KEY,
+         "value" JSONB NOT NULL,
+         "updated_by_id" TEXT,
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`app_settings table: ${(e as Error).message}`));
+  }
+
   /** Marketing Center phase 3 (2026-11-27): budgets, ad drafts, and the two-step approval of both. */
   private async ensureMarketingPlan() {
     const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`${what}: ${(e as Error).message}`));
@@ -1132,6 +1147,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureInbox();
     await this.ensureLineAccounts();
     await this.ensureMarketingPlan();
+    await this.ensureAppSettings();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม

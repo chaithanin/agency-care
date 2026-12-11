@@ -70,6 +70,19 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   a tick counts once. The Manager Report's "We visited agencies" lists them, so its numbers match the sellers' table.
 - No new table or column.
 
+## Unreleased — Online leads: rules that give a lead a seller, and the online team's figures
+
+- **Online Leads → Rules** (managers): Off (the default), Propose only, or Automatic on arrival; the online
+  team; and a person, or "share across the team", for Thai, Russian-speaking, other foreign and
+  language-not-known leads. Shared leads go to whoever holds the fewest online leads of the last 30 days.
+- **No seller yet → Propose sellers**: a preview of whom each lead would go to and why; untick and give.
+  It goes through Assign, so the deals, the assign entry and the messages are the same as by hand.
+- **Automatic on arrival**: Meta Lead Ads, WhatsApp, Facebook/Instagram, the Zoho sync and the respond.io sync
+  give a fresh lead with no seller by the rules. With the rules Off nothing changes.
+- **Online Dashboard → Online team**: per person over chosen days: leads, how they were given, answered in
+  1 hour, contacts per lead, next plan, overdue, appointments and deals won.
+- New table `app_settings` (key, JSON value), made at start-up, additive. Rule changes are in History.
+
 ## Unreleased — A refused staff save writes nothing
 
 - **Team → Employees → Edit**: when the login or role change is refused (**You cannot change an account above

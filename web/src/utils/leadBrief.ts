@@ -8,7 +8,8 @@ import { formatDate, formatDateTime } from './format';
 export interface LeadBrief {
   nationality: string | null;
   purpose: string | null;
-  assigned: { how: 'nobody' | 'automatic' | 'by_person' | 'registration' | 'not_recorded'; by: string | null; at: string | null };
+  /** `rule`: the online-lead rule that gave the seller (2026-12-10); `by` is then the manager who applied it, or nobody (on arrival). */
+  assigned: { how: 'nobody' | 'automatic' | 'by_person' | 'registration' | 'not_recorded'; by: string | null; at: string | null; rule?: string };
   /** The reader may not open this customer: contact, talks, next step and deal are kept back, not empty. */
   restricted: boolean;
   contact: { contacted: boolean; firstAt: string | null; lastAt: string | null } | null;
@@ -28,7 +29,8 @@ export const KEPT_BACK = 'Only for the team of this customer';
 export function assignedText(a: LeadBrief['assigned']): string {
   switch (a.how) {
     case 'nobody': return 'Not assigned to a seller yet';
-    case 'automatic': return `Automatic${a.by ? `, from ${a.by}` : ''}`;
+    // the online-lead rules: on arrival nobody pressed anything; a proposal was applied by a manager
+    case 'automatic': return a.rule ? `Automatic, ${a.by ? `applied by ${a.by}` : 'by the online rules'}` : `Automatic${a.by ? `, from ${a.by}` : ''}`;
     case 'by_person': return `Manual, by ${a.by ?? 'a person whose name is not recorded'}`;
     case 'registration': return `Manual, chosen by ${a.by ?? 'the person'} who registered the customer`;
     default: return 'Automatic or manual: not recorded';
