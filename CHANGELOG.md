@@ -5,6 +5,31 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Commission: worked out from the Mango sales, day by day
+
+- **Reports › Commission** has a second view for managers and admins, **From Mango sales**, beside **Deal entries**.
+  Mango has no commission report, so the commission is worked out here from the Mango sales report uploaded on
+  **Agencies › Agency Sales**: each booking's Price by contract × its agency's rate. The page says so, says that
+  promotions and deductions that lower the basis are not taken off, and that the commission payable on a deal is
+  still the entries recorded on that deal. Nobody else sees the switch, and the API refuses them.
+- The rows are the current upload of each project, as Agency Sales shows them. Cancelled bookings are left out and
+  counted beside the total; bookings with no agent in Mango are direct sales, counted apart with no commission.
+- The agency is the one Agency Sales links the Mango agent to (by hand, or by an unambiguous name). An agent with no
+  agency, or whose name two register agencies share, has no rate: it is listed as needing a link, pointing to Agency
+  Sales.
+- The rate is the rule a new deal starts from: the agency's contract rate, else the company default for its type
+  (Company / Freelance) from the commission settings, judged on the sale's own day. An agency with no type gets no
+  amount and is marked **Agency type not set** - nothing is guessed. Amounts are rounded the way a deal's entry is.
+- Counted by contract date (the default), book date or transfer date; a booking with no such date yet is counted as
+  such, not placed on another day. Period (This month, Last month, This year, All time or two dates), project,
+  agency (or the agents not linked, or the direct sales) and a search; kept in the address.
+- Shows the totals, the bookings missing a link or a rate, day by day (a chart and a table), per agency (the name
+  opens the agency) and every booking with its rate, commission and due date - a week after the contract date.
+- Read only: nothing is written and no History line. API: `GET /agency-sales/commission`
+  (`agency-sales/sales-commission.rules.ts`). Web: `components/commission/`. No schema change.
+- **Agencies › Mango Commission** (the importer for a Mango commission export, 2026-12-05) is unchanged. Mango produces
+  no such export, so it has nothing to import; this view is the one fed by Mango's real report.
+
 ## Unreleased — Profile: change your own password
 
 - **Profile** (the menu under your name) has a **Password** card with **Change password**. Type the current password,
