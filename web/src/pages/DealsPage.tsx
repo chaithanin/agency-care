@@ -33,6 +33,7 @@ import DealJourney, { type DealJourneyData } from '../components/deal/DealJourne
 import ReasonDialog from '../components/ReasonDialog';
 import { uploadLeadPhoto, createLeadPhotoRecord, validatePhoto, PHOTO_ACCEPT } from '../api/leadPhotos';
 import { COUNTRIES } from '../utils/countries';
+import DealFollowUpReport from '../components/deal/DealFollowUpReport';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanban';
 import TableRowsIcon from '@mui/icons-material/TableRows';
@@ -1604,6 +1605,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
   const isAgencyUser = user?.role === 'agency_user';
   const canEditConv = isManager || !isAgencySupport; // Management + Sales edit/delete; Agency Support view-only
   const [noteText, setNoteText] = useState('');
+  // An online deal's note is its follow-up report (DealFollowUpReport; owner, 2026-12-09, 53.jpg)
+  const [onlineReport, setOnlineReport] = useState(false);
   const [editConvId, setEditConvId] = useState<string | null>(null);
   const [editConvText, setEditConvText] = useState('');
   const [busyRec, setBusyRec] = useState(false);
@@ -2188,7 +2191,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   ))}
                   {data.leadRecords.conversations.length === 0 && <Typography fontSize={14} color="text.secondary">No notes yet.</Typography>}
                 </Stack>
-                {canEditConv ? (
+                <DealFollowUpReport dealId={id} canWrite={canEditConv} onOnline={setOnlineReport} onSaved={load} />
+                {onlineReport ? null : canEditConv ? (
                   <Stack direction="row" spacing={1}>
                     <TextField size="small" fullWidth multiline maxRows={4} placeholder="Add a general note (shared with the team; also shows in the customer's General Note tab)"
                       value={noteText} onChange={(e) => setNoteText(e.target.value)} />

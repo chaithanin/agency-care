@@ -107,8 +107,10 @@ describe('FR10 · a task with no due date is honest about it', () => {
     const dlg = WEB('components', 'AddTaskDialog.tsx');
     expect(dlg).toContain('not on a schedule or calendar');
     // the Add button is gated on a title (and, for a repeating task, a first and last day) - a task
-    // without a due date is still a real task
-    expect(dlg).toContain('disabled={saving || !title.trim() || !!repeatWhy}');
+    // without a due date is still a real task. Only one for a deal or a customer must have its date
+    // and time (owner, 2026-12-09, 53.jpg; test/task/task-due.spec.ts)
+    expect(dlg).toContain('disabled={saving || !title.trim() || !!repeatWhy || !!whenWhy}');
+    expect(dlg).toContain('const needsWhen = !!(dealId || customerLeadId);');
     expect(dlg).toContain("const repeatWhy = repeat && (!dueDate ? 'Choose the first day'");
   });
 });

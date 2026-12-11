@@ -134,6 +134,15 @@ export function describeDealEvent(action: string, metadata: unknown, names: Name
   if (m.action === 'send_to_booking') {
     return { type: 'change', title: m.ok === false ? `Sent to the booking system, which did not accept it${m.status ? ` (${m.status})` : ''}` : 'Sent to the booking system', lines: [] };
   }
+  // The online 3-day follow-up (online-follow-up.rules.ts): when it started, and each report
+  if (m.action === 'online_follow_up_plan') {
+    const next = after.nextFollowUpAt !== undefined ? changeLine('nextFollowUpAt', before.nextFollowUpAt, after.nextFollowUpAt, names) : null;
+    return { type: 'change', title: `Online 3-day follow-up started${str(m.start) ? ` (day 1: ${dateText(m.start, false)})` : ''}`, lines: next ? [next] : [] };
+  }
+  if (m.action === 'follow_up_report') {
+    const next = changeLine('nextFollowUpAt', before.nextFollowUpAt, after.nextFollowUpAt, names);
+    return { type: 'change', title: 'Follow-up report saved', lines: [...(str(m.line) ? [str(m.line)] : []), next] };
+  }
   if (m.action === 'add_task') {
     const title = str(m.taskId) ? names.task(str(m.taskId)) : null;
     const many = Number(m.created);

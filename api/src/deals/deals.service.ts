@@ -60,6 +60,8 @@ import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight,
 import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
 import { can } from '../common/role-access';
 import { assertDealInSight, assertMayAttach, dealSightWhere } from './deal-sight';
+import { followUpOwner, nextFollowUpProblem, sameMinute } from '../task/task-due.rules';
+import { startPlans } from './online-follow-up.plans';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
@@ -892,6 +894,12 @@ export class DealsService {
       remark: audit?.remark ?? 'Created new deal',
     });
     this.realtime.emitChange('deals', { id: created.id });
+    // An online deal made with its seller starts the 3-day follow-up. Lead Registration's own deal
+    // names whoever registered the lead when nobody is assigned; that is not a seller's plan.
+    if (created.saleId && created.leadId && !created.agencyId) {
+      await this.startOnlinePlans(user, [created.id], { sellerMustOwnCustomer: !!dto._system })
+        .catch((e) => this.logger.warn(`online follow-up plan of ${created.id} failed: ${(e as Error).message}`));
+    }
     return created;
   }
 
@@ -2482,7 +2490,16 @@ export class DealsService {
         : (Array.isArray(dto.labels) ? dto.labels.map(String) : []));
     }
     if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);
-    if (dto.nextFollowUpAt !== undefined) set('nextFollowUpAt', dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null);
+    if (dto.nextFollowUpAt !== undefined) {
+      const at = dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null;
+      // A follow-up moved to another time may not be in the past (owner, 2026-12-09, 53.jpg). One left
+      // as it was is not asked again: the dialog sends it back on every save, overdue or not.
+      if (!sameMinute(at, before.nextFollowUpAt)) {
+        const why = nextFollowUpProblem(at);
+        if (why) throw new BadRequestException(why);
+      }
+      set('nextFollowUpAt', at);
+    }
     // โอน/เปลี่ยนผู้รับผิดชอบ (เซลส์) และย้าย agency — เฉพาะ manager+ (เป็นการโอนกรรมสิทธิ์ดีล)
     // The closer role keeps this on a deal in their sight (asserted at the top of this method).
     if (this.writesLikeManager(user)) {
@@ -2561,6 +2578,10 @@ export class DealsService {
         this.logger.warn(`syncFollowUpTask(${id}) failed: ${(e as Error).message}`),
       );
     }
+    // A new seller on an online deal: its 3-day follow-up starts (online-follow-up.rules.ts)
+    if (changes.includes('saleId') && updated.saleId) {
+      await this.startOnlinePlans(user, [id]).catch((e) => this.logger.warn(`online follow-up plan of ${id} failed: ${(e as Error).message}`));
+    }
 
     void this.audit.log(user.id, 'update', 'deal', id, {
       changes,
@@ -2638,11 +2659,13 @@ export class DealsService {
       return;
     }
 
-    // หา Employee เจ้าของงาน: sale ก่อน แล้วค่อยผู้แก้ไข
+    // หา Employee เจ้าของงาน: sale ก่อน แล้วค่อยผู้แก้ไข. One `findFirst` over both, with no order, gave
+    // the task to whichever row the database returned first - often the person saving, not the
+    // deal's seller (owner, 2026-12-09, 53.jpg). Both are read and the seller is chosen.
     const ownerUserIds = [deal.saleId, user.id].filter(Boolean) as string[];
-    const emp = ownerUserIds.length
-      ? await this.prisma.employee.findFirst({ where: { userId: { in: ownerUserIds } }, select: { id: true, userId: true } })
-      : null;
+    const emp = followUpOwner(ownerUserIds, ownerUserIds.length
+      ? await this.prisma.employee.findMany({ where: { userId: { in: ownerUserIds } }, select: { id: true, userId: true } })
+      : []);
     if (!emp) return; // ไม่มี Employee ผูก → สร้าง Task ไม่ได้ (ดีลยังบันทึกวันนัดไว้ปกติ)
 
     const title = `Follow up deal: ${deal.customerName || deal.bookingNo || 'no name'}`;
@@ -2663,6 +2686,29 @@ export class DealsService {
         },
       });
     }
+  }
+
+  /**
+   * An online deal given a seller starts its 3-day follow-up (owner, 2026-12-09, 53.jpg;
+   * online-follow-up.rules.ts): day 1 is today, the Next follow-up moves to it, and the one follow-up
+   * task of the deal moves with it - to the new seller. Any other deal is left as it is. Public: the
+   * customer page and Online Sale give sellers through CustomerLeadService.
+   */
+  async startOnlinePlans(user: RequestUser, dealIds: string[], opts: { sellerMustOwnCustomer?: boolean } = {}) {
+    const started = await startPlans(this.prisma, this.audit, user.id, dealIds, opts);
+    for (const d of started) {
+      await this.syncFollowUpTask(user, d).catch((e) => this.logger.warn(`syncFollowUpTask(${d.id}) for the online plan failed: ${(e as Error).message}`));
+      this.realtime.emitChange('deals', { id: d.id });
+    }
+    return started.map((d) => d.id);
+  }
+
+  /** A deal this person may work on, by the deal's own rule (`assertDealAccess`), for the services beside this one. */
+  async dealToWorkOn(user: RequestUser, id: string) {
+    const d = await this.prisma.booking.findUnique({ where: { id } });
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
+    await this.assertDealAccess(user, d);
+    return d;
   }
 
   /**

@@ -48,6 +48,30 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   customer out of sight is "not found"). It only reads: no message is sent and Meta, LINE and respond.io are not
   asked. No new table or column.
 
+## Unreleased — Follow-up rules: no task without a date, the 3-day online follow-up, a daily list
+
+- **Add task** on a deal or a customer (the deal window, the customer page, a message or chat of a customer) needs
+  its **follow-up date and time**, from now on, Bangkok time. The deal's task now has a time field too, and rings
+  then. Other tasks keep the date optional. The deal's **Next follow-up** cannot be moved into the past; one left as
+  it was can still be saved.
+- The deal's one follow-up task now goes to the **deal's seller**, not to whoever saved the deal.
+- **Online Pipeline: 3 days in a row.** When an online deal gets its seller (made with one, or given one on the
+  deal, the customer page or Online Sale), day 1 is that day: the Next follow-up and its task move to it. The deal
+  window shows **Online follow-up**: day 1, 2 and 3 (done, due today, missed, to come) and the three things to do -
+  **photos / videos sent, appointment set, investment benefits explained**. Deals that already had a seller do not
+  start one.
+- **Follow-up report** (the General Note of an online deal): what was said, the three ticks, and the next follow-up
+  (from tomorrow; the next plan day while the plan runs). It cannot be saved without the customer's **location and
+  nationality**; when either is missing the report asks for it and saves it on the customer (nationality on the
+  customer, location as an Address record). A day of the plan is done when a report is written on it.
+- **Pattaya or Bangkok** (also BKK and the Thai spellings): the deal shows **Needs an appointment** until one is
+  booked, and the report needs an appointment from today on - **Book appointment** opens the appointment form filled
+  in - or a reason why there is none. "Appointment set" can be ticked only with an appointment booked.
+- **Daily Follow-up List** (Notification Center → Deals & Payments): one in-app message each morning, 08:10 Bangkok
+  until changed, to each seller with follow-ups today, overdue ones, or online customers in their 3-day follow-up.
+  On by default; a manager can switch it off or change its time on that page. A seller with nothing due gets nothing.
+- No new table or column: the plan's start is a row of the deal's History, the ticks are kept with the note.
+
 ## Unreleased — Agencies → Scores: real figures, a score you can check, management only
 
 - **Agencies → Scores** is for managers and admins only, like All Agencies; nobody else sees the tab, and the server
