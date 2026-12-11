@@ -33,6 +33,7 @@ import {
   ledgerVisitRow, monthEndOf, monthOf, monthStartOf, moveStands, platformKey, targetAsOf, targetFigure, teamTarget,
 } from './manager-report.rules';
 import { PERIOD_RE, TargetListChange, onTargetList, targetListChange, targetListDecisions } from './target-list.rules';
+import { AGENCY_TEAM, onAgencyTeam } from './agency-team.rules';
 
 /** A person of the report, as every part of it reads one. */
 const PERSON_SELECT = {
@@ -271,9 +272,26 @@ export class ManagerReportService {
    * The records behind a number of the sellers' table or a target: the items the work ledger counted,
    * newest first, with search. Everyone's for a manager; the people in their reach for anybody else.
    */
-  async work(user: RequestUser, q: ItemQuery) {
+  async work(user: RequestUser, q: ItemQuery & { team?: string }) {
     const { reach, employeeId } = await this.reachFor(user, q.employeeId);
-    return this.ledger.list(employeeId === q.employeeId ? q : { ...q, employeeId }, reach ? reach.employeeIds : null);
+    const { team, ...asked } = q;
+    // `?team=agency`: the records behind a total of the Agency sales team report, which counts the
+    // records of anybody on that team (agency-team.rules.ts). Management only; a reader in reach keeps it.
+    const scope = reach ? reach.employeeIds
+      : team === AGENCY_TEAM ? (await this.agencyTeam(user, monthOf(asked.to?.trim() || bangkokToday()))).sellers.map((e) => e.id) : null;
+    return this.ledger.list(employeeId === asked.employeeId ? asked : { ...asked, employeeId }, scope);
+  }
+
+  /**
+   * The agency sales team of a month (agency-team.rules.ts `onAgencyTeam`), or the one person asked
+   * for, for the Agency sales team report. That report is management's (owner, 2026-12-09): a reader
+   * whose sight is not the whole company is refused in words, as `reachFor` refuses.
+   */
+  async agencyTeam(user: RequestUser, period: string, employeeId?: string, changesOnFail?: (e: unknown) => TargetListChange[]) {
+    const { reach } = await this.reachFor(user, employeeId);
+    if (reach) throw new ForbiddenException('The agency sales team report is for management.');
+    const { list, one } = await this.people(period, employeeId, changesOnFail);
+    return { sellers: one ? list : list.filter((e) => onAgencyTeam(e.position)), one };
   }
 
   /**

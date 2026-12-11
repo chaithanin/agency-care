@@ -39,6 +39,23 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 - **Every number opens the deals behind it** - a seller's row, the Total line or a figure at the top: customer,
   deal no., project, stage, sales, closer and since when, newest first. A row opens the deal.
 
+## Unreleased — Manager Report: the Agency sales team
+
+- **Reports → Manager Report → Agency sales team** (a new tab beside **Day report**, for super admin, admin and
+  manager): every seller of the agency team over the dates chosen at the top, or one person's. Headline figures,
+  graphs by day, week or month, and a table with one row per seller and the team total: agencies assigned and
+  worked with, we visited, visited us, calls, texts, reports missing, customers who came, customers brought by an
+  agency with and without an appointment, customers who came more than once, appointments, units sold, deals not
+  closed.
+- The same content as the Online Pipeline's Summary report, for this team: **Customers per agency** (new
+  customers registered, brought, with and without an appointment, visits, calls, sales, deals not closed),
+  **Customers who came more than once**, **Appointments** (viewings, sales appointments, no-shows), **Why deals
+  are not closed** (reasons and objections), **Projects** and **What to look at**.
+- Every number opens the records it counts. Nothing is counted a new way: visits, calls, texts and units sold are
+  the work ledger's, as KPI and the sellers' table count them; customers who came are the Reports page's;
+  "brought" is the agency's answer as CRM 360 reads it. The team is the month's target list less Online Sale.
+- No new table or column.
+
 ## Unreleased — Report figures: customers who came, Mango's age, on hold now, every visit counted once
 
 - **Report strip** (Weekly Activity, CRM 360 and the other reports): **Customers** counts the people who came as

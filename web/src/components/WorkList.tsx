@@ -42,9 +42,13 @@ export interface WorkRow {
   url: string | null;
 }
 
-/** Which records a number counted. `kind` is one or more kinds of work, joined with commas. */
+/**
+ * Which records a number counted. `kind` is one or more kinds of work, joined with commas. `team: 'agency'`:
+ * the records of anybody on the agency sales team (the Manager Report's Agency sales team tab).
+ */
 export interface WorkFilter {
   from: string; to: string; kind?: string; employeeId?: string; teamId?: string; agencyId?: string; agenciesOnly?: 'true'; report?: ReportState;
+  team?: 'agency';
 }
 
 /** Where one record opens. A room in Booking opens in Booking itself. */
