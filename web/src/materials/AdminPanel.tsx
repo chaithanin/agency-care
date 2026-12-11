@@ -42,9 +42,10 @@ export default function AdminPanel() {
             <TextField id="mra-vat" size="small" label={m('admin.vat')} value={settings.vat_rate_default ?? ''} onChange={(e) => setSettings({ ...settings, vat_rate_default: e.target.value })} />
             <Button variant="outlined" onClick={() => save(() => admin.setSetting('vat_rate_default', settings.vat_rate_default ?? ''))}>{m('staff.save')}</Button>
           </Stack>
-          {(['require_payment_before_issue', 'separate_duties'] as const).map((k) => (
-            <FormControlLabel key={k} label={k === 'separate_duties' ? m('admin.separate') : m('admin.requirePay')}
-              control={<Checkbox checked={settings[k] === 'true'} onChange={(e) => save(() => admin.setSetting(k, String(e.target.checked)))} />} />
+          {/* A rule with no saved value is ON (the API's default), so only an explicit 'false' unticks the box. */}
+          {(['require_payment_before_issue', 'separate_duties', 'require_handover_evidence'] as const).map((k) => (
+            <FormControlLabel key={k} label={k === 'separate_duties' ? m('admin.separate') : k === 'require_handover_evidence' ? m('admin.requireProof') : m('admin.requirePay')}
+              control={<Checkbox checked={settings[k] !== 'false'} onChange={(e) => save(() => admin.setSetting(k, String(e.target.checked)))} />} />
           ))}
         </Stack>
       </Paper>

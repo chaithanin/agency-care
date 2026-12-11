@@ -37,3 +37,13 @@ payment status, the open queue with the oldest waiting time, most requested item
 * At most 366 days and 20,000 rows per sheet (the sheet says so when it was cut).
 * Sums are taken by the database over exact decimals. Text somebody typed goes through `safeCell`
   (a leading `= + - @` is quoted, control characters dropped), so no cell can run as a formula.
+
+## Proof of hand-over (phase P9)
+
+Recording a hand-over (`POST /marketing-requisitions/:id/issue`) takes either JSON or a form: `lines` as JSON text, optional `note`, and up to 10 `files` (JPG/PNG/WEBP/HEIC/PDF, 20 MB each) as proof. No new table or column.
+
+- Files go to the Distribution log's own private bucket (`distribution-evidence`) and are linked in `stock_distribution_files` to **every** `stock_distributions` row the hand-over created, so they show in the existing log and download through `GET /api/distributions/:id/files/:fileId` (staff only; agencies are refused by the external guard).
+- Setting `require_handover_evidence` (admin panel): **on unless the value is `'false'`** (no row = on). When on, a hand-over with no file is refused with 400 and nothing moves.
+- Everything is checked before anything is stored (count, type, size, empty file); a replay of the same `Idempotency-Key` stores nothing new; a refused hand-over leaves no file behind. Files are written before the transaction and are kept by design if it then rolls back (like the rest of the log, evidence is never deleted).
+- `GET :id` returns `evidenceRequired` and, per hand-over, its `evidence` list.
+- Specs: `evidence.pg.spec.ts` (rules on PostgreSQL), `issue-upload.spec.ts` (multipart over real HTTP), unit checks in `requisition.rules.spec.ts`. The stock/money specs switch the setting off in their `beforeEach` — they are not about paper.

@@ -245,3 +245,28 @@ describe('paymentProblem', () => {
     expect(paymentProblem({ kind: 'refund', amountSatang: 1 }, r({ paidNet: 100, stage: 'rejected' }))).toMatch(/once the request has been approved/);
   });
 });
+
+describe('proof of hand-over', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { checkEvidence, issueBodyOf, EVIDENCE_MAX_FILES } = require('./requisition.rules');
+  const ok = (m?: string) => ['image/jpeg', 'application/pdf'].includes(m ?? '');
+  const f = (name = 'a.jpg', mimetype = 'image/jpeg', size = 10) => ({ originalname: name, mimetype, size });
+  it('required: no file is refused, one file passes', () => {
+    expect(checkEvidence([], true, ok).ok).toBe(false);
+    expect(checkEvidence([f()], true, ok).ok).toBe(true);
+  });
+  it('not required: no file passes', () => { expect(checkEvidence([], false, ok).ok).toBe(true); });
+  it('refuses other types, empty files, huge files and too many', () => {
+    expect(checkEvidence([f('a.exe', 'application/x-msdownload')], false, ok).ok).toBe(false);
+    expect(checkEvidence([f('a.jpg', 'image/jpeg', 0)], false, ok).ok).toBe(false);
+    expect(checkEvidence([f('a.jpg', 'image/jpeg', 21 * 1024 * 1024)], false, ok).ok).toBe(false);
+    expect(checkEvidence(Array.from({ length: EVIDENCE_MAX_FILES + 1 }, () => f()), false, ok).ok).toBe(false);
+    expect(checkEvidence(Array.from({ length: EVIDENCE_MAX_FILES }, () => f()), false, ok).ok).toBe(true);
+  });
+  it('issueBodyOf reads a form\'s JSON text and leaves bad text for the line check to refuse', () => {
+    expect(issueBodyOf({ lines: '[{"materialId":"a","qty":1}]' })).toEqual({ lines: [{ materialId: 'a', qty: 1 }] });
+    expect((issueBodyOf({ lines: '{oops' }) as { lines?: unknown }).lines).toBeUndefined();
+    expect(issueBodyOf({ lines: [{ materialId: 'a', qty: 1 }] })).toEqual({ lines: [{ materialId: 'a', qty: 1 }] });
+    expect(issueBodyOf(null)).toEqual({});
+  });
+});

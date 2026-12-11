@@ -26,7 +26,7 @@ d('hand-over on PostgreSQL', () => {
   const portal = new PortalService(repo, staff);
   const admin = new RequisitionAdminService(repo);
   const inventory = new InventoryService(db, { emit: async () => undefined, managerUserIds: async () => [] } as never);
-  const fulfil = new FulfilmentService(repo, staff, inventory);
+  const fulfil = new FulfilmentService(repo, staff, inventory, { savePrivate: async (f: { originalname: string }, prefix: string) => ({ path: `${prefix}/fx-${Date.now()}-${f.originalname}` }) } as never);
   const rows = <T = Record<string, any>>(sql: string): Promise<T[]> => db.$queryRawUnsafe(sql);
   const exec = (sql: string) => db.$executeRawUnsafe(sql);
 
@@ -61,6 +61,8 @@ d('hand-over on PostgreSQL', () => {
     await exec(`UPDATE stock_balances SET qty = CASE item_id WHEN '${FX.low}' THEN 15 WHEN '${FX.free}' THEN 100 WHEN '${FX.nov}' THEN 30 WHEN '${FX.paid}' THEN 40 WHEN '${FX.max}' THEN 100 ELSE qty END WHERE item_id LIKE 'fx-%'`);
     await exec(`UPDATE material_settings SET value = 'true' WHERE key IN ('require_payment_before_issue')`);
     await exec(`DELETE FROM material_settings WHERE key = 'separate_duties'`);
+    // these specs are about stock and money, not paper: the proof rule has its own spec (evidence.pg.spec.ts)
+    await exec(`INSERT INTO material_settings (key, value) VALUES ('require_handover_evidence', 'false') ON CONFLICT (key) DO UPDATE SET value = 'false'`);
   });
 
   describe('prepare and ready', () => {

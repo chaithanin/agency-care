@@ -83,6 +83,10 @@ export function StaffListPage() {
   );
 }
 
+const MAX_FILES = 10;
+const MAX_MB = 20;
+const ACCEPT = 'image/jpeg,image/png,image/webp,image/heic,application/pdf';
+
 type Dlg = null | 'approve' | 'return' | 'reject' | 'issue' | 'pay' | 'cancel';
 
 export function StaffDetailPage() {
@@ -96,12 +100,13 @@ export function StaffDetailPage() {
   const [qty, setQty] = useState<Record<string, string>>({});
   const [pay, setPay] = useState({ kind: 'payment', amount: '', method: 'transfer', reference: '', paidAt: '' });
   const [key, setKey] = useState(newKey);
+  const [files, setFiles] = useState<File[]>([]);
 
   const load = useCallback(() => staff.get(id).then(setR).catch((e) => setErr(errMsg(e))), [id]);
   useEffect(() => { load(); }, [load]);
 
   const open = (d: Dlg) => {
-    setNote(''); setErr(''); setKey(newKey()); setDlg(d);
+    setNote(''); setErr(''); setKey(newKey()); setFiles([]); setDlg(d);
     if (!r) return;
     if (d === 'approve') setQty(Object.fromEntries(r.lines.map((l) => [l.materialId, String(l.requestedQty)])));
     if (d === 'issue') setQty(Object.fromEntries(r.lines.map((l) => [l.materialId, String(Math.max(0, (l.approvedQty ?? 0) - l.issuedQty))])));
@@ -128,14 +133,14 @@ export function StaffDetailPage() {
     if (dlg === 'cancel') return run(() => staff.cancel(r.id, note.trim()));
     if (dlg === 'issue') {
       const lines = r.lines.map((l) => ({ materialId: l.materialId, qty: Number(qty[l.materialId]) })).filter((l) => l.qty > 0);
-      return run(() => staff.issue(r.id, lines, key, note.trim() || undefined));
+      return run(() => staff.issue(r.id, lines, key, note.trim() || undefined, files));
     }
     if (dlg === 'pay') {
       return run(() => staff.pay(r.id, { kind: pay.kind, amount: pay.amount.trim(), method: pay.method, reference: pay.reference.trim() || undefined, note: note.trim() || undefined, paidAt: pay.paidAt || undefined }, key));
     }
     return Promise.resolve();
   };
-  const disabled = busy || (noteNeeded && !note.trim()) || (dlg === 'pay' && !(Number(pay.amount) > 0));
+  const disabled = busy || (noteNeeded && !note.trim()) || (dlg === 'pay' && !(Number(pay.amount) > 0)) || (dlg === 'issue' && files.length > MAX_FILES);
 
   return (
     <Stack spacing={2}>
@@ -212,7 +217,19 @@ export function StaffDetailPage() {
       {r.handovers.length > 0 && (
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="subtitle2">{m('portal.handovers')}</Typography>
-          {r.handovers.map((h) => <Typography key={h.id} variant="body2">{dateTime(h.issuedAt)} — {h.lines.map((x) => `${x.name ?? nameOf[x.materialId ?? ''] ?? x.materialId} × ${x.qty}`).join(', ')} · {h.issuedByName}</Typography>)}
+          {r.handovers.map((h) => (
+            <Box key={h.id} sx={{ mb: 0.5 }}>
+              <Typography variant="body2">{dateTime(h.issuedAt)} — {h.lines.map((x) => `${x.name ?? nameOf[x.materialId ?? ''] ?? x.materialId} × ${x.qty}`).join(', ')} · {h.issuedByName}</Typography>
+              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                <Typography variant="caption" color="text.secondary">{m('staff.proof')}:</Typography>
+                {h.evidence.length === 0 && <Typography variant="caption" color="text.secondary">{m('staff.noProof')}</Typography>}
+                {h.evidence.map((e) => (
+                  <Button key={e.fileId} size="small" variant="text" sx={{ textTransform: 'none', py: 0 }}
+                    onClick={() => staff.downloadEvidence(e).catch((x) => setErr(errMsg(x)))}>{e.name}</Button>
+                ))}
+              </Stack>
+            </Box>
+          ))}
         </Paper>
       )}
       {r.history.length > 0 && (
@@ -236,6 +253,23 @@ export function StaffDetailPage() {
                     <TextField id={`mrs-q-${l.materialId}`} size="small" type="number" sx={{ width: 110 }} value={qty[l.materialId] ?? ''} onChange={(e) => setQty((q) => ({ ...q, [l.materialId]: e.target.value }))} slotProps={{ htmlInput: { min: 0 } }} />
                   </Stack>
                 ))}
+              </Stack>
+            )}
+            {dlg === 'issue' && (
+              <Stack spacing={0.5}>
+                <Button component="label" variant="outlined" size="small" sx={{ alignSelf: 'flex-start' }}>
+                  {m('staff.attach')}
+                  <input id="mrs-files" hidden type="file" multiple accept={ACCEPT}
+                    onChange={(e) => { setFiles((cur) => [...cur, ...Array.from(e.target.files ?? [])]); e.target.value = ''; }} />
+                </Button>
+                <Typography variant="caption" color="text.secondary">{r.evidenceRequired ? m('staff.proofRequired') : m('staff.proofOptional')} {m('staff.proofLimits')}</Typography>
+                {files.map((f, i) => (
+                  <Stack key={`${f.name}-${i}`} direction="row" spacing={1} alignItems="center">
+                    <Typography variant="body2" sx={{ flex: 1, wordBreak: 'break-all' }} color={f.size === 0 || f.size > MAX_MB * 1024 * 1024 ? 'error' : undefined}>{f.name} ({Math.max(1, Math.round(f.size / 1024))} KB)</Typography>
+                    <Button size="small" onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}>{m('staff.remove')}</Button>
+                  </Stack>
+                ))}
+                {files.length > MAX_FILES && <Alert severity="warning">{m('staff.tooManyFiles')}</Alert>}
               </Stack>
             )}
             {dlg === 'pay' && (

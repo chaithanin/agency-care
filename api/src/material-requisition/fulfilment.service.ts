@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { recordAudit } from '../audit/audit-record';
+import { isAllowedEvidence } from '../distribution/distribution.rules';
 import { InventoryService } from '../inventory/inventory.service';
+import { StorageService } from '../storage/storage.service';
 import { LineRow, RequestRow, RequisitionRepo, newId } from './requisition.repo';
 import {
-  REQUISITION_ENTITY, canDo, checkIdempotencyKey, checkIssueLines, issueFingerprint, paymentBlock, stageAfter, stageAfterIssue, IssueLineInput,
+  REQUISITION_ENTITY, EvidenceFile, canDo, checkEvidence, checkIdempotencyKey, checkIssueLines, issueBodyOf, issueFingerprint, paymentBlock, stageAfter, stageAfterIssue, IssueLineInput,
 } from './requisition.rules';
 import { StaffActor, StaffRequisitionService, isRequisitionAdmin } from './staff.service';
 
@@ -31,6 +33,7 @@ export class FulfilmentService {
     private readonly repo: RequisitionRepo,
     private readonly staff: StaffRequisitionService,
     private readonly inventory: InventoryService,
+    private readonly storage: StorageService,
     @Optional() private readonly audit?: AuditService,
   ) {}
 
@@ -81,11 +84,31 @@ export class FulfilmentService {
     return this.staff.get(actor, id);
   }
 
-  /** Hand over all or part. Safe to retry with the same key. */
-  async issue(actor: StaffActor, id: string, body: unknown, rawKey: unknown): Promise<{ replay: boolean; request: Awaited<ReturnType<StaffRequisitionService['get']>> }> {
+  /**
+   * Hand over all or part. Safe to retry with the same key.
+   *
+   * `files` are the proof (photos or a scan of the signed note). They are kept in the Distribution log's own private
+   * bucket and linked to the log rows this hand-over creates, so the log, the download and the "evidence is permanent"
+   * rule are the ones that already exist. A retry with the same key stores nothing again.
+   */
+  async issue(actor: StaffActor, id: string, rawBody: unknown, rawKey: unknown, files: EvidenceFile[] = []): Promise<{ replay: boolean; request: Awaited<ReturnType<StaffRequisitionService['get']>> }> {
     const key = checkIdempotencyKey(rawKey);
     if (key.ok === false) throw new BadRequestException(key.error);
+    const body = issueBodyOf(rawBody);
+    const shape = checkEvidence(files, false, isAllowedEvidence); // what is wrong with the files themselves, before anything is stored
+    if (shape.ok === false) throw new BadRequestException(shape.error);
     const note = typeof (body as { note?: unknown })?.note === 'string' ? ((body as { note: string }).note.trim().slice(0, 500) || null) : null;
+
+    // Proof goes to the private bucket first (an orphan is harmless if a later check refuses the hand-over), and not at all
+    // when this key was already used: the first hand-over keeps its own files.
+    const already = await this.repo.prisma.$queryRaw<{ id: string }[]>`SELECT "id" FROM "material_request_issues" WHERE "request_id" = ${id} AND "idempotency_key" = ${key.key}`;
+    const saved: { path: string; name: string; mime: string; size: number }[] = [];
+    if (!already.length) {
+      for (const f of files) {
+        const { path } = await this.storage.savePrivate({ buffer: f.buffer, originalname: f.originalname, mimetype: f.mimetype }, 'distribution-evidence');
+        saved.push({ path, name: f.originalname, mime: f.mimetype, size: f.size });
+      }
+    }
 
     // The permission is the ledger's own (managers and Agency Support); the rest are checked under the lock.
     let replay = false;
@@ -119,6 +142,8 @@ export class FulfilmentService {
       if (block) throw new ConflictException(block);
       if (parsed.ok === false) throw new BadRequestException(parsed.error);
       if (!r.locationId) throw new ConflictException('No stock room is set for this request');
+      const proof = checkEvidence(files, await this.repo.requireHandoverEvidence(tx), isAllowedEvidence);
+      if (proof.ok === false) throw new BadRequestException(proof.error);
 
       // 3. the hand-over record first (the ledger recognises a request\'s own promise by it), then the stock, then the quantities
       const issueId = newId('h');
@@ -135,9 +160,16 @@ export class FulfilmentService {
         if (moved !== 1) throw new ConflictException(`${line.name}: more than was approved — reload the request`);
         const txn = await post({ itemId: l.materialId, locationId: r.locationId, type: 'issue', qty: l.qty, refType: 'mr_issue', refId: issueId, note: `Marketing requisition ${r.requestNo}` });
         // the hand-over joins the Distribution log, linked to the request — without taking the stock a second time
+        const distId = newId('d');
         await tx.$executeRaw`
           INSERT INTO "stock_distributions" ("id","agency_id","project","item_id","location_id","qty","delivered_by","note","transaction_id","created_by_id","request_id","issue_id")
-          VALUES (${newId('d')}, ${r.agencyId}, ${r.projectName}, ${l.materialId}, ${r.locationId}, ${l.qty}, ${actor.name || actor.userId}, ${`Marketing requisition ${r.requestNo}`}, ${txn.id}, ${actor.userId}, ${id}, ${issueId})`;
+          VALUES (${distId}, ${r.agencyId}, ${r.projectName}, ${l.materialId}, ${r.locationId}, ${l.qty}, ${actor.name || actor.userId}, ${`Marketing requisition ${r.requestNo}`}, ${txn.id}, ${actor.userId}, ${id}, ${issueId})`;
+        // the proof is attached to every row of this hand-over: whichever line of the log somebody opens, the paper is there
+        for (const f of saved) {
+          await tx.$executeRaw`
+            INSERT INTO "stock_distribution_files" ("id","distribution_id","path","file_name","mime_type","size","uploaded_by_id")
+            VALUES (${newId('e')}, ${distId}, ${f.path}, ${f.name}, ${f.mime}, ${f.size}, ${actor.userId})`;
+        }
       }
 
       // 4. the stage follows what is now out
@@ -148,7 +180,7 @@ export class FulfilmentService {
     }, { skipPermission: false });
 
     if (!replay) {
-      recordAudit(this.audit, actor.userId, 'update', REQUISITION_ENTITY, id, { name: requestNo, note: `handed over → ${afterStage}` });
+      recordAudit(this.audit, actor.userId, 'update', REQUISITION_ENTITY, id, { name: requestNo, note: `handed over → ${afterStage} (${saved.length} file${saved.length === 1 ? '' : 's'} of proof)` });
       void this.staff.notify({ requestNo, requesterUserId, nextStage: afterStage === 'issued' ? 'issued' : 'partially_issued', nextApprovers: [] }, { id });
     }
     return { replay, request: await this.staff.get(actor, id) };

@@ -1,4 +1,6 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Post, Put, Query, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Post, Put, Query, Res, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { RequisitionReportService } from './reports.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
@@ -51,10 +53,16 @@ export class StaffRequisitionController {
   @HttpCode(200) @Post(':id/ready')
   async ready(@CurrentUser() u: RequestUser, @Param('id') id: string) { return this.fulfil.ready(await staffActor(this.inv, u), id); }
 
-  /** Needs an Idempotency-Key: the same key again returns the first hand-over instead of handing over twice. */
+  /**
+   * Needs an Idempotency-Key: the same key again returns the first hand-over instead of handing over twice.
+   * Either JSON, or a form with the proof as `files` (up to 10 photos / PDFs) and `lines` as JSON text.
+   */
   @Post(':id/issue')
-  async issue(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() b: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: { status(c: number): unknown }) {
-    const out = await this.fulfil.issue(await staffActor(this.inv, u), id, b, key);
+  @UseInterceptors(FilesInterceptor('files', 10, { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
+  async issue(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() b: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: { status(c: number): unknown },
+    @UploadedFiles() files?: Express.Multer.File[]) {
+    const proof = (files ?? []).map((f) => ({ buffer: f.buffer, originalname: f.originalname, mimetype: f.mimetype, size: f.size }));
+    const out = await this.fulfil.issue(await staffActor(this.inv, u), id, b, key, proof);
     res.status(out.replay ? 200 : 201);
     return out.request;
   }

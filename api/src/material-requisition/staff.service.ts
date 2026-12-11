@@ -175,6 +175,11 @@ export class StaffRequisitionService {
         SELECT "id", "kind", "amount"::text AS "amount", "method", "reference", "paid_at" AS "paidAt", "recorded_by_name" AS "recordedByName", "note" FROM "material_request_payments" WHERE "request_id" = ${id} ORDER BY "created_at", "id"`,
       this.agencyNames([r.agencyId]),
     ]);
+    // the proof kept with each hand-over (one file is stored once per log row; show it once)
+    const proof = await db.$queryRaw<{ issueId: string; distributionId: string; fileId: string; name: string; mime: string | null; size: number | null }[]>`
+      SELECT DISTINCT ON (d."issue_id", f."path") d."issue_id" AS "issueId", d."id" AS "distributionId", f."id" AS "fileId", f."file_name" AS "name", f."mime_type" AS "mime", f."size"
+      FROM "stock_distributions" d JOIN "stock_distribution_files" f ON f."distribution_id" = d."id"
+      WHERE d."request_id" = ${id} AND d."issue_id" IS NOT NULL ORDER BY d."issue_id", f."path", f."created_at"`;
     const level = approvalLevelAt(r.stage);
     return {
       ...this.asStaffView(r), agency: names.get(r.agencyId) ?? null,
@@ -183,7 +188,9 @@ export class StaffRequisitionService {
       lines: lines.map((l) => ({ materialId: l.itemId, code: l.code, name: l.name, unit: l.unit, pricingType: l.pricingType, requestedQty: l.requestedQty, approvedQty: l.approvedQty, issuedQty: l.issuedQty, unitPriceExVat: l.unitPriceExVat, lineExVat: l.lineExVat, lineVat: l.lineVat })),
       money: r.requestType === 'PAID' ? { vatRate: r.vatRate, subtotalExVat: r.subtotalExVat, vatAmount: r.vatAmount, grandTotal: r.grandTotal, paymentStatus: r.paymentStatus } : null,
       approvers: { level1: { tier: l1.tier, count: l1.userIds.length }, level2: { tier: l2.tier, count: l2.userIds.length } }, // who, never listed to the agency; counted here so a stranded request is visible
-      history, handovers: issues, payments,
+      history, payments,
+      evidenceRequired: await this.repo.requireHandoverEvidence(),
+      handovers: issues.map((h) => ({ ...h, evidence: proof.filter((x) => x.issueId === h.id).map((x) => ({ distributionId: x.distributionId, fileId: x.fileId, name: x.name, mime: x.mime, size: x.size })) })),
       can: {
         decide: level !== null && ((level === 1 && mine.l1) || (level === 2 && mine.l2)),
         decideLevel: level,

@@ -55,7 +55,8 @@ export interface StaffRequest extends StaffRow {
   money: { vatRate: string; subtotalExVat: string; vatAmount: string; grandTotal: string; paymentStatus: string } | null;
   approvers: { level1: { tier: string; count: number }; level2: { tier: string; count: number } };
   history: { round: number; level: number; action: string; byName: string; note: string | null; qtyChanges: unknown; createdAt: string }[];
-  handovers: { id: string; issuedAt: string; issuedByName: string; lines: { materialId?: string; name?: string; qty?: number }[]; note: string | null }[];
+  evidenceRequired: boolean;
+  handovers: { id: string; issuedAt: string; issuedByName: string; lines: { materialId?: string; name?: string; qty?: number }[]; note: string | null; evidence: { distributionId: string; fileId: string; name: string; mime: string; size: number }[] }[];
   payments: { id: string; kind: string; amount: string; method: string | null; reference: string | null; paidAt: string; recordedByName: string; note: string | null }[];
   can: { decide: boolean; decideLevel: number | null; fulfil: boolean; recordPayment: boolean };
 }
@@ -71,7 +72,23 @@ export const staff = {
   sendBack: (id: string, note: string) => api.post(`${S}/${id}/return`, { note }).then((r) => r.data),
   prepare: (id: string) => api.post(`${S}/${id}/prepare`).then((r) => r.data),
   ready: (id: string) => api.post(`${S}/${id}/ready`).then((r) => r.data),
-  issue: (id: string, lines: { materialId: string; qty: number }[], key: string, note?: string) => api.post(`${S}/${id}/issue`, { lines, note }, { headers: { 'Idempotency-Key': key } }).then((r) => r.data),
+  /** Sent as a form so the proof (photos / PDF) travels with the hand-over in one call; `lines` goes as JSON text. */
+  issue: (id: string, lines: { materialId: string; qty: number }[], key: string, note: string | undefined, files: File[]) => {
+    const f = new FormData();
+    f.append('lines', JSON.stringify(lines));
+    if (note) f.append('note', note);
+    files.forEach((x) => f.append('files', x));
+    return api.post(`${S}/${id}/issue`, f, { headers: { 'Idempotency-Key': key } }).then((r) => r.data);
+  },
+  /** Proof files are private: fetched with the user's own sign-in, then saved from memory. */
+  downloadEvidence: async (e: { distributionId: string; fileId: string; name: string }) => {
+    const res = await api.get<Blob>(`/distributions/${e.distributionId}/files/${e.fileId}`, { responseType: 'blob' });
+    const url = URL.createObjectURL(res.data);
+    const a = document.createElement('a');
+    a.href = url; a.download = e.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
   pay: (id: string, body: Record<string, unknown>, key: string) => api.post(`${S}/${id}/payments`, body, { headers: { 'Idempotency-Key': key } }).then((r) => r.data),
   cancel: (id: string, note: string) => api.post(`${S}/${id}/cancel`, { note }).then((r) => r.data),
 };
