@@ -40,6 +40,7 @@ import {
 import {
   TaskViewer, auditTitle, deletedTaskRecord, maySeeTask, privateChoice, privateOwnerAfter, privateOwnerFor, seenTaskWhere, taskViewer, visibilityOf,
 } from './task-private.rules';
+import { needsFollowUpWhen, taskWhenProblem } from './task-due.rules';
 
 /** May this person see this task? The list's rule, for one task — it lives in task-sight.ts. */
 export { canSeeTask } from './task-sight';
@@ -155,6 +156,12 @@ export class TaskService {
    * request body onto it.
    */
   async create(user: RequestUser, dto: CreateTaskDto, owned: OwnedOrigin = {}) {
+    // A task for a deal or a customer is a follow-up: it needs its day and time, from now on
+    // (owner, 2026-12-09, 53.jpg; task-due.rules.ts). Asked before anything is looked up or written.
+    if (needsFollowUpWhen({ dealId: owned.dealId, customerLeadId: owned.customerLeadId ?? pickClientOrigins(dto).customerLeadId })) {
+      const why = taskWhenProblem(dto);
+      if (why) throw new BadRequestException(why);
+    }
     const callerEmp = await this.callerEmployee(user.id);
     const assignedToId = dto.assignedToId ?? callerEmp.id;
 

@@ -88,6 +88,7 @@ import { AgencyRequestsModule } from './agency-requests/agency-requests.module';
 import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
 import { DealsModule } from './deals/deals.module';
+import { OnlineFollowUpModule } from './deals/online-follow-up.module';
 import { UnitHoldModule } from './deals/unit-hold.module';
 import { Crm360Module } from './crm360/crm360.module';
 import { ManagerReportModule } from './manager-report/manager-report.module';
@@ -248,6 +249,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     BookingModule,
     UnitHoldModule,
     DealsModule,
+    OnlineFollowUpModule,
     Crm360Module,
     ManagerReportModule,
     WorkLedgerModule,
