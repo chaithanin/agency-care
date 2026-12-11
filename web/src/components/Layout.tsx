@@ -65,6 +65,7 @@ import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
 import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
 import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
+import EventRoundedIcon from '@mui/icons-material/EventRounded';
 import CallRoundedIcon from '@mui/icons-material/CallRounded';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
@@ -96,6 +97,7 @@ import { useExport } from '../context/ExportContext';
 import { useAuth, type Role } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { api } from '../api/client';
+import { ev as eventsApi } from '../api/events';
 
 const DRAWER_WIDTH = 252;
 
@@ -182,6 +184,10 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   // Notify about tasks when a sale/closer logs in (once per session)
   const [loginMsg, setLoginMsg] = useState('');
+  // Events module: the menu entry only appears when the server has EVENTS_ENABLED=1 (the API answers 404 otherwise).
+  const [eventsOn, setEventsOn] = useState(false);
+  useEffect(() => { if (user) eventsApi.enabled().then(setEventsOn); }, [user]);
+  const eventsItem = eventsOn ? [{ to: '/event-admin', label: 'Events', icon: <EventRoundedIcon /> }] : [];
   useEffect(() => {
     if (!user || isManager) return;
     if (sessionStorage.getItem('loginNotified')) return;
@@ -219,6 +225,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     ] },
     { key: 'sales', label: 'Sales', items: [
+      ...eventsItem,
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
@@ -311,6 +318,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   ];
   const salesNav = [
     { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
+    ...eventsItem,
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
@@ -334,6 +342,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   // HR / Marketing — office roles: announcements + help desk, not the field tools
   const staffNav = [
     { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
+    ...eventsItem,
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },

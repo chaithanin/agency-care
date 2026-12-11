@@ -1,0 +1,33 @@
+import { useEffect, useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+import { Alert, Button, Card, CardContent, Chip, CircularProgress, Stack, Typography } from '@mui/material';
+import { pub, fmtDate, evErr, type PublicEvent } from '../../api/events';
+import PublicShell, { usePubLang } from './PublicShell';
+
+function List() {
+  const { lang, tx } = usePubLang();
+  const [items, setItems] = useState<PublicEvent[] | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => { pub.list().then(setItems, (e) => setErr(evErr(e).message)); }, []);
+  if (err) return <Alert severity="error">{err}</Alert>;
+  if (!items) return <CircularProgress />;
+  if (!items.length) return <Alert severity="info">{tx('ขณะนี้ยังไม่มีอีเวนต์ที่เปิดลงทะเบียน', 'No events are open for registration right now.')}</Alert>;
+  return (
+    <Stack spacing={2}>
+      {items.map((e) => (
+        <Card key={e.id} variant="outlined">
+          <CardContent>
+            <Typography variant="h6">{lang === 'th' ? e.nameTh : e.nameEn}</Typography>
+            <Typography color="text.secondary" variant="body2">{fmtDate(e.startsAt, lang)}{e.venue ? ` · ${e.venue}` : ''}</Typography>
+            <Stack direction="row" spacing={1} sx={{ my: 1 }}>
+              <Chip size="small" color={e.status === 'published' ? 'success' : 'default'} label={e.status === 'published' ? tx('เปิดลงทะเบียน', 'Open') : tx('ปิดรับลงทะเบียน', 'Closed')} />
+              {e.status === 'published' && <Chip size="small" label={e.seatsLeft > 0 ? tx(`เหลือ ${e.seatsLeft} ที่`, `${e.seatsLeft} seats left`) : tx('เต็ม', 'Full')} />}
+            </Stack>
+            <Button component={RouterLink} to={`/events/${e.slug}`} variant="contained" size="small">{tx('ดูรายละเอียด', 'Details')}</Button>
+          </CardContent>
+        </Card>
+      ))}
+    </Stack>
+  );
+}
+export default function PublicEventsPage() { return <PublicShell><List /></PublicShell>; }

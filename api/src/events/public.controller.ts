@@ -11,6 +11,7 @@ import { str, strArray } from './events.dto';
 import { EventsEnabledGuard } from './events.enabled';
 import { UseGuards } from '@nestjs/common';
 import { InvitationsService } from './invitations.service';
+import { verifyLiffIdToken } from './line.verify';
 
 /** Public (no login) endpoints for the website / LIFF: event pages, registration, "my tickets". Per-IP throttled. */
 @Public()
@@ -32,13 +33,14 @@ export class EventsPublicController {
     const ev = await this.prisma.evtEvent.findUnique({ where: { slug }, select: { id: true, status: true } });
     if (!ev || ev.status === 'draft') throw notFound('EVENT');
     if (b.pdpaAccepted !== true) throw bad('PDPA_REQUIRED', 'PDPA acknowledgement required');
+    const line = typeof b.lineIdToken === 'string' && b.lineIdToken ? await verifyLiffIdToken(b.lineIdToken) : undefined;
     const r = await this.reg.register({
       eventId: ev.id, fullName: str(b.fullName, 'fullName', { min: 1, max: 120 })!, phone: str(b.phone, 'phone', { max: 20, optional: true }),
       email: str(b.email, 'email', { max: 200, optional: true }), categoryId: str(b.categoryId, 'categoryId', { max: 64, optional: true }),
       company: str(b.company, 'company', { max: 160, optional: true }), agency: str(b.agency, 'agency', { max: 160, optional: true }),
       companions: strArray(b.companions, 'companions', 20), notes: str(b.notes, 'notes', { max: 1000, optional: true }),
       customAnswers: typeof b.customAnswers === 'object' && b.customAnswers ? b.customAnswers : {},
-      pdpaAccepted: true, marketingConsent: b.marketingConsent === true, channel: b.channel === 'liff' ? 'liff' : 'web',
+      pdpaAccepted: true, marketingConsent: b.marketingConsent === true, channel: line ? 'liff' : 'web', line,
     });
     return r;
   }
