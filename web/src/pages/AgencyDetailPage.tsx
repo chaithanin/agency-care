@@ -4,7 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { can } from '../auth/roleAccess';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
+  Avatar, Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
   CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
@@ -16,6 +16,18 @@ import ChatBubbleIcon from '@mui/icons-material/ChatBubbleOutline';
 import StorefrontIcon from '@mui/icons-material/Storefront';
 import GridViewIcon from '@mui/icons-material/GridView';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import LanguageIcon from '@mui/icons-material/Language';
+import FacebookIcon from '@mui/icons-material/Facebook';
+import InstagramIcon from '@mui/icons-material/Instagram';
+import LinkedInIcon from '@mui/icons-material/LinkedIn';
+import YouTubeIcon from '@mui/icons-material/YouTube';
+import MusicNoteIcon from '@mui/icons-material/MusicNote';
+import ForumIcon from '@mui/icons-material/Forum';
+import LinkIcon from '@mui/icons-material/Link';
+import PlaceIcon from '@mui/icons-material/Place';
+import AddAgencyDialog from '../components/AddAgencyDialog';
+import { useRealtime } from '../realtime/realtime';
+import { agencyLinks, mapUrlOf, type LinkKind } from '../utils/agencyLinks';
 import { api, errMsg } from '../api/client';
 import AgencyTimeline from '../components/AgencyTimeline';
 import LoadError from '../components/LoadError';
@@ -31,8 +43,10 @@ import AgencyExpensesTab from '../components/agency/AgencyExpensesTab';
 import AgencyTasksTab from '../components/agency/AgencyTasksTab';
 import AgencyStaffTab from '../components/agency/AgencyStaffTab';
 import AgencyTagsEditor from '../components/agency/AgencyTagsEditor';
+import { AgencyNoteBanner, AgencyNoteChip, AgencyNoteDialog } from '../components/agency/AgencyNote';
 import AgencyCommissionTab from '../components/agency/AgencyCommissionTab';
 import AgencyBookingTab from '../components/agency/AgencyBookingTab';
+import AgencyCustomersBroughtTab from '../components/agency/AgencyCustomersBroughtTab';
 import AddTaskDialog from '../components/AddTaskDialog';
 import CustomerFormDialog from '../components/CustomerFormDialog';
 import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
@@ -54,6 +68,8 @@ const OFFICE_LABEL: Record<string, string> = {
 
 interface Relationship {
   unitsSold: number; salesValue: number; projects: string[]; dealsWon: number;
+  lastSale?: { date: string; basis: 'sold' | 'contract' | 'booking'; project: string | null; unit: string | null } | null;
+  undatedWon?: number; saleDateBasis?: string;
   openDeals?: number; openValue?: number; openRentalDeals?: number; openUnpriced?: number;
   customersBrought: number; visitsWeMade: number; callsWeMade?: number; phoneCallsBasis?: string;
   callsWeMadeBreakdown?: { callTextActivities: number; phoneCalls: number };
@@ -78,7 +94,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  * relationship.rules) - "They visited us" counts the office visits the Activity tab lists.
  * Task figures are bucketed from the Tasks tab's own list, so the two always agree.
  */
-function RelationshipCard({ agencyId, onOpen }: { agencyId: string; onOpen: OpenRows }) {
+function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen: OpenRows; tags?: string | null }) {
   const [r, setR] = useState<Relationship | null>(null);
   const [err, setErr] = useState('');
   const [tasks, setTasks] = useState<TaskFigures | null>(null);
@@ -109,13 +125,24 @@ function RelationshipCard({ agencyId, onOpen }: { agencyId: string; onOpen: Open
       open: deals, openLabel: 'Show this agency’s deals on the timeline',
     },
     { label: 'Sales value', value: money(r.salesValue), hint: 'Won deals, selling price less discount', open: deals, openLabel: 'Show this agency’s deals on the timeline' },
+    // The last sale (owner, 2026-12-10: "what is the last sales"). The tooltip says which date it is.
+    {
+      label: 'Last sale',
+      value: r.lastSale ? fmtDate(r.lastSale.date) : r.dealsWon > 0 ? NOT_RECORDED : 'None yet',
+      hint: r.lastSale
+        ? [r.lastSale.project ?? 'Project not recorded', r.lastSale.unit ? `unit ${r.lastSale.unit}` : null].filter(Boolean).join(' · ')
+        : r.dealsWon > 0 ? `${plural(r.dealsWon, 'won deal')} without a date` : 'No won deal',
+      tip: r.saleDateBasis,
+      open: deals, openLabel: 'Show this agency’s deals on the timeline',
+    },
     {
       label: 'Open deals', value: String(openDeals),
       hint: openDealsHint(r, money),
       tip: 'Deals neither won nor lost yet. Rentals are not added to the value.',
       open: deals, openLabel: 'Show this agency’s deals on the timeline',
     },
-    { label: 'Customers brought', value: String(r.customersBrought), hint: 'Leads registered to this agency', open: () => onOpen('Activity', ['lead']), openLabel: 'Show this agency’s leads on the timeline' },
+    // Opens the Customers Brought tab: every customer, from leads, visits, appointments and deals (2026-12-10)
+    { label: 'Customers brought', value: String(r.customersBrought), hint: 'Leads registered to this agency', open: () => onOpen('Customers Brought'), openLabel: 'Show every customer this agency brought' },
     {
       label: 'They visited us', value: String(r.theyVisitedUs),
       hint: visited
@@ -167,18 +194,23 @@ function RelationshipCard({ agencyId, onOpen }: { agencyId: string; onOpen: Open
           </Grid>
         ))}
       </Grid>
-      {r.projects.length > 0 && (
+      {/* Which projects they sold (2026-12-10: a project picked from the list now counts, not only one typed). */}
+      {r.dealsWon > 0 && (
         <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
-          Projects sold: {r.projects.join(', ')}
+          Projects sold: {r.projects.length ? r.projects.join(', ') : NOT_RECORDED}
         </Typography>
       )}
+      {/* The agency's tags (imported from Venio, edited at the top of the page) - "they tags from venio". */}
+      <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+        Tags: {(tags ?? '').split(',').map((x) => x.trim()).filter(Boolean).join(', ') || NOT_RECORDED}
+      </Typography>
     </Box>
   );
 }
 
 const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Tasks', 'Expenses',
   'Assessments', 'Commission', 'Promotions', 'Documents'] as const;
-type TabName = typeof TABS[number] | 'Mango Sales' | 'Booking';
+type TabName = typeof TABS[number] | 'Mango Sales' | 'Booking' | 'Customers Brought';
 const MANGO_SALES_ROLES = ['manager', 'super_admin', 'admin'] as const;
 /** Booking quotations carry customers' names - the same roles the server answers. */
 const BOOKING_TAB_ROLES = ['manager', 'super_admin', 'admin', 'closer'] as const;
@@ -190,6 +222,7 @@ export default function AgencyDetailPage() {
   const [a, setA] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [noteOpen, setNoteOpen] = useState(false);
   // `?tab=Booking` / `?tab=Mango Sales` — a report's number opens the agency on the tab that holds
   // the records behind it (owner, 2026-11-26: "when I click the number it opens the data").
   const [sp] = useSearchParams();
@@ -197,6 +230,7 @@ export default function AgencyDetailPage() {
     const t = sp.get('tab');
     if (t === 'Mango Sales' && can(user, MANGO_SALES_ROLES)) return t;
     if (t === 'Booking' && can(user, BOOKING_TAB_ROLES)) return t;
+    if (t === 'Customers Brought') return t;
     return t && (TABS as readonly string[]).includes(t) ? (t as TabName) : 'Overview';
   });
   // Timeline kinds pre-selected when a figure opens the Activity tab; a plain tab click clears them.
@@ -204,12 +238,22 @@ export default function AgencyDetailPage() {
   const openRows: OpenRows = (t, types) => { setTimelineTypes(types); setTab(t); };
   const [taskOpen, setTaskOpen] = useState(false);
   const [tabKey, setTabKey] = useState(0);
+  // The agency's details and links are edited in the same dialog the agency lists use (2026-12-10).
+  const [editDetails, setEditDetails] = useState(false);
 
   const load = () => {
     setLoading(true); setError('');
     api.get(`/agencies/${id}`).then((r) => setA(r.data)).catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
   };
   useEffect(load, [id]);
+  // After an edit: read the agency again without the full-page spinner, so the dialog (and any
+  // message it is still showing) is not unmounted under the reader.
+  const refresh = () => { api.get(`/agencies/${id}`).then((r) => setA(r.data)).catch(() => undefined); };
+  // A seller given or taken off this agency elsewhere shows here without a reload (2026-12-10).
+  useRealtime('agencies', (meta) => {
+    const ids = (meta as { agencyIds?: string[] } | undefined)?.agencyIds;
+    if (!ids || ids.includes(String(id))) refresh();
+  });
 
   if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
   if (error) return <Box sx={{ p: 2 }}><LoadError what="this agency" error={error} onRetry={load} /></Box>;
@@ -217,7 +261,30 @@ export default function AgencyDetailPage() {
 
   // `assignments[].employee` is the Employee relation (agency.service `get`), so its id is an EMPLOYEE id.
   const sellers: { id: string; name: string }[] = (a.assignments ?? []).filter((x: any) => x.isActive && x.employee?.name).map((x: any) => x.employee);
-  const owners: string = sellers.map((e) => e.name).join(', ') || a.ownerName || '—';
+  /*
+   * No active assignment = no seller, said as the agency list says it (2026-12-10). This used to fall
+   * back to `ownerName` - the agency's OWN owner, a person at the agency - under "Responsible
+   * (sales)", so an agency with no seller showed somebody's name here while the list said
+   * "Not assigned", and the two screens looked as if they disagreed about the same agency.
+   */
+
+  // The agency's website, social media, LINE and group chat as links (utils/agencyLinks), and its map.
+  const links = agencyLinks(a);
+  const mapUrl = mapUrlOf(a);
+  const LINK_ICON: Record<LinkKind, JSX.Element> = {
+    website: <LanguageIcon fontSize="small" />,
+    facebook: <FacebookIcon fontSize="small" sx={{ color: '#1877F2' }} />,
+    instagram: <InstagramIcon fontSize="small" sx={{ color: '#E4405F' }} />,
+    tiktok: <MusicNoteIcon fontSize="small" />,
+    linkedin: <LinkedInIcon fontSize="small" sx={{ color: '#0A66C2' }} />,
+    youtube: <YouTubeIcon fontSize="small" sx={{ color: '#FF0000' }} />,
+    lineOa: <ChatBubbleIcon fontSize="small" sx={{ color: '#06C755' }} />,
+    lineId: <ChatBubbleIcon fontSize="small" sx={{ color: '#06C755' }} />,
+    groupChat: <ForumIcon fontSize="small" sx={{ color: '#06C755' }} />,
+    otherSocial: <LinkIcon fontSize="small" />,
+  };
+  // The personal LINE id already has its own chat button above; it is not repeated among the links.
+  const shownLinks = links.filter((l) => l.kind !== 'lineId' && l.url);
 
   const Row = ({ label, value }: { label: string; value?: any }) =>
     value === null || value === undefined || value === '' ? null : (
@@ -231,7 +298,7 @@ export default function AgencyDetailPage() {
    * entered says so ("Not recorded", "Not scored"), in a muted colour, so the gap is visible and
    * someone knows to fill it in (owner, 2026-11-18: "there is missing data").
    */
-  const MISSING = new Set([NOT_RECORDED, 'Not scored', 'Not set']);
+  const MISSING = new Set([NOT_RECORDED, 'Not scored', 'Not set', 'Not assigned']);
   const Field = ({ label, value }: { label: string; value: string }) => (
     <Stack direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.5 }}>
       <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{label}</Typography>
@@ -245,19 +312,26 @@ export default function AgencyDetailPage() {
       <PageBreadcrumbs items={[{ label: 'Agency List', to: '/agencies' }, { label: a.name }]} />
       <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
         <Tooltip title="Back to agencies"><IconButton size="small" aria-label="Back to agencies" onClick={() => navigate('/agencies')}><ArrowBackIcon /></IconButton></Tooltip>
-        <StorefrontIcon color="primary" />
+        {a.logo
+          ? <Avatar src={a.logo} alt={`${a.name} logo`} variant="rounded" sx={{ width: 40, height: 40, bgcolor: 'background.paper', border: 1, borderColor: 'divider' }}><StorefrontIcon /></Avatar>
+          : <StorefrontIcon color="primary" />}
         <Typography variant="h5" fontWeight={800}>{a.name}</Typography>
         {a.code && <Chip size="small" variant="outlined" label={a.code} />}
         {a.isFocus && <Chip size="small" color="warning" label="⭐ Focus" />}
         {a.status && <Chip size="small" color={statusColor(a.status)} label={statusLabel(a.status)} />}
         {/* the agency's tags, in front of its data and editable here (2026-11-26) */}
         <AgencyTagsEditor agencyId={String(id)} value={a.tags} onSaved={(next) => setA((x: any) => ({ ...x, tags: next }))} />
+        {/* the agency's note, in red (2026-12-10): added here, shown under the name */}
+        {!String(a.remark ?? '').trim() && <AgencyNoteChip onClick={() => setNoteOpen(true)} />}
         <Box sx={{ flexGrow: 1 }} />
         {/* this agency's own history first, all agencies one click away */}
         <PageHistoryButton />
         <Button variant="outlined" startIcon={<GridViewIcon />} onClick={() => navigate('/agency-matrix')}>Matrix</Button>
         <Button variant="contained" startIcon={<EditIcon />} onClick={() => navigate(`/agencies/${id}/form`)}>Edit</Button>
       </Stack>
+      <AgencyNoteBanner value={a.remark} onEdit={() => setNoteOpen(true)} />
+      <AgencyNoteDialog open={noteOpen} agencyId={String(id)} value={a.remark} onClose={() => setNoteOpen(false)}
+        onSaved={(next) => setA((x: any) => ({ ...x, remark: next }))} />
 
       <Grid container spacing={2}>
         <Grid item xs={12} md={8}>
@@ -268,6 +342,9 @@ export default function AgencyDetailPage() {
               {can(user, MANGO_SALES_ROLES) && <Tab value="Mango Sales" label="Mango Sales" />}
               {/* Quotations and units sold, from the Booking system (owner, 2026-11-26). */}
               {can(user, BOOKING_TAB_ROLES) && <Tab value="Booking" label="Booking" />}
+              {/* Every customer the agency brought us (owner, 2026-12-10). Whoever may open the agency; another
+                  seller's customer shows as a name and dates only (the server decides). */}
+              <Tab value="Customers Brought" label="Customers Brought" />
             </Tabs>
           </Paper>
 
@@ -276,7 +353,7 @@ export default function AgencyDetailPage() {
               <Grid container spacing={3}>
                 <Grid item xs={12}>
                   <Typography variant="subtitle2" fontWeight={700} gutterBottom>History with us</Typography>
-                  <RelationshipCard agencyId={String(id)} onOpen={openRows} />
+                  <RelationshipCard agencyId={String(id)} onOpen={openRows} tags={a.tags} />
                   <Divider sx={{ mt: 2 }} />
                 </Grid>
                 <Grid item xs={12} sm={6}>
@@ -337,6 +414,7 @@ export default function AgencyDetailPage() {
             {tab === 'Documents' && <AgencyDocumentsTab agency={a} />}
             {tab === 'Mango Sales' && <AgencyMangoSalesTab agencyId={String(id)} />}
             {tab === 'Booking' && <AgencyBookingTab agencyId={String(id)} />}
+            {tab === 'Customers Brought' && <AgencyCustomersBroughtTab agencyId={String(id)} />}
             </Box>
           </Paper>
           <AddTaskDialog open={taskOpen} onClose={() => setTaskOpen(false)} agencyId={String(id)}
@@ -352,7 +430,14 @@ export default function AgencyDetailPage() {
             <AgencyContactsCard agencyId={String(id)} onSeeAll={() => setTab('Staff')} />
           </Box>
           <Paper sx={{ p: 2 }}>
-            <Typography variant="subtitle2" fontWeight={700} gutterBottom>Agency Details</Typography>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
+              <Typography variant="subtitle2" fontWeight={700}>Agency Details</Typography>
+              <Button size="small" startIcon={<EditIcon fontSize="small" />} onClick={() => setEditDetails(true)}>Edit details &amp; links</Button>
+            </Stack>
+            {a.logo && (
+              <Box component="img" src={a.logo} alt={`${a.name} logo`}
+                sx={{ display: 'block', maxWidth: 160, maxHeight: 80, objectFit: 'contain', my: 1 }} />
+            )}
             <Stack direction="row" spacing={1} sx={{ my: 1 }}>
               <Tooltip title={a.phone || 'no phone'}><span><IconButton size="small" aria-label="Call agency" disabled={!a.phone} component="a" href={a.phone ? `tel:${a.phone}` : undefined}><PhoneIcon fontSize="small" color={a.phone ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
               <Tooltip title={a.email || 'no email'}><span><IconButton size="small" aria-label="Email agency" disabled={!a.email} component="a" href={a.email ? `mailto:${a.email}` : undefined}><EmailIcon fontSize="small" color={a.email ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
@@ -364,6 +449,21 @@ export default function AgencyDetailPage() {
                 onClick={() => api.post(`/agencies/${a.id}/log-communication`, { channel: 'line' }).catch(() => {})}
                 href={(a as any).lineId ? `https://line.me/R/ti/p/~${String((a as any).lineId).replace(/^[@~]/, '')}` : undefined}><ChatBubbleIcon fontSize="small" sx={{ color: (a as any).lineId ? '#06C755' : undefined }} color={(a as any).lineId ? undefined : 'disabled'} /></IconButton></span></Tooltip>
             </Stack>
+            {/* Website, social media, LINE OA and the group chat, one click each (2026-12-10). */}
+            {shownLinks.length > 0 && (
+              <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+                {shownLinks.map((l) => (
+                  <Tooltip key={l.kind} title={`${l.label}: ${l.value}`}>
+                    <IconButton size="small" aria-label={`Open ${l.label}`} component="a" href={l.url ?? undefined} target="_blank" rel="noopener noreferrer"
+                      onClick={l.kind === 'lineOa' || l.kind === 'groupChat'
+                        ? () => { api.post(`/agencies/${a.id}/log-communication`, { channel: 'line' }).catch(() => {}); }
+                        : undefined}>
+                      {LINK_ICON[l.kind]}
+                    </IconButton>
+                  </Tooltip>
+                ))}
+              </Stack>
+            )}
             <Row label="Contact person" value={a.ownerName ?? a.managerName} />
             {sellers.length ? (
               <Stack direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.5 }}>
@@ -372,23 +472,39 @@ export default function AgencyDetailPage() {
                   {sellers.map((e) => <StaffName key={e.id} name={e.name} employeeId={e.id} variant="caption" bold size={20} />)}
                 </Stack>
               </Stack>
-            ) : <Row label="Responsible (sales)" value={owners} />}
+            ) : <Field label="Responsible (sales)" value="Not assigned" />}
             <Row label="Phone" value={a.phone} />
             <Row label="Email" value={a.email} />
             <Row label="Tax ID / National ID" value={a.taxId} />
-            {a.website && (
-              <Stack direction="row" justifyContent="space-between" sx={{ py: 0.5 }}>
-                <Typography variant="caption" color="text.secondary">Website</Typography>
-                <Link href={a.website} target="_blank" rel="noreferrer" variant="caption" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.3 }}>Open <OpenInNewIcon sx={{ fontSize: 12 }} /></Link>
+            <Stack direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.5 }}>
+              <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>Address</Typography>
+              <Box sx={{ textAlign: 'right', minWidth: 0 }}>
+                <Typography variant="caption" fontWeight={a.address ? 600 : 400} color={a.address ? undefined : 'text.disabled'}
+                  sx={{ wordBreak: 'break-word', fontStyle: a.address ? undefined : 'italic', display: 'block' }}>
+                  {a.address || NOT_RECORDED}
+                </Typography>
+                {mapUrl && (
+                  <Link href={mapUrl} target="_blank" rel="noopener noreferrer" variant="caption" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.3 }}>
+                    <PlaceIcon sx={{ fontSize: 13 }} /> View on map
+                  </Link>
+                )}
+              </Box>
+            </Stack>
+            {/* Every link, named, with what was stored - "Not recorded" when there is none. */}
+            {links.length ? links.map((l) => (
+              <Stack key={l.kind} direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{l.label}</Typography>
+                {l.url
+                  ? <Link href={l.url} target="_blank" rel="noopener noreferrer" variant="caption"
+                      sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.3, wordBreak: 'break-all', textAlign: 'right' }}>
+                      {l.value} <OpenInNewIcon sx={{ fontSize: 12 }} />
+                    </Link>
+                  : <Typography variant="caption" fontWeight={600} sx={{ textAlign: 'right', wordBreak: 'break-word' }}>{l.value}</Typography>}
               </Stack>
-            )}
-            {a.locationLink && (
-              <Stack direction="row" justifyContent="space-between" sx={{ py: 0.5 }}>
-                <Typography variant="caption" color="text.secondary">Map</Typography>
-                <Link href={a.locationLink} target="_blank" rel="noreferrer" variant="caption">View location</Link>
-              </Stack>
-            )}
+            )) : <Field label="Website & social media" value={NOT_RECORDED} />}
           </Paper>
+          <AddAgencyDialog open={editDetails} editFor={editDetails ? a : null}
+            onClose={() => setEditDetails(false)} onSaved={refresh} />
         </Grid>
       </Grid>
     </Box>

@@ -5,6 +5,8 @@ import { CurrentUser, Roles } from '../auth/guards';
 import { businessInstants, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { describeAudit } from './describe-audit.rules';
 import { hiddenTaskIds } from '../task/task-private.rules';
+import { AUDIT_ORDER, onlineScopeWhere, parseHistoryPipeline, searchWhere } from './audit-scope.rules';
+import { loadOnlineScope, loadRowContext, loadSearchIds } from './audit-scope';
 
 /** `?entity=a,b` -> ['a', 'b']; blanks dropped, capped so a query string cannot grow the IN list. */
 export function auditEntityList(raw: string | undefined | null): string[] {
@@ -38,6 +40,9 @@ export class AuditLogsController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @CurrentUser('id') viewerId?: string,
+    // After the viewer, so every existing positional caller keeps its meaning. `online` narrows the
+    // rows to the online pipeline's deals and customers (audit-scope.rules.ts).
+    @Query('pipeline') pipeline?: string,
   ) {
     const take = Math.min(Number(limit) || 50, 200);
     const skip = Number(offset) || 0;
@@ -70,52 +75,69 @@ export class AuditLogsController {
       // `createdAt` is a timestamp, so the days are Bangkok days (owner, 2026-11-19).
       where.createdAt = businessInstants({ ...(gte ? { gte } : {}), ...(lt ? { lt } : {}) });
     }
-    if (search) {
-      where.OR = [
-        { entity: { contains: search, mode: 'insensitive' } },
-        { entityId: { contains: search, mode: 'insensitive' } },
-        { user: { name: { contains: search, mode: 'insensitive' } } },
-        { user: { email: { contains: search, mode: 'insensitive' } } },
-      ];
-    }
+    // The person, the record type and the id as before, and now also the customer, the deal number
+    // or the title the row is about - looked up in the records' own tables, and read from the
+    // metadata of rows whose record is gone (owner, 2026-12-08: a customer's name found nothing).
+    const text = typeof search === 'string' ? search.trim().slice(0, 100) : '';
+    if (text) where.OR = searchWhere(text, await loadSearchIds(this.prisma, text));
 
+    const and: Record<string, unknown>[] = [];
     // A task's rows carry its title, so a task kept private from this person keeps its history too.
     const hidden = await hiddenTaskIds(this.prisma, viewerId);
     // Written out rather than as a NOT: a row with no entityId (a repeating task's creation) would be lost.
-    if (hidden.length) where.AND = [{ OR: [{ entity: { not: 'task' } }, { entityId: null }, { entityId: { notIn: hidden } }] }];
+    if (hidden.length) and.push({ OR: [{ entity: { not: 'task' } }, { entityId: null }, { entityId: { notIn: hidden } }] });
+    // The Online Pipeline's History: its deals and customers, and the notes, photos, visits, tasks and
+    // appointments of them - not every deal on both boards (owner, 2026-12-08). `scopeCut` is sent
+    // back when an id list reached its cap, so the drawer can say the oldest are not covered.
+    let scopeCut = false;
+    if (parseHistoryPipeline(pipeline) === 'online') {
+      const scope = await loadOnlineScope(this.prisma);
+      scopeCut = scope.cut;
+      and.push(onlineScopeWhere(scope.ids, entities));
+    }
+    if (and.length) where.AND = and;
 
     const [logs, total] = await Promise.all([
       this.prisma.auditLog.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        // the id after the time, so an offset never repeats or skips rows written in the same instant
+        orderBy: AUDIT_ORDER,
         take,
         skip,
         include: { user: { select: { id: true, name: true, email: true } } },
       }),
       this.prisma.auditLog.count({ where }),
     ]);
+    // Whose deal, customer, note or visit each row is about, as it is now, and which board a deal is on.
+    const known = await loadRowContext(this.prisma, logs);
 
     return {
       total,
-      logs: logs.map((l) => ({
-        id: l.id,
-        action: l.action,
-        entity: l.entity,
-        entityId: l.entityId,
-        /**
-         * AC-12 - the readable sentence, built on the server.
-         *
-         * `detail` is kept beside it: the page shows the sentence, and the raw metadata is still
-         * there for anyone who needs to see exactly what was recorded. Removing it would lose
-         * information that is already stored.
-         */
-        description: describeAudit(l.action, l.entity, l.metadata as Record<string, unknown> | null),
-        detail: l.metadata,
-        actorId: l.userId,
-        actor: l.user ? { id: l.user.id, name: l.user.name, email: l.user.email } : null,
-        ipAddress: l.ip,
-        createdAt: l.createdAt,
-      })),
+      ...(scopeCut ? { scopeCut } : {}),
+      logs: logs.map((l) => {
+        const ctx = l.entityId ? known.get(`${l.entity}:${l.entityId}`) : undefined;
+        return {
+          id: l.id,
+          action: l.action,
+          entity: l.entity,
+          entityId: l.entityId,
+          /**
+           * AC-12 - the readable sentence, built on the server.
+           *
+           * `detail` is kept beside it: the page shows the sentence, and the raw metadata is still
+           * there for anyone who needs to see exactly what was recorded. Removing it would lose
+           * information that is already stored.
+           */
+          description: describeAudit(l.action, l.entity, l.metadata as Record<string, unknown> | null, ctx),
+          detail: l.metadata,
+          actorId: l.userId,
+          actor: l.user ? { id: l.user.id, name: l.user.name, email: l.user.email } : null,
+          ipAddress: l.ip,
+          createdAt: l.createdAt,
+          // which board "Open the record" goes to, for a deal (utils/activityHistory.ts linkOf)
+          ...(ctx?.pipeline ? { pipeline: ctx.pipeline } : {}),
+        };
+      }),
     };
   }
 }

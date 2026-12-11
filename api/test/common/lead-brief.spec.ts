@@ -121,21 +121,42 @@ describe('the purpose', () => {
 });
 
 describe('who may read what was discussed', () => {
-  const closer: LeadReader = { everything: false, userId: 'u-c', employeeId: 'e-c', teamId: 'team-a', teamEmployeeIds: ['e-c', 'e-a'] };
+  // The shared sight (owner, 2026-12-10 — common/customer-sight.ts): only the leader SET on a team
+  // reads the team's notes; an ordinary teammate reads their own and their deals' only.
+  const teamLead: LeadReader = {
+    everything: false,
+    sight: { all: false, employeeIds: ['e-c', 'e-a'], userIds: ['u-c', 'u-a'], teamIds: ['team-a'], dealLeadIds: ['L-deal'], dealAgencyIds: [] },
+  };
+  const teammate: LeadReader = {
+    everything: false,
+    sight: { all: false, employeeIds: ['e-a'], userIds: ['u-a'], teamIds: [], dealLeadIds: [], dealAgencyIds: [] },
+  };
   it('a manager, everybody; a team lead, their team and the deals they work', () => {
-    expect(mayReadLead(READS_EVERYTHING, { ownerIds: ['e-z'] })).toBe(true);
-    expect(mayReadLead(closer, { ownerIds: ['e-a'] })).toBe(true);
-    expect(mayReadLead(closer, { ownerIds: ['e-z'], closerIds: ['e-c'] })).toBe(true);
-    expect(mayReadLead(closer, { ownerIds: ['e-z'] }, [{ closerId: 'u-c' }])).toBe(true);
-    expect(mayReadLead(closer, { ownerIds: ['e-z'] }, [{ closerId: 'u-x' }])).toBe(false);
+    expect(mayReadLead(READS_EVERYTHING, { id: 'L1', ownerIds: ['e-z'] })).toBe(true);
+    expect(mayReadLead(teamLead, { id: 'L1', ownerIds: ['e-a'] })).toBe(true);
+    expect(mayReadLead(teamLead, { id: 'L1', ownerIds: ['e-z'], teamId: 'team-a' })).toBe(true);
+    expect(mayReadLead(teamLead, { id: 'L1', ownerIds: ['e-z'], closerIds: ['e-c'] })).toBe(true);
+    expect(mayReadLead(teamLead, { id: 'L-deal', ownerIds: ['e-z'] })).toBe(true);
+    expect(mayReadLead(teamLead, { id: 'L1', ownerIds: ['e-z'] }, [{ closerId: 'u-c' }])).toBe(true);
+    expect(mayReadLead(teamLead, { id: 'L1', ownerIds: ['e-z'] }, [{ closerId: 'u-x' }])).toBe(false);
+  });
+  it('NEGATIVE - an ordinary teammate no longer reads the team\'s notes (2026-12-10)', () => {
+    expect(mayReadLead(teammate, { id: 'L1', ownerIds: ['e-c'], teamId: 'team-a' })).toBe(false);
+    expect(mayReadLead(teammate, { id: 'L1', ownerIds: ['e-a'] })).toBe(true);
   });
   it('nobody signed in reads nothing, and two empty teams are not the same team', async () => {
-    expect(mayReadLead(await leadReader({} as never, null), { ownerIds: [], teamId: null })).toBe(false);
+    expect(mayReadLead(await leadReader({} as never, null), { id: 'L1', ownerIds: [], teamId: null })).toBe(false);
   });
-  it('is read from the permanent role, as on the customer page', async () => {
-    const db = { employee: { findFirst: async () => null } } as never;
+  it('a manager reads everything; a closer by role alone does not (the closer role no longer opens the company)', async () => {
+    const db = {
+      employee: { findFirst: async () => null, findMany: async () => [] },
+      team: { findMany: async () => [] },
+      booking: { findMany: async () => [] },
+    } as never;
     expect((await leadReader(db, { id: 'u', role: 'manager' })).everything).toBe(true);
     expect((await leadReader(db, { id: 'u', role: 'closer' })).everything).toBe(false);
+    // Online Sale is an ordinary seller here; the Online Leads page passes READS_EVERYTHING itself
+    expect((await leadReader(db, { id: 'u', role: 'sales' })).everything).toBe(false);
   });
 });
 
@@ -213,7 +234,7 @@ describe('readLeadBriefs', () => {
       customerLead: [lead('l1', { lastContactedAt: at('2026-12-07T06:00:00Z'), nextFollowUpAt: at('2026-12-10T06:00:00Z') })],
       customerRecord: [{ customerLeadId: 'l1', kind: 'conversation', data: { note: 'private words' }, createdById: null, createdAt: at('2026-12-07T00:00:00Z') }],
     });
-    const b = (await run(db, ['l1'], { everything: false, userId: 'u9', employeeId: 'e9', teamId: 'tz', teamEmployeeIds: ['e9'] })).get('l1')!;
+    const b = (await run(db, ['l1'], { everything: false, sight: { all: false, employeeIds: ['e9'], userIds: ['u9'], teamIds: ['tz'], dealLeadIds: [], dealAgencyIds: [] } })).get('l1')!;
     expect(b).toMatchObject({ restricted: true, contact: null, discussed: [], next: null, deal: null });
   });
 

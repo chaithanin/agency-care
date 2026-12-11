@@ -13,10 +13,17 @@ import { connectedCallWhere } from '../calling/agency-phone-match.rules';
  */
 
 /**
+ * Which agency, or agencies, a where-builder below is for: one id (the agency page), or a filter
+ * such as `{ not: null }` (every agency at once, the Master Agency list - agency-master.rules). One
+ * builder for both, so the list and the page cannot count one thing two ways.
+ */
+export type AgencyIdFilter = string | { in: string[] } | { not: null };
+
+/**
  * The office visits of one agency - the SAME filter the timeline's `office_visit` entries are read
  * with. A soft-deleted visit is excluded from both (it is excluded from reporting everywhere).
  */
-export const officeVisitsOfAgencyWhere = (agencyId: string): Prisma.OfficeVisitWhereInput => ({
+export const officeVisitsOfAgencyWhere = (agencyId: AgencyIdFilter): Prisma.OfficeVisitWhereInput => ({
   deletedAt: null,
   agencyId,
 });
@@ -79,7 +86,7 @@ export const PHONE_CALLS_BASIS =
  * An outgoing phone call to this agency that connected: the agency's linked rows of `call_history`,
  * `outbound`, by the connected-call rule (completed, not a zero-second ring).
  */
-export const phoneCallsWeMadeWhere = (agencyId: string): Prisma.CallHistoryWhereInput => ({
+export const phoneCallsWeMadeWhere = (agencyId: AgencyIdFilter): Prisma.CallHistoryWhereInput => ({
   agencyId,
   direction: 'outbound',
   ...connectedCallWhere(),

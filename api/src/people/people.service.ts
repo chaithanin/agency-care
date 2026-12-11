@@ -231,7 +231,8 @@ export class PeopleService {
    *     reports-to, nickname, photo
    * Everything that can be refused is checked BEFORE the first write — including that every chosen
    * department / position / zone / manager still exists (one deleted while the dialog was open would
-   * otherwise fail AFTER the profile had been saved).
+   * otherwise fail AFTER the profile had been saved), and that the person saving may change this
+   * login account (until 2026-12-08 that was asked only in step 3, after steps 1 and 2 were saved).
    */
   async updateEmployeeProfile(user: RequestUser, id: string, dto: Partial<CreateEmployeeDto>) {
     const emp = await this.prisma.employee.findUnique({ where: { id }, include: { user: { select: { email: true } } } });
@@ -259,6 +260,17 @@ export class PeopleService {
     await exists('zone', dto.zoneId, (x) => this.prisma.workZone.findUnique({ where: { id: x }, select: { id: true } }));
     await exists('manager', dto.reportsToId, (x) => this.prisma.employee.findUnique({ where: { id: x }, select: { id: true } }));
 
+    // what step 3 will write on the login account, and whether this person may
+    const login: Record<string, unknown> = {};
+    if (userId) {
+      if (email) login.email = email;
+      if (dto.systemRole !== undefined) login.role = dto.systemRole;
+      if (dto.additionalRoles !== undefined) login.additionalRoles = dto.additionalRoles;
+      if (dto.isActive !== undefined) login.isActive = dto.isActive;
+      if (dto.photoUrl !== undefined) login.photoUrl = dto.photoUrl || null; // the account photo is the one shown
+      if (Object.keys(login).length) await this.users.checkMayUpdate(userId, login, user.id);
+    }
+
     // 1. the staff record
     const staff: Record<string, unknown> = {};
     for (const k of ['code', 'name', 'phone', 'lineUserId', 'zone', 'teamId', 'inTraining'] as const) {
@@ -284,15 +296,7 @@ export class PeopleService {
     if (Object.keys(data).length) await this.prisma.employee.update({ where: { id }, data: data as never });
 
     // 3. the login account
-    if (userId) {
-      const login: Record<string, unknown> = {};
-      if (email) login.email = email;
-      if (dto.systemRole !== undefined) login.role = dto.systemRole;
-      if (dto.additionalRoles !== undefined) login.additionalRoles = dto.additionalRoles;
-      if (dto.isActive !== undefined) login.isActive = dto.isActive;
-      if (dto.photoUrl !== undefined) login.photoUrl = dto.photoUrl || null; // the account photo is the one shown
-      if (Object.keys(login).length) await this.users.update(userId, login as never, user.id);
-    }
+    if (userId && Object.keys(login).length) await this.users.update(userId, login as never, user.id);
 
     const changes = Object.keys(dto).filter((k) => (dto as Record<string, unknown>)[k] !== undefined);
     await this.audit.log(user.id, 'update', 'employee', id, { changes }).catch(() => {});

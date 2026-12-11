@@ -84,6 +84,7 @@ import { StaffScheduleModule } from './staff-schedule/staff-schedule.module';
 import { AutomationModule } from './automation/automation.module';
 import { AdvertisingModule } from './advertising/advertising.module';
 import { MaterialRequestModule } from './material-request/material-request.module';
+import { AgencyRequestsModule } from './agency-requests/agency-requests.module';
 import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
 import { DealsModule } from './deals/deals.module';
@@ -121,11 +122,13 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
 import { TagModule } from './tag/tag.module';
 import { ChatModule } from './chat/chat.module';
 import { RecordChatModule } from './record-chat/record-chat.module';
+import { DataNoticeModule } from './data-notice/data-notice.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { MarketingReportModule } from './marketing-report/marketing-report.module';
 import { ZohoModule } from './integrations/zoho/zoho.module';
 import { OnlineSaleModule } from './online-sale/online-sale.module';
 import { InboxModule } from './inbox/inbox.module';
+import { LineAccountModule } from './line-account/line-account.module';
 import { MetaModule } from './integrations/meta/meta.module';
 import { MarketingCenterModule } from './marketing-center/marketing-center.module';
 import { SocialCenterModule } from './social-center/social-center.module';
@@ -239,6 +242,8 @@ import { SocialCenterModule } from './social-center/social-center.module';
     AutomationModule,
     AdvertisingModule,
     MaterialRequestModule,
+    // Agency Requests and Agency Approvals as one list, with each request's activity (2026-12-10)
+    AgencyRequestsModule,
     LocationModule,
     BookingModule,
     UnitHoldModule,
@@ -268,6 +273,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     ZohoModule,
     OnlineSaleModule,
     InboxModule,
+    LineAccountModule,
     MetaModule,
     MarketingCenterModule,
     SocialCenterModule,
@@ -279,6 +285,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     TagModule,
     ChatModule,
     RecordChatModule,
+    DataNoticeModule, // the daily data-property warning (2026-12-10)
   ],
   controllers: [AppController, CspReportController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

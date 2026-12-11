@@ -146,9 +146,12 @@ describe('the reminder reads the table the Onboarding page reads', () => {
     expect(SERVICE).toContain('of ${open.length} open (${unassigned(open)} with no seller)');
   });
 
-  it('the link points at a route that exists', () => {
-    expect(body).toContain("'onboarding_reminder', '/onboarding'");
+  it('the link points at a route that exists: the onboarding it is about (2026-12-10)', () => {
+    expect(body).toContain("'onboarding_reminder', msg.agencyId ? onboardingLink(msg.agencyId) : '/onboarding'");
+    expect(body).toContain('const onboardingLink = (agencyId: string) => `/onboarding?agency=${encodeURIComponent(agencyId)}`');
     expect(APP).toContain('<Route path="/onboarding"');
+    // the page opens the onboarding the link names
+    expect(WEB('pages', 'AgencyOnboardingPage.tsx')).toContain("get('agency')");
   });
 });
 
@@ -159,7 +162,12 @@ describe('the wiring cannot deadlock the app', () => {
 
   it('and that service never depends on this one, so there is no cycle', () => {
     expect(ONBOARDING_SERVICE).not.toContain('NotificationService');
-    expect(ONBOARDING_SERVICE).toContain('constructor(private prisma: PrismaService, private audit: AuditService)');
+    expect(ONBOARDING_SERVICE).not.toContain("from '../notification/");
+    // Prisma and Audit, and the task link (Prisma only) for its plan task - nothing that reaches back here.
+    expect(ONBOARDING_SERVICE).toContain('constructor(\n    private prisma: PrismaService,\n    private audit: AuditService,\n');
+    expect(ONBOARDING_SERVICE).toContain('@Optional() private linked?: LinkedTaskService,\n  ) {');
+    // it rings a seller given an onboarding through a listener this service registers, not a call
+    expect(SERVICE).toContain('this.onboarding?.onPlanTaskOpened?.(');
   });
 
   it('the dependency is optional, so a bare unit test can still construct the service', () => {

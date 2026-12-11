@@ -1006,6 +1006,55 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Unified Inbox tables ready');
   }
 
+  /**
+   * LINE official accounts in the Unified Inbox, and LINE groups (owner, 2026-12-10). Two new tables
+   * and four nullable columns, so no existing row changes. Additive only. To undo:
+   * DROP TABLE "line_profiles", "line_accounts"; ALTER TABLE "inbox_conversations" DROP COLUMN "group_kind",
+   * DROP COLUMN "left_at"; ALTER TABLE "inbox_messages" DROP COLUMN "sender_id", DROP COLUMN "sender_name";
+   */
+  private async ensureLineAccounts() {
+    const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`${what}: ${(e as Error).message}`));
+    await run(
+      `CREATE TABLE IF NOT EXISTS "line_accounts" (
+         "id" TEXT PRIMARY KEY,
+         "name" TEXT NOT NULL,
+         "section" TEXT NOT NULL DEFAULT 'other',
+         "building" TEXT,
+         "channel_id" TEXT,
+         "bot_user_id" TEXT,
+         "bot_name" TEXT,
+         "basic_id" TEXT,
+         "picture_url" TEXT,
+         "secret_cipher" TEXT,
+         "token_cipher" TEXT,
+         "enabled" BOOLEAN NOT NULL DEFAULT false,
+         "last_checked_at" TIMESTAMPTZ,
+         "last_check_ok" BOOLEAN,
+         "last_check_message" TEXT,
+         "last_event_at" TIMESTAMPTZ,
+         "created_by_id" TEXT,
+         "updated_by_id" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'line_accounts table',
+    );
+    await run(
+      `CREATE TABLE IF NOT EXISTS "line_profiles" (
+         "account_id" TEXT NOT NULL,
+         "user_id" TEXT NOT NULL,
+         "display_name" TEXT,
+         "picture_url" TEXT,
+         "fetched_at" TIMESTAMPTZ NOT NULL,
+         PRIMARY KEY ("account_id", "user_id"))`,
+      'line_profiles table',
+    );
+    await run('ALTER TABLE "inbox_conversations" ADD COLUMN IF NOT EXISTS "group_kind" TEXT', 'inbox_conversations group_kind');
+    await run('ALTER TABLE "inbox_conversations" ADD COLUMN IF NOT EXISTS "left_at" TIMESTAMPTZ', 'inbox_conversations left_at');
+    await run('ALTER TABLE "inbox_messages" ADD COLUMN IF NOT EXISTS "sender_id" TEXT', 'inbox_messages sender_id');
+    await run('ALTER TABLE "inbox_messages" ADD COLUMN IF NOT EXISTS "sender_name" TEXT', 'inbox_messages sender_name');
+    this.logger.log('LINE accounts tables ready');
+  }
+
   private async ensureMetaAdInsights() {
     await this.$executeRawUnsafe(
       `CREATE TABLE IF NOT EXISTS "meta_ad_insights" (
@@ -1040,12 +1089,52 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Meta ad insights table ready');
   }
 
+  /**
+   * The daily data-property warning (owner, 2026-12-10): one new table, one row per person per
+   * Asia/Bangkok day. No existing table is changed or read. Additive only.
+   * To undo: DROP TABLE "data_notice_acceptances";
+   *
+   * Run near the start of the boot because the web asks about it on every page load. "ready" is
+   * logged only when every statement worked: without the unique key a second press would add a
+   * second row instead of keeping the first.
+   */
+  private async ensureDataNoticeAcceptances() {
+    const failed: string[] = [];
+    const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => {
+      failed.push(what);
+      this.logger.warn(`${what}: ${(e as Error).message}`);
+    });
+    await run(
+      `CREATE TABLE IF NOT EXISTS "data_notice_acceptances" (
+         "id" TEXT PRIMARY KEY,
+         "user_id" TEXT NOT NULL,
+         "notice_date" DATE NOT NULL,
+         "accepted_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
+         "ip_address" TEXT,
+         "user_agent" TEXT,
+         "notice_version" TEXT,
+         "viewed_as_user_id" TEXT)`,
+      'data_notice_acceptances table',
+    );
+    await run(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "data_notice_acceptances_user_id_notice_date_key" ON "data_notice_acceptances"("user_id","notice_date")',
+      'data_notice_acceptances key',
+    );
+    await run(
+      'CREATE INDEX IF NOT EXISTS "data_notice_acceptances_notice_date_idx" ON "data_notice_acceptances"("notice_date")',
+      'data_notice_acceptances date index',
+    );
+    if (failed.length) this.logger.warn(`Data notice table NOT ready: ${failed.join(', ')} failed`);
+    else this.logger.log('Data notice table ready');
+  }
+
   private async applyPendingMigrations() {
     // Idempotent: creates broadcast tables if they don't exist yet.
     // Uses the shared connection pool (POOL_SIZE connections).
 
     // Extensions first — anything that wants a vector column needs the type to exist already.
     await this.enablePgvector();
+    await this.ensureDataNoticeAcceptances(); // read on every page load of the web app
     await this.ensureMetaAdInsights();
     await this.ensureIntegrationConnections();
     await this.ensureZohoActivities();
@@ -1056,6 +1145,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureMetaLeadReads();
     await this.ensureWaMessages();
     await this.ensureInbox();
+    await this.ensureLineAccounts();
     await this.ensureMarketingPlan();
     await this.ensureAppSettings();
 
@@ -3186,6 +3276,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureMaterialRequests();
     await this.ensureEnglishTaskTexts();
     await this.ensureMgmtDocumentsAndMeetings();
+    // after the documents table: the tags hang off it
+    await this.ensureDocumentTags();
+    await this.ensureTargetList();
   }
 
   /**
@@ -3307,6 +3400,64 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`documents/meetings migration step failed: ${(e as Error).message}`));
     }
     this.logger.log('Company documents and meetings tables ready');
+  }
+
+  /**
+   * People tagged on a company document, and their acknowledgement (2026-12-10). One new table and
+   * one column with a default, so every existing document asks nobody and has nobody tagged - no row
+   * changes. A tag is never deleted: taking somebody off sets removed_at.
+   *
+   * To undo: DROP TABLE "company_document_tags"; ALTER TABLE "company_documents" DROP COLUMN "require_ack";
+   */
+  private async ensureDocumentTags() {
+    const stmts = [
+      `ALTER TABLE "company_documents" ADD COLUMN IF NOT EXISTS "require_ack" BOOLEAN NOT NULL DEFAULT false`,
+      `CREATE TABLE IF NOT EXISTS "company_document_tags" (
+        "id" TEXT PRIMARY KEY,
+        "document_id" TEXT NOT NULL REFERENCES "company_documents"("id") ON DELETE CASCADE,
+        "employee_id" TEXT NOT NULL,
+        "tagged_by_id" TEXT,
+        "tagged_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "ack_asked_at" TIMESTAMP(3),
+        "acknowledged_at" TIMESTAMP(3),
+        "reminders_sent" TEXT[] NOT NULL DEFAULT '{}',
+        "removed_at" TIMESTAMP(3),
+        "removed_by_id" TEXT
+      )`,
+      // one row per document and person: tagging somebody again brings their row back
+      `CREATE UNIQUE INDEX IF NOT EXISTS "company_document_tags_document_id_employee_id_key" ON "company_document_tags" ("document_id", "employee_id")`,
+      `CREATE INDEX IF NOT EXISTS "company_document_tags_employee_id_idx" ON "company_document_tags" ("employee_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`document tags migration step failed: ${(e as Error).message}`));
+    }
+    this.logger.log('Document tag and acknowledgement tables ready');
+  }
+
+  /**
+   * Who is on the Manager Report's target list (2026-12-10: "Set targets - add or remove sellers").
+   * One new table of changes, nothing existing touched: with no row, the list is the sellers by
+   * position, exactly as before. The targets in kpi_targets are never changed by it.
+   *
+   * To undo: DROP TABLE "target_list_entries"; (every month's list is then the sellers by position again)
+   */
+  private async ensureTargetList() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "target_list_entries" (
+        "id" TEXT PRIMARY KEY,
+        "employee_id" TEXT NOT NULL,
+        "from_period" TEXT NOT NULL,
+        "on_list" BOOLEAN NOT NULL,
+        "changed_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "target_list_entries_from_period_idx" ON "target_list_entries" ("from_period")`,
+      `CREATE INDEX IF NOT EXISTS "target_list_entries_employee_id_idx" ON "target_list_entries" ("employee_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`target list migration step failed: ${(e as Error).message}`));
+    }
+    this.logger.log('Target list tables ready');
   }
 
   private async ensureMaterialRequests() {

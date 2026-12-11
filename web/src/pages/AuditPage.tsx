@@ -32,6 +32,8 @@ interface AuditLog {
   id: string; action: string; entity: string; entityId?: string; detail?: Record<string, unknown>; description?: string;
   actorId?: string; actor?: { id: string; name: string; email: string }; ipAddress?: string;
   createdAt: string;
+  /** The board a deal row belongs to, so it opens there (api/src/audit-logs/audit-scope.rules.ts). */
+  pipeline?: 'online' | 'sales' | null;
 }
 
 export default function AuditPage() {
@@ -231,7 +233,7 @@ export default function AuditPage() {
       </Paper>
       <FeedDetailDialog
         feedId={opened ? `au-${opened.id}` : null}
-        fallbackLink={opened ? linkOf(opened.entity, opened.entityId) : null}
+        fallbackLink={opened ? linkOf(opened.entity, opened.entityId, opened.pipeline) : null}
         onClose={() => setOpened(null)}
       />
     </Box>

@@ -80,6 +80,19 @@ export class LineService {
     return this.push(lineUserId, { type: 'text', text }, true);
   }
 
+  /**
+   * A colleague's answer from one of the other LINE accounts on Settings, LINE accounts (2026-12-10),
+   * with that account's own token. It goes through the same push as every other, so the LINE master
+   * switch stops it too.
+   */
+  async pushTextWithToken(token: string, to: string, text: string): Promise<boolean> {
+    if (!token) {
+      this.lastError.set(to, 'The channel access token of this LINE account is not saved');
+      return false;
+    }
+    return this.push(to, { type: 'text', text }, false, token);
+  }
+
   /** A LINE text that belongs to a notification on the Notification Center page — sent only while it is on. */
   async pushTextFor(key: string, lineUserId: string, text: string): Promise<boolean> {
     if (this.gate && !(await this.gate.isOn(key))) return false;
@@ -139,7 +152,7 @@ export class LineService {
     return e;
   }
 
-  private async push(lineUserId: string, message: object, bypassMaster = false): Promise<boolean> {
+  private async push(lineUserId: string, message: object, bypassMaster = false, token = this.token): Promise<boolean> {
     // the LINE master switch on the Notification Center page stops every push (pushText, pushFlex,
     // pushSmart — they all come through here)
     if (!bypassMaster && this.gate && !(await this.gate.channelOn('line'))) {
@@ -150,7 +163,7 @@ export class LineService {
     try {
       const res = await fetch(`${this.baseUrl}/push`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ to: lineUserId, messages: [message] }),
       });
       if (!res.ok) {

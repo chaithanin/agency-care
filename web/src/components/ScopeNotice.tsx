@@ -20,10 +20,10 @@ import { Alert } from '@mui/material';
 export default function ScopeNotice({ what }: { what: string }) {
   return (
     <Alert severity="info" sx={{ mb: 2 }}>
-      <b>Showing only your own {what}.</b>{' '}
-      Managers and closers see everyone&apos;s. If you lead a team and this looks too narrow, ask
-      an admin to check the <b>Role</b> on your user account — it is a separate field from your
-      Position, and only the Role decides what you can see here.
+      <b>Showing only your own {what}</b> — and your team&apos;s, if you are set as a team&apos;s leader.{' '}
+      Managers see everyone&apos;s. If you lead a team and this looks too narrow, ask an admin to set
+      you as its <b>leader</b> on the Team page — that is a separate field from your Position and
+      your Role, and it is what decides whose {what} you can see here.
     </Alert>
   );
 }

@@ -8,6 +8,7 @@ import {
   AccordionDetails,
   AccordionSummary,
   Alert,
+  Avatar,
   Box,
   Button,
   Chip,
@@ -91,6 +92,11 @@ interface AgencyFull {
   tiktok?: string;
   linkedin?: string;
   otherSocial?: string;
+  youtube?: string | null;
+  groupChatLink?: string | null;
+  logo?: string | null;
+  /** Active sellers, as `GET /agencies` and `GET /agencies/:id` return them. */
+  assignments?: { employee?: { id?: string; name?: string } | null }[];
   // management
   visitFrequency?: number;
   assignedCloserId?: string;
@@ -99,7 +105,16 @@ interface AgencyFull {
 }
 
 interface EmpOpt { id: string; code: string; name: string; position?: string; }
-interface DupHit { id: string; code: string; name: string; phone?: string; status: string; }
+/**
+ * A possible duplicate. `inSight: false` = somebody else's agency (owner, 2026-12-10): the server
+ * says only that it exists and its name, so code, phone and status are absent.
+ */
+interface DupHit { id: string; code?: string | null; name: string; phone?: string | null; status?: string | null; inSight?: boolean; }
+
+/** "AG001 — Name (phone) [status]", leaving out what the server did not send. */
+const dupLine = (h: DupHit, withStatus = false) =>
+  [h.code ? `${h.code} —` : '', h.name, h.phone ? `(${h.phone})` : '', withStatus && h.status ? `[${h.status}]` : '']
+    .filter(Boolean).join(' ') + (h.inSight === false ? ' (not one of your agencies)' : '');
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -168,6 +183,10 @@ const emptyForm = {
   tiktok: '',
   linkedin: '',
   otherSocial: '',
+  youtube: '',
+  groupChatLink: '',
+  /** The agency's logo, a URL from /agencies/photos/upload (2026-12-10). */
+  logo: '',
   // Section 7 — Management
   level: '',
   priority: '',
@@ -349,6 +368,20 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
     } catch (x) { setError(errMsg(x)); } finally { setPhotoBusy(false); }
   };
 
+  // The logo goes up through the same upload as the office photos; only the URL is kept (2026-12-10).
+  const [logoBusy, setLogoBusy] = useState(false);
+  const onPickLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLogoBusy(true); setError('');
+    try {
+      const fd = new FormData(); fd.append('file', file);
+      const { data } = await api.post<{ url: string; name: string }>('/agencies/photos/upload', fd);
+      setForm((p) => ({ ...p, logo: data.url }));
+    } catch (x) { setError(errMsg(x)); } finally { setLogoBusy(false); }
+  };
+
   /**
    * Open the attachment recorded against this agency.
    *
@@ -367,7 +400,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
   // duplicate check
   const [dupHits, setDupHits] = useState<DupHit[]>([]);
-  const [taxIdTaken, setTaxIdTaken] = useState<{ id: string; code: string; name: string } | null>(null);
+  const [taxIdTaken, setTaxIdTaken] = useState<{ id: string; code?: string | null; name: string } | null>(null);
   const [phoneDup, setPhoneDup] = useState<DupHit[]>([]);
   const dupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -519,6 +552,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         tiktok: editFor.tiktok ?? '',
         linkedin: editFor.linkedin ?? '',
         otherSocial: editFor.otherSocial ?? '',
+        youtube: editFor.youtube ?? '',
+        groupChatLink: editFor.groupChatLink ?? '',
+        logo: editFor.logo ?? '',
         level: editFor.level ?? '',
         priority: editFor.priority ?? '',
         visitFrequency: editFor.visitFrequency != null ? String(editFor.visitFrequency) : '',
@@ -547,7 +583,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       setCoordText(formatCoords(initial.latitude, initial.longitude));
       setCoordMsg('');
       setBaseline(JSON.stringify(initial));
-      const sid = (editFor as { assignments?: { employee?: { id?: string } | null }[] }).assignments?.[0]?.employee?.id ?? '';
+      const sid = (editFor.assignments ?? []).find((x) => x.employee?.id)?.employee?.id ?? '';
       setSellerId(sid); origSellerRef.current = sid;
     } else {
       setForm({ ...emptyForm });
@@ -704,18 +740,25 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       } catch { /* saved without coordinates — they can be added later */ }
     }
 
+    /**
+     * A link or address emptied while editing is sent as null, so it is cleared (2026-12-10). It
+     * used to be sent as `undefined` - left out - so a wrong website or a closed Facebook page
+     * could be corrected but never removed. A new agency still leaves empty fields out.
+     */
+    const clearable = (v: string) => (v.trim() ? v.trim() : editFor ? null : undefined);
+
     const payload: Record<string, any> = {
       name: form.name,
       ownerName: form.ownerName || undefined,
       phone: form.phone || undefined,
       email: form.email || undefined,
       whatsapp: form.whatsapp || undefined,
-      lineId: form.lineId || undefined,
-      lineOa: form.lineOa || undefined,
+      lineId: clearable(form.lineId),
+      lineOa: clearable(form.lineOa),
       communicationPreference: form.communicationPreference || undefined,
       taxId: form.taxId.trim() || undefined,
-      website: form.website || undefined,
-      locationLink: form.locationLink || undefined,
+      website: clearable(form.website),
+      locationLink: clearable(form.locationLink),
       status: form.status,
       // Having agreement dates = treat as an active agreement (keep the toggle in sync with real data)
       agreementActive: form.agreementStartDate || form.agreementExpiry ? true : form.agreementActive,
@@ -732,7 +775,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       lastUnitsSold: form.lastUnitsSold ? Number(form.lastUnitsSold) : undefined,
       totalUnitsSold: form.totalUnitsSold ? Number(form.totalUnitsSold) : undefined,
       physicalOffice: form.physicalOffice,
-      address: form.address || undefined,
+      address: clearable(form.address),
       province: form.province || undefined,
       zone: form.zone || undefined,
       latitude: lat ? Number(lat) : undefined,
@@ -740,11 +783,14 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       numSalesAgents: form.numSalesAgents ? Number(form.numSalesAgents) : undefined,
       advertisesOurProjects: form.advertisesOurProjects,
       paidAds: form.paidAds,
-      facebook: form.facebook || undefined,
-      instagram: form.instagram || undefined,
-      tiktok: form.tiktok || undefined,
-      linkedin: form.linkedin || undefined,
-      otherSocial: form.otherSocial || undefined,
+      facebook: clearable(form.facebook),
+      instagram: clearable(form.instagram),
+      tiktok: clearable(form.tiktok),
+      linkedin: clearable(form.linkedin),
+      youtube: clearable(form.youtube),
+      otherSocial: clearable(form.otherSocial),
+      groupChatLink: clearable(form.groupChatLink),
+      logo: clearable(form.logo),
       level: form.level || undefined,
       priority: form.priority || undefined,
       visitFrequency: form.visitFrequency ? Number(form.visitFrequency) : undefined,
@@ -784,11 +830,23 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         if (data?.id) { await uploadAgreement(data.id); await uploadMessageFile(data.id); }
         setSnack('Agency created successfully');
       }
-      // reassign the seller (if changed) — unassign the old one + assign the new one (auto-affects Matrix/Sale Plan/Reports)
+      /**
+       * Reassign the seller, if it was changed (auto-affects Matrix / Sale Plan / Reports).
+       *
+       * The new seller is given BEFORE the old one is taken off, and a refusal is shown (2026-12-10).
+       * Both calls used to swallow their errors, old one first: a refused or failed second call
+       * left the agency with no seller at all while the dialog said "saved".
+       */
       if (agencyId && sellerId !== origSellerRef.current) {
-        if (origSellerRef.current) await api.delete('/assignments', { data: { agencyId, employeeId: origSellerRef.current } }).catch(() => {});
-        if (sellerId) await api.post('/assignments', { agencyId, employeeId: sellerId }).catch(() => {});
-        origSellerRef.current = sellerId;
+        try {
+          if (sellerId) await api.post('/assignments', { agencyId, employeeId: sellerId });
+          if (origSellerRef.current) await api.delete('/assignments', { data: { agencyId, employeeId: origSellerRef.current } });
+          origSellerRef.current = sellerId;
+        } catch (x) {
+          setError(`The agency was saved, but the seller was not changed: ${errMsg(x)}`);
+          onSaved();
+          return;
+        }
       }
       setAgreementFile(null);
       setMessageFile(null);
@@ -802,6 +860,19 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   };
 
   // ── Render ────────────────────────────────────────────────────────────────
+
+  /**
+   * The agency's current sellers are always choices, whatever their position (2026-12-10). The
+   * picker lists sales and closers only, so a seller holding any other position showed as an empty
+   * box - an agency that has a seller looked, in its own editor, like one without.
+   */
+  const sellerChoices: EmpOpt[] = [
+    ...sellers,
+    ...(editFor?.assignments ?? [])
+      .map((x) => x.employee)
+      .filter((e): e is { id: string; name: string } => !!e?.id && !!e?.name && !sellers.some((s) => s.id === e.id))
+      .map((e) => ({ id: e.id, code: '', name: e.name })),
+  ];
 
   const agencyCodeDisplay = editFor?.code
     ? editFor.code
@@ -845,7 +916,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               <Alert severity="error" icon={<Block fontSize="small" />}>
                 <Typography variant="body2" fontWeight={700}>This Tax ID / National ID is already registered</Typography>
                 <Typography variant="caption" display="block">
-                  Used by {taxIdTaken.code} — {taxIdTaken.name}. An ID number must be unique; change it to continue.
+                  Used by {taxIdTaken.code ? `${taxIdTaken.code} — ` : ''}{taxIdTaken.name}. An ID number must be unique; change it to continue.
                 </Typography>
               </Alert>
             )}
@@ -855,7 +926,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               <Alert severity="warning" icon={<WarningAmberIcon />}>
                 <Typography variant="body2" fontWeight={600}>This phone number is already used — you can still save:</Typography>
                 {phoneDup.slice(0, 4).map((h) => (
-                  <Typography key={h.id} variant="caption" display="block">• {h.code} — {h.name} {h.phone ? `(${h.phone})` : ''}</Typography>
+                  <Typography key={h.id} variant="caption" display="block">• {dupLine(h)}</Typography>
                 ))}
               </Alert>
             )}
@@ -868,7 +939,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 </Typography>
                 {dupHits.map((h) => (
                   <Typography key={h.id} variant="caption" display="block">
-                    • {h.code} — {h.name} {h.phone ? `(${h.phone})` : ''} [{h.status}]
+                    • {dupLine(h, true)}
                   </Typography>
                 ))}
                 <Typography variant="caption" color="text.secondary">
@@ -960,7 +1031,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 onBlur={() => checkDup(form.name, form.phone, form.email, form.taxId)}
                 size="small"
                 error={!!taxIdTaken}
-                helperText={taxIdTaken ? `Already used by ${taxIdTaken.name} (${taxIdTaken.code}) — must be unique` : 'Tax ID / ID card — must not duplicate an existing agency'}
+                helperText={taxIdTaken ? `Already used by ${taxIdTaken.name}${taxIdTaken.code ? ` (${taxIdTaken.code})` : ''} — must be unique` : 'Tax ID / ID card — must not duplicate an existing agency'}
               />
 
               <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
@@ -987,7 +1058,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 >
                   <MenuItem value="">— None —</MenuItem>
                   {/* `options` returns no position field, so the closer tag comes from the closers list we already hold. */}
-                  {sellers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}{closers.some((c) => c.id === s.id) ? ' (closer)' : ''}</MenuItem>)}
+                  {sellerChoices.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}{closers.some((c) => c.id === s.id) ? ' (closer)' : ''}</MenuItem>)}
                 </TextField>
               </Stack>
 
@@ -1394,12 +1465,43 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
               </Stack>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <TextField
+                  label="YouTube URL"
+                  value={form.youtube}
+                  onChange={(e) => setStr('youtube', e.target.value)}
+                  size="small"
+                  placeholder="https://youtube.com/@..."
+                  sx={{ flex: 1 }}
+                />
+                <TextField
+                  label="Group chat link (LINE / WhatsApp)"
+                  value={form.groupChatLink}
+                  onChange={(e) => setStr('groupChatLink', e.target.value)}
+                  size="small"
+                  placeholder="https://line.me/..."
+                  sx={{ flex: 1 }}
+                />
+              </Stack>
               <TextField
                 label="Other"
                 value={form.otherSocial}
                 onChange={(e) => setStr('otherSocial', e.target.value)}
                 size="small"
               />
+              {/* The agency's logo - shown on the agency page and the agency list (2026-12-10). */}
+              <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+                <Avatar src={form.logo || undefined} variant="rounded" alt="" sx={{ width: 56, height: 56, bgcolor: 'action.hover', color: 'text.secondary', fontSize: 12 }}>
+                  Logo
+                </Avatar>
+                <Button component="label" variant="outlined" size="small" startIcon={logoBusy ? <CircularProgress size={14} /> : <UploadFileIcon />}
+                  disabled={logoBusy} sx={{ textTransform: 'none' }}>
+                  {form.logo ? 'Change logo' : 'Upload logo'}
+                  <input type="file" hidden accept="image/jpeg,image/png,image/webp" onChange={onPickLogo} />
+                </Button>
+                {form.logo && <Button size="small" color="inherit" onClick={() => setStr('logo', '')}>Remove logo</Button>}
+                <Typography variant="caption" color="text.secondary">JPG, PNG or WEBP, up to 10 MB</Typography>
+              </Stack>
             </Section>
 
             {/* ── SECTION 6: Agency Management ── */}

@@ -28,7 +28,10 @@ function fake(emp: any) {
     checkCode: jest.fn(async (_id: string, c: string) => c.trim()),
     assertCanDisable: jest.fn((e: any, a: string, me?: string) => real.assertCanDisable(e, a, me)),
   };
-  const users = { update: jest.fn(async () => ({})), checkEmail: jest.fn(async (_id: string, e: string) => e) };
+  const users = {
+    update: jest.fn(async () => ({})), checkEmail: jest.fn(async (_id: string, e: string) => e),
+    checkMayUpdate: jest.fn(async () => ({})), // the real rule: test/security/manager-no-bypass.spec.ts
+  };
   const svc = new PeopleService(prisma, { log: jest.fn(async () => undefined) } as any, employees as any, users as any);
   return { svc, prisma, employees, users, emp };
 }

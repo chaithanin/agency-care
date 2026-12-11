@@ -5,6 +5,7 @@ import {
 import PhoneIcon from '@mui/icons-material/Phone';
 import EmailIcon from '@mui/icons-material/Email';
 import { api, refusalMsg } from '../../api/client';
+import { staffSalesSummary, type StaffSalesAnswer } from '../../utils/agencyStaffSales';
 
 interface Staff {
   id: string; name: string; position?: string | null; phone?: string | null;
@@ -20,16 +21,25 @@ const INITIALS = (n: string) => n.trim().slice(0, 2).toUpperCase();
  *
  * People who have left stay on the list, greyed and marked, because a name on an old visit
  * report has to still resolve to somebody.
+ *
+ * Each person carries their phone, e-mail and LINE as text as well as buttons, and the units they
+ * sold with us (owner, 2026-12-10) - "Not recorded" when no deal names them.
  */
 export default function AgencyContactsCard({ agencyId, onSeeAll }: { agencyId: string; onSeeAll?: () => void }) {
   const [rows, setRows] = useState<Staff[] | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [sales, setSales] = useState<StaffSalesAnswer | null>(null);
 
   useEffect(() => {
     let alive = true;
     api.get<Staff[]>(`/agencies/${agencyId}/staff`)
       .then((r) => { if (alive) setRows(Array.isArray(r.data) ? r.data : []); })
       .catch((e) => { if (alive) { setRefusal(refusalMsg(e)); setRows([]); } });
+    // Read apart from the people, so a failure here costs the sales line and nothing else.
+    setSales(null);
+    api.get<StaffSalesAnswer>(`/agencies/${agencyId}/staff-sales`)
+      .then((r) => { if (alive) setSales(r.data ?? null); })
+      .catch(() => { if (alive) setSales(null); });
     return () => { alive = false; };
   }, [agencyId]);
 
@@ -69,6 +79,24 @@ export default function AgencyContactsCard({ agencyId, onSeeAll }: { agencyId: s
                     <Typography variant="caption" color="text.secondary" noWrap display="block">
                       {s.position || '—'}{s.lineId ? ` · LINE ${s.lineId}` : ''}
                     </Typography>
+                    {(s.phone || s.email) && (
+                      <Typography variant="caption" color="text.secondary" noWrap display="block">
+                        {[s.phone, s.email].filter(Boolean).join(' · ')}
+                      </Typography>
+                    )}
+                    {(() => {
+                      const sold = staffSalesSummary(sales, s.id);
+                      if (!sold) return null;
+                      return (
+                        <Tooltip title={sold.lines.length ? sold.lines.join('\n') : (sales?.basis ?? '')}
+                          componentsProps={{ tooltip: { sx: { whiteSpace: 'pre-line' } } }}>
+                          <Typography variant="caption" display="block" noWrap
+                            color={sold.recorded ? 'success.main' : 'text.disabled'} sx={{ fontStyle: sold.recorded ? undefined : 'italic' }}>
+                            {sold.text}{sold.lines[0] ? ` · ${sold.lines[0]}` : ''}
+                          </Typography>
+                        </Tooltip>
+                      );
+                    })()}
                   </Box>
                   <Stack direction="row" spacing={0.3}>
                     <Tooltip title={s.phone || 'no phone'}>

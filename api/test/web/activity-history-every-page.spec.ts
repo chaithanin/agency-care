@@ -240,7 +240,10 @@ describe('4. the labelled History button on the working pages', () => {
   });
 
   it('the drawer shows who, what, when in Bangkok, filters by person and text, and pages', () => {
-    expect(drawer).toContain("api.get<Person[]>('/users/options')");
+    // every account, former staff included and marked (2026-12-08); GET /users is open to the
+    // drawer's roles, `/users/options` lists the active only
+    expect(drawer).toContain("api.get<Account[]>('/users')");
+    expect(drawer).toContain('`${o.name} (former)`');
     expect(drawer).toMatch(/label="Person"/);
     expect(drawer).toMatch(/label="Search"/);
     expect(drawer).toMatch(/Load more/);

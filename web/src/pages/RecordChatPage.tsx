@@ -4,7 +4,7 @@ import { Box, Button, Stack, Typography } from '@mui/material';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import RecordChat, { type ChatRecordType, type RecordChatData } from '../components/RecordChat';
 
-const TYPES: readonly string[] = ['visit_plan', 'office_visit', 'task'];
+const TYPES: readonly string[] = ['visit_plan', 'office_visit', 'task', 'agency_onboarding'];
 
 /**
  * One chat on a page of its own (2026-12-08). Notifications land here for an office visit, which has no page,
@@ -24,7 +24,7 @@ export default function RecordChatPage() {
         </Box>
         {record?.link && (
           <Button component={RouterLink} to={record.link} variant="outlined" startIcon={<OpenInNewRoundedIcon />}>
-            {type === 'task' ? 'Open the task' : 'Open the activity'}
+            {type === 'task' ? 'Open the task' : type === 'agency_onboarding' ? 'Open the onboarding' : 'Open the activity'}
           </Button>
         )}
       </Stack>

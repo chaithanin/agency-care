@@ -19,12 +19,14 @@ import { PR_TASK_TAG } from '../pr/pr-task-link.rules';
 import { AGENCY_REQUEST_TASK_TAG } from '../agency-request-task/agency-request-task.rules';
 import { EXPENSE_TASK_TAG } from '../expenses/expense-task-link.rules';
 import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
+import { ONBOARDING_TASK_TAG } from '../agency-onboarding/onboarding-work.rules';
 import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } from '../task/task-overdue.rules';
 import { allowedStatuses, canChangeTask, mayOpenTask } from '../task/task-edit.rules';
 import { TEAM_REQUEST_WHERE, isTeamRequestTask } from '../task/agency-team-request.rules';
 import { NOT_PRIVATE, maySeeTask, maySetVisibility, cannotBePrivate, privateOwnerFor, seenBy, taskViewer, visibilityOf } from '../task/task-private.rules';
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
 import { TASK_CATEGORIES } from './task-categories';
+import { workersOf } from './task-quick.rules';
 import { describeRepeat, normaliseTime, repeatDates, type RepeatRule } from '../task/task-repeat.rules';
 import { conversationOfTask, type TaskForChat } from '../record-chat/conversation';
 import { keptAs, linesOf, type Conversation } from '../record-chat/record-chat.rules';
@@ -58,6 +60,7 @@ export const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'follo
   EXPENSE_TASK_TAG, // a submitted expense claim (owner, 2026-11-30)
   LEAVE_TASK_TAG, // a new leave request (owner, 2026-11-30)
   AGENCY_REQUEST_TASK_TAG, // a submitted advertising or material request (owner, 2026-11-30)
+  ONBOARDING_TASK_TAG, // an onboarding's plan, and a question to its seller from its chat (owner, 2026-12-10)
 ];
 /**
  * The tasks on the board: those tags, and requests about an agency sent to staff (owner, 2026-12-08:
@@ -807,9 +810,8 @@ export class ManagementService {
     // the manager above them may be a team leader, whom the role rule does not let in
     if (seen && task.privateOwnerId && action === 'view') return;
     const empId = await this.myEmployeeId(user);
-    const assignees = ((task.assigneeIds && task.assigneeIds.length ? task.assigneeIds : [task.assignedToId]) ?? [])
-      .filter(Boolean) as string[];
-    if (empId && assignees.includes(empId)) return;
+    // the quick buttons on the lists ask the same rule (task-quick.rules.ts)
+    if (empId && workersOf(task).includes(empId)) return;
     // whoever made it, by either id: the Tasks page and the Add task dialog write an employee id
     if (seen && action === 'view' && mayOpenTask(user, empId, task)) return;
     if (seen && action === 'view' && await this.leadsTheirTeam(user, task.assignedToId)) return;

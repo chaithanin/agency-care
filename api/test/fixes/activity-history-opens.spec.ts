@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { HomeService } from '../../src/home/home.service';
+import { matches } from '../management/where';
 
 /**
  * Owner, 2026-12-05: "in every activities please make that if we can click and open the activities
@@ -15,15 +16,25 @@ import { HomeService } from '../../src/home/home.service';
 const repo = (...p: string[]) => join(__dirname, '..', '..', '..', ...p);
 const read = (...p: string[]) => readFileSync(repo(...p), 'utf8');
 
+// Who reads the item is limited to their sight (owner, 2026-12-10 — common/customer-sight.ts): Boss is a
+// manager and opens anything; Nick is a seller, and the change is his own, so he opens it too.
+const BOSS = { id: 'u-boss', name: 'Boss', role: 'manager' } as never;
+const NICK = { id: 'u-nick', name: 'Nick', role: 'sales' } as never;
+const ROW = { id: 'a1', userId: 'u-nick', action: 'update', entity: 'agency', entityId: 'ag1', metadata: {}, createdAt: new Date(), user: { name: 'Nick' } };
+
 function make(earlier: { feedId: string; userId: string }[]) {
   const told: { userId: string; title: string; link: string }[] = [];
   let asked: any = null;
+  const none = { findFirst: async () => null, findUnique: async () => null, findMany: async () => [] };
   const prisma = {
     auditLog: {
       findUnique: async (a: any) => (a.select
         ? { userId: 'u-nick' } // the owner: who did it
-        : { id: 'a1', action: 'update', entity: 'agency', entityId: 'ag1', metadata: {}, createdAt: new Date(), user: { name: 'Nick' } }),
+        : ROW),
+      findFirst: async (a: any) => (matches(ROW, a.where) ? { id: ROW.id } : null),
     },
+    // a seller's sight is read from these; Nick has no customers, agencies or deals of his own
+    employee: none, team: none, booking: none, customerLead: none,
     feedComment: {
       create: async (a: any) => ({ id: 'c-new', ...a.data }),
       findMany: async (a: any) => {
@@ -33,7 +44,7 @@ function make(earlier: { feedId: string; userId: string }[]) {
           .map((userId) => ({ userId }));
       },
     },
-    agency: { findUnique: async () => null },
+    agency: { ...none, findUnique: async () => null },
   };
   const notif = {
     createInAppFor: async (_k: string, userId: string, title: string, _b: string, _t: string, link: string) => {
@@ -47,21 +58,21 @@ function make(earlier: { feedId: string; userId: string }[]) {
 describe('a comment on an activity reaches the people in its conversation', () => {
   it('the first comment tells the person who did it, with a link Home opens', async () => {
     const t = make([]);
-    const r = await t.svc.addFeedComment({ id: 'u-boss', name: 'Boss' } as never, 'au-a1', 'Why was this changed?');
+    const r = await t.svc.addFeedComment(BOSS, 'au-a1', 'Why was this changed?');
     expect(r).toEqual({ id: 'c-new', notified: true, others: 0 });
     expect(t.told).toEqual([{ userId: 'u-nick', title: 'New comment on your activity', link: '/home?feed=au-a1' }]);
   });
 
   it('their answer goes back to whoever asked - before, the owner\'s reply told nobody', async () => {
     const t = make([{ feedId: 'au-a1', userId: 'u-boss' }]);
-    const r = await t.svc.addFeedComment({ id: 'u-nick', name: 'Nick' } as never, 'au-a1', 'The agency asked for it');
+    const r = await t.svc.addFeedComment(NICK, 'au-a1', 'The agency asked for it');
     expect(r).toEqual({ id: 'c-new', notified: false, others: 1 });
     expect(t.told).toEqual([{ userId: 'u-boss', title: 'New reply on an activity you commented on', link: '/home?feed=au-a1' }]);
   });
 
   it('NEGATIVE - nobody hears their own comment twice, and the owner is not told twice', async () => {
     const t = make([{ feedId: 'au-a1', userId: 'u-boss' }, { feedId: 'au-a1', userId: 'u-nick' }, { feedId: 'au-a1', userId: 'u-ann' }]);
-    await t.svc.addFeedComment({ id: 'u-boss', name: 'Boss' } as never, 'au-a1', 'Thanks');
+    await t.svc.addFeedComment(BOSS, 'au-a1', 'Thanks');
     expect(t.told.map((x) => x.userId)).toEqual(['u-nick', 'u-ann']);
     expect(t.asked().where.userId.notIn).toEqual(['u-boss', 'u-nick']);
     expect(t.asked().distinct).toEqual(['userId']);
@@ -69,7 +80,7 @@ describe('a comment on an activity reaches the people in its conversation', () =
 
   it('NEGATIVE - another activity\'s conversation is not told', async () => {
     const t = make([{ feedId: 'au-other', userId: 'u-ann' }]);
-    await t.svc.addFeedComment({ id: 'u-boss', name: 'Boss' } as never, 'au-a1', 'Hello');
+    await t.svc.addFeedComment(BOSS, 'au-a1', 'Hello');
     expect(t.told.map((x) => x.userId)).toEqual(['u-nick']);
   });
 });
@@ -79,7 +90,8 @@ describe('on screen', () => {
     const d = read('web', 'src', 'components', 'ActivityHistoryDrawer.tsx');
     expect(d).toContain('onClick={() => setOpened(r)}');
     expect(d).toContain("feedId={opened ? `au-${opened.id}` : null}");
-    expect(d).toContain('fallbackLink={opened ? linkOf(opened.entity, opened.entityId) : null}');
+    // with the deal's board (2026-12-08): an online deal opens on the Online Pipeline
+    expect(d).toContain('fallbackLink={opened ? linkOf(opened.entity, opened.entityId, opened.pipeline) : null}');
     // the inline link still goes straight to the record, without also opening the entry
     expect(d).toContain('onClick={(e) => { e.stopPropagation(); onClose(); }}');
   });

@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
-  Alert, Box, Button, Checkbox, Chip, CircularProgress, Divider, FormControlLabel, Grid,
-  IconButton, LinearProgress, MenuItem, Paper, Stack, Step, StepButton, Stepper, Tab, Table,
-  TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
+  Alert, Avatar, Badge, Box, Button, ButtonBase, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
+  DialogTitle, Divider, FormControlLabel, Grid, IconButton, LinearProgress, MenuItem, Paper, Stack, Tab, Table,
+  TableBody, TableCell, TableHead, TableRow, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
+import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
+import EventAvailableRoundedIcon from '@mui/icons-material/EventAvailableRounded';
+import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
+import { useAuth } from '../../auth/AuthContext';
+import { can as hasRole } from '../../auth/roleAccess';
+import { businessToday } from '../../utils/today';
+import RecordChat from '../RecordChat';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -30,7 +38,11 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
   const [d, setD] = useState<OnbDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [phase, setPhase] = useState(1);
-  const [tab, setTab] = useState(0); // 0 = phases, 1 = audit log
+  const { hash } = useLocation();
+  // 0 = phases, 1 = audit log, 2 = mandatory items, 3 = chat (a notification's link ends in #chat)
+  const [tab, setTab] = useState(hash === '#chat' ? 3 : 0);
+  const { user } = useAuth();
+  const [planOpen, setPlanOpen] = useState(false);
   const [audit, setAudit] = useState<OnbAuditRow[]>([]);
   const [activities, setActivities] = useState<OnbActivity[]>([]);
   const [error, setError] = useState('');
@@ -46,6 +58,10 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
   }, [agencyId]);
 
   useEffect(load, [load]);
+  // the same, without the page going blank: after a chat message
+  const refresh = useCallback(() => {
+    api.get<OnbDetail>(`/agency-onboarding/${agencyId}`).then((r) => setD(r.data)).catch(() => {});
+  }, [agencyId]);
   useEffect(() => {
     api.get<OnbAuditRow[]>(`/agency-onboarding/${agencyId}/audit`).then((r) => setAudit(r.data ?? [])).catch(() => {});
     api.get<OnbActivity[]>(`/agency-onboarding/${agencyId}/activities`).then((r) => setActivities(r.data ?? [])).catch(() => {});
@@ -70,21 +86,44 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
 
   const agencyName = String(d.agency.name ?? '');
   const readiness = d.mandatory;
+  const mine = !!user?.id && user.id === d.sellerUserId;
+  // POST /visits/plans: the seller for themselves; admins and closers for anybody (its @Roles)
+  const mayPlan = !!d.seller && !d.completedAt && (mine || hasRole(user, ['admin', 'super_admin', 'closer']));
+  const last = d.lastEvent;
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
+      <Stack direction="row" alignItems="flex-start" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
         <Tooltip title="Back to onboarding list">
           <IconButton onClick={onBack} size="small" aria-label="Back to onboarding list"><ArrowBackIcon /></IconButton>
         </Tooltip>
         <Box sx={{ flex: 1, minWidth: 220 }}>
-          <Typography variant="h5" fontWeight={800}>{agencyName}</Typography>
-          <Typography variant="caption" color="text.secondary">
-            {/* `seller` is read from prisma.employee (agency-onboarding.service) - an EMPLOYEE id. */}
-            {String(d.agency.code ?? '')} · Assigned: {d.seller?.name
-              ? <StaffName name={d.seller.name} employeeId={d.seller.id} inline variant="caption" size={16} color="text.secondary" />
-              : '—'} · Last activity {fmtDateTime(d.lastActivityAt)}
-          </Typography>
+          <Typography variant="h5" fontWeight={800} sx={{ overflowWrap: 'anywhere' }}>{agencyName}</Typography>
+          <Typography variant="caption" color="text.secondary">{String(d.agency.code ?? '')}</Typography>
+          {/* The seller and whoever put them there, with their faces, and the last thing that happened
+              and by whom (owner, 2026-12-10). `seller` is an EMPLOYEE id; the others are logins. */}
+          <Stack direction="row" spacing={2} rowGap={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+            <Box sx={{ minWidth: 150 }}>
+              <StaffName name={d.seller?.name ?? null} employeeId={d.seller?.id} size={36} bold sub="Seller" />
+            </Box>
+            {d.assignedBy && (
+              <Box sx={{ minWidth: 150 }}>
+                <StaffName name={d.assignedBy.name} userId={d.assignedBy.userId} size={36} bold
+                  sub={d.assignedBy.via === 'started' ? 'Started it' : 'Assigned by'} />
+              </Box>
+            )}
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0, maxWidth: 420 }}>
+              {last?.by && <StaffName name={last.by.name} userId={last.by.userId} size={28} dense />}
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>
+                  {last ? last.text : 'No activity yet'}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Last activity{last?.by?.name ? ` by ${last.by.name}` : ''} · {fmtDateTime(last?.at ?? d.lastActivityAt)}
+                </Typography>
+              </Box>
+            </Stack>
+          </Stack>
           {/* FR13 — who else took part. Sits under the primary seller so the two read together. */}
           <OnboardingParticipants
             agencyId={agencyId}
@@ -94,13 +133,27 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
             onSaved={load}
           />
         </Box>
-        <Chip color={statusColor(d.status)} label={statusLabel(d.status)} />
-              {/* FR13 - "tasks have an explicit responsible assignee and due date". An onboarding had
-            no way to raise one at all, so a request made during the session lived in the notes. */}
-        <Button size="small" variant="outlined" startIcon={<AddTaskIcon />} onClick={() => setFollowUpOpen(true)}>
-          Follow-up task
-        </Button>
-</Stack>
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Chip color={statusColor(d.status)} label={statusLabel(d.status)} />
+          {/* FR13 - "tasks have an explicit responsible assignee and due date". An onboarding had
+              no way to raise one at all, so a request made during the session lived in the notes. */}
+          <Button size="small" variant="outlined" startIcon={<AddTaskIcon />} onClick={() => setFollowUpOpen(true)}>
+            Follow-up task
+          </Button>
+          {mayPlan && (
+            <Tooltip title="Put this onboarding in the seller's plan of a day: it shows on their Agency Matrix and calendar">
+              <Button size="small" variant="outlined" startIcon={<EventAvailableRoundedIcon />} onClick={() => setPlanOpen(true)}>
+                Add to plan
+              </Button>
+            </Tooltip>
+          )}
+          <Badge color="error" badgeContent={d.openQuestions} invisible={!d.openQuestions}>
+            <Button size="small" variant="contained" startIcon={<ForumRoundedIcon />} onClick={() => setTab(3)}>
+              {mine || !d.seller ? 'Chat' : 'Message seller'}
+            </Button>
+          </Badge>
+        </Stack>
+      </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {d.completedAt && (
@@ -110,39 +163,23 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
       )}
 
       <Paper sx={{ p: 2, mb: 2, borderRadius: 3 }}>
-        <Stack direction="row" spacing={2} alignItems="center" mb={1.5} flexWrap="wrap" useFlexGap>
+        <Stack direction="row" spacing={2} alignItems="center" mb={2} flexWrap="wrap" useFlexGap>
           <Typography variant="h4" fontWeight={800} color={statusTextColor(d.status)}>{readiness.pct}%</Typography>
-          <Box sx={{ flex: 1, minWidth: 220 }}>
+          <Box sx={{ flex: 1, minWidth: 200 }}>
             <LinearProgress variant="determinate" value={readiness.pct} color={statusBarColor(d.status)} sx={{ height: 8, borderRadius: 4 }} />
             <Typography variant="caption" color="text.secondary">
               {readiness.done} / {readiness.total} mandatory items · {readiness.outstanding.length} outstanding
             </Typography>
           </Box>
         </Stack>
-        {/* Seven phases do not fit a phone or a half-width card (owner, 2026-11-26: the stepper was
-            cut off). Each step keeps a minimum width and the row scrolls inside its own box, rather
-            than squeezing labels until the first and last are clipped; labels wrap to two lines. */}
-        <Box sx={{ overflowX: 'auto', pb: 1 }}>
-          <Stepper nonLinear activeStep={phase - 1} alternativeLabel
-            sx={{ minWidth: d.phases.length * 104, '& .MuiStep-root': { px: 0.5, minWidth: 104 } }}>
-            {d.phases.map((p) => (
-              <Step key={p.no} completed={p.no < d.phase}>
-                <StepButton onClick={() => setPhase(p.no)} sx={{ py: 1 }}>
-                  <Typography variant="caption" fontWeight={phase === p.no ? 800 : 500}
-                    sx={{ display: 'block', lineHeight: 1.25, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
-                    {p.no}. {p.name}
-                  </Typography>
-                </StepButton>
-              </Step>
-            ))}
-          </Stepper>
-        </Box>
+        <PhaseTracker d={d} current={phase} onPick={(n) => { setPhase(n); setTab(0); }} />
       </Paper>
 
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }} variant="scrollable" allowScrollButtonsMobile>
         <Tab label={`Phase ${phase}`} />
         <Tab label="Audit Log" />
         <Tab label="Mandatory Items" />
+        <Tab label={d.openQuestions ? `Chat (${d.openQuestions} waiting)` : 'Chat'} />
       </Tabs>
 
       {tab === 0 && (
@@ -151,6 +188,13 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
       )}
       {tab === 1 && <AuditPanel rows={audit} />}
       {tab === 2 && <MandatoryPanel d={d} />}
+      {tab === 3 && (
+        // a message from anybody but the seller is a task of the seller until they answer it here
+        <RecordChat type="agency_onboarding" id={agencyId} to={d.seller?.name ?? null} onChanged={refresh} />
+      )}
+      {planOpen && d.seller && (
+        <AddToPlanDialog agencyId={agencyId} agencyName={agencyName} d={d} onClose={() => setPlanOpen(false)} />
+      )}
       <AddTaskDialog
         open={followUpOpen}
         onClose={() => setFollowUpOpen(false)}
@@ -164,6 +208,118 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
 }
 
 // ═══════════════════════════════════════════════════════════════
+type PhaseState = 'done' | 'current' | 'started' | 'todo';
+const PHASE_STATE: Record<PhaseState, { label: string; color: string }> = {
+  done: { label: 'Done', color: 'success.main' },
+  current: { label: 'Current', color: 'primary.main' },
+  started: { label: 'Started', color: 'warning.main' },
+  todo: { label: 'Not started', color: 'text.secondary' },
+};
+
+/**
+ * The seven phases, each with its number, its whole name and its state (owner, 2026-12-10: "cannot see
+ * the data information clearly"). This replaced an MUI Stepper with `alternativeLabel` inside a box
+ * that scrolled sideways. StepButton pulls itself outwards with negative margins (-24px -16px), and a
+ * box that scrolls on one axis clips on both, so the circles were cut off at the top, the labels at the
+ * bottom, and the scrollbar sat across them as a grey bar.
+ *
+ * A grid that wraps instead: as many tiles to a row as fit (at least 120px each - seven on a desktop
+ * with the side menu open, two on a phone), never sideways, no negative margins, no fixed heights.
+ */
+function PhaseTracker({ d, current, onPick }: { d: OnbDetail; current: number; onPick: (n: number) => void }) {
+  return (
+    <Box role="tablist" aria-label="Onboarding phases"
+      sx={{ display: 'grid', gap: 1, gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
+      {d.phases.map((p) => {
+        const req = d.mandatory.items.filter((i) => i.required && i.phase === p.no);
+        const done = req.filter((i) => i.done).length;
+        const state: PhaseState = d.completedAt ? 'done'
+          : req.length ? (done === req.length ? 'done' : p.no === d.phase ? 'current' : done ? 'started' : 'todo')
+            : p.no < d.phase ? 'done' : p.no === d.phase ? 'current' : 'todo';
+        const meta = PHASE_STATE[state];
+        const picked = current === p.no;
+        return (
+          <ButtonBase key={p.no} role="tab" aria-selected={picked} onClick={() => onPick(p.no)}
+            aria-label={`Phase ${p.no}, ${p.name}: ${meta.label}${req.length ? `, ${done} of ${req.length} mandatory items` : ''}`}
+            sx={{
+              display: 'flex', flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'flex-start', gap: 0.75,
+              p: 1.25, borderRadius: 2, textAlign: 'left', minWidth: 0, height: '100%',
+              border: '2px solid', borderColor: picked ? 'primary.main' : 'divider',
+              bgcolor: picked ? 'action.selected' : 'background.paper',
+              '&:hover': { bgcolor: 'action.hover' },
+              '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
+            }}>
+            <Avatar sx={{
+              width: 30, height: 30, fontSize: 14, fontWeight: 800,
+              bgcolor: state === 'done' ? 'success.main' : state === 'current' ? 'primary.main' : 'grey.300',
+              color: state === 'done' || state === 'current' ? '#fff' : 'text.primary',
+            }}>
+              {state === 'done' ? <CheckRoundedIcon fontSize="small" /> : p.no}
+            </Avatar>
+            <Typography variant="body2" fontWeight={picked ? 800 : 700}
+              sx={{ lineHeight: 1.3, overflowWrap: 'break-word', hyphens: 'auto', maxWidth: '100%' }}>
+              {p.no}. {p.name}
+            </Typography>
+            <Typography variant="caption" fontWeight={700} sx={{ color: meta.color }}>
+              {meta.label}{req.length ? ` · ${done}/${req.length}` : ''}
+            </Typography>
+          </ButtonBase>
+        );
+      })}
+    </Box>
+  );
+}
+
+/**
+ * Put the onboarding in the seller's plan of a day (owner, 2026-12-10: "to add to his plan of the day").
+ * Through the ordinary plan route, as Add Visit does: a Visit Agency plan when they go to the office, a
+ * New Agency report (Plan, Report, Next Action, no check-in) when the work is done from the desk. It is
+ * marked as onboarding by its purpose and note, and shows on the Agency Matrix, the calendar and My Day.
+ */
+function AddToPlanDialog({ agencyId, agencyName, d, onClose }: { agencyId: string; agencyName: string; d: OnbDetail; onClose: () => void }) {
+  const [day, setDay] = useState(businessToday());
+  const [how, setHow] = useState<'visit' | 'desk'>('desk');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const phaseName = d.phases.find((p) => p.no === d.phase)?.name ?? '';
+  const next = d.mandatory.outstanding[0]?.label ?? null;
+  const note = `Onboarding · Phase ${d.phase} ${phaseName}${next ? ` · Next: ${next}` : ''}`;
+  const save = async () => {
+    setBusy(true); setErr('');
+    try {
+      await api.post('/visits/plans', {
+        agencyId, employeeId: d.seller!.id, planDate: day, note, purpose: ['onboarding'],
+        workflowTemplate: how === 'visit' ? 'routine_visit' : 'new_agency',
+        actionType: how === 'visit' ? 'visit' : 'other',
+      });
+      toast.success(`Added to the plan of ${fmtDate(day)}. It shows on the Agency Matrix.`);
+      onClose();
+    } catch (e) { setErr(errMsg(e)); setBusy(false); }
+  };
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle fontWeight={800}>Add to {d.seller?.name ?? 'the seller'}&apos;s plan</DialogTitle>
+      <DialogContent>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Typography variant="body2" sx={{ mb: 1.5 }}>{agencyName}: {note}</Typography>
+        <TextField type="date" label="Day" value={day} onChange={(e) => setDay(e.target.value)} fullWidth size="small"
+          InputLabelProps={{ shrink: true }} sx={{ mb: 1.5 }} />
+        <ToggleButtonGroup exclusive fullWidth size="small" value={how} onChange={(_, v) => v && setHow(v)}>
+          <ToggleButton value="desk">From the desk</ToggleButton>
+          <ToggleButton value="visit">Visit the office</ToggleButton>
+        </ToggleButtonGroup>
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+          {how === 'visit' ? 'A Visit Agency plan: check-in with GPS and photo at the office.' : 'A New Agency report: plan, report and next action, no check-in.'}
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" disabled={busy || !day} onClick={() => void save()}>Add to plan</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 function PhasePanel(props: {
   d: OnbDetail; phase: number; busy: boolean; agencyId: string;
   act: (fn: () => Promise<{ data: OnbDetail }>) => Promise<void>;

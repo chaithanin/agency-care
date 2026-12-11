@@ -5,6 +5,7 @@ import {
   Paper, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import AlternateEmailRoundedIcon from '@mui/icons-material/AlternateEmailRounded';
+import MarkChatReadRoundedIcon from '@mui/icons-material/MarkChatReadRounded';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
@@ -30,8 +31,20 @@ import { toast } from './toast';
  * An activity, its follow-ups and their tasks share one conversation (api/src/record-chat), so the same
  * lines show on each of their pages. Everybody on the record, everybody who wrote in it and everybody
  * tagged is rung about a new line; the server decides who that is and who may read it.
+ *
+ * On an onboarding (owner, 2026-12-10) every line by somebody other than its seller is a task of the
+ * seller until they reply here and mark it answered; `waiting` says what is waiting and for whom.
  */
-export type ChatRecordType = 'visit_plan' | 'office_visit' | 'task';
+export type ChatRecordType = 'visit_plan' | 'office_visit' | 'task' | 'agency_onboarding';
+
+/** An onboarding's questions waiting for its seller; null on any other chat. */
+export interface ChatWaiting {
+  seller: Person | null;
+  questions: { taskId: string; title: string; since: string }[];
+  /** The person reading is the seller, and has replied to the newest line said to them. */
+  mine: boolean;
+  replied: boolean;
+}
 
 interface Person { id: string; name: string | null }
 
@@ -52,6 +65,7 @@ export interface RecordChatData {
   record: { type: ChatRecordType; id: string; title: string; subtitle: string; link: string | null };
   root: { type: string; id: string };
   followUp: FollowUpView | null;
+  waiting?: ChatWaiting | null;
   more: boolean;
   messages: Message[];
 }
@@ -169,11 +183,27 @@ function Chat({ type, id, people = [], to, remind, showFollowUp = true, maxHeigh
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
   const peopleCount = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
-  const send = () => {
+  const send = (answered = false) => {
     const body = text.trim();
     if (!body) return;
-    void post(() => api.post(`/record-chat/${type}/${id}`, { body, mentions: mentionsIn(body, picked) }), (n) => (n ? `Sent. ${peopleCount(n)} notified.` : null));
+    void post(() => api.post(`/record-chat/${type}/${id}`, { body, mentions: mentionsIn(body, picked), ...(answered ? { answered: true } : {}) }),
+      (n) => (answered ? 'Sent and marked answered' : n ? `Sent. ${peopleCount(n)} notified.` : null));
   };
+  // the seller of an onboarding closes the questions waiting for them, once they have replied
+  // (what is typed in the box stays there)
+  const markAnswered = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.post(`/record-chat/${type}/${id}/answered`);
+      toast.success('Marked answered');
+      load();
+      onChanged?.();
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  const waiting = data?.waiting ?? null;
+  const awaited = !!waiting?.questions.length;
+  const sellerName = waiting?.seller?.name ?? 'the seller';
   // whatever is typed goes with the nudge, so "any update?" arrives as the reminder itself
   const chase = () => void post(
     () => api.post(`/management/tasks/${id}/remind`, { note: text.trim() || undefined }),
@@ -197,6 +227,29 @@ function Chat({ type, id, people = [], to, remind, showFollowUp = true, maxHeigh
             <Typography variant="body2" fontWeight={700}>{followUp.label} · {followUpWhen(followUp)}</Typography>
           </Stack>
         </Alert>
+      )}
+
+      {waiting && awaited && (waiting.mine ? (
+        <Alert severity="warning" sx={{ mb: 1.5 }}
+          action={(
+            <Tooltip title={waiting.replied ? 'Close the questions waiting for you' : 'Reply in the chat first'}>
+              <span>
+                <Button color="inherit" size="small" startIcon={<MarkChatReadRoundedIcon />} disabled={!waiting.replied || busy} onClick={() => void markAnswered()}>
+                  Mark answered
+                </Button>
+              </span>
+            </Tooltip>
+          )}>
+          Your answer is needed{waiting.questions.length > 1 ? ` (${waiting.questions.length} questions)` : ''}, since {formatDateTime(waiting.questions[0].since)}.
+          Reply here, then mark it answered. It stays in your tasks until you do.
+        </Alert>
+      ) : (
+        <Alert severity="info" sx={{ mb: 1.5 }}>
+          Waiting for {sellerName}&apos;s answer since {formatDateTime(waiting.questions[0].since)}. It is a task of theirs until they reply here and mark it answered.
+        </Alert>
+      ))}
+      {waiting && !waiting.seller && (
+        <Alert severity="info" sx={{ mb: 1.5 }}>Nobody is assigned to this onboarding yet, so a message here is nobody&apos;s task.</Alert>
       )}
 
       {error && <LoadError compact what="the chat" error={error} onRetry={load} />}
@@ -272,7 +325,9 @@ function Chat({ type, id, people = [], to, remind, showFollowUp = true, maxHeigh
         fullWidth multiline minRows={2} maxRows={6} sx={{ mt: 1.5 }}
         inputRef={inputRef}
         inputProps={{ 'aria-label': 'Message', maxLength: 4000 }}
-        placeholder={`Write to ${to ?? 'the people on this record'}. Type @ to tag.`}
+        placeholder={waiting?.seller && !waiting.mine
+          ? `Write to ${sellerName}. It becomes a task for them until they answer. Type @ to tag.`
+          : `Write to ${to ?? 'the people on this record'}. Type @ to tag.`}
         value={text}
         onChange={(e) => { setText(e.target.value); setQuery(mentionQuery(e.target.value, e.target.selectionStart ?? e.target.value.length)); }}
         // Enter sends, Shift+Enter makes a new line. With the @ list open, Enter picks the first name.
@@ -280,7 +335,7 @@ function Chat({ type, id, people = [], to, remind, showFollowUp = true, maxHeigh
           if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery(null); return; }
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            if (query && suggestions.length) choose(suggestions[0]); else send();
+            if (query && suggestions.length) choose(suggestions[0]); else send(false);
           }
         }}
       />
@@ -296,7 +351,14 @@ function Chat({ type, id, people = [], to, remind, showFollowUp = true, maxHeigh
             </span>
           </Tooltip>
         )}
-        <Button variant="contained" disabled={busy || !text.trim()} onClick={send} startIcon={<SendRoundedIcon />}>Send</Button>
+        {waiting?.mine && awaited && (
+          <Tooltip title="Send this reply and close the questions waiting for you">
+            <span>
+              <Button variant="outlined" disabled={busy || !text.trim()} onClick={() => send(true)} startIcon={<MarkChatReadRoundedIcon />}>Send &amp; mark answered</Button>
+            </span>
+          </Tooltip>
+        )}
+        <Button variant="contained" disabled={busy || !text.trim()} onClick={() => send(false)} startIcon={<SendRoundedIcon />}>Send</Button>
       </Stack>
 
       <MessageTaskDialog message={taskFrom} onClose={() => setTaskFrom(null)}

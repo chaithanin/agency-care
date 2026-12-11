@@ -6,6 +6,7 @@ import { OnlineQueueService } from './online-queue.service';
 import { OnlineSourcesService } from './online-sources.service';
 import { OnlineLeadRulesService } from './lead-rules.service';
 import { OnlineTeamService } from './online-team.service';
+import { OnlineSummaryService, type SummaryQuery } from './online-summary.service';
 import type { QueueQuery } from './online-queue.rules';
 
 /**
@@ -19,6 +20,7 @@ export class OnlineSaleController {
   constructor(
     private readonly svc: OnlineSaleService, private readonly list: OnlineQueueService, private readonly sourceState: OnlineSourcesService,
     private readonly leadRules: OnlineLeadRulesService, private readonly teamOf: OnlineTeamService,
+    private readonly report: OnlineSummaryService,
   ) {}
 
   /** Whether the signed-in person may use Online Sale — the menu asks this. */
@@ -92,5 +94,11 @@ export class OnlineSaleController {
   @Post('rules/apply')
   applyRules(@CurrentUser() user: RequestUser, @Body() body: { version?: unknown; rows?: unknown }) {
     return this.leadRules.apply(user, body);
+  }
+
+  /** The Online Pipeline's Summary report: `from`, `to` (Bangkok days), `group` day|week|month, `seller` (management). */
+  @Get('summary-report')
+  summaryReport(@CurrentUser() user: RequestUser, @Query() q: SummaryQuery) {
+    return this.report.report(user, q);
   }
 }

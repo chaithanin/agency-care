@@ -313,8 +313,9 @@ export class VisitController {
   /** Manager board — who is on which step today */
   @Roles('admin', 'manager', 'super_admin', 'closer')
   @Get('workflow-board')
-  workflowBoard(@Query('date') date?: string) {
-    return this.workflowSvc.managerBoard(date);
+  async workflowBoard(@CurrentUser() user: RequestUser, @Query('date') date?: string) {
+    // a closer sees their own board, or their team's if they lead one (2026-12-10)
+    return this.workflowSvc.managerBoard(date, await this.service.boardScope(user));
   }
 
   /** KPI dashboard — 8 ตัวชี้วัด */

@@ -18,8 +18,13 @@ import type { Prisma } from '@prisma/client';
  * The pair is the FIRST record of a chain of follow-ups, so the whole story of one agency's follow-ups is
  * one conversation. A task's older lines have no pair and stay on the task: the people who wrote them
  * wrote to the people on that task.
+ *
+ * An onboarding (owner, 2026-12-10: "communicate with the seller right here ... every message becomes a
+ * task for them") is addressed by its agency id, like everywhere else. A line from anybody but its
+ * seller opens a question task for the seller (agency-onboarding/onboarding-work.rules.ts); the task is
+ * made from that line, so its page shows this same conversation.
  */
-export const RECORD_TYPES = ['visit_plan', 'office_visit', 'task'] as const;
+export const RECORD_TYPES = ['visit_plan', 'office_visit', 'task', 'agency_onboarding'] as const;
 export type RecordType = (typeof RECORD_TYPES)[number];
 
 export const isRecordType = (v: unknown): v is RecordType => (RECORD_TYPES as readonly unknown[]).includes(v);
@@ -32,6 +37,14 @@ export function linesOf(root: Conversation, taskId?: string | null): Prisma.Task
   const own = [...new Set([taskId, root.type === 'task' ? root.id : null])].filter((v): v is string => !!v);
   const shared = root.type === 'task' ? [] : [{ recordType: root.type, recordId: root.id }];
   return { OR: [...shared, ...own.map((id) => ({ taskId: id }))] };
+}
+
+/** Whether a line read from the database is one `linesOf` would have asked for. */
+export function inConversation(
+  line: { taskId: string | null; recordType: string | null; recordId: string | null }, root: Conversation, taskId?: string | null,
+): boolean {
+  if (line.taskId && (line.taskId === taskId || (root.type === 'task' && line.taskId === root.id))) return true;
+  return root.type !== 'task' && line.recordType === root.type && line.recordId === root.id;
 }
 
 /** Where a new line is kept. */
@@ -65,7 +78,8 @@ export function audienceOf(line: { authorId: string; tagged: string[]; owners: A
 
 /** The page of a record. An office visit has none: its chat has a page of its own. */
 export const recordPage = (type: RecordType, id: string): string | null =>
-  (type === 'visit_plan' ? `/visits/${id}` : type === 'task' ? `/management/tasks/${id}` : null);
+  (type === 'visit_plan' ? `/visits/${id}` : type === 'task' ? `/management/tasks/${id}`
+    : type === 'agency_onboarding' ? `/onboarding?agency=${encodeURIComponent(id)}` : null);
 
 export const chatPage = (type: RecordType, id: string) => `/record-chat/${type}/${id}`;
 

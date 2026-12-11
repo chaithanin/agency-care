@@ -4,7 +4,8 @@ import { ManagementController } from './management.controller';
 import { MgmtSearchService } from './mgmt-search.service';
 import { StaffTasksController } from './staff-tasks.controller';
 import { StaffTasksService } from './staff-tasks.service';
-import { MgmtSearchController, TaskBoardController } from './task-board.controller';
+import { DailyReportController, MgmtSearchController, SalesTasksController, TaskBoardController } from './task-board.controller';
+import { DailyReportService } from './daily-report.service';
 import { TaskBoardService } from './task-board.service';
 import { TaskExtrasService } from './task-extras.service';
 import { NotificationModule } from '../notification/notification.module';
@@ -14,8 +15,8 @@ import { SellerFollowUpModule } from '../seller-follow-up/seller-follow-up.modul
 
 @Module({
   imports: [NotificationModule, HelpTaskLinkModule, TaskLinkModule, SellerFollowUpModule],
-  controllers: [ManagementController, StaffTasksController, TaskBoardController, MgmtSearchController],
-  providers: [ManagementService, StaffTasksService, TaskExtrasService, TaskBoardService, MgmtSearchService],
+  controllers: [ManagementController, StaffTasksController, TaskBoardController, SalesTasksController, DailyReportController, MgmtSearchController],
+  providers: [ManagementService, StaffTasksService, TaskExtrasService, TaskBoardService, MgmtSearchService, DailyReportService],
   // the Manager Report shows the same team workload as the Management board
   exports: [ManagementService],
 })

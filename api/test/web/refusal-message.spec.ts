@@ -99,10 +99,14 @@ describe('every caller of the agency staff list shows the refusal', () => {
 describe('the rule itself is unchanged', () => {
   const SRC = (...p: string[]) => readFileSync(join(__dirname, '..', '..', 'src', ...p), 'utf8');
 
-  it('a salesperson still reaches only the agencies assigned to them', () => {
+  it('a salesperson still reaches only their own agencies', () => {
     // This fix makes the refusal visible. It must not make it stop happening.
+    // Owner, 2026-12-10: "own" is now the shared sight (common/customer-sight.ts) - assigned to them,
+    // on a deal of theirs, or their team's if they lead it - and the closer role no longer opens every
+    // agency. The refusal is the shared NOT_YOUR_AGENCY sentence.
     const src = SRC('agency', 'agency.service.ts');
-    expect(src).toContain('You can only access agencies assigned to you');
-    expect(src).toContain("['manager', 'super_admin', 'admin', 'closer'].includes(role)");
+    expect(src).toContain('await this.sight.assertAgency(user, agencyId);');
+    expect(src).not.toContain("['manager', 'super_admin', 'admin', 'closer'].includes(role)");
+    expect(SRC('common', 'customer-sight.ts')).toContain('throw new ForbiddenException(NOT_YOUR_AGENCY)');
   });
 });

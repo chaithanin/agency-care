@@ -42,8 +42,19 @@ export interface TaskRow {
   /** Everybody responsible, the lead first. */
   people?: { id: string; name: string; photoUrl: string | null }[];
   /** The newest comment or report on it. */
-  lastWritten?: { kind: 'comment' | 'report'; text: string; at: string | null; byName: string | null; byPhoto: string | null } | null;
+  lastWritten?: Written | null;
+  /** The newest that one of the people ON it wrote, when that is not `lastWritten` itself. */
+  theirLast?: Written | null;
+  /** What kind of work it is: Customer, Task, Call, Visit, Old customer, Sold or Others (task-category.rules.ts). */
+  category?: { key: string; label: string };
+  /** The quick buttons the server takes from this person on this task (task-quick.rules.ts). */
+  quick?: QuickMove[];
+  /** False when this person may read the task in a list but not write on it. */
+  canComment?: boolean;
 }
+
+export interface Written { kind: 'comment' | 'report'; text: string; at: string | null; byName: string | null; byPhoto: string | null }
+export type QuickMove = 'start' | 'done' | 'report' | 'approve';
 
 /** The red of a delay as a fill with white on it, or on a white tile. */
 export const LATE = '#B91C1C';

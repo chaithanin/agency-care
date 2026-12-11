@@ -9,6 +9,7 @@ import { OnlineSourcesService } from './online-sources.service';
 import { OnlineLeadRulesService } from './lead-rules.service';
 import { OnlineTeamService } from './online-team.service';
 import { OnlineArrivalModule } from './online-arrival';
+import { OnlineSummaryService } from './online-summary.service';
 
 /**
  * Online Sale, phase 1 (2026-11-27): the online-lead queue, assignment, dashboard and the 1-hour reminders.
@@ -17,7 +18,7 @@ import { OnlineArrivalModule } from './online-arrival';
 @Module({
   imports: [PrismaModule, NotificationOutboxModule, CustomerLeadModule, OnlineArrivalModule],
   controllers: [OnlineSaleController],
-  providers: [OnlineSaleService, OnlineQueueService, OnlineSourcesService, OnlineLeadRulesService, OnlineTeamService],
+  providers: [OnlineSaleService, OnlineQueueService, OnlineSourcesService, OnlineSummaryService, OnlineLeadRulesService, OnlineTeamService],
   exports: [OnlineSaleService],
 })
 export class OnlineSaleModule {}

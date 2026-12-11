@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions,
+  Alert, Autocomplete, Badge, Box, Button, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Grid, InputAdornment, LinearProgress, MenuItem, Paper,
   Stack, TextField, Typography,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import RocketLaunchIcon from '@mui/icons-material/RocketLaunch';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
+import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
+import { useAuth } from '../../auth/AuthContext';
+import RecordChat from '../RecordChat';
+import StaffName from '../StaffName';
 import { api, errMsg } from '../../api/client';
 import { statusColor, statusLabel } from '../../utils/status';
 import { formatDateTime } from '../../utils/format';
@@ -61,6 +65,12 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
       .finally(() => setLoading(false));
   };
   useEffect(load, [status, phase, q, from, to]);
+  // after a chat: the card's last activity and waiting questions, without the page going blank
+  const refresh = () => {
+    api.get<OnbListResponse>('/agency-onboarding', {
+      params: { status: status || undefined, phase: phase || undefined, q: q || undefined, from: from || undefined, to: to || undefined },
+    }).then((r) => setData(r.data)).catch(() => {});
+  };
 
   const openStart = () => {
     setStartOpen(true); setPicked(null); setError('');
@@ -163,7 +173,7 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
         </Paper>
       ) : (
         <Grid container spacing={2}>
-          {items.map((row) => <Grid item xs={12} md={6} key={row.id}><AgencyCard row={row} onOpen={onOpen} /></Grid>)}
+          {items.map((row) => <Grid item xs={12} md={6} key={row.id}><AgencyCard row={row} onOpen={onOpen} onChanged={refresh} /></Grid>)}
         </Grid>
       )}
 
@@ -189,11 +199,15 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
   );
 }
 
-function AgencyCard({ row, onOpen }: { row: OnbListItem; onOpen: (id: string) => void }) {
+function AgencyCard({ row, onOpen, onChanged }: { row: OnbListItem; onOpen: (id: string) => void; onChanged: () => void }) {
+  const { user } = useAuth();
+  const [chatOpen, setChatOpen] = useState(false);
   const silent = useMemo(() => daysSince(row.lastActivityAt), [row.lastActivityAt]);
   const alert = row.status === 'waiting_agency' || row.status === 'need_attention'
     ? `Silent for ${silent ?? 0} day(s) — the system sets this status automatically`
     : null;
+  const mine = !!user?.id && user.id === row.sellerUserId;
+  const last = row.lastEvent;
 
   return (
     <Paper sx={{ p: 2, borderRadius: 3, height: '100%', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -201,11 +215,25 @@ function AgencyCard({ row, onOpen }: { row: OnbListItem; onOpen: (id: string) =>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="subtitle1" fontWeight={800} noWrap>{row.agencyName}</Typography>
           <Typography variant="caption" color="text.secondary">
-            {row.agencyCode} · Assigned: {row.employeeName || '—'}
+            {row.agencyCode}
             {!!row.participantNames?.length && ` · with ${row.participantNames.join(', ')}`}
           </Typography>
         </Box>
         <Chip size="small" color={statusColor(row.status)} label={statusLabel(row.status)} />
+      </Stack>
+
+      {/* Who it is with, and who put them there (owner, 2026-12-10): faces, not a line of text */}
+      <Stack direction="row" spacing={1.5} sx={{ minWidth: 0 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <StaffName name={row.employeeName || null} employeeId={row.employeeId} size={36} bold sub="Seller" />
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          {row.assignedBy
+            ? <StaffName name={row.assignedBy.name} userId={row.assignedBy.userId} size={36} bold
+                sub={row.assignedBy.via === 'started' ? 'Started it' : 'Assigned by'}
+                title={row.assignedBy.via === 'started' ? 'Nobody is recorded as assigning the seller; this is who started the onboarding' : undefined} />
+            : <Typography variant="caption" color="text.secondary">Assigned by: not recorded</Typography>}
+        </Box>
       </Stack>
 
       <Box>
@@ -232,20 +260,55 @@ function AgencyCard({ row, onOpen }: { row: OnbListItem; onOpen: (id: string) =>
         </Stack>
       )}
 
-      <Stack direction="row" spacing={2} alignItems="flex-start" sx={{ mt: 'auto' }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography variant="caption" color="text.secondary" fontWeight={700} display="block">Next Action</Typography>
-          <Typography variant="body2" fontWeight={600}>{row.nextAction}</Typography>
-        </Box>
-        <Box sx={{ textAlign: 'right' }}>
-          <Typography variant="caption" color="text.secondary" fontWeight={700} display="block">Last activity</Typography>
-          <Typography variant="body2">{formatDateTime(row.lastActivityAt)}</Typography>
-        </Box>
+      {/* The last thing that happened, what it was and by whom */}
+      <Box sx={{ p: 1, borderRadius: 2, bgcolor: 'action.hover' }}>
+        <Typography variant="caption" color="text.secondary" fontWeight={700} display="block">Last activity</Typography>
+        {last ? (
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5, minWidth: 0 }}>
+            {last.by && <StaffName name={last.by.name} userId={last.by.userId} size={28} dense />}
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>{last.text}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {last.by?.name ? `by ${last.by.name} · ` : ''}{formatDateTime(last.at)}
+              </Typography>
+            </Box>
+          </Stack>
+        ) : (
+          <Typography variant="body2" color="text.secondary">Nothing yet</Typography>
+        )}
+      </Box>
+
+      <Box sx={{ mt: 'auto' }}>
+        <Typography variant="caption" color="text.secondary" fontWeight={700} display="block">Next Action</Typography>
+        <Typography variant="body2" fontWeight={600}>{row.nextAction}</Typography>
+      </Box>
+
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        <Button size="small" variant="contained" sx={{ borderRadius: 999 }} onClick={() => onOpen(row.agencyId)}>
+          Open Onboarding
+        </Button>
+        {/* Talk to the seller right here: a message from anybody else is a task of theirs until answered */}
+        <Badge color="error" badgeContent={row.openQuestions} invisible={!row.openQuestions}>
+          <Button size="small" variant="outlined" sx={{ borderRadius: 999 }} startIcon={<ForumRoundedIcon />} onClick={() => setChatOpen(true)}>
+            {mine || !row.employeeId ? 'Chat' : 'Message seller'}
+          </Button>
+        </Badge>
+        {!!row.openQuestions && (
+          <Chip size="small" color={mine ? 'error' : 'warning'} variant="outlined"
+            label={mine ? 'Your answer is needed' : 'Waiting for the seller'} />
+        )}
       </Stack>
 
-      <Button size="small" variant="contained" sx={{ alignSelf: 'flex-start', borderRadius: 999 }} onClick={() => onOpen(row.agencyId)}>
-        Open Onboarding
-      </Button>
+      <Dialog open={chatOpen} onClose={() => { setChatOpen(false); onChanged(); }} fullWidth maxWidth="sm">
+        <DialogTitle fontWeight={800} sx={{ pb: 0.5 }}>{row.agencyName}</DialogTitle>
+        <DialogContent>
+          {chatOpen && <RecordChat type="agency_onboarding" id={row.agencyId} to={row.employeeName || null} maxHeight={360} onChanged={onChanged} />}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => onOpen(row.agencyId)}>Open Onboarding</Button>
+          <Button onClick={() => { setChatOpen(false); onChanged(); }}>Close</Button>
+        </DialogActions>
+      </Dialog>
     </Paper>
   );
 }

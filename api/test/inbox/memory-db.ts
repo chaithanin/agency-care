@@ -16,17 +16,24 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   auditLog: { user: { table: 'user', from: 'userId', to: 'id' } },
   task: { assignedTo: { table: 'employee', from: 'assignedToId', to: 'id' }, agency: { table: 'agency', from: 'agencyId', to: 'id' } },
   lineContact: { roles: { table: 'lineContactRole', from: 'id', to: 'contactId', many: true } },
+  // the agencies a seller sees (common/customer-sight.ts)
+  agency: { assignments: { table: 'agencyAssignment', from: 'id', to: 'agencyId', many: true } },
 };
 const UNIQUE: Record<string, string[][]> = {
   inboxConversation: [['channel', 'accountId', 'contactId']], inboxMessage: [['externalId']], inboxFile: [['messageId']], inboxCard: [['pipelineId', 'subjectKey']],
-  waMessage: [['wamid']], task: [['sourceType', 'sourceId']],
+  waMessage: [['wamid']], task: [['sourceType', 'sourceId']], lineProfile: [['accountId', 'userId']],
 };
 const DEFAULTS: Record<string, () => Row> = {
   inboxConversation: () => ({
     name: null, pictureUrl: null, contactType: 'unknown', customerLeadId: null, agencyId: null, employeeId: null, assigneeId: null, status: 'open', resolvedAt: null, resolvedById: null,
-    reopenedAt: null, followUpAt: null, labels: [], blockedAt: null, deletedAt: null, lastInAt: null, lastText: null, lastDirection: 'in',
+    reopenedAt: null, followUpAt: null, labels: [], blockedAt: null, deletedAt: null, lastInAt: null, lastText: null, lastDirection: 'in', groupKind: null, leftAt: null,
   }),
-  inboxMessage: () => ({ externalId: null, type: 'text', text: null, status: null, sentById: null, raw: null }),
+  inboxMessage: () => ({ externalId: null, type: 'text', text: null, status: null, sentById: null, raw: null, senderId: null, senderName: null }),
+  lineAccount: () => ({
+    section: 'other', building: null, channelId: null, botUserId: null, botName: null, basicId: null, pictureUrl: null, secretCipher: null, tokenCipher: null, enabled: false,
+    lastCheckedAt: null, lastCheckOk: null, lastCheckMessage: null, lastEventAt: null, createdById: null, updatedById: null,
+  }),
+  lineProfile: () => ({ displayName: null, pictureUrl: null }),
   inboxCard: () => ({ customerLeadId: null, conversationId: null, stageAt: new Date() }),
   waMessage: () => ({ type: 'text', text: null, status: null, sentById: null, customerLeadId: null, raw: null }),
   customerLead: () => ({
@@ -34,7 +41,9 @@ const DEFAULTS: Record<string, () => Row> = {
     leadType: 'online', dataScope: 'operational', firstContactedAt: null, externalRecordId: null,
   }),
   task: () => ({ status: 'pending', priority: 'medium', description: null, dueDate: null, dueTime: null, assigneeIds: [], agencyId: null, customerLeadId: null, sourceType: null, sourceId: null }),
-  employee: () => ({ isActive: true, position: null, userId: null, lineUserId: null }),
+  employee: () => ({ isActive: true, position: null, userId: null, lineUserId: null, teamId: null }),
+  agencyAssignment: () => ({ isActive: true }),
+  booking: () => ({ deletedAt: null, saleId: null, closerId: null, createdById: null, leadId: null, agencyId: null }),
   user: () => ({ isActive: true }),
   respondIoContact: () => ({
     firstName: null, lastName: null, phone: null, email: null, profilePic: null, lifecycle: null, status: 'open', assigneeId: null, blocked: false, syncedAt: new Date(), messagesCheckedAt: null,
@@ -91,6 +100,10 @@ export class MemoryDb {
       if (k === 'OR') return all(v).some((w) => this.matches(table, row, w));
       if (k === 'NOT') return all(v).every((w) => !this.matches(table, row, w));
       const rel = RELATIONS[table]?.[k];
+      if (rel?.many) {
+        if (Object.keys(v ?? {}).join() !== 'some') throw new Error(`Relation filter on ${k} must use "some"`);
+        return (this.related(table, k, row) as Row[]).some((o) => this.matches(rel.table, o, v.some));
+      }
       if (rel) {
         if (Object.keys(v ?? {}).join() !== 'is') throw new Error(`Relation filter on ${k} must use "is"`);
         // Prisma reads "is: null" from the id itself, when the id is on this row
@@ -152,7 +165,8 @@ export class MemoryDb {
       if (a.distinct) rows = rows.filter((r, i) => rows.findIndex((x) => a.distinct.every((k: string) => same(x[k], r[k]))) === i);
       return rows.slice(a.skip ?? 0, a.take === undefined ? undefined : (a.skip ?? 0) + a.take);
     };
-    const put = (row: Row, data: Row) => { for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v; row.updatedAt = new Date(); return row; };
+    // as in Prisma, an updatedAt that is written is the one kept
+    const put = (row: Row, data: Row) => { for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v; row.updatedAt = data.updatedAt ?? new Date(); return row; };
     const must = (a: Row) => { const row = find(a)[0]; if (!row) throw Object.assign(new Error(`No ${table} to change`), { code: 'P2025' }); return row; };
     return {
       findMany: async (a: Row = {}) => find(a).map((r) => this.shape(table, r, a)),
@@ -243,10 +257,12 @@ export class MemoryDb {
   };
 
   /** The Inbox's two queries written in SQL: the labels in use, and the chats by what was said in them. */
-  $queryRaw = async (first: any): Promise<Row[]> => {
+  $queryRaw = async (first: any, ...params: any[]): Promise<Row[]> => {
     const text: string = (Array.isArray(first) ? first : first.strings).join('?');
     if (text.includes('unnest("labels")')) {
-      return [...new Set(this.rows.inboxConversation.filter((c) => !c.deletedAt).flatMap((c) => c.labels as string[]))].sort().map((label) => ({ label }));
+      // one inbox's labels (2026-12-10): ("contact_type" = 'agency') = <is it the Agency Inbox>
+      const space = text.includes(`("contact_type" = 'agency') = ?`) ? (c: Row) => (c.contactType === 'agency') === params[0] : () => true;
+      return [...new Set(this.rows.inboxConversation.filter((c) => !c.deletedAt && space(c)).flatMap((c) => c.labels as string[]))].sort().map((label) => ({ label }));
     }
     if (!text.includes('"inbox_messages" m') || !text.includes('"wa_messages" w')) throw new Error('The memory database does not know this query');
     const account = first.values.indexOf('respondio:'); // the same conditions, once for each table
