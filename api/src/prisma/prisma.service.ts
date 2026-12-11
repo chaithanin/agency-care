@@ -6254,6 +6254,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_target_id" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_call_status" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_campaign_target_id_idx" ON "call_history"("campaign_target_id")`).catch(() => {});
+    /**
+     * How many people are coming (owner, 2026-12-10: "how many people will attened under each
+     * agency"). One nullable column on the attempt that recorded the answer; every existing call reads
+     * as "headcount not given". A failure is logged: without the column every read of a call fails.
+     * To undo: ALTER TABLE "call_history" DROP COLUMN "campaign_guest_count".
+     */
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_guest_count" INTEGER`)
+      .catch((e) => this.logger.error(`Call guest count column: ${(e as Error).message}`));
     this.logger.log('Call campaign tables ready');
 
     /**

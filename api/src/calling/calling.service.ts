@@ -10,7 +10,7 @@ import { matchCallToAgency, otherPartyNumber, ourSideNumber } from './agency-pho
 import { foldCallGroups } from './call-stats.rules';
 import { AuditService } from '../audit/audit.service';
 import { recordAudit } from '../audit/audit-record';
-import { mayTagCall, readCampaignName, readDay, readResponse } from './call-campaign.rules';
+import { mayTagCall, readCampaignName, readDay, readResponse, takesGuestCount } from './call-campaign.rules';
 import { readCallStatus } from './special-task.rules';
 
 /**
@@ -474,7 +474,7 @@ export class CallingService {
       where: { id },
       select: {
         id: true, employeeId: true, createdById: true, campaignId: true, campaignResponse: true,
-        campaignCallStatus: true, campaignTargetId: true,
+        campaignCallStatus: true, campaignTargetId: true, campaignGuestCount: true,
       },
     });
     if (!call) throw new NotFoundException('Call not found');
@@ -493,8 +493,11 @@ export class CallingService {
         : sameCampaign ? call.campaignCallStatus : null;
     // A link to a listed customer belongs to that campaign's list: moving the call drops it.
     const campaignTargetId = sameCampaign ? call.campaignTargetId : null;
+    // A headcount (special tasks) goes with the answer it was told with, in this campaign: it is
+    // dropped when the call leaves the campaign or the answer is no longer Confirmed or Interested.
+    const dropGuests = call.campaignGuestCount != null && (!sameCampaign || !takesGuestCount(campaignResponse));
     const saved = await this.prisma.callHistory.update({
-      where: { id }, data: { campaignId, campaignResponse, campaignCallStatus, campaignTargetId },
+      where: { id }, data: { campaignId, campaignResponse, campaignCallStatus, campaignTargetId, ...(dropGuests ? { campaignGuestCount: null } : {}) },
     });
     recordAudit(this.audit, user.id, 'update', CALL_HISTORY_ENTITY, id, {
       before: { campaignId: call.campaignId, campaignResponse: call.campaignResponse, campaignCallStatus: call.campaignCallStatus },

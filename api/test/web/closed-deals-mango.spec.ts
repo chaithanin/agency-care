@@ -124,6 +124,8 @@ describe('the page', () => {
     expect(headers).not.toBeNull();
     const count = (headers![0].match(/'/g) ?? []).length / 2;
     expect(count).toBe(14);
-    expect(PAGE).toMatch(/TableSkeleton cols=\{canManage \? 15 : 14\}/);
+    // plus the running number in front (2026-12-09), plus Restore for managers
+    expect(PAGE).toContain('<RowNoHead />');
+    expect(PAGE).toMatch(/TableSkeleton cols=\{canManage \? 16 : 15\}/);
   });
 });

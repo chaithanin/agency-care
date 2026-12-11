@@ -192,8 +192,10 @@ const HARMONIA_DEAL: Deal = {
   closerId: null,
 };
 
-function harness(o: { deals?: Deal[]; visible?: boolean; visit?: Record<string, any> } = {}) {
+function harness(o: { deals?: Deal[]; visible?: boolean; visit?: Record<string, any>; mango?: Record<string, any>[]; leads?: Record<string, any>[] } = {}) {
   const deals = o.deals ?? [HARMONIA_DEAL];
+  const mango = o.mango ?? [];
+  const leads = o.leads ?? [];
   const created: any[] = [];
   const updated: any[] = [];
   const bookingWheres: any[] = [];
@@ -219,10 +221,15 @@ function harness(o: { deals?: Deal[]; visible?: boolean; visit?: Record<string, 
       }),
     },
     customerLead: {
-      findMany: jest.fn(async () => []),
-      findFirst: jest.fn(async () => null),
+      findMany: jest.fn(async () => leads),
+      findFirst: jest.fn(async ({ where }: any) => leads.find((l) => l.id === where?.id) ?? null),
       update: jest.fn(async () => ({})),
     },
+    mangoSale: {
+      findMany: jest.fn(async ({ where }: any) => (where?.OR && !where.AND ? mango.filter((r) => where.OR.some((k: any) => k.maincode === r.maincode && k.docno === r.docno)) : mango)),
+      findUnique: jest.fn(async ({ where }: any) => mango.find((r) => r.maincode === where.maincode_docno.maincode && r.docno === where.maincode_docno.docno) ?? null),
+    },
+    sellerNameLink: { findMany: jest.fn(async () => []) },
     officeVisit: {
       count: jest.fn(async () => 0),
       create: jest.fn(async ({ data }: any) => { created.push(data); return { id: 'v1', ...data }; }),
@@ -367,9 +374,16 @@ describe('update', () => {
   });
 
   it('NEGATIVE - a NEW unit on an edit is checked like on create', async () => {
-    const { svc, m } = harness({ visit: { ...STORED, bookingId: null }, visible: false });
+    // a visit of another customer: the deal is neither this salesperson's nor this customer's
+    const { svc, m } = harness({ visit: { ...STORED, bookingId: null, leadId: 'L1', customerName: 'Ms Other' }, visible: false });
     await expect(svc.update('v1', 's1', 'sales', { bookingId: 'd1' }, SALES)).rejects.toBeInstanceOf(ForbiddenException);
     expect(m.officeVisit.update).not.toHaveBeenCalled();
+  });
+
+  it('CONTROL - the visit\'s own customer\'s deal can be linked by whoever records the visit (2026-12-10)', async () => {
+    const { svc, updated } = harness({ visit: { ...STORED, bookingId: null }, visible: false });
+    await svc.update('v1', 's1', 'sales', { bookingId: 'd1' }, SALES);
+    expect(updated[0].bookingId).toBe('d1');
   });
 
   it('NEGATIVE - an edit cannot store a purpose that is not on the list', async () => {
@@ -411,10 +425,11 @@ describe('purchased units - the searchable dropdown', () => {
     expect(firstWord).toContain('"projectId":{"in":["p1"]}'); // the project table's name, not only the typed one
   });
 
-  it('with no search, the visit\'s own customer\'s units', async () => {
+  it('with no search, the visit\'s own customer\'s units - and nobody else\'s recent deals', async () => {
     const { svc, bookingWheres } = harness();
     await svc.purchasedUnits(MANAGER, '', 'L9');
-    expect(bookingWheres[0].AND).toContainEqual({ leadId: 'L9' });
+    expect(bookingWheres).toHaveLength(1);
+    expect(bookingWheres[0].AND).toContainEqual({ OR: [{ leadId: { in: ['L9'] } }] });
   });
 
   it('reads the project from the project table and the type from the linked unit', async () => {
@@ -442,6 +457,128 @@ describe('purchased units - the searchable dropdown', () => {
   });
 });
 
+// ── 2026-12-10: the dropdown did not find the customer's unit ─────────────────
+
+const MANGO_SALE = {
+  maincode: 'MG1', docno: 'BK6512001', bookNumber: 'BK6512001', contractNumber: null, projectName: 'LOVE IT WONGAMAT',
+  unitCode: 'LIW-B320', room: '320', building: 'B', roomType: '1 Bedroom', customerName: 'MR. GLEB ZHURAVLEV', saleName: 'Ploy',
+  bookDate: new Date('2026-03-01'), contractDate: new Date('2026-04-01'), transferDate: null, cancelled: false,
+};
+const GLEB_LEAD = { id: 'L7', name: 'Gleb Zhuravlev', phone: '+7 916 123 45 67', mobile: null };
+const PLOY = { id: 'u2', role: 'sales' } as any; // Mango's "Ploy" is this account (see the harness's users)
+
+describe('the visit\'s customer\'s units, whoever records the visit', () => {
+  it('a deal with no lead is found by the customer\'s phone - and the person need not be on it', async () => {
+    const noLead: Deal = { ...HARMONIA_DEAL, id: 'd3', bookingNo: 'BK-0099', leadId: null, customerName: 'K. Old', customerPhone: '081-111-1111' };
+    const other: Deal = { ...HARMONIA_DEAL, id: 'd4', bookingNo: 'BK-0100', leadId: 'L5', customerName: 'Ms Other', customerPhone: '0899999999' };
+    const { svc, bookingWheres } = harness({ deals: [other, noLead] });
+    const units = await svc.purchasedUnits(SALES, '', undefined, 'Somebody', '0811111111');
+    expect(units.map((u) => u.bookingId)).toEqual(['d3']);
+    // the customer's deals are not narrowed to this salesperson's
+    expect(JSON.stringify(bookingWheres[0])).not.toContain('"saleId":"s1"');
+  });
+
+  it('the customer\'s units come before other matches, so the cap cannot push them out', async () => {
+    const other: Deal = { ...HARMONIA_DEAL, id: 'd4', bookingNo: 'BK-0100', leadId: 'L5', customerName: 'Ms Other', customerPhone: '0899999999' };
+    const { svc } = harness({ deals: [other, HARMONIA_DEAL] });
+    const units = await svc.purchasedUnits(MANAGER, 'harmonia', 'L9');
+    expect(units.map((u) => u.bookingId)).toEqual(['d1', 'd4']);
+  });
+
+  it('a sale only Mango has is offered, labelled as Mango\'s - found by the customer\'s name', async () => {
+    const { svc } = harness({ deals: [], mango: [MANGO_SALE], leads: [GLEB_LEAD] });
+    const [u, ...rest] = await svc.purchasedUnits(SALES, '', 'L7');
+    expect(rest).toEqual([]);
+    expect(u).toMatchObject({
+      bookingId: 'mango:MG1:BK6512001', source: 'mango', bookingNo: 'BK6512001', purchaseStatus: 'purchased',
+      label: 'LOVE IT WONGAMAT · Unit B320 · 1 Bedroom · Mango',
+    });
+  });
+
+  it('management finds a Mango sale by its room; the seller finds their own', async () => {
+    const a = harness({ deals: [], mango: [MANGO_SALE] });
+    expect((await a.svc.purchasedUnits(MANAGER, 'B320')).map((u) => u.source)).toEqual(['mango']);
+    const b = harness({ deals: [], mango: [MANGO_SALE] });
+    expect(await b.svc.purchasedUnits(PLOY, 'B320')).toHaveLength(1);
+  });
+
+  it('NEGATIVE - anybody else cannot list other customers\' Mango sales by typing, nor by part of a name', async () => {
+    const a = harness({ deals: [], mango: [MANGO_SALE] });
+    expect(await a.svc.purchasedUnits(SALES, 'B320')).toEqual([]);
+    const b = harness({ deals: [], mango: [MANGO_SALE] });
+    expect(await b.svc.purchasedUnits(SALES, 'gleb', undefined, 'Gleb')).toEqual([]);
+  });
+
+  it('a Mango sale that is a listed deal is shown once, as the deal', async () => {
+    const { svc } = harness({ mango: [{ ...MANGO_SALE, contractNumber: 'BK-0042' }] });
+    const units = await svc.purchasedUnits(MANAGER, 'harmonia');
+    expect(units.map((u) => u.bookingId)).toEqual(['d1']);
+  });
+});
+
+describe('saving a Mango sale as the purchased unit', () => {
+  const KEY = 'mango:MG1:BK6512001';
+  const STORED_TEXT = 'LOVE IT WONGAMAT B320 [Mango MG1/BK6512001]';
+
+  it('create: written to the visit\'s Unit, never to bookingId - and read back as the unit picked', async () => {
+    const { svc, created } = harness({ deals: [], mango: [MANGO_SALE] });
+    const r: any = await svc.create('m1', { ...OLD, bookingId: KEY, note: 'Paid' }, MANAGER);
+    expect(created[0]).toMatchObject({ bookingId: null, unitNo: STORED_TEXT });
+    expect(r.purchasedUnit).toMatchObject({ bookingId: KEY, source: 'mango', label: 'LOVE IT WONGAMAT · Unit B320 · 1 Bedroom · Mango' });
+  });
+
+  it('create: the visit\'s customer\'s sale can be picked by whoever records the visit', async () => {
+    const { svc, created } = harness({ deals: [], mango: [MANGO_SALE] });
+    await svc.create('s1', { ...OLD, customerName: 'Gleb Zhuravlev', bookingId: KEY, note: 'x' }, SALES);
+    expect(created[0].unitNo).toBe(STORED_TEXT);
+  });
+
+  it('NEGATIVE - somebody else\'s sale to somebody else, a cancelled sale, a sale gone, another kind of visit', async () => {
+    const a = harness({ deals: [], mango: [MANGO_SALE] });
+    await expect(a.svc.create('s1', { ...OLD, bookingId: KEY, note: 'x' }, SALES)).rejects.toBeInstanceOf(ForbiddenException);
+    const b = harness({ deals: [], mango: [{ ...MANGO_SALE, cancelled: true }] });
+    await expect(b.svc.create('m1', { ...OLD, bookingId: KEY, note: 'x' }, MANAGER)).rejects.toThrow(/cancelled in Mango/);
+    const c = harness({ deals: [], mango: [] });
+    await expect(c.svc.create('m1', { ...OLD, bookingId: KEY, note: 'x' }, MANAGER)).rejects.toThrow(/no longer in Mango/);
+    const d = harness({ deals: [], mango: [MANGO_SALE] });
+    await expect(d.svc.create('m1', { purpose: 'agency_appointment', customerName: 'X', bookingId: KEY }, MANAGER)).rejects.toBeInstanceOf(BadRequestException);
+    for (const h of [a, b, c, d]) expect(h.m.officeVisit.create).not.toHaveBeenCalled();
+  });
+
+  const VISIT = {
+    id: 'v1', visitNo: 'OV-1', purpose: 'old_customer', customerKind: 'existing', createdById: 'm1', saleId: 's1', saleIds: ['s1'],
+    bookingId: null, unitNo: STORED_TEXT, leadId: null, customerName: 'Someone', note: 'Report', result: null,
+    customerPurposes: ['make_payment'], customerPurposeOther: null, followUpRequired: false, followUpResponsibleId: null,
+    nextAction: null, nextVisitDate: null, nextPlanStatus: null, deletedAt: null, visitType: null,
+  };
+
+  it('update: the sale already on the visit is not re-judged, so the report can still be corrected', async () => {
+    const { svc, m, updated } = harness({ deals: [], mango: [MANGO_SALE], visit: VISIT });
+    await svc.update('v1', 's1', 'sales', { bookingId: KEY, note: 'Corrected' }, SALES);
+    expect(m.mangoSale.findUnique).not.toHaveBeenCalled();
+    expect(updated[0]).toMatchObject({ bookingId: null, note: 'Corrected' });
+    expect(updated[0]).not.toHaveProperty('unitNo');
+  });
+
+  it('update: picking a deal, picking no unit, or switching to New Customer takes the Mango unit away', async () => {
+    const a = harness({ visit: VISIT });
+    await a.svc.update('v1', 'm1', 'manager', { bookingId: 'd1' }, MANAGER);
+    expect(a.updated[0]).toMatchObject({ bookingId: 'd1', unitNo: null });
+    const b = harness({ visit: VISIT });
+    await b.svc.update('v1', 'm1', 'manager', { bookingId: null }, MANAGER);
+    expect(b.updated[0]).toMatchObject({ bookingId: null, unitNo: null });
+    const c = harness({ visit: VISIT });
+    await c.svc.update('v1', 'm1', 'manager', { customerKind: 'new' }, MANAGER);
+    expect(c.updated[0]).toMatchObject({ unitNo: null });
+  });
+
+  it('the report reads a sale that has left Mango as it was stored, marked as gone', async () => {
+    const { svc } = harness({ deals: [], mango: [], visit: VISIT });
+    const r: any = await svc.findOne('v1');
+    expect(r.purchasedUnit).toMatchObject({ bookingId: KEY, unit: 'LOVE IT WONGAMAT B320', dealDeleted: true, source: 'mango' });
+  });
+});
+
 describe('the report filters', () => {
   it('New / Old, purpose, and the purchased unit\'s project', async () => {
     const { svc, m } = harness({ deals: [HARMONIA_DEAL] });
@@ -449,7 +586,11 @@ describe('the report filters', () => {
     const where = m.officeVisit.findMany.mock.calls[0][0].where;
     expect(where.customerKind).toBe('existing');
     expect(where.customerPurposes).toEqual({ has: 'make_payment' });
-    expect(where.bookingId).toEqual({ in: ['d1'] });
+    // the deals found, or a Mango sale whose unit text names the project (2026-12-10)
+    expect(where.AND).toContainEqual({ OR: [
+      { bookingId: { in: ['d1'] } },
+      { AND: [{ unitNo: { contains: '[Mango ' } }, { unitNo: { contains: 'Harmonia', mode: 'insensitive' } }] },
+    ] });
   });
 
   it('"Not answered" finds the walk-ins nobody marked New or Old', async () => {
