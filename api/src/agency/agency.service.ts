@@ -48,9 +48,11 @@ import {
   unpricedOpenDeals,
 } from './relationship.rules';
 import {
-  SALE_DATE_BASIS, STAFF_SALES_BASIS, agentNamedWhere, byAgency, countsByAgency, hasAnyFigure, masterFigures,
-  staffSalesOf, wonDealFigures, type MasterFigures, type WonDealRow,
+  MASTER_BASIS, MASTER_RECORDS_MAX, SALE_DATE_BASIS, STAFF_SALES_BASIS, agentNamedWhere, byAgency, countsByAgency,
+  dealProjectName, hasAnyFigure, masterFigures, masterWhere, saleDateOf, staffSalesOf, wonDealFigures,
+  type ContactKind, type MasterFigures, type MasterRecordKind, type MasterRecordPerson, type MasterRecordRow, type WonDealRow,
 } from './agency-master.rules';
+import { bangkokDayOf, calendarDayOf, dayInPeriod, type MasterPeriod } from './master-period.rules';
 
 /**
  * What the "with us" figures read from a won deal - the agency page, the Master Agency list and the
@@ -1013,42 +1015,67 @@ export class AgencyService {
    * Management only (the controller), like the list itself: it is every agency's figures side by
    * side, which the owner called confidential. An agency with nothing to show is left out of the
    * answer rather than sent as a row of zeros; the page reads a missing agency as zeros.
+   *
+   * Over a period (2026-12-10, Agencies → Scores: "a from–to date search", "all years, a single
+   * year, or several years"): the same conditions with the period's dates added (`masterWhere`,
+   * master-period.rules), still in ten queries. No period is all time, exactly as before. A won deal
+   * is placed by the day it was sold; one with no date is counted under all time only, and
+   * `undatedWonLeftOut` says how many a period could not place. `lastContact` is the latest contact
+   * of any kind in the period - the Scores page's "no contact for N days".
    */
-  async masterStats() {
+  async masterStats(period: MasterPeriod | null = null) {
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
     const anyAgency = { not: null } as const;
+    const w = masterWhere(anyAgency, period);
     const [won, visits, callText, phone, office, attended, withVisit, leads] = await Promise.all([
       wonKeys.length
-        ? this.prisma.booking.findMany({
-            where: { agencyId: anyAgency, deletedAt: null, status: { in: wonKeys } },
-            select: { agencyId: true, ...WON_DEAL_SELECT },
-          })
+        ? this.prisma.booking.findMany({ where: w.won(wonKeys), select: { agencyId: true, ...WON_DEAL_SELECT } })
         : Promise.resolve([]),
-      this.prisma.visitPlan.groupBy({ by: ['agencyId'], where: physicalVisitWhere(), _count: { _all: true }, _max: { planDate: true } }),
-      this.prisma.visitPlan.groupBy({ by: ['agencyId'], where: callTextWhere(), _count: { _all: true } }),
-      this.prisma.callHistory.groupBy({ by: ['agencyId'], where: phoneCallsWeMadeWhere(anyAgency), _count: { _all: true } }),
-      this.prisma.officeVisit.groupBy({ by: ['agencyId'], where: officeVisitsOfAgencyWhere(anyAgency), _count: { _all: true } }),
-      this.prisma.appointment.findMany({
-        where: { agencyId: anyAgency, deletedAt: null, status: { in: [...ATTENDED_APPOINTMENT_STATUSES] } },
-        select: { id: true, agencyId: true },
-      }),
+      this.prisma.visitPlan.groupBy({ by: ['agencyId'], where: w.visits, _count: { _all: true }, _max: { planDate: true } }),
+      this.prisma.visitPlan.groupBy({ by: ['agencyId'], where: w.callText, _count: { _all: true }, _max: { planDate: true } }),
+      this.prisma.callHistory.groupBy({ by: ['agencyId'], where: w.phone, _count: { _all: true }, _max: { startedAt: true, createdAt: true } }),
+      this.prisma.officeVisit.groupBy({ by: ['agencyId'], where: w.office, _count: { _all: true }, _max: { visitAt: true } }),
+      this.prisma.appointment.findMany({ where: w.attended, select: { id: true, agencyId: true, apptDate: true } }),
       this.prisma.officeVisit.findMany({ where: { deletedAt: null, appointmentId: anyAgency }, select: { appointmentId: true } }),
-      this.prisma.customerLead.groupBy({ by: ['agencyId'], where: { agencyId: anyAgency }, _count: { _all: true } }),
+      this.prisma.customerLead.groupBy({ by: ['agencyId'], where: w.leads, _count: { _all: true }, _max: { createdAt: true } }),
     ]);
 
-    // `plan_date` is a calendar date (UTC midnight), so its day is the UTC one.
+    // A won deal belongs to the period it was SOLD in (SALE_DATE_BASIS). Undated: all time only.
+    const allWon = won as WonDealRow[];
+    const wonInPeriod = period ? allWon.filter((d) => dayInPeriod(saleDateOf(d)?.date, period)) : allWon;
+    const undatedWonLeftOut = period ? allWon.filter((d) => !saleDateOf(d)).length : 0;
+
+    // `plan_date` and `appt_date` are calendar dates (UTC midnight), so their day is the UTC one;
+    // the other columns are instants, read as Bangkok days.
     const lastVisitWeMade = new Map<string, string>();
     for (const g of visits) {
       const d = g._max?.planDate;
       if (g.agencyId && d) lastVisitWeMade.set(g.agencyId, new Date(d).toISOString().slice(0, 10));
     }
     const attendedAppointments = new Map<string, string[]>();
+    const lastAppointment = new Map<string, string>();
     for (const a of attended) {
       if (!a.agencyId) continue;
       attendedAppointments.set(a.agencyId, [...(attendedAppointments.get(a.agencyId) ?? []), a.id]);
+      const day = calendarDayOf(a.apptDate);
+      if (day && day > (lastAppointment.get(a.agencyId) ?? '')) lastAppointment.set(a.agencyId, day);
     }
+    // The latest day of each kind of contact, in lastContactOf's order (a tie is named by the first).
+    const lastContacts = new Map<string, { kind: ContactKind; date: string | null }[]>();
+    const contact = (agencyId: string | null, kind: ContactKind, date: string | null) => {
+      if (!agencyId || !date) return;
+      lastContacts.set(agencyId, [...(lastContacts.get(agencyId) ?? []), { kind, date }]);
+    };
+    for (const [id, day] of lastVisitWeMade) contact(id, 'visit', day);
+    for (const g of callText) contact(g.agencyId, 'call_text', calendarDayOf(g._max?.planDate));
+    // a phone call is dated by when it was made; the phone's upload time only when it sent none
+    for (const g of phone) contact(g.agencyId, 'phone_call', bangkokDayOf(g._max?.startedAt ?? g._max?.createdAt));
+    for (const g of office) contact(g.agencyId, 'visited_us', bangkokDayOf(g._max?.visitAt));
+    for (const [id, day] of lastAppointment) contact(id, 'visited_us', day);
+    for (const g of leads) contact(g.agencyId, 'customer', bangkokDayOf(g._max?.createdAt));
+
     const inputs = {
-      wonDeals: byAgency(await this.withProjectNames(won as WonDealRow[])),
+      wonDeals: byAgency(await this.withProjectNames(wonInPeriod)),
       visitsWeMade: countsByAgency(visits),
       lastVisitWeMade,
       callTextActivities: countsByAgency(callText),
@@ -1057,6 +1084,7 @@ export class AgencyService {
       attendedAppointments,
       appointmentIdsWithOfficeVisit: new Set(withVisit.map((v) => v.appointmentId).filter((x): x is string => !!x)),
       customersBrought: countsByAgency(leads),
+      lastContacts,
     };
     const ids = new Set<string>([
       ...inputs.wonDeals.keys(), ...inputs.visitsWeMade.keys(), ...inputs.callTextActivities.keys(),
@@ -1070,14 +1098,190 @@ export class AgencyService {
     }
     return {
       agencies,
-      basis: {
-        units: 'Won deals only, a deal counting its number of units. A held or cancelled unit is not a sale.',
-        saleDate: SALE_DATE_BASIS,
-        visits: 'Completed visits to the agency, not Call / Text activities.',
-        calls: PHONE_CALLS_BASIS,
-        customers: 'Leads registered to the agency.',
-      },
+      period: period ? { label: period.label, windows: period.windows } : null,
+      undatedWonLeftOut,
+      basis: MASTER_BASIS,
     };
+  }
+
+  /**
+   * The records behind one of an agency's master figures, over the same period (2026-12-10,
+   * Agencies → Scores: "every number clickable, opening the records behind it", "showing who did
+   * it, with faces").
+   *
+   * Read with the SAME conditions the figure was counted with (`masterWhere`), so the list holds
+   * exactly as many rows as the number said - for "calls" the Call / Text activities and the phone
+   * calls together, for "visitedUs" the office visits and the attended appointments without one.
+   * Each row names the people on it by the ids the record holds (employee or login), for their faces.
+   * Capped at MASTER_RECORDS_MAX rows, newest first; `truncated` says when the cap bit.
+   */
+  async masterRecords(agencyId: string, kind: MasterRecordKind, period: MasterPeriod | null = null) {
+    const w = masterWhere(agencyId, period);
+    const take = MASTER_RECORDS_MAX + 1;
+    const person = { select: { id: true, name: true, userId: true } } as const;
+    const empRef = (e: { id: string; name: string; userId: string | null } | null | undefined): MasterRecordPerson[] =>
+      e ? [{ name: e.name, employeeId: e.id, userId: e.userId }] : [];
+    let rows: MasterRecordRow[] = [];
+
+    if (kind === 'visits' || kind === 'calls') {
+      const plans = await this.prisma.visitPlan.findMany({
+        where: kind === 'visits' ? w.visits : w.callText,
+        select: {
+          id: true, planDate: true, planTime: true, workflowTemplate: true, actionType: true, purpose: true, outcome: true,
+          communicationType: true, communicationPlatform: true,
+          employee: person,
+          attendees: { select: { employee: person } },
+          report: { select: { summary: true } },
+        },
+        orderBy: [{ planDate: 'desc' }, { createdAt: 'desc' }],
+        take,
+      });
+      rows = plans.map((p) => ({
+        id: p.id,
+        source: 'plan',
+        date: calendarDayOf(p.planDate),
+        time: p.planTime ?? null,
+        type: kind === 'visits' ? 'Visit' : p.communicationType === 'text' ? 'Text' : 'Call',
+        who: [...empRef(p.employee), ...p.attendees.flatMap((a) => empRef(a.employee))],
+        title: kind === 'calls'
+          ? [p.communicationType === 'text' ? 'Text' : 'Call', p.communicationPlatform].filter(Boolean).join(' · ')
+          : (p.purpose?.length ? p.purpose.join(', ') : p.actionType) || 'Visit',
+        detail: p.report?.summary ?? null,
+        outcome: p.outcome ?? null,
+      }));
+      if (kind === 'calls') {
+        const calls = await this.prisma.callHistory.findMany({
+          where: w.phone,
+          select: { id: true, employeeId: true, contactName: true, startedAt: true, createdAt: true, durationSec: true },
+          orderBy: { createdAt: 'desc' },
+          take,
+        });
+        const emps = await this.employeesById(calls.map((c) => c.employeeId));
+        rows.push(...calls.map((c): MasterRecordRow => {
+          const at = c.startedAt ?? c.createdAt;
+          return {
+            id: c.id,
+            source: 'phone_call',
+            date: bangkokDayOf(at),
+            time: at ? at.toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }) : null,
+            type: 'Phone call',
+            who: empRef(c.employeeId ? emps.get(c.employeeId) : null),
+            title: c.contactName ? `Phone call to ${c.contactName}` : 'Phone call',
+            detail: c.durationSec != null ? `${Math.floor(c.durationSec / 60)} min ${c.durationSec % 60} s` : null,
+            outcome: null,
+          };
+        }));
+      }
+    } else if (kind === 'customers') {
+      const leads = await this.prisma.customerLead.findMany({
+        where: w.leads,
+        select: { id: true, name: true, createdAt: true, ownerIds: true, ownerName: true, primaryType: true, status: true, leadType: true },
+        orderBy: { createdAt: 'desc' },
+        take,
+      });
+      const emps = await this.employeesById(leads.flatMap((l) => l.ownerIds ?? []));
+      rows = leads.map((l) => {
+        const owners = (l.ownerIds ?? []).flatMap((id) => empRef(emps.get(id)));
+        return {
+          id: l.id,
+          source: 'customer',
+          date: bangkokDayOf(l.createdAt),
+          time: null,
+          type: 'Customer',
+          who: owners.length ? owners : l.ownerName ? [{ name: l.ownerName }] : [],
+          title: l.name,
+          detail: [l.primaryType, l.leadType].filter(Boolean).join(' · ') || null,
+          outcome: l.status ?? null,
+        };
+      });
+    } else if (kind === 'units') {
+      const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
+      const deals = wonKeys.length
+        ? await this.prisma.booking.findMany({
+            where: w.won(wonKeys),
+            select: { ...WON_DEAL_SELECT, id: true, bookingNo: true, saleId: true, customerName: true, agentName: true },
+          })
+        : [];
+      const named = await this.withProjectNames(deals);
+      const users = await this.usersById(named.map((d) => d.saleId));
+      rows = named
+        .map((d) => ({ d, on: saleDateOf(d) }))
+        .filter(({ on }) => !period || dayInPeriod(on?.date, period))
+        .map(({ d, on }): MasterRecordRow => ({
+          id: d.id,
+          source: 'deal',
+          date: on?.date ?? null,
+          time: null,
+          type: 'Sale',
+          who: d.saleId && users.get(d.saleId) ? [{ name: users.get(d.saleId) as string, userId: d.saleId }] : [],
+          title: [dealProjectName(d), d.unit ? `unit ${d.unit}` : null, `${d.unitCount ?? 1} unit${(d.unitCount ?? 1) === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+          detail: [d.bookingNo, d.customerName, d.agentName ? `agent ${d.agentName}` : null, on ? `dated by ${on.basis}` : 'no sale date recorded'].filter(Boolean).join(' · '),
+          outcome: null,
+          units: d.unitCount ?? 1,
+        }))
+        .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+    } else {
+      const [visits, appts] = await Promise.all([
+        this.prisma.officeVisit.findMany({
+          where: w.office,
+          select: { id: true, visitAt: true, customerName: true, purpose: true, saleId: true, saleIds: true },
+          orderBy: { visitAt: 'desc' },
+          take,
+        }),
+        this.prisma.appointment.findMany({
+          where: w.attended,
+          select: { id: true, apptDate: true, customerName: true, status: true, saleId: true },
+          orderBy: { apptDate: 'desc' },
+          take,
+        }),
+      ]);
+      const linked = appts.length
+        ? new Set((await this.prisma.officeVisit.findMany({
+            where: { deletedAt: null, appointmentId: { in: appts.map((a) => a.id) } },
+            select: { appointmentId: true },
+          })).map((v) => v.appointmentId))
+        : new Set<string | null>();
+      const users = await this.usersById([...visits.flatMap((v) => [v.saleId, ...(v.saleIds ?? [])]), ...appts.map((a) => a.saleId)]);
+      const userRefs = (ids: (string | null | undefined)[]): MasterRecordPerson[] =>
+        [...new Set(ids.filter((x): x is string => !!x))].flatMap((id) => (users.get(id) ? [{ name: users.get(id) as string, userId: id }] : []));
+      rows = [
+        ...visits.map((v): MasterRecordRow => ({
+          id: v.id, source: 'office_visit', date: bangkokDayOf(v.visitAt), time: null, type: 'Office visit',
+          who: userRefs([v.saleId, ...(v.saleIds ?? [])]), title: v.customerName, detail: v.purpose ?? null, outcome: null,
+        })),
+        // an appointment whose arrival made an office visit is that visit, listed once (theyVisitedUsCount)
+        ...appts.filter((a) => !linked.has(a.id)).map((a): MasterRecordRow => ({
+          id: a.id, source: 'appointment', date: calendarDayOf(a.apptDate), time: null, type: 'Appointment',
+          who: userRefs([a.saleId]), title: a.customerName || 'Appointment', detail: null, outcome: a.status,
+        })),
+      ].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+    }
+
+    const sorted = rows.sort((a, b) => `${b.date ?? ''}${b.time ?? ''}`.localeCompare(`${a.date ?? ''}${a.time ?? ''}`));
+    return {
+      agencyId,
+      kind,
+      period: period ? { label: period.label, windows: period.windows } : null,
+      truncated: sorted.length > MASTER_RECORDS_MAX,
+      rows: sorted.slice(0, MASTER_RECORDS_MAX),
+      basis: MASTER_BASIS,
+    };
+  }
+
+  /** Employees by id, as much as a face needs - one query for every id given. */
+  private async employeesById(ids: (string | null | undefined)[]) {
+    const list = [...new Set(ids.filter((x): x is string => !!x))];
+    const rows = list.length
+      ? await this.prisma.employee.findMany({ where: { id: { in: list } }, select: { id: true, name: true, userId: true } })
+      : [];
+    return new Map(rows.map((e) => [e.id, e]));
+  }
+
+  /** Logins by id, as names - one query for every id given. */
+  private async usersById(ids: (string | null | undefined)[]) {
+    const list = [...new Set(ids.filter((x): x is string => !!x))];
+    const rows = list.length ? await this.prisma.user.findMany({ where: { id: { in: list } }, select: { id: true, name: true } }) : [];
+    return new Map(rows.map((u) => [u.id, u.name]));
   }
 
   /**

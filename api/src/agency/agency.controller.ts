@@ -9,6 +9,7 @@ import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { StorageService } from '../storage/storage.service';
 import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from './agency-approval.rules';
+import { readMasterPeriod } from './master-period.rules';
 
 @Controller('agencies')
 export class AgencyController {
@@ -232,8 +233,10 @@ export class AgencyController {
    */
   @Roles('manager', 'super_admin', 'admin')
   @Get('master-stats')
-  masterStats() {
-    return this.service.masterStats();
+  masterStats(@Query('from') from?: string, @Query('to') to?: string, @Query('years') years?: string) {
+    // `?years=2024,2026` or `?from=&to=` counts the same figures over that period (2026-12-10,
+    // Agencies → Scores); neither is all time, as the list has always asked for.
+    return this.service.masterStats(readMasterPeriod({ from, to, years }));
   }
 
   /**

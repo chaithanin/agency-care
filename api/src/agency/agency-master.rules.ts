@@ -1,7 +1,12 @@
 import type { Prisma } from '@prisma/client';
 import { splitValues, type DealKindFields } from '../deals/deal-kind';
 import { bangkokToday } from '../common/day-range';
-import { theyVisitedUsCount } from './relationship.rules';
+import { callTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
+import {
+  ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, phoneCallsWeMadeWhere, theyVisitedUsCount,
+  type AgencyIdFilter,
+} from './relationship.rules';
+import { callMadeIn, dateOnlyIn, instantIn, type MasterPeriod } from './master-period.rules';
 
 /**
  * What an agency has done with us, for every agency at once (owner, 2026-12-10, Master Agency:
@@ -141,6 +146,102 @@ export function countsByAgency(
   return out;
 }
 
+/**
+ * The `where` of every master figure, for every agency (`{ not: null }`) or one (its id), over a
+ * period or all time (2026-12-10, Agencies → Scores).
+ *
+ * The list's grouped counts and the rows behind one of its numbers are both read with these, so a
+ * figure and the list it opens cannot disagree. With no period the conditions are exactly the ones
+ * the list has counted with since it was made; a period only adds its dates (master-period.rules).
+ *
+ * Won deals are not here: a deal is placed in a period by the day it was sold, which is read from
+ * three columns in order (SALE_DATE_BASIS), so it is done on the rows (`saleDateOf`), not in SQL.
+ */
+export function masterWhere(agencyId: AgencyIdFilter, period: MasterPeriod | null = null) {
+  // `visit_plans.agency_id` is never null: "every agency" is no condition at all there.
+  const planAgency: Prisma.VisitPlanWhereInput = typeof agencyId === 'object' && 'not' in agencyId ? {} : { agencyId };
+  const within = <T extends object>(base: T, ...more: Record<string, unknown>[]): T => {
+    const extra = more.filter((m) => Object.keys(m).length);
+    return extra.length ? ({ AND: [base, ...extra] } as T) : base;
+  };
+  return {
+    visits: within<Prisma.VisitPlanWhereInput>(physicalVisitWhere(), planAgency, dateOnlyIn('planDate', period)),
+    callText: within<Prisma.VisitPlanWhereInput>(callTextWhere(), planAgency, dateOnlyIn('planDate', period)),
+    phone: within<Prisma.CallHistoryWhereInput>(phoneCallsWeMadeWhere(agencyId), callMadeIn(period)),
+    office: within<Prisma.OfficeVisitWhereInput>(officeVisitsOfAgencyWhere(agencyId), instantIn('visitAt', period)),
+    attended: within<Prisma.AppointmentWhereInput>(
+      { agencyId, deletedAt: null, status: { in: [...ATTENDED_APPOINTMENT_STATUSES] } },
+      dateOnlyIn('apptDate', period),
+    ),
+    leads: within<Prisma.CustomerLeadWhereInput>({ agencyId }, instantIn('createdAt', period)),
+    won: (wonKeys: string[]): Prisma.BookingWhereInput => ({ agencyId, deletedAt: null, status: { in: wonKeys } }),
+  };
+}
+
+/** What each master figure counts, in words - sent with every answer that carries the figures. */
+export const MASTER_BASIS = {
+  units: 'Won deals only, a deal counting its number of units. A held or cancelled unit is not a sale.',
+  saleDate: SALE_DATE_BASIS,
+  visits: 'Completed visits to the agency, not Call / Text activities.',
+  calls: PHONE_CALLS_BASIS,
+  customers: 'Leads registered to the agency.',
+  visitedUs: 'Office visits of the agency, plus attended appointments that have no office visit of their own.',
+  lastContact: 'The latest visit, Call / Text, phone call, visit to us, customer brought or sale.',
+} as const;
+
+/** The figures whose records can be opened (`AgencyService.masterRecords`). */
+export const MASTER_RECORD_KINDS = ['visits', 'calls', 'customers', 'units', 'visitedUs'] as const;
+export type MasterRecordKind = (typeof MASTER_RECORD_KINDS)[number];
+export const isMasterRecordKind = (v: unknown): v is MasterRecordKind => (MASTER_RECORD_KINDS as readonly unknown[]).includes(v);
+
+/** The most rows one figure's list returns; the answer says when there were more. */
+export const MASTER_RECORDS_MAX = 500;
+
+/** A person on a record, by the id the record holds - an Employee for plans and calls, a login for deals. */
+export interface MasterRecordPerson {
+  name: string;
+  employeeId?: string | null;
+  userId?: string | null;
+}
+
+/** One record behind a figure, the same shape for every kind so one dialog lists them all. */
+export interface MasterRecordRow {
+  id: string;
+  /** What the id is of: the page opens it from this. */
+  source: 'plan' | 'phone_call' | 'customer' | 'deal' | 'office_visit' | 'appointment';
+  date: string | null;
+  time: string | null;
+  type: string;
+  who: MasterRecordPerson[];
+  title: string;
+  detail: string | null;
+  outcome: string | null;
+  /** A sale's units (a deal can be several). */
+  units?: number;
+}
+
+/** What the last contact with an agency was. */
+export type ContactKind ='visit' | 'call_text' | 'phone_call' | 'visited_us' | 'customer' | 'sale';
+
+export interface LastContact {
+  date: string;
+  kind: ContactKind;
+}
+
+/**
+ * The latest contact of any kind: a visit we made, a Call / Text, a phone call, a visit to us, a
+ * customer they brought, a sale (2026-12-10, the Scores page's risk: "no contact for N days").
+ * The newest day wins; on the same day the first kind listed above names it. Null when there is none.
+ */
+export function lastContactOf(candidates: readonly { kind: ContactKind; date: string | null | undefined }[]): LastContact | null {
+  let best: LastContact | null = null;
+  for (const c of candidates) {
+    if (!c.date) continue;
+    if (!best || c.date > best.date) best = { date: c.date, kind: c.kind };
+  }
+  return best;
+}
+
 /** One agency's row on the Master Agency list. Zeros are real answers: nothing was recorded. */
 export interface MasterFigures extends WonDealFigures {
   visitsWeMade: number;
@@ -150,6 +251,8 @@ export interface MasterFigures extends WonDealFigures {
   phoneCalls: number;
   theyVisitedUs: number;
   customersBrought: number;
+  /** The latest contact of any kind in the period counted (lastContactOf); null when none. */
+  lastContact: LastContact | null;
 }
 
 export interface MasterInputs {
@@ -167,6 +270,11 @@ export interface MasterInputs {
    */
   appointmentIdsWithOfficeVisit: ReadonlySet<string>;
   customersBrought: Map<string, number>;
+  /**
+   * The latest day of each kind of contact other than a sale, per agency (the sale is the won
+   * deals' own last sale). Optional: a caller that does not ask gets `lastContact` from the sale alone.
+   */
+  lastContacts?: Map<string, { kind: ContactKind; date: string | null }[]>;
 }
 
 /**
@@ -184,8 +292,9 @@ export function masterFigures(agencyId: string, inp: MasterInputs): MasterFigure
     // only this agency's own appointments - the rule then builds its set from a handful, not all
     appointmentIdsWithOfficeVisit: attended.filter((id) => inp.appointmentIdsWithOfficeVisit.has(id)),
   });
+  const won = wonDealFigures(inp.wonDeals.get(agencyId) ?? []);
   return {
-    ...wonDealFigures(inp.wonDeals.get(agencyId) ?? []),
+    ...won,
     visitsWeMade: inp.visitsWeMade.get(agencyId) ?? 0,
     lastVisitWeMade: inp.lastVisitWeMade.get(agencyId) ?? null,
     callsWeMade: callText + phone,
@@ -193,6 +302,7 @@ export function masterFigures(agencyId: string, inp: MasterInputs): MasterFigure
     phoneCalls: phone,
     theyVisitedUs: visited.total,
     customersBrought: inp.customersBrought.get(agencyId) ?? 0,
+    lastContact: lastContactOf([...(inp.lastContacts?.get(agencyId) ?? []), { kind: 'sale', date: won.lastSale?.date }]),
   };
 }
 
