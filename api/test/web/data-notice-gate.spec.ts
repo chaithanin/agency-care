@@ -139,6 +139,13 @@ describe('the screen', () => {
     expect(gate).toContain("'⚠️ คำเตือน: ข้อมูลเป็นทรัพย์สินของบริษัท'");
     expect(gate).toContain("'ข้อมูลทั้งหมดในระบบนี้ถือเป็นทรัพย์สินของบริษัท ห้ามคัดลอก ดาวน์โหลด ส่งออก เผยแพร่ หรือส่งต่อให้บุคคลภายนอกโดยไม่ได้รับอนุญาต หากฝ่าฝืนนโยบาย บริษัทจะดำเนินการทางวินัยและดำเนินคดีตามกฎหมายอย่างถึงที่สุด'");
     expect(gate).toContain("'รับทราบและยอมรับ (Acknowledge & Accept)'");
+    // In two languages (owner, 2026-12-11): Thai first, then English, title and text alike.
+    expect(gate).toContain("const TITLE_EN = 'Warning: All data is company property';");
+    expect(gate).toContain("const BODY_EN = 'All data in this system is the property of the company.");
+    expect(gate.indexOf('{TITLE}')).toBeLessThan(gate.indexOf('{TITLE_EN}'));
+    expect(gate.indexOf('{BODY}')).toBeLessThan(gate.indexOf('{BODY_EN}'));
+    expect(gate).toMatch(/lang="th"/);
+    expect(gate).toMatch(/lang="en"/);
     expect(gate).toMatch(/translate="no"/);
     expect(gate).toMatch(/className="notranslate"/);
   });
