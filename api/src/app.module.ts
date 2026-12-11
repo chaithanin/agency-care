@@ -27,6 +27,7 @@ import { ConversationLogModule } from './conversation-log/conversation-log.modul
 import { ActivityConversationModule } from './activity-conversation/activity-conversation.module';
 import { HelpRequestModule } from './help-request/help-request.module';
 import { AnnouncementModule } from './announcement/announcement.module';
+import { EventsModule } from './events/events.module';
 import { IntegrationModule } from './integration/integration.module';
 import { PromotionModule } from './promotion/promotion.module';
 import { RegulationModule } from './regulation/regulation.module';
@@ -147,6 +148,7 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
     ActivityConversationModule,
     HelpRequestModule,
     AnnouncementModule,
+    EventsModule,
     PromotionModule,
     RegulationModule,
     AnalyticsModule,

@@ -121,6 +121,15 @@ const ReportsHub = lazy(() => import('./pages/ReportsHub'));
 const SocialHub = lazy(() => import('./pages/social/SocialHub'));
 const SocialSettingsPage = lazy(() => import('./pages/social/SocialSettingsPage'));
 
+// Events module (CEMS). Public pages need no login; the internal pages answer 404 from the API unless EVENTS_ENABLED=1.
+const PublicEventsPage = lazy(() => import('./pages/events/PublicEventsPage'));
+const PublicEventPage = lazy(() => import('./pages/events/PublicEventPage'));
+const MyTicketsPage = lazy(() => import('./pages/events/MyTicketsPage'));
+const EventsAdminPage = lazy(() => import('./pages/events/EventsAdminPage'));
+const EventDetailPage = lazy(() => import('./pages/events/EventDetailPage'));
+const CheckinPage = lazy(() => import('./pages/events/CheckinPage'));
+const isPublicEventsPath = (p: string) => p === '/events' || p.startsWith('/events/') || p === '/my-tickets';
+
 function Splash() {
   return (
     <Box sx={{ display: 'grid', placeItems: 'center', height: '100vh' }}>
@@ -141,6 +150,21 @@ export default function App() {
         <Route path="/line-link" element={<LineLinkPage />} />
         <Route path="/line" element={<LineLinkPage />} />
       </Routes>
+    );
+  }
+
+  if (isPublicEventsPath(window.location.pathname)) {
+    return (
+      <AppThemeProvider>
+        <Suspense fallback={<Splash />}>
+          <Routes>
+            <Route path="/events" element={<PublicEventsPage />} />
+            <Route path="/events/:slug" element={<PublicEventPage />} />
+            <Route path="/my-tickets" element={<MyTicketsPage />} />
+            <Route path="*" element={<Navigate to="/events" replace />} />
+          </Routes>
+        </Suspense>
+      </AppThemeProvider>
     );
   }
 
@@ -308,6 +332,9 @@ export default function App() {
             <Route path="/appointments" element={<AppointmentPage />} />
           </>
         )}
+        <Route path="/event-admin" element={<EventsAdminPage />} />
+        <Route path="/event-admin/:id" element={<EventDetailPage />} />
+        <Route path="/event-checkin/:id" element={<CheckinPage />} />
         <Route path="/modern-dashboard" element={<ModernDashboard />} />
         <Route path="/route" element={<RoutePage />} />
         <Route path="/tasks" element={<TasksPage />} />
