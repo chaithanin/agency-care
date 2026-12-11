@@ -78,7 +78,7 @@ export class EventsReportsService {
     const scope = await ownerScope(this.prisma, u);
     const mask = !PII_ROLES.includes(u.role);
     const rows = await this.prisma.$queryRaw<Row[]>(Prisma.sql`
-      SELECT ev.code AS event, ra.name AS attendee, g.full_name AS registrant, g.phone, g.email, coalesce(c.code,'') AS category, r.company, r.agency,
+      SELECT ev.code AS event, ra.name AS attendee, g.full_name AS registrant, coalesce(ra.phone, CASE WHEN ra.is_primary THEN g.phone END) AS phone, g.email, coalesce(c.code,'') AS category, r.company, r.agency,
              coalesce(u.name,'') AS sales_owner, i.invited_at AS invitation_date, r.created_at AS registration_date, r.channel,
              att.first_at AS checked_in_at,
              CASE WHEN r.status <> 'confirmed' THEN upper(r.status) WHEN att.first_at IS NOT NULL THEN 'CHECKED_IN'

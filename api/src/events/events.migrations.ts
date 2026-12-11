@@ -68,6 +68,7 @@ const STATEMENTS: string[] = [
     "event_id" TEXT NOT NULL REFERENCES "evt_events"("id"), "name" TEXT NOT NULL,
     "is_primary" BOOLEAN NOT NULL DEFAULT false, "seq" INTEGER NOT NULL DEFAULT 0, "active" BOOLEAN NOT NULL DEFAULT true,
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+  `ALTER TABLE "evt_attendees" ADD COLUMN IF NOT EXISTS "phone" TEXT`, // companions carry their own phone (additive)
   `CREATE UNIQUE INDEX IF NOT EXISTS "evt_attendees_registration_id_seq_key" ON "evt_attendees"("registration_id","seq")`,
   `CREATE INDEX IF NOT EXISTS "evt_attendees_event_id_active_idx" ON "evt_attendees"("event_id","active")`,
 

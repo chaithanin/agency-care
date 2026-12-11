@@ -209,6 +209,7 @@ describe('events module: feature flag', () => {
   });
   it('migrations are additive-only (no DROP/ALTER/UPDATE/DELETE of existing objects)', async () => {
     const { EVENTS_MIGRATION_STATEMENTS: S } = await import('../../src/events/events.migrations');
-    for (const s of S) expect(s).toMatch(/^CREATE (TABLE|UNIQUE INDEX|INDEX) IF NOT EXISTS/);
+    // only creates, plus adding a column to OUR OWN evt_* tables; never touches existing Agency Care tables
+    for (const s of S) expect(s).toMatch(/^(CREATE (TABLE|UNIQUE INDEX|INDEX) IF NOT EXISTS|ALTER TABLE "evt_[a-z_]+" ADD COLUMN IF NOT EXISTS)/);
   });
 });

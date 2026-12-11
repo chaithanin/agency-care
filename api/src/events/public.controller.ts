@@ -7,7 +7,7 @@ import { TicketsService } from './tickets.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { EvtErrorFilter } from './events.filter';
 import { bad, notFound, sha256 } from './events.util';
-import { str, strArray } from './events.dto';
+import { str, companionList } from './events.dto';
 import { EventsEnabledGuard } from './events.enabled';
 import { UseGuards } from '@nestjs/common';
 import { InvitationsService } from './invitations.service';
@@ -38,7 +38,7 @@ export class EventsPublicController {
       eventId: ev.id, fullName: str(b.fullName, 'fullName', { min: 1, max: 120 })!, phone: str(b.phone, 'phone', { max: 20, optional: true }),
       email: str(b.email, 'email', { max: 200, optional: true }), categoryId: str(b.categoryId, 'categoryId', { max: 64, optional: true }),
       company: str(b.company, 'company', { max: 160, optional: true }), agency: str(b.agency, 'agency', { max: 160, optional: true }),
-      companions: strArray(b.companions, 'companions', 20), notes: str(b.notes, 'notes', { max: 1000, optional: true }),
+      companions: companionList(b.companions, 20), notes: str(b.notes, 'notes', { max: 1000, optional: true }),
       customAnswers: typeof b.customAnswers === 'object' && b.customAnswers ? b.customAnswers : {},
       pdpaAccepted: true, marketingConsent: b.marketingConsent === true, channel: line ? 'liff' : 'web', line,
     });

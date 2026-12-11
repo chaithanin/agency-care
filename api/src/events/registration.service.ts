@@ -8,11 +8,12 @@ import { PDPA_VERSION, bad, conflict, newId, normEmail, normPhone, notFound, ran
 
 type Tx = Prisma.TransactionClient;
 
+export type Companion = { name: string; phone?: string | null };
 export type RegisterInput = {
   eventId: string;
   fullName: string; phone?: string | null; email?: string | null;
   categoryId?: string | null; company?: string | null; agency?: string | null; agencyId?: string | null; salesOwnerId?: string | null;
-  companions?: string[]; notes?: string | null; customAnswers?: Record<string, unknown>;
+  companions?: (string | Companion)[]; notes?: string | null; customAnswers?: Record<string, unknown>;
   pdpaAccepted: boolean; marketingConsent?: boolean;          // marketing consent is SEPARATE from registration consent
   channel: 'liff' | 'web' | 'walkin' | 'admin';
   line?: { userId: string; displayName?: string };
@@ -75,7 +76,8 @@ export class RegistrationService {
   async register(p: RegisterInput): Promise<RegisterResult> {
     if (!p.pdpaAccepted) throw bad('PDPA_REQUIRED', 'PDPA acknowledgement is required');
     if (!p.phone && !p.email) throw bad('CONTACT_REQUIRED', 'Phone or email is required');
-    const companions = (p.companions ?? []).map((c) => c.trim()).filter(Boolean);
+    const companions: Companion[] = (p.companions ?? []).map((c) => (typeof c === 'string' ? { name: c, phone: null } : c))
+      .map((c) => ({ name: c.name.trim(), phone: c.phone?.trim() || null })).filter((c) => c.name);
 
     const result = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM evt_events WHERE id = ${p.eventId} FOR UPDATE`;
@@ -136,10 +138,11 @@ export class RegistrationService {
         }
       } else regId = (await tx.evtRegistration.create({ data: { eventId: ev.id, guestId, ...values }, select: { id: true } })).id;
 
-      const names = [p.fullName, ...companions];
+      const people: Companion[] = [{ name: p.fullName, phone: null }, ...companions];
+      const names = people.map((x) => x.name);
       const attendees: RegisterResult['attendees'] = [];
       for (let i = 0; i < names.length; i++) {
-        const a = await tx.evtAttendee.create({ data: { registrationId: regId, eventId: ev.id, name: names[i], isPrimary: i === 0, seq: maxSeq + 1 + i }, select: { id: true } });
+        const a = await tx.evtAttendee.create({ data: { registrationId: regId, eventId: ev.id, name: names[i], phone: people[i].phone, isPrimary: i === 0, seq: maxSeq + 1 + i }, select: { id: true } });
         const out: RegisterResult['attendees'][number] = { id: a.id, name: names[i] };
         if (status === 'confirmed') out.ticketToken = (await this.tickets.issue(tx, ev.id, a.id)).token; // individual ticket per attendee
         attendees.push(out);

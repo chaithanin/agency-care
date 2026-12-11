@@ -21,7 +21,9 @@ function Form() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [f, setF] = useState({ fullName: '', phone: '', email: '', company: '', agency: '', categoryId: '', notes: '' });
-  const [companions, setCompanions] = useState<string[]>([]);
+  const [companions, setCompanions] = useState<{ name: string; phone: string }[]>([]);
+  const setCount = (n: number) => setCompanions((cur) => Array.from({ length: n }, (_, i) => cur[i] ?? { name: "", phone: "" }));
+  const setComp = (i: number, k: "name" | "phone", v: string) => setCompanions((cur) => cur.map((c, j) => (j === i ? { ...c, [k]: v } : c)));
   const [custom, setCustom] = useState<Record<string, string>>({});
   const [pdpa, setPdpa] = useState(false);
   const [marketing, setMarketing] = useState(false);
@@ -51,13 +53,14 @@ function Form() {
   }
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
-  const valid = f.fullName.trim() && (f.phone.trim() || f.email.trim()) && pdpa;
+  const compsOk = companions.every((c) => c.name.trim() && c.phone.trim().length >= 8);
+  const valid = f.fullName.trim() && (f.phone.trim() || f.email.trim()) && pdpa && compsOk;
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
       const liff = await getLiffIdentity();
       setDone(await pub.register(slug, {
-        ...f, categoryId: f.categoryId || undefined, companions: companions.map((c) => c.trim()).filter(Boolean), customAnswers: custom,
+        ...f, categoryId: f.categoryId || undefined, companions: companions.map((c) => ({ name: c.name.trim(), phone: c.phone.trim() })), customAnswers: custom,
         pdpaAccepted: true, marketingConsent: marketing, lineIdToken: liff?.idToken,
       }));
     } catch (x) {
@@ -96,15 +99,20 @@ function Form() {
               <TextField key={c.key} required={!!c.required} label={(lang === 'th' ? c.labelTh : c.labelEn) ?? c.key} value={custom[c.key] ?? ''} onChange={(e) => setCustom({ ...custom, [c.key]: e.target.value })} inputProps={{ maxLength: 300 }} />
             ))}
             {ev.maxCompanions > 0 && (
-              <Stack spacing={1}>
-                <Typography variant="body2">{tx(`ผู้ติดตาม (สูงสุด ${ev.maxCompanions} คน — แต่ละคนมี QR ของตัวเอง)`, `Companions (max ${ev.maxCompanions} — each gets their own QR)`)}</Typography>
+              <Stack spacing={1.5}>
+                <TextField select label={tx('จำนวนผู้ติดตาม', 'Number of companions')} value={companions.length} onChange={(e) => setCount(Number(e.target.value))}
+                  helperText={tx(`ไม่เกิน ${ev.maxCompanions} คน — แต่ละคนมี QR ของตัวเอง`, `Up to ${ev.maxCompanions} — each gets their own QR`)}>
+                  {Array.from({ length: ev.maxCompanions + 1 }, (_, n) => <MenuItem key={n} value={n}>{n === 0 ? tx('ไม่มี', 'None') : n}</MenuItem>)}
+                </TextField>
                 {companions.map((c, i) => (
-                  <Stack direction="row" spacing={1} key={i}>
-                    <TextField size="small" fullWidth value={c} onChange={(e) => setCompanions(companions.map((x, j) => (j === i ? e.target.value : x)))} placeholder={tx('ชื่อผู้ติดตาม', 'Companion name')} inputProps={{ maxLength: 120 }} />
-                    <Button onClick={() => setCompanions(companions.filter((_, j) => j !== i))}>{tx('ลบ', 'Remove')}</Button>
-                  </Stack>
+                  <Paper key={i} variant="outlined" sx={{ p: 1.5 }}>
+                    <Stack spacing={1.5}>
+                      <Typography variant="body2" fontWeight={600}>{tx(`ผู้ติดตามคนที่ ${i + 1}`, `Companion ${i + 1}`)}</Typography>
+                      <TextField required size="small" label={tx('ชื่อ-นามสกุล', 'Full name')} value={c.name} onChange={(e) => setComp(i, 'name', e.target.value)} inputProps={{ maxLength: 120 }} />
+                      <TextField required size="small" type="tel" label={tx('เบอร์โทรศัพท์', 'Phone')} value={c.phone} onChange={(e) => setComp(i, 'phone', e.target.value)} inputProps={{ maxLength: 20 }} />
+                    </Stack>
+                  </Paper>
                 ))}
-                {companions.length < ev.maxCompanions && <Button size="small" onClick={() => setCompanions([...companions, ''])}>{tx('+ เพิ่มผู้ติดตาม', '+ Add companion')}</Button>}
               </Stack>
             )}
             <TextField multiline minRows={2} label={tx('หมายเหตุ', 'Notes')} value={f.notes} onChange={set('notes')} inputProps={{ maxLength: 1000 }} />

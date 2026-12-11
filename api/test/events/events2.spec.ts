@@ -255,6 +255,18 @@ describe('reports', () => {
     expect(String(asSales[0].email)).toContain('***');
   });
 
+  it('companions carry their own phone: stored per attendee and shown in the attendance report (not the registrant\'s phone)', async () => {
+    const ev = await mkEvent({ maxCompanions: 3 });
+    const ph = phone();
+    const r = await reg.register({ eventId: ev.id, fullName: 'Lead', phone: ph, pdpaAccepted: true, channel: 'web', companions: [{ name: 'Friend A', phone: '0866660001' }, { name: 'Friend B', phone: '0866660002' }, 'Legacy String'] as any });
+    expect(r.attendees.map((a) => a.name)).toEqual(['Lead', 'Friend A', 'Friend B', 'Legacy String'].slice(0, r.attendees.length));
+    const rows = await prisma.evtAttendee.findMany({ where: { registrationId: r.registrationId }, orderBy: { seq: 'asc' } });
+    expect(rows.map((x) => x.phone)).toEqual([null, '0866660001', '0866660002', null].slice(0, rows.length));
+    const rep = await reports.attendance(admin, { eventId: ev.id });
+    expect(rep.find((x) => x.attendee === 'Friend A')!.phone).toBe('0866660001');
+    expect(rep.find((x) => x.attendee === 'Lead')!.phone).toBe(ph);
+  });
+
   it('CSV neutralises formula injection and XLSX stores everything as plain text', async () => {
     const cols = [{ key: 'n', header: 'name' }, { key: 'v', header: 'value' }];
     const rows = [{ n: '=HYPERLINK("http://evil","x")', v: 5 }, { n: '+cmd', v: '@x' }, { n: 'a,"b"', v: new Date('2026-01-01T00:00:00Z') }];
