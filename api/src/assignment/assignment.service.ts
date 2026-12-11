@@ -7,7 +7,8 @@ import { auditAssignments } from './assignment-audit';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import type { RequestUser } from '../common/current-user.decorator';
 import { assertMayAssign, assertMayUnassign } from './assignment-sight';
-import { BULK_MANAGERS_ONLY, managesAssignments } from './assignment.rules';
+import { BULK_MANAGERS_ONLY, NOT_YOUR_SELLER, managesAssignments, sellerInSight } from './assignment.rules';
+import { sightService } from '../common/sight-ids';
 
 @Injectable()
 export class AssignmentService {
@@ -199,8 +200,15 @@ export class AssignmentService {
     return { ok: true };
   }
 
-  /** ประวัติการมอบหมายของ agency นี้ — ใครเคยดูแล มอบเมื่อไร ถอนเมื่อไร */
-  async history(agencyId: string) {
+  /**
+   * ประวัติการมอบหมายของ agency นี้ — ใครเคยดูแล มอบเมื่อไร ถอนเมื่อไร
+   *
+   * For whoever may open the agency (2026-12-11): the same sight as the agency's own page
+   * (`GET /agencies/:id`, deals included), so the history of an agency nobody let you open is a 403
+   * here as there. It used to answer any agency to the closer role.
+   */
+  async history(agencyId: string, viewer?: RequestUser) {
+    if (viewer) await sightService(this.prisma).assertAgency(viewer, agencyId);
     const logs = await this.prisma.auditLog.findMany({
       where: { entity: 'agency', entityId: agencyId, action: { in: ['assign', 'unassign'] } },
       orderBy: { createdAt: 'desc' }, take: 200,
@@ -215,8 +223,16 @@ export class AssignmentService {
     }));
   }
 
-  // agency ที่เซลส์คนนี้ดูแล
-  byEmployee(employeeId: string) {
+  /**
+   * agency ที่เซลส์คนนี้ดูแล
+   *
+   * For that seller, the leader set on their team (`Team.leaderId`) and managers (2026-12-11): the
+   * people of the shared sight. It used to answer any seller's agencies to the closer role.
+   */
+  async byEmployee(employeeId: string, viewer?: RequestUser) {
+    if (viewer && !sellerInSight(await sightService(this.prisma).sightFor(viewer, { deals: false }), employeeId)) {
+      throw new ForbiddenException(NOT_YOUR_SELLER);
+    }
     return this.prisma.agencyAssignment.findMany({
       where: { employeeId, isActive: true },
       include: { agency: true },

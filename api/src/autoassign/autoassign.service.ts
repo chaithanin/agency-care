@@ -6,7 +6,8 @@ import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { AuditService } from '../audit/audit.service';
 import { auditAssignments } from '../assignment/assignment-audit';
-import { assertMayAssign, assertMayUnassign } from '../assignment/assignment-sight';
+import { assertMayAssign, assertMayUnassign, assignableAgencyWhere } from '../assignment/assignment-sight';
+import { WorkVisibilityService } from '../common/work-visibility';
 import { managesAssignments } from '../assignment/assignment.rules';
 import type { RequestUser } from '../common/current-user.decorator';
 
@@ -36,12 +37,22 @@ export class AutoAssignService {
     @Optional() private audit?: AuditService,
   ) {}
 
-  // เสนอการแบ่ง agency — เฉพาะ Sales (ไม่รวม Closer), จำกัด maxPerSales/คน (Phase 5: 30)
-  async propose(maxPerSales?: number) {
+  /**
+   * เสนอการแบ่ง agency — เฉพาะ Sales (ไม่รวม Closer), จำกัด maxPerSales/คน (Phase 5: 30)
+   *
+   * For anyone who is not a manager (2026-12-11, the owner's rule of 2026-12-10 - the closer role
+   * alone is not company-wide): only the agencies they may assign, theirs to change or with no seller
+   * yet (assignment-sight.ts), and never themselves as a seller - what `apply` would let through. It
+   * used to propose every active agency in the company. The sellers stay everybody active; their
+   * counts are of this proposal only, not of the agencies they already hold.
+   */
+  async propose(maxPerSales?: number, viewer?: RequestUser) {
     const cap = maxPerSales && maxPerSales > 0 ? maxPerSales : undefined;
-    const [agencies, employees] = await Promise.all([
+    const scope = viewer ? await assignableAgencyWhere(this.prisma, viewer) : null;
+    const me = scope && viewer ? await new WorkVisibilityService(this.prisma).employeeIdFor(viewer) : null;
+    const [agencies, everyone] = await Promise.all([
       this.prisma.agency.findMany({
-        where: { status: 'active' },
+        where: scope ? { AND: [{ status: 'active' }, scope] } : { status: 'active' },
         select: { id: true, code: true, name: true, zone: true },
         orderBy: { code: 'asc' },
       }),
@@ -52,6 +63,7 @@ export class AutoAssignService {
         orderBy: { code: 'asc' },
       }),
     ]);
+    const employees = me ? everyone.filter((e) => e.id !== me) : everyone; // never themselves (non-manager)
 
     if (employees.length === 0) {
       return { proposal: [], summary: [], unassignedAgencies: [], note: 'There are no sales staff in the system yet' };
@@ -210,9 +222,11 @@ export class AutoAssignService {
     return { employeeId, count: ids.length };
   }
 
-  async history(limit = 100) {
+  /** Who looks after what now. For a non-manager, only the agencies they may assign (as `propose`). */
+  async history(limit = 100, viewer?: RequestUser) {
+    const scope = viewer ? await assignableAgencyWhere(this.prisma, viewer) : null;
     const assignments = await this.prisma.agencyAssignment.findMany({
-      where: { isActive: true },
+      where: scope ? { isActive: true, agency: { is: scope } } : { isActive: true },
       orderBy: { assignedAt: 'desc' },
       take: limit,
       include: {

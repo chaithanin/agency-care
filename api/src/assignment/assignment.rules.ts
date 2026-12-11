@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, NotFoundException, type HttpEx
 import { isSellingPosition } from '../common/positions';
 import { workVisibility } from '../common/work-visibility';
 import type { RoleHolder } from '../common/role-access';
+import type { Sight } from '../common/customer-sight';
 
 /**
  * Who may hand an agency to whom (owner, 2026-12-11: "แก้ตามที่เสนอ" - fix it as proposed).
@@ -75,4 +76,19 @@ export function assigneeRefusal(
 /** May a non-manager give this agency to somebody? Theirs to change, or nobody looks after it yet. */
 export function agencyAssignable(a: { inSight: boolean; hasSeller: boolean }): boolean {
   return a.inSight || !a.hasSeller;
+}
+
+/**
+ * The assignment READS (2026-12-11), on the owner's rule of 2026-12-10: the closer role alone no
+ * longer sees the whole company. Quick Auto-Assign's proposal and history show a non-manager the
+ * agencies they may act on - the same set as above, theirs to change or with no seller yet; one
+ * seller's agency list is for that seller and the leader set on their team; an agency's assignment
+ * history is for whoever may open the agency.
+ */
+export const NOT_YOUR_SELLER =
+  "You can only see your own agencies, or those of the team you lead. Ask a manager for anyone else's.";
+
+/** May this person see the agencies `employeeId` looks after? Themselves, their led team, or a manager. */
+export function sellerInSight(s: Sight, employeeId: string): boolean {
+  return s.all || s.employeeIds.includes(employeeId);
 }
