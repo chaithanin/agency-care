@@ -13,13 +13,17 @@ export class AutoAssignController {
     return this.service.propose(maxPerSales ? parseInt(maxPerSales, 10) : undefined);
   }
 
+  // The closer role reaches these two: for anyone who is not a manager they keep the rules of
+  // POST /assignments (assignment/assignment.rules.ts, 2026-12-11), checked before anything is written.
   @Post('apply')
-  apply(@CurrentUser() user: RequestUser, @Body() dto: ApplyAssignmentDto) {
+  async apply(@CurrentUser() user: RequestUser, @Body() dto: ApplyAssignmentDto) {
+    await this.service.assertMayApply(user, dto);
     return this.service.apply(dto, user?.id);
   }
 
   @Post('set-exact')
-  setExact(@CurrentUser() user: RequestUser, @Body() dto: { employeeId: string; agencyIds: string[] }) {
+  async setExact(@CurrentUser() user: RequestUser, @Body() dto: { employeeId: string; agencyIds: string[] }) {
+    await this.service.assertMaySetExact(user, dto.employeeId, dto.agencyIds ?? []);
     return this.service.setExact(dto.employeeId, dto.agencyIds ?? [], user?.id);
   }
 
