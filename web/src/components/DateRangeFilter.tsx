@@ -8,8 +8,10 @@ export { presetRange, type DateRange };
 
 // Standard Date Range Filter — preset + custom (shared across all report pages)
 export default function DateRangeFilter({ value, onChange }: { value: DateRange; onChange: (r: DateRange) => void }) {
-  const [active, setActive] = useState('this_month');
-  const [custom, setCustom] = useState(false);
+  // Start on the preset the range already is. A range that came from the address (a shared link,
+  // a refresh) used to show "This Month" lit whatever its dates were, with its own dates hidden.
+  const [active, setActive] = useState(() => matchingPreset(value) ?? 'this_month');
+  const [custom, setCustom] = useState(() => !!value.from && !!value.to && !matchingPreset(value));
   const pick = (key: string) => { setActive(key); setCustom(false); onChange(presetRange(key)); };
   return (
     <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap alignItems="center" role="group" aria-label="Date range">
@@ -38,4 +40,12 @@ export default function DateRangeFilter({ value, onChange }: { value: DateRange;
       )}
     </Stack>
   );
+}
+
+/** The preset whose dates are exactly this range, if any. */
+function matchingPreset(r: DateRange): string | undefined {
+  return PRESETS.find((p) => {
+    const d = presetRange(p.key);
+    return d.from === r.from && d.to === r.to;
+  })?.key;
 }
