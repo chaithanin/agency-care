@@ -123,7 +123,7 @@ export class AgencyScoresController {
    * Save one month's scores for every active agency (2026-12-10: was "AI Calculate", which counted
    * visit plans only - ten points a plan, any status - so SALES, GROWTH and RISK were never filled).
    * Now the page's own rule (agency-score.rules) on the master figures for that month. AI Center's
-   * "AI Agency Score" button calls this; AI Health and AI Risk read what it saves.
+   * "Save the month's scores" button calls this; AI Health and AI Risk read what it saves.
    */
   @Roles(...SCORE_ROLES)
   @Post('bulk-calculate')

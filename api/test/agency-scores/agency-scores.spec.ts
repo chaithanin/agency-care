@@ -13,10 +13,14 @@ import {
   asOfDay, dayInPeriod, periodDays, periodEnd, previousPeriod, rangePeriod, readMasterPeriod, upToEndOf, wholeMonths, yearsPeriod,
 } from '../../src/agency/master-period.rules';
 import {
-  ACTIVITY_TAGS, GRADE_BANDS, SCORE_WEIGHTS, activityPoints, activityTagsOf, gradeOf, growthOf, riskOf, scoreAgency, scoreExplained,
-  targetFor, type PeriodActivity,
+  ACTIVITY_TAGS, DAYS_PER_MONTH, GRADE_BANDS, SCORE_WEIGHTS, activityPoints, activityTagsOf, gradeOf, growthOf, riskOf, scoreAgency,
+  scoreExplained, scoringMonths, targetFor, type PeriodActivity,
 } from '../../src/agency-scores/agency-score.rules';
 import { sellerPerformance, smartFindings, type ScoredAgency } from '../../src/agency-scores/agency-score-insights.rules';
+import {
+  PERIOD_PARAMS, filterRows, periodFromSearch, periodParams, periodSearch, rangeIsValid, rankBy, recordLink, scoreSheet, toggleYear,
+  type Overview, type ScoreRow,
+} from '../../../web/src/utils/agencyScores';
 
 /**
  * Agencies → Scores (owner, 2026-12-10).
@@ -351,11 +355,25 @@ describe('the score rule', () => {
   });
 
   it('an activity earns its share of the monthly target, capped, scaled to the period', () => {
-    expect(targetFor('visits', 30.4375)).toBe(2);
-    expect(activityPoints('visits', 1, 30.4375)).toBe(10);
-    expect(activityPoints('visits', 8, 30.4375)).toBe(20);   // capped
-    expect(activityPoints('units', 6, 365.25)).toBe(15);     // a year asks for 12
-    expect(targetFor('units', 7)).toBe(1);                   // a week asks for at least one
+    expect(targetFor('visits', 1)).toBe(2);
+    expect(activityPoints('visits', 1, 1)).toBe(10);
+    expect(activityPoints('visits', 8, 1)).toBe(20);              // capped
+    expect(activityPoints('units', 6, 12)).toBe(15);              // a year asks for 12
+    expect(targetFor('units', 7 / DAYS_PER_MONTH)).toBe(1);       // a week asks for at least one
+  });
+
+  it('a month counts as one and a year as twelve, so targets are whole numbers to check by hand', () => {
+    const today = '2026-12-11';
+    expect(scoringMonths(NOV, null, today)).toBe(1);                                         // 30 days, still 1
+    expect(scoringMonths(rangePeriod('2026-02-01', '2026-02-28'), null, today)).toBe(1);
+    expect(scoringMonths(rangePeriod('2026-10-01', '2026-12-31'), null, today)).toBe(3);    // a quarter
+    expect(scoringMonths(yearsPeriod([2026]), null, today)).toBe(12);
+    expect(scoringMonths(yearsPeriod([2024, 2026]), null, today)).toBe(24);
+    expect(scoringMonths(yearsPeriod([2025, 2026]), null, today)).toBe(24);                 // one window of two years
+    expect(scoringMonths(rangePeriod('2026-11-10', '2026-11-16'), null, today)).toBeCloseTo(7 / DAYS_PER_MONTH, 10);
+    expect(scoringMonths(null, '2025-03-14', today)).toBe(22);                              // March 2025 to December 2026
+    expect(scoringMonths(null, null, today)).toBe(1);
+    expect(targetFor('visits', scoringMonths(yearsPeriod([2026]), null, today))).toBe(24);
   });
 
   it('growth: steady half, +50% all, -50% none, new all, nothing none, no period before not measured', () => {
@@ -379,19 +397,19 @@ describe('the score rule', () => {
   });
 
   it('a month of results grades A; visits alone grade C; nothing grades D', () => {
-    const month = 30.4375;
-    const star = scoreAgency({ current: { visits: 2, calls: 4, customers: 2, units: 1 }, previous: { visits: 2, calls: 4, customers: 2, units: 1 }, periodDays: month, daysSinceContact: 2, soldBefore: true });
+    const month = 1;
+    const star = scoreAgency({ current: { visits: 2, calls: 4, customers: 2, units: 1 }, previous: { visits: 2, calls: 4, customers: 2, units: 1 }, periodMonths: month, daysSinceContact: 2, soldBefore: true });
     expect(star).toMatchObject({ total: 95, grade: 'A' });
-    const visitsOnly = scoreAgency({ current: { ...none, visits: 8 }, previous: { ...none, visits: 8 }, periodDays: month, daysSinceContact: 1, soldBefore: false });
+    const visitsOnly = scoreAgency({ current: { ...none, visits: 8 }, previous: { ...none, visits: 8 }, periodMonths: month, daysSinceContact: 1, soldBefore: false });
     expect(visitsOnly.parts).toEqual({ visits: 20, calls: 0, customers: 0, units: 0, growth: 5, risk: 10 });
     expect(visitsOnly).toMatchObject({ total: 35, grade: 'C' });
-    expect(scoreAgency({ current: none, previous: none, periodDays: month, daysSinceContact: null, soldBefore: false }).grade).toBe('D');
+    expect(scoreAgency({ current: none, previous: none, periodMonths: month, daysSinceContact: null, soldBefore: false }).grade).toBe('D');
     expect(gradeOf(75)).toBe('A');
     expect(gradeOf(74)).toBe('B');
   });
 
   it('with no period before, growth is left out and the rest scaled to 100 - never guessed', () => {
-    const s = scoreAgency({ current: { visits: 2, calls: 4, customers: 2, units: 1 }, previous: null, periodDays: 30.4375, daysSinceContact: 0, soldBefore: true });
+    const s = scoreAgency({ current: { visits: 2, calls: 4, customers: 2, units: 1 }, previous: null, periodMonths: 1, daysSinceContact: 0, soldBefore: true });
     expect(s.parts.growth).toBeNull();
     expect(s.total).toBe(100);
   });
@@ -417,7 +435,7 @@ describe('the smart findings and seller performance', () => {
     const previous = over.previous === undefined ? { visits: 0, calls: 0, customers: 0, units: 0 } : over.previous;
     return {
       id, name: id.toUpperCase(), code: id, sellers: [], lastContact: null, daysSinceContact: null, unitsUpToEnd: 0, ...over, current, previous,
-      score: over.score ?? scoreAgency({ current, previous, periodDays: 30.4375, daysSinceContact: over.daysSinceContact ?? null, soldBefore: (over.unitsUpToEnd ?? 0) > 0 }),
+      score: over.score ?? scoreAgency({ current, previous, periodMonths: 1, daysSinceContact: over.daysSinceContact ?? null, soldBefore: (over.unitsUpToEnd ?? 0) > 0 }),
     };
   };
 
@@ -474,7 +492,13 @@ describe('the Scores page answer', () => {
     expect(ag1.commission).toEqual({ commission: 5000, bonus: 0 });
     expect(ag1.lastReport).toMatchObject({ summary: 'Met the owner', date: '2026-11-20', by: { name: 'Nok' } });
     expect(ag1.score.parts.units).toBe(30);
+    expect(ag1.isFocus).toBe(false);
     expect(r.previousPeriod?.label).toBe('2026-10-01 – 2026-10-31');
+    // November is one month: the targets beside the figures are the monthly ones, whole numbers
+    expect([r.periodDays, r.periodMonths]).toEqual([30, 1]);
+    expect(r.periodTargets).toEqual({ visits: 2, calls: 4, customers: 2, units: 1 });
+    // one visit of a target of two is half the visit points, as the page shows it
+    expect([ag1.figures.visits, ag1.score.parts.visits]).toEqual([1, 10]);
     // ag2 sold in 2025 and was last seen in August: "used to sell, no contact"
     const ag2 = r.agencies.find((a) => a.id === 'ag2')!;
     expect(ag2.daysSinceContact).toBe(121);
@@ -490,11 +514,22 @@ describe('the Scores page answer', () => {
 
   it('all years: figures for all time, growth not measured', async () => {
     const r = await scores(world()).overview(null, NOW);
+    // the first record is the 2025-06-01 sale: June 2025 to December 2026
+    expect(r.periodMonths).toBe(19);
+    expect(r.periodTargets.visits).toBe(38);
     const ag1 = r.agencies.find((a) => a.id === 'ag1')!;
     expect(ag1.figures.units).toBe(4);
     expect(ag1.previous).toBeNull();
     expect(ag1.score.growth.status).toBe('not_measured');
     expect(r.period).toBeNull();
+  });
+
+  it('lists only the agencies in the caller\'s sight, and makes the totals from those', async () => {
+    const r = await scores(world()).overview(NOV, NOW, { id: { in: ['ag2'] } });
+    expect(r.agencies.map((a) => a.id)).toEqual(['ag2']);
+    expect(r.totals.agencies).toBe(1);
+    expect(r.totals.units).toBe(0);
+    expect(r.sellers).toEqual([]);
   });
 
   it('saving a month writes that month\'s scores with the same rule, active agencies only', async () => {
@@ -506,6 +541,84 @@ describe('the Scores page answer', () => {
     expect(ag1.update).toMatchObject({ overallScore: shown.total, grade: shown.grade, riskScore: shown.risk.level });
     expect(ag1.create).toMatchObject({ agencyId: 'ag1', month: 11, year: 2026, createdById: 'u-mgr' });
     expect(db.writes.some((w: Row) => w.where.agencyId_year_month.agencyId === 'ag9')).toBe(false);
+  });
+});
+
+describe('the page\'s own rules (web/src/utils/agencyScores.ts)', () => {
+  const sp = (q: string) => new URLSearchParams(q);
+
+  it('opens on this year; reads All years, picked years or a From–To from its own keys', () => {
+    const read = (q: string) => periodFromSearch((k) => sp(q).get(k), 2026);
+    expect(read('section=scores')).toEqual({ kind: 'years', years: [2026] });
+    expect(read('scoreYears=2026,2024,2026,abc')).toEqual({ kind: 'years', years: [2024, 2026] });
+    expect(read('scoreAll=1&scoreYears=2025')).toEqual({ kind: 'all' });
+    expect(read('scoreFrom=2026-11-01&scoreTo=2026-11-30')).toEqual({ kind: 'range', from: '2026-11-01', to: '2026-11-30' });
+    // the Agencies hub's other filters are never read as a period
+    expect(read('from=2026-01-01&to=2026-01-31&years=2020')).toEqual({ kind: 'years', years: [2026] });
+  });
+
+  it('writes the period back over its own keys only, and asks the server the same', () => {
+    const next = periodSearch({ kind: 'range', from: '2026-11-01', to: '2026-11-30' }, sp('section=scores&scoreView=list&scoreYears=2025'));
+    expect(Object.fromEntries(next)).toEqual({ section: 'scores', scoreView: 'list', [PERIOD_PARAMS.from]: '2026-11-01', [PERIOD_PARAMS.to]: '2026-11-30' });
+    expect(periodParams({ kind: 'years', years: [2024, 2026] })).toEqual({ years: '2024,2026' });
+    expect(periodParams({ kind: 'range', from: '2026-11-01', to: '2026-11-30' })).toEqual({ from: '2026-11-01', to: '2026-11-30' });
+    expect(periodParams({ kind: 'all' })).toEqual({});
+    // and whatever it asks for, the server reads as the same period
+    expect(readMasterPeriod(periodParams({ kind: 'years', years: [2024, 2026] }))?.label).toBe('2024, 2026');
+    expect(readMasterPeriod(periodParams({ kind: 'all' }))).toBeNull();
+    expect([rangeIsValid('2026-11-01', '2026-11-30'), rangeIsValid('2026-11-30', '2026-11-01'), rangeIsValid('2026-11-01', '')]).toEqual([true, false, false]);
+  });
+
+  it('picking years: one, several, never none', () => {
+    expect(toggleYear([2026], 2025)).toEqual([2025, 2026]);
+    expect(toggleYear([2025, 2026], 2025)).toEqual([2026]);
+    expect(toggleYear([2026], 2026)).toEqual([2026]);
+  });
+
+  it('every record opens where it lives; a phone call has no page', () => {
+    expect(recordLink({ source: 'plan', id: 'p1' })).toBe('/visits/p1');
+    expect(recordLink({ source: 'customer', id: 'c1' })).toBe('/customers/c1');
+    expect(recordLink({ source: 'deal', id: 'd1' })).toBe('/deals?open=d1');
+    expect(recordLink({ source: 'office_visit', id: 'o1' })).toBe('/office-visits?open=o1');
+    expect(recordLink({ source: 'appointment', id: 'a1' })).toBe('/appointments?appointment=a1');
+    expect(recordLink({ source: 'phone_call', id: 'k1' })).toBeNull();
+  });
+
+  const answer = async () => (await new AgencyScoresService(world() as never, agencyService(world())).overview(NOV, NOW)) as unknown as Overview;
+
+  it('ranks most visited first, ties broken by the next figure, then the name', async () => {
+    const o = await answer();
+    const row = (id: string, visits: number, customers: number, name = id) =>
+      ({ ...o.agencies[0], id, name, figures: { ...o.agencies[0].figures, visits, customers } }) as ScoreRow;
+    const ranked = rankBy([row('a', 1, 0, 'Zed'), row('b', 3, 0), row('c', 1, 2), row('d', 1, 0, 'Able')], 'visits', ['customers']);
+    expect(ranked.map((r) => r.id)).toEqual(['b', 'c', 'd', 'a']);
+  });
+
+  it('searches the agency, its sellers and its tags; a tag filter needs every tag picked', async () => {
+    const o = await answer();
+    expect(filterRows(o.agencies, { query: 'nok' }, o.tagLabels).map((r) => r.id)).toEqual(['ag1']);
+    expect(filterRows(o.agencies, { query: 'brought a customer' }, o.tagLabels).map((r) => r.id)).toEqual(['ag1']);
+    expect(filterRows(o.agencies, { query: 'no seller' }, o.tagLabels).map((r) => r.id).sort()).toEqual(['ag2', 'ag3']);
+    expect(filterRows(o.agencies, { query: '', tags: ['sold', 'message'] }).map((r) => r.id)).toEqual(['ag1']);
+    expect(filterRows(o.agencies, { query: '', agencyType: 'freelance' }).map((r) => r.id)).toEqual(['ag2']);
+    expect(filterRows(o.agencies, { query: '', activeOnly: true }).map((r) => r.id)).toEqual(['ag1']);
+  });
+
+  it('the score sheet adds up to the server\'s score, with every part beside its figure', async () => {
+    const o = await answer();
+    for (const r of o.agencies) {
+      const sheet = scoreSheet(r, o);
+      expect(sheet.lines.map((l) => l.points)).toEqual(['visits', 'calls', 'customers', 'units', 'growth', 'risk'].map((p) => r.score.parts[p as never]));
+      expect(Math.round((sheet.earned * 100) / sheet.outOf)).toBe(r.score.total);
+      expect(sheet.grade).toBe(r.score.grade);
+    }
+    const ag1 = scoreSheet(o.agencies.find((a) => a.id === 'ag1')!, o);
+    expect(ag1.lines[0]).toMatchObject({ figure: '1 of a target of 2', working: '20 × 1 ÷ 2 = 10', points: 10, kind: 'visits' });
+    expect(ag1.lines[3]).toMatchObject({ figure: '2 of a target of 1', working: '2 reaches the target: all 30', points: 30 });
+    const all = (await new AgencyScoresService(world() as never, agencyService(world())).overview(null, NOW)) as unknown as Overview;
+    const allAg1 = scoreSheet(all.agencies.find((a) => a.id === 'ag1')!, all);
+    expect(allAg1.outOf).toBe(90);
+    expect(allAg1.lines[4]).toMatchObject({ points: null, working: 'Left out; the other parts are scaled to 100' });
   });
 });
 

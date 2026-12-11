@@ -21,15 +21,16 @@
  *                        100   A 75+  ·  B 50+  ·  C 25+  ·  D below 25
  *
  * Each activity earns its share of its weight in proportion to the target, capped at the weight:
- * one visit in a month is 10 of the 20. The targets are per month and scale with the period, so a
- * year asks for 24 visits and a week for at least one.
+ * one visit in a month is 10 of the 20. The targets are per month and scale with the period
+ * (`scoringMonths`): a calendar month is 1, a year 12, so a year asks for 24 visits - whole numbers a
+ * manager can check - and a week for at least one.
  *
  * Growth cannot be measured without an earlier period (All years): it is then left out and the
  * other parts are scaled to 100, never filled with a guess.
  */
 import type { Prisma } from '@prisma/client';
 import { OFF_PLAN_STATUSES, workedWhere } from '../common/activity-progress';
-import { dateOnlyIn, type MasterPeriod } from '../agency/master-period.rules';
+import { dateOnlyIn, periodDays, wholeMonths, type MasterPeriod } from '../agency/master-period.rules';
 
 export const SCORE_WEIGHTS = { visits: 20, calls: 10, customers: 20, units: 30, growth: 10, risk: 10 } as const;
 export type ScorePart = keyof typeof SCORE_WEIGHTS;
@@ -64,8 +65,34 @@ export const RISK_RULES = {
   high: 60,
 } as const;
 
-/** The average month, for scaling the monthly targets to a period. */
+/** The average month, for scaling the monthly targets to a range that is not whole months. */
 export const DAYS_PER_MONTH = 365.25 / 12;
+
+/**
+ * How many months a period counts as, for the targets (2026-12-11).
+ *
+ *   years                    12 a year: "2026" is 12, "2024, 2026" is 24
+ *   whole calendar months    as many: November is 1, a quarter 3
+ *   any other From–To range  its days over the average month (10–16 Nov is 0.23)
+ *   all years                the calendar months from the first record's month to today's, both in
+ *
+ * A month counts as one whatever its days, so a target is a whole number a manager can check by
+ * hand: 2 visits for November and for February alike, not 1.97 and 1.84.
+ */
+export function scoringMonths(period: MasterPeriod | null, firstDay: string | null, asOf: string): number {
+  if (!period) {
+    if (!firstDay) return 1;
+    const [fy, fm] = firstDay.split('-').map(Number);
+    const [ty, tm] = asOf.split('-').map(Number);
+    return Math.max(1, (ty - fy) * 12 + (tm - fm) + 1);
+  }
+  if (period.kind === 'years') {
+    return period.windows.reduce((n, w) => n + (Number(w.to.slice(0, 4)) - Number((w.from ?? w.to).slice(0, 4)) + 1) * 12, 0);
+  }
+  const whole = period.windows.reduce((n, w) => n + (w.from ? wholeMonths(w.from, w.to) : 0), 0);
+  if (whole && period.windows.every((w) => w.from && wholeMonths(w.from, w.to))) return whole;
+  return (periodDays(period) ?? DAYS_PER_MONTH) / DAYS_PER_MONTH;
+}
 
 /** The four activities of one period. */
 export interface PeriodActivity {
@@ -82,8 +109,8 @@ export interface ScoreInput {
   current: PeriodActivity;
   /** The period before, of the same length; null when there is none (All years). */
   previous: PeriodActivity | null;
-  /** Days the period covers - what the monthly targets are scaled to. */
-  periodDays: number;
+  /** Months the period counts as (`scoringMonths`) - what the monthly targets are multiplied by. */
+  periodMonths: number;
   /** Days from the last contact of any kind to the period's last day (or today); null = never. */
   daysSinceContact: number | null;
   /** Any unit sold with us up to the period's last day. */
@@ -126,14 +153,14 @@ export interface AgencyScore {
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
-/** The count that earns an activity's full weight over a period of `days` - never less than one. */
-export function targetFor(part: ActivityPart, days: number): number {
-  return Math.max(1, (MONTHLY_TARGETS[part] * Math.max(0, days)) / DAYS_PER_MONTH);
+/** The count that earns an activity's full weight over a period of `months` - never less than one. */
+export function targetFor(part: ActivityPart, months: number): number {
+  return Math.max(1, MONTHLY_TARGETS[part] * Math.max(0, months));
 }
 
 /** An activity's points: its share of the target, capped at the weight. */
-export function activityPoints(part: ActivityPart, count: number, days: number): number {
-  return round1(SCORE_WEIGHTS[part] * clamp01(Math.max(0, count) / targetFor(part, days)));
+export function activityPoints(part: ActivityPart, count: number, months: number): number {
+  return round1(SCORE_WEIGHTS[part] * clamp01(Math.max(0, count) / targetFor(part, months)));
 }
 
 /**
@@ -189,14 +216,14 @@ export function gradeOf(total: number): Grade {
 
 /** The whole score of one agency for one period. */
 export function scoreAgency(input: ScoreInput): AgencyScore {
-  const days = input.periodDays;
+  const months = input.periodMonths;
   const growth = growthOf(input.current, input.previous);
   const risk = riskOf(input, growth);
   const parts: Record<ScorePart, number | null> = {
-    visits: activityPoints('visits', input.current.visits, days),
-    calls: activityPoints('calls', input.current.calls, days),
-    customers: activityPoints('customers', input.current.customers, days),
-    units: activityPoints('units', input.current.units, days),
+    visits: activityPoints('visits', input.current.visits, months),
+    calls: activityPoints('calls', input.current.calls, months),
+    customers: activityPoints('customers', input.current.customers, months),
+    units: activityPoints('units', input.current.units, months),
     growth: growth.points,
     risk: round1(SCORE_WEIGHTS.risk * (1 - risk.level / 100)),
   };
@@ -230,7 +257,8 @@ export function scoreExplained() {
       `Low risk: up to ${w.risk} points, lost as the risk level rises (0-100). No contact for ${r.quietDays}+ days adds ${r.quietPoints} `
         + `(${r.longQuietDays}+ days ${r.longQuietPoints}, ${r.veryLongQuietDays}+ days or never ${r.veryLongQuietPoints}); activity down ${Math.round(r.fallingDrop * 100)}% or more adds ${r.fallingPoints}; `
         + `sold before but nothing this period adds ${r.stoppedSellingPoints}.`,
-      `Targets scale with the period: a year asks for 12 times a month's, a week for at least 1.`,
+      `Targets scale with the period: a calendar month counts as 1 month and a year as 12, so a year asks for 12 times a month's; `
+        + `any other From–To range counts its days (${Math.round(DAYS_PER_MONTH * 100) / 100} a month); All years counts the months since the first record. A target is never less than 1.`,
       `Grade: ${GRADE_BANDS.filter((b) => b.min > 0).map((b) => `${b.grade} ${b.min}+`).join(', ')}, D below ${GRADE_BANDS[GRADE_BANDS.length - 2].min}.`,
     ],
   };

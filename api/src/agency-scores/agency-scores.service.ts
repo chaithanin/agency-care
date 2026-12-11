@@ -9,8 +9,8 @@ import {
 } from '../agency/master-period.rules';
 import { totalsByAgency, totalsFor, type CommissionGroup } from '../agency/commission-totals';
 import {
-  ACTIVITY_TAG_LABELS, DAYS_PER_MONTH, SCORE_WEIGHTS, activityTagsOf, openPlanWhere, scoreAgency, scoreExplained,
-  type ActivityTag, type Grade, type PeriodActivity,
+  ACTIVITY_TAG_LABELS, MONTHLY_TARGETS, SCORE_WEIGHTS, activityTagsOf, openPlanWhere, scoreAgency, scoreExplained, scoringMonths,
+  targetFor, type ActivityPart, type ActivityTag, type Grade, type PeriodActivity,
 } from './agency-score.rules';
 import { SELLER_BASIS, sellerPerformance, smartFindings, type ScoredAgency } from './agency-score-insights.rules';
 
@@ -88,7 +88,7 @@ export class AgencyScoresService {
       select: {
         id: true, code: true, name: true, status: true, level: true, tier: true, agencyType: true, nationality: true,
         province: true, zone: true, managerName: true, numSalesAgents: true, paidAds: true, sellsOurProjects: true,
-        advertisesOurProjects: true, mainProjects: true, tags: true,
+        advertisesOurProjects: true, mainProjects: true, tags: true, isFocus: true,
       },
       orderBy: { name: 'asc' },
     });
@@ -97,8 +97,9 @@ export class AgencyScoresService {
       calendarDayOf(firstPlan._min?.planDate), bangkokDayOf(firstDeal._min?.soldAt), calendarDayOf(firstDeal._min?.contractDate),
       calendarDayOf(firstDeal._min?.bookingDate), bangkokDayOf(firstLead._min?.createdAt),
     ].filter((d): d is string => !!d).sort()[0] ?? null;
-    // All years is scored over the days since the first record; a period over its own days.
-    const days = periodDays(period) ?? Math.max(1, (daysBetween(firstDay, asOf) ?? Math.round(DAYS_PER_MONTH)) + 1);
+    // The days the period covers (All years: since the first record), and the months its targets count.
+    const days = periodDays(period) ?? Math.max(1, (daysBetween(firstDay, asOf) ?? 0) + 1);
+    const months = scoringMonths(period, firstDay, asOf);
     const thisYear = Number(asOf.slice(0, 4));
     const firstYear = firstDay ? Math.min(Number(firstDay.slice(0, 4)), thisYear) : thisYear;
 
@@ -125,7 +126,7 @@ export class AgencyScoresService {
       const u = upToEnd ? upToEnd.agencies[a.id] ?? NONE : f;
       const daysSinceContact = daysBetween(u.lastContact?.date, asOf);
       const score = scoreAgency({
-        current: activityOf(f), previous: p ? activityOf(p) : null, periodDays: days, daysSinceContact, soldBefore: u.unitsSold > 0,
+        current: activityOf(f), previous: p ? activityOf(p) : null, periodMonths: months, daysSinceContact, soldBefore: u.unitsSold > 0,
       });
       const tags: ActivityTag[] = activityTagsOf(f, textsBy.get(a.id) ?? 0, openBy.get(a.id) ?? 0);
       const c = totalsFor(commissionBy, a.id);
@@ -146,6 +147,8 @@ export class AgencyScoresService {
           province: a.province ?? '', zone: a.zone ?? '', agencyManager: a.managerName ?? '', numSalesAgents: a.numSalesAgents,
           paidAds: a.paidAds === true, sellsOurProjects: a.sellsOurProjects === true, advertisesOurProjects: a.advertisesOurProjects === true,
           profileProjects: a.mainProjects ?? [], profileTags: a.tags ?? '',
+          // on the Focus List (the star the Focus List and this page set) - units sold decide it
+          isFocus: a.isFocus === true,
           sellers: row.sellers,
           figures: {
             units: f.unitsSold, dealsWon: f.dealsWon, salesValue: f.salesValue, rentalValue: f.rentalValue, projects: f.projects,
@@ -176,6 +179,11 @@ export class AgencyScoresService {
       previousPeriod: before ? { label: before.label, windows: before.windows } : null,
       asOf,
       periodDays: days,
+      periodMonths: Math.round(months * 100) / 100,
+      // what earns each activity its full points over this period, so the page can show the sum by hand
+      periodTargets: Object.fromEntries(
+        (Object.keys(MONTHLY_TARGETS) as ActivityPart[]).map((k) => [k, Math.round(targetFor(k, months) * 100) / 100]),
+      ) as Record<ActivityPart, number>,
       years: Array.from({ length: thisYear - firstYear + 1 }, (_, i) => firstYear + i),
       undatedWonLeftOut: current.undatedWonLeftOut,
       totals: {
