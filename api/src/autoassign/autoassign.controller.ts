@@ -8,9 +8,10 @@ import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 export class AutoAssignController {
   constructor(private service: AutoAssignService) {}
 
+  // propose and history show a non-manager only the agencies they may assign (2026-12-11)
   @Get('propose')
-  propose(@Query('maxPerSales') maxPerSales?: string) {
-    return this.service.propose(maxPerSales ? parseInt(maxPerSales, 10) : undefined);
+  propose(@CurrentUser() user: RequestUser, @Query('maxPerSales') maxPerSales?: string) {
+    return this.service.propose(maxPerSales ? parseInt(maxPerSales, 10) : undefined, user);
   }
 
   // The closer role reaches these two: for anyone who is not a manager they keep the rules of
@@ -28,8 +29,8 @@ export class AutoAssignController {
   }
 
   @Get('history')
-  history(@Query('limit') limit?: string) {
-    return this.service.history(limit ? parseInt(limit, 10) : 100);
+  history(@CurrentUser() user: RequestUser, @Query('limit') limit?: string) {
+    return this.service.history(limit ? parseInt(limit, 10) : 100, user);
   }
 
   @Roles('admin', 'manager')

@@ -5,6 +5,31 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Assignments: the Closer role reads only its own agencies
+
+The owner's rule of 2026-12-10 says the Closer role alone no longer sees the whole company. Four assignment reads
+still showed it every agency, and any seller's. For anyone who is not a manager (manager, admin or super_admin on
+either role) they now follow the shared sight. Managers see everything, as before.
+
+- **Assignments › Quick Auto-Assign** (`GET /auto-assign/propose`) proposes only the agencies the person may
+  assign: their own, their team's if they lead one, and those with no seller yet. This is the set **Apply** accepts
+  since the previous change. They are no longer offered as a seller themselves. It used to propose every active
+  agency in the company. A note on the tab says so.
+- **Assignments › Assignment History** (`GET /auto-assign/history`) lists only those agencies' current sellers. It
+  used to list every assignment in the company. A note on the tab says so.
+- **One seller's agencies** (`GET /assignments/employee/:id`) answers for that seller, the leader set on their team
+  (`Team.leaderId`) and managers. Anyone else gets 403 with "You can only see your own agencies, or those of the team
+  you lead." No screen calls it today.
+- **An agency's assignment history** (`GET /assignments/history/:agencyId`) answers where the agency's own page
+  opens: their agencies, their team's if they lead one, and the agencies of deals they are on. Otherwise it gives
+  the agency page's own 403. No screen calls it today.
+- **Capacity Matrix** (`GET /assignments/capacity`) is unchanged. It holds per-seller numbers (capacity, how many
+  agencies) and no agency.
+- The writes the owner has not decided on are not changed: releasing or restoring an employee's agencies, turning
+  an employee off, and setting a capacity.
+- Code: `assignableAgencyWhere` in `assignment/assignment-sight.ts`, `sellerInSight` in `assignment/assignment.rules.ts`,
+  and the shared `common/customer-sight.ts`. No schema change.
+
 ## Unreleased — Who can give an agency to a seller, and to whom
 
 Being given an agency makes it yours, so the assign route let anyone allowed to assign give any agency in the

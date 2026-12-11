@@ -1,4 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { RoleHolder } from '../common/role-access';
 import { WorkVisibilityService, type EmployeeHolder } from '../common/work-visibility';
@@ -28,6 +29,17 @@ async function agenciesTheyMayChange(prisma: PrismaService, user: Caller, agency
     select: { id: true },
   });
   return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * The agencies a non-manager may act on in the assignment tools - theirs to change, or with no
+ * active seller yet - as a `where`; `null` for a manager (every agency). The same set
+ * `assertMayAssign` lets through, so Quick Auto-Assign proposes and lists nothing it would refuse.
+ */
+export async function assignableAgencyWhere(prisma: PrismaService, user: Caller): Promise<Prisma.AgencyWhereInput | null> {
+  if (managesAssignments(user)) return null;
+  const mine = agencySightWhere(await sightService(prisma).sightFor(user, { deals: false }));
+  return { OR: [...(mine ? [mine] : []), { assignments: { none: { isActive: true } } }] };
 }
 
 async function namesOf(prisma: PrismaService, ids: string[]): Promise<string[]> {

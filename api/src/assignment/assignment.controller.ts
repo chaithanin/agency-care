@@ -29,10 +29,10 @@ export class AssignmentController {
     return this.service.assign(dto.agencyId, dto.employeeId, user.id);
   }
 
-  /** ประวัติการมอบหมายของ agency นี้ — ใครเคยดูแล */
+  /** ประวัติการมอบหมายของ agency นี้ — ใครเคยดูแล. Only for an agency the caller may open. */
   @Get('history/:agencyId')
-  history(@Param('agencyId') agencyId: string) {
-    return this.service.history(agencyId);
+  history(@CurrentUser() user: RequestUser, @Param('agencyId') agencyId: string) {
+    return this.service.history(agencyId, user);
   }
 
   // bulk import owner mapping (จาก Excel) — assign หลาย agency→seller พร้อม set CustomerLead owner.
@@ -52,7 +52,8 @@ export class AssignmentController {
     return this.service.unassign(dto.agencyId, dto.employeeId, user.id);
   }
 
-  // Capacity Matrix — Agent / Capacity / Assigned / Remaining
+  // Capacity Matrix — Agent / Capacity / Assigned / Remaining. Per-seller numbers only (name, code,
+  // position, capacity, how many agencies): no agency row or name, so it is the same for everyone.
   @Get('capacity')
   capacity() {
     return this.service.capacityMatrix();
@@ -63,9 +64,10 @@ export class AssignmentController {
     return this.service.setCapacity(employeeId, Number(body.capacity), user?.id);
   }
 
+  /** One seller's agencies: for that seller, the leader of their team, and managers. */
   @Get('employee/:employeeId')
-  byEmployee(@Param('employeeId') employeeId: string) {
-    return this.service.byEmployee(employeeId);
+  byEmployee(@CurrentUser() user: RequestUser, @Param('employeeId') employeeId: string) {
+    return this.service.byEmployee(employeeId, user);
   }
 
   // Agency Assignment Engine Endpoints
