@@ -31,6 +31,7 @@ export const ev = {
   update: (id: string, b: Record<string, unknown>) => api.patch<AdminEvent>(`/events/${id}`, b).then((r) => r.data),
   setStatus: (id: string, status: string) => api.post(`/events/${id}/status`, { status }).then((r) => r.data),
   dashboard: (id: string) => api.get(`/events/${id}/dashboard`).then((r) => r.data),
+  metricsDetail: (id: string, kind: string, owner?: string | null) => api.get<DrillRow[]>(`/events/${id}/metrics/detail`, { params: { kind, ...(owner === 'none' ? { owner: 'none' } : owner ? { ownerId: owner } : {}) } }).then((r) => r.data),
   metrics: (id: string) => api.get(`/events/${id}/metrics`).then((r) => r.data),
   registrations: (id: string, status?: string) => api.get(`/events/${id}/registrations`, { params: { status } }).then((r) => r.data),
   approve: (rid: string) => api.post(`/events/registrations/${rid}/approve`).then((r) => r.data),
@@ -64,3 +65,5 @@ export function evErr(e: unknown): { code: string; message: string } {
 
 export const fmtDate = (s: string, lang: Lang = 'th') =>
   new Date(s).toLocaleString(lang === 'th' ? 'th-TH' : 'en-GB', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short' });
+
+export type DrillRow = { name: string; phone: string | null; email: string | null; company: string | null; owner: string; status: string; at: string; note: string };

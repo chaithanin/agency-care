@@ -3,14 +3,15 @@ import { Link as RouterLink, useParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
-import { ev, evErr, fmtDate, type AdminEvent } from '../../api/events';
+import { ev, evErr, fmtDate, type AdminEvent, type DrillRow } from '../../api/events';
 import { useAuth } from '../../auth/AuthContext';
 import EventFormDialog from './EventFormDialog';
 import { STATUS_COLOR, canManageEvents } from './EventsAdminPage';
 
 const NEXT: Record<string, string[]> = { draft: ['published', 'cancelled'], published: ['closed', 'completed', 'cancelled', 'draft'], closed: ['published', 'completed', 'cancelled'], completed: [], cancelled: [] };
-const Stat = ({ label, value, sub }: { label: string; value: React.ReactNode; sub?: string }) => (
-  <Paper variant="outlined" sx={{ p: 1.5, textAlign: 'center' }}><Typography variant="h5" fontWeight={700}>{value}</Typography><Typography variant="caption" color="text.secondary">{label}</Typography>{sub && <Typography variant="caption" display="block">{sub}</Typography>}</Paper>
+const Stat = ({ label, value, sub, onClick }: { label: string; value: React.ReactNode; sub?: string; onClick?: () => void }) => (
+  <Paper variant="outlined" onClick={onClick} role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined} onKeyDown={(e) => { if (onClick && (e.key === 'Enter' || e.key === ' ')) onClick(); }}
+    sx={{ p: 1.5, textAlign: 'center', ...(onClick ? { cursor: 'pointer', '&:hover': { bgcolor: 'action.hover', borderColor: 'primary.main' } } : {}) }}><Typography variant="h5" fontWeight={700}>{value}</Typography><Typography variant="caption" color="text.secondary">{label}</Typography>{sub && <Typography variant="caption" display="block">{sub}</Typography>}</Paper>
 );
 
 export default function EventDetailPage() {
@@ -54,8 +55,40 @@ export default function EventDetailPage() {
   );
 }
 
+function DrillDialog({ eventId, title, kind, owner, onClose }: { eventId: string; title: string; kind: string; owner?: string | null; onClose: () => void }) {
+  const [rows, setRows] = useState<DrillRow[] | null>(null); const [err, setErr] = useState('');
+  useEffect(() => { ev.metricsDetail(eventId, kind === 'registered' && !owner ? 'registered' : kind, owner).then(setRows, (x) => setErr(evErr(x).message)); }, [eventId, kind, owner]);
+  const when = (s: string) => new Date(s).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'short' });
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="md">
+      <DialogTitle>{title}{rows ? ` (${rows.length})` : ''}</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error">{err}</Alert>}
+        {!rows && !err && <LinearProgress />}
+        {rows && (
+          <Table size="small">
+            <TableHead><TableRow><TableCell>ชื่อ</TableCell><TableCell>เบอร์โทร</TableCell><TableCell>บริษัท</TableCell><TableCell>เซลส์</TableCell><TableCell>สถานะ</TableCell><TableCell>เวลา</TableCell></TableRow></TableHead>
+            <TableBody>
+              {rows.map((r, i) => (
+                <TableRow key={i}>
+                  <TableCell>{r.name}{r.note && <Typography variant="caption" display="block" color="text.secondary">{r.note}</Typography>}</TableCell>
+                  <TableCell>{r.phone ?? ''}</TableCell><TableCell>{r.company ?? ''}</TableCell><TableCell>{r.owner}</TableCell>
+                  <TableCell><Chip size="small" label={r.status} /></TableCell><TableCell>{r.at ? when(r.at) : ''}</TableCell>
+                </TableRow>
+              ))}
+              {!rows.length && <TableRow><TableCell colSpan={6} align="center">ไม่มีข้อมูล</TableCell></TableRow>}
+            </TableBody>
+          </Table>
+        )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>ปิด</Button></DialogActions>
+    </Dialog>
+  );
+}
+
 function Overview({ id }: { id: string }) {
   const [m, setM] = useState<any>(null); const [d, setD] = useState<any>(null);
+  const [drill, setDrill] = useState<{ title: string; kind: string; owner?: string | null } | null>(null);
   useEffect(() => {
     const run = () => { ev.metrics(id).then(setM, () => undefined); ev.dashboard(id).then(setD, () => undefined); };
     run(); const t = setInterval(run, 10000); return () => clearInterval(t);
@@ -65,19 +98,20 @@ function Overview({ id }: { id: string }) {
     <Stack spacing={2}>
       {m.scoped && <Alert severity="info">แสดงเฉพาะข้อมูลของคุณ{'/'}ทีมของคุณ / Showing only your own invitations</Alert>}
       <Grid container spacing={1.5}>
-        {[['เชิญ', m.totalInvitations], ['ตอบรับ', m.rsvpConfirmed], ['ผู้เข้าร่วม (รวมผู้ติดตาม)', m.totalAttendees], ['เช็คอินแล้ว', m.checkedIn, `${m.attendanceRate}%`],
-          ['ยังไม่มา', m.notCheckedIn], ['Walk-in', m.walkIns], ['สแกนซ้ำ', m.duplicateScanAttempts], ['รออนุมัติ', m.pendingApproval], ['สำรอง', m.waitlisted]].map(([l, v, s]) => (
-          <Grid item xs={6} sm={4} md={3} key={String(l)}><Stat label={String(l)} value={v as number} sub={s as string | undefined} /></Grid>
+        {[['เชิญ', m.totalInvitations, undefined, 'invited'], ['ตอบรับ', m.rsvpConfirmed, undefined, 'rsvp'], ['ผู้เข้าร่วม (รวมผู้ติดตาม)', m.totalAttendees, undefined, 'attendees'], ['เช็คอินแล้ว', m.checkedIn, `${m.attendanceRate}%`, 'checked_in'],
+          ['ยังไม่มา', m.notCheckedIn, undefined, 'not_checked_in'], ['Walk-in', m.walkIns, undefined, 'walkin'], ['สแกนซ้ำ', m.duplicateScanAttempts, undefined, 'duplicate'], ['รออนุมัติ', m.pendingApproval, undefined, 'pending'], ['สำรอง', m.waitlisted, undefined, 'waitlisted']].map(([l, v, s, k]) => (
+          <Grid item xs={6} sm={4} md={3} key={String(l)}><Stat label={String(l)} value={v as number} sub={s as string | undefined} onClick={() => setDrill({ title: String(l), kind: String(k) })} /></Grid>
         ))}
       </Grid>
-      <Typography variant="body2" color="text.secondary">ที่นั่ง {d.event.seatsUsed} / {d.event.capacity}</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ cursor: 'pointer', textDecoration: 'underline dotted' }} onClick={() => setDrill({ title: 'ที่นั่งที่ถูกใช้', kind: 'registered' })}>ที่นั่ง {d.event.seatsUsed} / {d.event.capacity}</Typography>
       <LinearProgress variant="determinate" value={d.event.capacity ? Math.min(100, (d.event.seatsUsed / d.event.capacity) * 100) : 0} />
       {!!m.salesPerformance?.length && (
         <Paper variant="outlined" sx={{ overflowX: 'auto' }}><Table size="small">
           <TableHead><TableRow><TableCell>เซลส์</TableCell><TableCell align="right">เชิญ</TableCell><TableCell align="right">ลงทะเบียน</TableCell><TableCell align="right">เช็คอิน</TableCell></TableRow></TableHead>
-          <TableBody>{m.salesPerformance.map((s: any) => <TableRow key={s.owner_id ?? 'none'}><TableCell>{s.owner}</TableCell><TableCell align="right">{s.invited}</TableCell><TableCell align="right">{s.registered}</TableCell><TableCell align="right">{s.checked_in}</TableCell></TableRow>)}</TableBody>
+          <TableBody>{m.salesPerformance.map((s: any) => <TableRow key={s.owner_id ?? 'none'}><TableCell>{s.owner}</TableCell>{([['invited', 'เชิญ'], ['registered', 'ลงทะเบียน'], ['checked_in', 'เช็คอิน']] as const).map(([k, t]) => <TableCell key={k} align="right"><Button size="small" sx={{ minWidth: 0 }} onClick={() => setDrill({ title: `${t} — ${s.owner}`, kind: k, owner: s.owner_id ?? 'none' })}>{s[k]}</Button></TableCell>)}</TableRow>)}</TableBody>
         </Table></Paper>
       )}
+      {drill && <DrillDialog eventId={id} {...drill} onClose={() => setDrill(null)} />}
       {m.lineDelivery && <Typography variant="caption" color="text.secondary">LINE: ส่งสำเร็จ {m.lineDelivery.delivered} · ล้มเหลว {m.lineDelivery.failed} · จำลอง {m.lineDelivery.mock}</Typography>}
     </Stack>
   );

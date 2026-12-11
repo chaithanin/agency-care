@@ -98,6 +98,58 @@ export class EventsReportsService {
     return out;
   }
 
+  /**
+   * Who is behind a dashboard number. Same scoping and PII masking as the numbers themselves, so a sales user only drills into their own people.
+   * kind: invited | rsvp | attendees | checked_in | not_checked_in | walkin | pending | waitlisted | registered | duplicate | rejected
+   */
+  async drill(u: RequestUser, eventId: string, kind: string, ownerId?: string, ownerNone?: boolean) {
+    const KINDS = ['invited', 'rsvp', 'attendees', 'checked_in', 'not_checked_in', 'walkin', 'pending', 'waitlisted', 'registered', 'duplicate', 'rejected', 'delivered_invites'];
+    if (!KINDS.includes(kind)) throw notFound('KIND');
+    const scope = await ownerScope(this.prisma, u);
+    const mask = !PII_ROLES.includes(u.role) && scope === null;
+    const hide = (x: Row) => (mask ? { ...x, phone: maskPhone(x.phone as string), email: maskEmail(x.email as string) } : x);
+    const own = (col: string) => ownerNone ? Prisma.sql`AND ${Prisma.raw(col)} IS NULL` : ownerId ? Prisma.sql`AND ${Prisma.raw(col)} = ${ownerId}` : Prisma.empty;
+    const sc = (col: string) => (scope ? Prisma.sql`AND ${Prisma.raw(col)} IN (${idList(scope)})` : Prisma.empty);
+
+    if (['invited', 'rsvp', 'delivered_invites'].includes(kind)) {
+      const f = kind === 'rsvp' ? Prisma.sql`AND EXISTS (SELECT 1 FROM evt_rsvp x WHERE x.invitation_id = i.id AND x.response = 'yes')`
+        : kind === 'delivered_invites' ? Prisma.sql`AND i.delivered_at IS NOT NULL` : Prisma.empty;
+      const rows = await this.prisma.$queryRaw<Row[]>(Prisma.sql`
+        SELECT g.full_name AS name, g.phone, g.email, g.company, coalesce(u.name,'') AS owner, i.status, i.invited_at AS at, '' AS note
+        FROM evt_invitations i JOIN evt_guests g ON g.id = i.guest_id LEFT JOIN users u ON u.id = i.sales_owner_id
+        WHERE i.event_id = ${eventId} ${f} ${sc('i.sales_owner_id')} ${own('i.sales_owner_id')} ORDER BY i.invited_at DESC LIMIT 2000`);
+      return rows.map(hide);
+    }
+    if (kind === 'duplicate' || kind === 'rejected') {
+      const f = kind === 'duplicate' ? Prisma.sql`l.result = 'ALREADY_CHECKED_IN'` : Prisma.sql`l.result NOT IN ('SUCCESS','ALREADY_CHECKED_IN')`;
+      const rows = await this.prisma.$queryRaw<Row[]>(Prisma.sql`
+        SELECT coalesce(ra.name, '(unknown ticket)') AS name, g.phone, g.email, r.company, coalesce(u.name,'') AS owner, l.result AS status, l.scanned_at AS at,
+               coalesce(d.name, '') AS note
+        FROM evt_attendance l LEFT JOIN evt_attendees ra ON ra.id = l.attendee_id LEFT JOIN evt_registrations r ON r.id = ra.registration_id
+        LEFT JOIN evt_guests g ON g.id = r.guest_id LEFT JOIN users u ON u.id = r.sales_owner_id LEFT JOIN evt_devices d ON d.id = l.device_id
+        WHERE l.event_id = ${eventId} AND ${f} ${sc('r.sales_owner_id')} ${own('r.sales_owner_id')} ORDER BY l.scanned_at DESC LIMIT 2000`);
+      return rows.map(hide);
+    }
+    const f = {
+      attendees: Prisma.sql`AND r.status = 'confirmed'`,
+      registered: Prisma.sql`AND r.status IN ('pending','confirmed')`,
+      pending: Prisma.sql`AND r.status = 'pending'`,
+      waitlisted: Prisma.sql`AND r.status = 'waitlisted'`,
+      checked_in: Prisma.sql`AND r.status = 'confirmed' AND att.first_at IS NOT NULL`,
+      not_checked_in: Prisma.sql`AND r.status = 'confirmed' AND att.first_at IS NULL`,
+      walkin: Prisma.sql`AND r.channel = 'walkin' AND r.status = 'confirmed' AND att.first_at IS NOT NULL`,
+    }[kind]!;
+    const rows = await this.prisma.$queryRaw<Row[]>(Prisma.sql`
+      SELECT ra.name AS name, coalesce(ra.phone, CASE WHEN ra.is_primary THEN g.phone END) AS phone, g.email, r.company, coalesce(u.name,'') AS owner,
+             r.status AS status, coalesce(att.first_at, r.created_at) AS at,
+             CASE WHEN ra.is_primary THEN '' ELSE 'ผู้ติดตามของ ' || g.full_name END AS note
+      FROM evt_attendees ra JOIN evt_registrations r ON r.id = ra.registration_id AND ra.active
+      JOIN evt_guests g ON g.id = r.guest_id LEFT JOIN users u ON u.id = r.sales_owner_id
+      LEFT JOIN LATERAL (SELECT min(scanned_at) first_at FROM evt_attendance l WHERE l.attendee_id = ra.id AND l.result = 'SUCCESS') att ON true
+      WHERE r.event_id = ${eventId} ${f} ${sc('r.sales_owner_id')} ${own('r.sales_owner_id')} ORDER BY r.created_at, ra.seq LIMIT 2000`);
+    return rows.map(hide);
+  }
+
   async sales(u: RequestUser, eventId: string) {
     return (await this.metrics(eventId, await ownerScope(this.prisma, u))).salesPerformance;
   }
