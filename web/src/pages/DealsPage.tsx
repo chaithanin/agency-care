@@ -67,6 +67,7 @@ import InlineEdit from '../components/InlineEdit';
 import StaffName from '../components/StaffName';
 import DealHistory from '../components/deal/DealHistory';
 import DealKeyFacts from '../components/deal/DealKeyFacts';
+import DealChatButton from '../components/deal/DealChatButton';
 import type { DealActivityData } from '../components/deal/dealActivity';
 import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
@@ -1793,6 +1794,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   <Tooltip title="Open customer in a new tab">
                     <IconButton aria-label="Open customer in a new tab" onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}><OpenInNewIcon fontSize="small" /></IconButton>
                   </Tooltip>
+                  {/* request 52: a small chat window with the customer, for the people who use the Unified Inbox */}
+                  {seesOnlineSale(user) && <DealChatButton leadId={data.lead.id} name={data.lead.name} />}
                   {isManager && (
                     <Tooltip title="Change linked customer (you can cancel)">
                       <IconButton aria-label="Change linked customer" disabled={linking} onClick={() => setChangingLink(true)}><SwapHorizIcon fontSize="small" /></IconButton>
