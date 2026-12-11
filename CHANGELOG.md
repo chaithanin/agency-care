@@ -5,6 +5,14 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Lead Status Quantitative Report: its own dates and search, and every number opens its deals
+
+- **Search** (customer, phone, project, agency, seller - the board's own search) and **Show deals by / From / To**
+  inside the report. They start from the board's filters and can be changed without closing it.
+- **Customers, Holding, Reservation and Closed deals** at the top of the report.
+- **Every number opens the deals behind it** - a seller's row, the Total line or a figure at the top: customer,
+  deal no., project, stage, sales, closer and since when, newest first. A row opens the deal.
+
 ## Unreleased — Manager Report: the Agency sales team
 
 - **Reports → Manager Report → Agency sales team** (a new tab beside **Day report**, for super admin, admin and
@@ -21,14 +29,6 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   the work ledger's, as KPI and the sellers' table count them; customers who came are the Reports page's;
   "brought" is the agency's answer as CRM 360 reads it. The team is the month's target list less Online Sale.
 - No new table or column.
-
-## Unreleased — Lead Status Quantitative Report: its own dates and search, and every number opens its deals
-
-- **Search** (customer, phone, project, agency, seller - the board's own search) and **Show deals by / From / To**
-  inside the report. They start from the board's filters and can be changed without closing it.
-- **Customers, Holding, Reservation and Closed deals** at the top of the report.
-- **Every number opens the deals behind it** - a seller's row, the Total line or a figure at the top: customer,
-  deal no., project, stage, sales, closer and since when, newest first. A row opens the deal.
 
 ## Unreleased — Report figures: customers who came, Mango's age, on hold now, every visit counted once
 
