@@ -88,7 +88,7 @@ function Form() {
             <TextField label={tx('เบอร์โทรศัพท์', 'Phone')} value={f.phone} onChange={set('phone')} type="tel" inputProps={{ maxLength: 20 }} helperText={tx('ต้องกรอกเบอร์โทรหรืออีเมลอย่างน้อยหนึ่งอย่าง', 'Phone or email is required')} />
             <TextField label={tx('อีเมล', 'Email')} value={f.email} onChange={set('email')} type="email" inputProps={{ maxLength: 200 }} />
             <TextField label={tx('บริษัท', 'Company')} value={f.company} onChange={set('company')} inputProps={{ maxLength: 160 }} />
-            <TextField label={tx('เอเจนซี่ (ถ้ามี)', 'Agency (if any)')} value={f.agency} onChange={set('agency')} inputProps={{ maxLength: 160 }} />
+            <TextField label={tx('เซลส์ผู้ดูแล (ถ้ามี)', 'Sale (if any)')} value={f.agency} onChange={set('agency')} inputProps={{ maxLength: 160 }} />
             {!!ev.categories?.length && (
               <TextField select label={tx('ประเภทผู้เข้าร่วม', 'Attendee type')} value={f.categoryId} onChange={set('categoryId')}>
                 <MenuItem value="">—</MenuItem>
