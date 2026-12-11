@@ -5,6 +5,32 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agencies → Scores: real figures, a score you can check, management only
+
+- **Agencies → Scores** is for managers and admins only, like All Agencies; nobody else sees the tab, and the server
+  refuses its figures to anyone else.
+- One **period** for all three views: **All years**, one or several **Years**, or a **From – To** range. Every figure
+  is the agency's own count for that period - the same number its page and All Agencies give - so SALES, GROWTH and
+  RISK are no longer "—" and agencies are no longer nearly all C.
+- The **score** is plain arithmetic, no AI: visits we made 20, calls and texts 10, customers brought 20, units sold
+  30, growth against the period before 10, low risk 10; A 75+, B 50+, C 25+, D below. Targets are per month (2
+  visits, 4 calls, 2 customers, 1 unit) and a year asks for 12 months' worth. Click any score for the sum written out.
+- **Agency Report**: top performers first with running numbers, by units sold, sales value, customers, visits, calls or
+  score, company or freelance; units sold, sales value, projects, customers, calls, visits, visits to us,
+  commission, the last report and the last sale; a top-ten chart and the grades chart; a star puts an agency on the
+  Focus List.
+- **Score Ranking**: most visited first, with how often they brought customers, we visited and called them, and the
+  seller with a photo; findings (agencies falling or rising, used to sell but quiet for 30+ days, top agencies
+  without a seller, bringing customers but not visited); seller performance with a chart.
+- **Score List**: search, activity tags (visit, call, message, plan, brought a customer, sold, visited us) to filter
+  by, grade tiles, and each part of the score beside the figure it came from.
+- Every number opens the records behind it - visits, calls and texts, customers, sales, visits to us - with who did
+  each and their photo; every agency name opens the agency.
+- **AI Center → Agency Score** saves a month's scores with the same rule, for AI Health and AI Risk. It used to count
+  visit plans only. No new table or column.
+- **Date range picker** (every report that has one): a range that came from the address now shows its own dates
+  under **Custom**, or lights the preset it matches, instead of always lighting **This Month**.
+
 ## Unreleased — Report figures: customers who came, Mango's age, on hold now, every visit counted once
 
 - **Report strip** (Weekly Activity, CRM 360 and the other reports): **Customers** counts the people who came as
