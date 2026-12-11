@@ -80,13 +80,20 @@ function db(over: Record<string, any> = {}) {
   });
   const prisma: any = {
     booking: {
-      // visibleDealIds asks with an OR; the summary asks by id
-      findMany: async (a: any) => (a.where.OR ? [{ id: 'd-sam' }] : (a.where.id.in as string[]).map((id) => deal(id, id === 'd-sam' ? 'u-sam' : 'u-other'))),
-      findFirst: async (a: any) => (a.where.OR ? (a.where.id === 'd-sam' ? { id: 'd-sam' } : null) : { id: a.where.id }),
+      // The summary asks by id. Anything else is a read of the seller's deals - the sight's deal read
+      // and visibleDealIds, which since 2026-12-10 ask the deals board's rule (deals/deal-sight.ts) -
+      // and the seller is on d-sam only.
+      findMany: async (a: any) => (a.where.id?.in
+        ? (a.where.id.in as string[]).map((id) => deal(id, id === 'd-sam' ? 'u-sam' : 'u-other'))
+        : [deal('d-sam', 'u-sam')]),
+      findFirst: async (a: any) => deal(a.where.id, a.where.id === 'd-sam' ? 'u-sam' : 'u-other'),
       findUnique: async (a: any) => (a.select?.holdNote && !a.select?.leadId ? { holdNote: null, expireDate: null } : deal(a.where.id, 'u-sam')),
       update: async (a: any) => { updates.push(a); return {}; },
     },
-    customerLead: { findMany: async () => [] },
+    // the sight's own reads: the seller's employee record, no team led, none of their customers
+    employee: { findUnique: async () => ({ id: 'e-sam', teamId: null, position: 'sales' }), findFirst: async () => null, findMany: async () => [] },
+    team: { findMany: async () => [] },
+    customerLead: { findMany: async () => [], findUnique: async () => null },
     dealFollowUp: {
       findMany: async () => [{ id: 'f1', bookingId: 'd-sam', withWhom: 'agency', channel: 'line', note: 'More time', byId: 'u-sam', createdAt: new Date('2026-11-28T00:00:00Z') }],
       create: async (a: any) => { created.push(a.data); return { id: 'f-new' }; },

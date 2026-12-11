@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RequestUser } from '../common/current-user.decorator';
-import { assertCanSeeDeal, assertInternal, seesEveryDeal, visibleDealOr } from '../common/deal-visibility';
+import { assertCanSeeDeal, assertInternal, visibleDealWhere } from '../common/deal-visibility';
 import {
   BuiltRow,
   PlanItem,
@@ -552,13 +552,14 @@ export class PaymentsService {
       byDeal.set(r.bookingId, list);
     }
     if (!byDeal.size) return [];
+    // a seller sees the deals here that the board shows them (owner, 2026-12-10: deals/deal-sight.ts)
+    const inSight = await visibleDealWhere(this.prisma, user);
     const deals = await this.prisma.booking.findMany({
       where: {
         id: { in: [...byDeal.keys()] },
         deletedAt: null,
         ...(params.projectId ? { projectId: params.projectId } : {}),
-        // a salesperson sees their own deals here, exactly the set the board shows them
-        ...(seesEveryDeal(user) ? {} : { OR: await visibleDealOr(this.prisma, user) }),
+        ...(inSight ? { AND: [inSight] } : {}),
       },
       select: { id: true, bookingNo: true, dealName: true, customerName: true, projectName: true, saleId: true, status: true },
     });

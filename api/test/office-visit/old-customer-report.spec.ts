@@ -193,12 +193,16 @@ const HARMONIA_DEAL: Deal = {
 };
 
 function harness(o: { deals?: Deal[]; visible?: boolean; visit?: Record<string, any>; mango?: Record<string, any>[]; leads?: Record<string, any>[] } = {}) {
-  const deals = o.deals ?? [HARMONIA_DEAL];
+  // `visible`: the salesperson s1 is the seller on the deal. Since 2026-12-10 a deal is opened by the
+  // deals board's rule (deals/deal-sight.ts), which reads who is on the deal, not a visibility clause.
+  const deals: Deal[] = (o.deals ?? [HARMONIA_DEAL]).map((d) => ({ saleId: o.visible ? 's1' : 'u-other', ...d }));
   const mango = o.mango ?? [];
   const leads = o.leads ?? [];
   const created: any[] = [];
   const updated: any[] = [];
   const bookingWheres: any[] = [];
+  /** The sight's own read of the deals a person is on: `{ OR: [{ saleId: { in } }, ...] }`. */
+  const onDeal = (where: any): string[] | null => where?.OR?.find((c: any) => c.saleId?.in)?.saleId.in ?? null;
   const m: any = {
     dealStage: {
       findMany: jest.fn(async () => [
@@ -208,19 +212,17 @@ function harness(o: { deals?: Deal[]; visible?: boolean; visit?: Record<string, 
       ]),
     },
     booking: {
-      findFirst: jest.fn(async ({ where }: any) => {
-        const d = deals.find((x) => x.id === where.id && !x.deletedAt);
-        if (!d) return null;
-        if (where.OR && !o.visible) return null; // the visibility clause - this person is not on it
-        return d;
-      }),
+      findFirst: jest.fn(async ({ where }: any) => deals.find((x) => x.id === where.id && !x.deletedAt) ?? null),
       findMany: jest.fn(async ({ where }: any) => {
+        const people = onDeal(where);
+        if (people) return deals.filter((d) => people.includes(d.saleId)); // not one of the lists asked about
         bookingWheres.push(where);
         if (where?.id?.in) return deals.filter((d) => where.id.in.includes(d.id));
         return deals;
       }),
     },
     customerLead: {
+      findUnique: jest.fn(async ({ where }: any) => leads.find((l) => l.id === where?.id) ?? null),
       findMany: jest.fn(async () => leads),
       findFirst: jest.fn(async ({ where }: any) => leads.find((l) => l.id === where?.id) ?? null),
       update: jest.fn(async () => ({})),
@@ -403,8 +405,9 @@ describe('purchased units - the searchable dropdown', () => {
     const b = harness();
     await b.svc.purchasedUnits(SALES, 'harmonia');
     const salesWhere = JSON.stringify(b.bookingWheres[0]);
-    expect(salesWhere).toContain('"saleId":"s1"');
-    expect(salesWhere).toContain('"closerId":"s1"');
+    // the deals board's rule since 2026-12-10 (deals/deal-sight.ts): the people they see, as a list
+    expect(salesWhere).toContain('"saleId":{"in":["s1"]}');
+    expect(salesWhere).toContain('"closerId":{"in":["s1"]}');
   });
 
   it('NEGATIVE - agency accounts get nothing', async () => {
@@ -474,8 +477,8 @@ describe('the visit\'s customer\'s units, whoever records the visit', () => {
     const { svc, bookingWheres } = harness({ deals: [other, noLead] });
     const units = await svc.purchasedUnits(SALES, '', undefined, 'Somebody', '0811111111');
     expect(units.map((u) => u.bookingId)).toEqual(['d3']);
-    // the customer's deals are not narrowed to this salesperson's
-    expect(JSON.stringify(bookingWheres[0])).not.toContain('"saleId":"s1"');
+    // the customer's deals are not narrowed to this salesperson's (in either shape - 2026-12-10)
+    expect(JSON.stringify(bookingWheres[0])).not.toMatch(/"saleId":("s1"|\{"in":\["s1"\]\})/);
   });
 
   it('the customer\'s units come before other matches, so the cap cannot push them out', async () => {
