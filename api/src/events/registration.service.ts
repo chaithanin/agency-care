@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { TicketsService } from './tickets.service';
 import { EventsNotifyService } from './notify.service';
+import { confirmationMessage, ticketsUrl } from './messages';
 import { PDPA_VERSION, bad, conflict, newId, normEmail, normPhone, notFound, randomToken, sha256 } from './events.util';
 
 type Tx = Prisma.TransactionClient;
@@ -149,7 +150,28 @@ export class RegistrationService {
       return { registrationId: regId, status, accessKey, guestId, attendees };
     }, { timeout: 30_000, maxWait: 30_000 });
 
+    // best-effort, after commit: a LINE problem must never fail or roll back a registration
+    if (result.status === 'confirmed' && p.channel !== 'walkin') {
+      void this.sendConfirmation(result.registrationId, result.guestId, p.eventId, result.accessKey, 'register')
+        .catch((e) => this.log.warn(`confirmation not queued: ${e?.message}`));
+    }
     return result;
+  }
+
+  /** Queues the "you are registered" LINE message (only for guests who linked LINE). Idempotent per registration + reason. */
+  async sendConfirmation(registrationId: string, guestId: string, eventId: string, accessKey: string, reason: string) {
+    const ev = await this.prisma.evtEvent.findUnique({ where: { id: eventId } });
+    if (!ev) return false;
+    return this.notify.enqueueForGuest(this.prisma, guestId, {
+      eventId, kind: 'confirmation', messages: confirmationMessage(ev, ticketsUrl(registrationId, accessKey)), dedupeKey: `confirm:${registrationId}:${reason}`,
+    });
+  }
+
+  /** Approval/promotion happen without the guest present, so issue a fresh access key (only its hash is stored) for the ticket link. */
+  private async rotateKeyAndConfirm(registrationId: string, guestId: string, eventId: string, reason: string) {
+    const key = randomToken(18);
+    await this.prisma.evtRegistration.update({ where: { id: registrationId }, data: { accessTokenHash: sha256(key) } });
+    await this.sendConfirmation(registrationId, guestId, eventId, key, reason);
   }
 
   /** Moves waitlisted registrations in (oldest first) whenever seats free up. Returns how many were promoted. */
@@ -170,6 +192,12 @@ export class RegistrationService {
         used += att.length; promoted.push({ id: w.id, guestId: w.guestId });
       }
     }, { timeout: 30_000 });
+    for (const w of promoted) {
+      const r = await this.prisma.evtRegistration.findUnique({ where: { id: w.id }, select: { status: true } });
+      if (r?.status === 'confirmed') {
+        await this.rotateKeyAndConfirm(w.id, w.guestId, eventId, 'promoted').catch((e) => this.log.warn(`promotion notice not queued: ${e?.message}`));
+      }
+    }
     return promoted;
   }
 
@@ -191,7 +219,7 @@ export class RegistrationService {
   }
 
   async approve(registrationId: string) {
-    return this.prisma.$transaction(async (tx) => {
+    const out = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM evt_registrations WHERE id = ${registrationId} FOR UPDATE`;
       const reg = await tx.evtRegistration.findUnique({ where: { id: registrationId } });
       if (!reg) throw notFound('REGISTRATION');
@@ -201,5 +229,7 @@ export class RegistrationService {
       for (const a of atts) await this.tickets.issue(tx, reg.eventId, a.id);
       return { eventId: reg.eventId, guestId: reg.guestId };
     });
+    await this.rotateKeyAndConfirm(registrationId, out.guestId, out.eventId, 'approved').catch((e) => this.log.warn(`approval notice not queued: ${e?.message}`));
+    return out;
   }
 }

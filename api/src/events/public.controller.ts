@@ -10,6 +10,7 @@ import { bad, notFound, sha256 } from './events.util';
 import { str, strArray } from './events.dto';
 import { EventsEnabledGuard } from './events.enabled';
 import { UseGuards } from '@nestjs/common';
+import { InvitationsService } from './invitations.service';
 
 /** Public (no login) endpoints for the website / LIFF: event pages, registration, "my tickets". Per-IP throttled. */
 @Public()
@@ -17,7 +18,7 @@ import { UseGuards } from '@nestjs/common';
 @UseFilters(EvtErrorFilter)
 @Controller('public')
 export class EventsPublicController {
-  constructor(private events: EventsService, private reg: RegistrationService, private tickets: TicketsService, private prisma: PrismaService) {}
+  constructor(private events: EventsService, private reg: RegistrationService, private tickets: TicketsService, private prisma: PrismaService, private invitations: InvitationsService) {}
 
   @Get('events')
   list() { return this.events.listPublic(); }
@@ -41,6 +42,11 @@ export class EventsPublicController {
     });
     return r;
   }
+
+  /** A guest answers their own invitation link (the unguessable invitation id is the capability). */
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('invitations/:id/rsvp')
+  async rsvp(@Param('id') id: string, @Body() b: any) { await this.invitations.rsvp(id, b.response); return { ok: true }; }
 
   /** "My tickets": the access key returned at registration proves ownership (only its SHA-256 is stored). */
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
