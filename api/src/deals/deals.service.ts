@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { carryAfterRedate } from '../task/task-overdue.rules';
+import { followUpTaskMoment, followUpTaskWhen } from './follow-up-task-when.rules';
 import { NOT_LEGACY, parsePipeline, pipelineWhere } from './pipeline.rules';
 import { dateCondition, needsActivity, needsLeadsCreated, parseDateOption } from './board-dates.rules';
 import { dealRowTerms, dealSearchSql, dealSearchWords } from './deal-search.rules';
@@ -2672,15 +2672,16 @@ export class DealsService {
     if (existing) {
       await this.prisma.task.update({
         where: { id: existing.id },
-        // a new follow-up date starts the task again: the lateness the nightly roll-over carried
-        // belonged to the old date (task-overdue.rules.ts, owner 2026-12-01)
-        data: { dueDate: deal.nextFollowUpAt, title, assignedToId: emp.id, assigneeIds: [emp.id], ...carryAfterRedate(existing.dueDate, deal.nextFollowUpAt) },
+        // The Bangkok day and time of the follow-up (follow-up-task-when.rules.ts). A new follow-up
+        // day starts the task again: the lateness the nightly roll-over carried belonged to the old
+        // date (task-overdue.rules.ts, owner 2026-12-01); a new moment can ring again.
+        data: { title, assignedToId: emp.id, assigneeIds: [emp.id], ...followUpTaskMoment(existing, deal.nextFollowUpAt) },
       });
     } else {
       await this.prisma.task.create({
         data: {
           title, type: 'auto', tag: 'followup', status: 'pending',
-          dueDate: deal.nextFollowUpAt, assignedToId: emp.id, assigneeIds: [emp.id],
+          ...followUpTaskWhen(deal.nextFollowUpAt), assignedToId: emp.id, assigneeIds: [emp.id],
           agencyId: deal.agencyId, customerName: deal.customerName, dealId: deal.id,
           createdById: user.id,
         },
