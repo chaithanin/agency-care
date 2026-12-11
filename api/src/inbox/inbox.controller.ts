@@ -6,6 +6,7 @@ import { CurrentUser, Roles } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { InboxService, ListQuery } from './inbox.service';
 import { InboxBoardService } from './inbox-board.service';
+import { InboxLeadService } from './inbox-lead.service';
 import { HistoryQuery, InboxHistoryService } from './inbox-history.service';
 import { InboxTaskDto } from './inbox.dto';
 import { spaceOf } from './inbox.rules';
@@ -26,6 +27,7 @@ export class InboxController {
     private readonly inbox: InboxService,
     private readonly board: InboxBoardService,
     private readonly past: InboxHistoryService,
+    private readonly leads: InboxLeadService,
   ) {}
 
   @Get('setup')
@@ -33,6 +35,10 @@ export class InboxController {
 
   @Get('conversations')
   list(@CurrentUser() user: RequestUser, @Query() q: ListQuery) { return this.inbox.list(user, q); }
+
+  /** One customer's chats, newest first, for the chat window of a deal (owner, 2026-12-09, request 52) */
+  @Get('lead/:leadId/conversations')
+  leadChats(@CurrentUser() user: RequestUser, @Param('leadId') leadId: string) { return this.leads.chats(user, leadId); }
 
   @Get('conversations/:id')
   open(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.inbox.open(user, id); }
