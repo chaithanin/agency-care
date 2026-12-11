@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { EventsNotifyService } from './notify.service';
+import { welcomeMessage } from './messages';
 import { RegistrationService } from './registration.service';
 import { TOKEN_PREFIX, bad, newId, sha256 } from './events.util';
 
@@ -14,7 +16,7 @@ const ATTENDEE_INCLUDE = { registration: { include: { guest: true } }, tickets: 
 
 @Injectable()
 export class CheckinService {
-  constructor(private prisma: PrismaService, private registration: RegistrationService) {}
+  constructor(private prisma: PrismaService, private registration: RegistrationService, private notify?: EventsNotifyService) {}
 
   /** Writes one attendance row. Returns false when the partial unique index rejected it (a SUCCESS already exists). */
   private async insertAttendance(tx: Prisma.TransactionClient, s: Scan, result: string, attendeeId: string | null, ticketId: string | null, when: Date): Promise<boolean> {
@@ -44,7 +46,7 @@ export class CheckinService {
 
       if (!att) { await log('INVALID_TICKET', null, null); return { result: 'INVALID_TICKET' as CheckinResult }; }
       const cat = att.registration.categoryId ? await tx.evtCategory.findUnique({ where: { id: att.registration.categoryId } }) : null;
-      const info = { name: att.name, isPrimary: att.isPrimary, category: cat?.code ?? null, categoryName: cat ? { th: cat.nameTh, en: cat.nameEn } : null, company: att.registration.company };
+      const info = { id: att.id, name: att.name, isPrimary: att.isPrimary, category: cat?.code ?? null, categoryName: cat ? { th: cat.nameTh, en: cat.nameEn } : null, company: att.registration.company };
       const a = att, t = ticket, reg = att.registration;
       const fail = async (result: CheckinResult) => { await log(result, a.id, t?.id ?? null); return { result, attendee: info }; };
 
@@ -73,7 +75,17 @@ export class CheckinService {
       });
       return { result: 'SUCCESS' as CheckinResult, attendee: info, checkedInAt: when };
     }, { timeout: 30_000, maxWait: 30_000 });
+    if (out.result === 'SUCCESS' && this.notify) await this.sendWelcome(s.eventId, out as { attendee?: { id?: string; name?: string; isPrimary?: boolean } }).catch(() => undefined); // best-effort, never fails a check-in
     return { ...out, color: RESULT_COLOR[out.result] };
+  }
+
+  /** "Welcome to <event>" to the LINE of whoever registered (a companion's check-in names the companion). Once per attendee. */
+  private async sendWelcome(eventId: string, out: { attendee?: { id?: string; name?: string; isPrimary?: boolean } }) {
+    const attId = out.attendee?.id; if (!attId) return;
+    const att = await this.prisma.evtAttendee.findUnique({ where: { id: attId }, include: { registration: true } });
+    const ev = await this.prisma.evtEvent.findUnique({ where: { id: eventId } });
+    if (!att || !ev) return;
+    await this.notify!.enqueueForGuest(this.prisma, att.registration.guestId, { eventId, kind: 'welcome', messages: welcomeMessage(ev, att.isPrimary ? undefined : att.name), dedupeKey: `welcome:${att.id}` });
   }
 
   /** Offline sync: replay queued scans chronologically through the same atomic path (earliest wins; conflicts reported, never merged). */

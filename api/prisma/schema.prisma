@@ -5020,6 +5020,7 @@ model EvtAttendee {
   registrationId String   @map("registration_id")
   eventId        String   @map("event_id")
   name           String
+  phone          String?
   isPrimary      Boolean  @default(false) @map("is_primary")
   seq            Int      @default(0)
   active         Boolean  @default(true)

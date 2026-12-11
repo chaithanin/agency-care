@@ -40,7 +40,7 @@ export class EventsController {
   @Roles(...MANAGERS) @Post() create(@CurrentUser() u: RequestUser, @Body() b: any) { return this.events.create(u.id, b); }
   @Roles(...MANAGERS) @Patch(':id') update(@Param('id') id: string, @Body() b: any) { return this.events.update(id, b); }
   @Roles(...MANAGERS) @Post(':id/status') status(@Param('id') id: string, @Body() b: any) { return this.events.setStatus(id, b.status); }
-  @Roles(...MANAGERS) @Post(':id/devices') addDevice(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() b: any) { return this.events.addDevice(id, b.name, u.id); }
+  @Roles('staff') @Post(':id/devices') addDevice(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() b: any) { return this.events.addDevice(id, b.name, u.id); }
   @Get(':id/devices') devices(@Param('id') id: string) { return this.events.listDevices(id); }
 
   @Roles(...MANAGERS) @Get(':id/registrations')

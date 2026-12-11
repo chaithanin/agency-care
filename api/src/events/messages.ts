@@ -2,7 +2,10 @@
 export type EvtMsg = { type: 'text'; text: string } | { type: 'flex'; altText: string; contents: object };
 
 export const publicBase = () => (process.env.EVENTS_PUBLIC_URL ?? 'https://event.chaithanin.com').replace(/\/$/, '');
-export const eventUrl = (slug: string, inv?: string) => `${publicBase()}/events/${slug}${inv ? `?inv=${inv}` : ''}`;
+export const eventUrl = (slug: string, inv?: string, lineLink?: string) => {
+  const q = [inv ? `inv=${inv}` : '', lineLink ? `lt=${encodeURIComponent(lineLink)}` : ''].filter(Boolean).join('&');
+  return `${publicBase()}/events/${slug}${q ? `?${q}` : ''}`;
+};
 export const ticketsUrl = (registrationId: string, key: string) => `${publicBase()}/my-tickets?r=${registrationId}&k=${key}`;
 
 const fmt = (d: Date | string, lang: 'th' | 'en') =>
@@ -39,7 +42,33 @@ export function invitationMessage(ev: EvLite, invId: string, lang: 'th' | 'en' =
   }];
 }
 
-export function confirmationMessage(ev: EvLite, url: string, lang: 'th' | 'en' = 'th'): EvtMsg[] {
+export type QrCard = { name: string; qrUrl: string };
+export const qrImageUrl = (registrationId: string, attendeeId: string, key: string) => `${publicBase()}/api/public/registrations/${registrationId}/qr/${attendeeId}?k=${key}`;
+
+/** Text + one QR card per attendee (LINE flex: image hero), so the guest can show the QR straight from the chat. */
+export function confirmationMessage(ev: EvLite, url: string, lang: 'th' | 'en' = 'th', cards: QrCard[] = []): EvtMsg[] {
+  const base = confirmationText(ev, url, lang);
+  if (!cards.length) return base;
+  const bubbles = cards.slice(0, 10).map((c) => ({
+    type: 'bubble', size: 'kilo',
+    hero: { type: 'image', url: c.qrUrl, size: 'full', aspectRatio: '1:1', aspectMode: 'fit', backgroundColor: '#FFFFFF', action: { type: 'uri', uri: url } },
+    body: { type: 'box', layout: 'vertical', contents: [
+      { type: 'text', text: c.name, weight: 'bold', wrap: true, align: 'center' },
+      { type: 'text', text: lang === 'th' ? 'แสดง QR นี้ที่หน้างาน' : 'Show this QR at the entrance', size: 'xs', color: '#888888', align: 'center', wrap: true },
+    ] },
+  }));
+  return [...base, { type: 'flex', altText: lang === 'th' ? 'ตั๋ว QR ของคุณ' : 'Your QR ticket', contents: { type: 'carousel', contents: bubbles } }];
+}
+
+/** Sent after a successful check-in. Per-event override: settings.welcomeText. */
+export function welcomeMessage(ev: EvLite, who?: string, lang: 'th' | 'en' = 'th'): EvtMsg[] {
+  const name = lang === 'th' ? ev.nameTh : ev.nameEn;
+  const custom = (ev.settings as any)?.welcomeText as string | undefined;
+  const text = custom ?? (lang === 'th' ? `ยินดีต้อนรับสู่ ${name} 🎉` : `Welcome to ${name} 🎉`);
+  return [{ type: 'text', text: who ? `${text}\n${who}` : text }];
+}
+
+function confirmationText(ev: EvLite, url: string, lang: 'th' | 'en'): EvtMsg[] {
   const name = lang === 'th' ? ev.nameTh : ev.nameEn;
   const text = custom(ev, 'confirmation', lang, { name, date: fmt(ev.startsAt, lang), venue: ev.venue, url })
     ?? (lang === 'th' ? `ลงทะเบียนสำเร็จ ✅ ${name}\n${fmt(ev.startsAt, lang)}\n${ev.venue}\nตั๋ว QR ของคุณ: ${url}` : `You're registered ✅ ${name}\n${fmt(ev.startsAt, lang)}\n${ev.venue}\nYour QR tickets: ${url}`);

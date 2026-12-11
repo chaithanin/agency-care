@@ -13,6 +13,19 @@ const encKey = () => {
   if (!k && process.env.NODE_ENV === 'production') throw new Error('EVENTS_TICKET_ENC_KEY is required in production');
   return crypto.createHash('sha256').update(k ?? 'dev-only-events-ticket-key').digest();
 };
+const linkKey = () => crypto.createHash('sha256').update('evt-line-link:' + (process.env.EVENTS_TICKET_ENC_KEY ?? 'dev-only-events-ticket-key')).digest();
+/** Token that lets a web registration be tied to the LINE account that asked for the link (issued by the webhook, 24 h, HMAC-signed). */
+export function signLineLink(lineUserId: string, ttlSec = 86400): string {
+  const body = Buffer.from(JSON.stringify({ u: lineUserId, exp: Math.floor(Date.now() / 1000) + ttlSec })).toString('base64url');
+  return body + '.' + crypto.createHmac('sha256', linkKey()).update(body).digest('base64url');
+}
+export function verifyLineLink(token: string): string | null {
+  const [body, sig] = String(token).split('.');
+  if (!body || !sig) return null;
+  const want = crypto.createHmac('sha256', linkKey()).update(body).digest('base64url');
+  if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
+  try { const p = JSON.parse(Buffer.from(body, 'base64url').toString()); return typeof p.u === 'string' && p.exp > Date.now() / 1000 ? p.u : null; } catch { return null; }
+}
 export function encrypt(plain: string): string {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', encKey(), iv);

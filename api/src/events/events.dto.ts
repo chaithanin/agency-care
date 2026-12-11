@@ -26,6 +26,14 @@ export const strArray = (v: unknown, field: string, max: number): string[] => {
   if (!Array.isArray(v) || v.length > max) throw bad('VALIDATION', `${field} must be a list of at most ${max}`, { field });
   return v.map((x) => str(x, field, { max: 120 })!).filter(Boolean);
 };
+/** Companions: each has a name and (optionally) a phone. Plain strings are still accepted (names only). */
+export const companionList = (v: unknown, max: number): { name: string; phone: string | null }[] => {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > max) throw bad('VALIDATION', `companions must be a list of at most ${max}`, { field: 'companions' });
+  return v.map((x) => (typeof x === 'string' ? { name: x, phone: undefined } : (x ?? {}) as { name?: unknown; phone?: unknown }))
+    .map((x) => ({ name: str(x.name, 'companions.name', { max: 120, optional: true }) ?? '', phone: str(x.phone, 'companions.phone', { max: 20, optional: true }) ?? null }))
+    .filter((x) => x.name);
+};
 export const EVENT_STATUSES = ['draft', 'published', 'closed', 'completed', 'cancelled'] as const;
 export type EventStatus = typeof EVENT_STATUSES[number];
 export { EvtError };

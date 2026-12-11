@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { InvitationsService, RSVP } from './invitations.service';
 import { eventUrl, publicBase } from './messages';
+import { signLineLink } from './events.util';
 
 export interface LineEventLike {
   type: string; replyToken?: string; source?: { userId?: string };
@@ -33,7 +34,7 @@ export class EventsLineHandler {
       if (d.get('action') === 'cems_rsvp') return this.rsvp(lineUserId, d.get('inv') ?? '', d.get('r') ?? '');
       return '';
     }
-    return this.listEvents();
+    return this.listEvents(lineUserId);
   }
 
   /** The invitation must belong to the guest linked to THIS LINE account — a forwarded button cannot answer for someone else. */
@@ -43,14 +44,15 @@ export class EventsLineHandler {
     const link = inv ? await this.prisma.evtLineLink.findUnique({ where: { lineUserId } }) : null;
     if (!inv || !link || link.guestId !== inv.guestId) return 'ไม่พบคำเชิญนี้ / Invitation not found';
     await this.invitations.rsvp(inv.id, response);
-    const url = eventUrl(inv.event.slug, inv.id);
+    const url = eventUrl(inv.event.slug, inv.id, signLineLink(lineUserId));
     return response === 'yes' ? `ขอบคุณครับ/ค่ะ 🙏 กรุณาลงทะเบียนเพื่อรับตั๋ว QR: ${url}\nThanks! Please register to get your QR ticket: ${url}`
       : response === 'no' ? 'รับทราบ ขอบคุณที่แจ้งให้ทราบ / Noted, thank you for letting us know.' : `รับทราบ หากสะดวกลงทะเบียนได้ที่ ${url}`;
   }
 
-  private async listEvents(): Promise<string> {
+  private async listEvents(lineUserId: string): Promise<string> {
+    const lt = signLineLink(lineUserId); // ties the registration made from these links to THIS LINE account
     const evs = await this.prisma.evtEvent.findMany({ where: { status: 'published', endsAt: { gte: new Date() } }, orderBy: { startsAt: 'asc' }, take: 5 });
     if (!evs.length) return 'ขณะนี้ยังไม่มีอีเวนต์ที่เปิดลงทะเบียน / No events are open for registration right now.';
-    return ['กิจกรรมที่เปิดลงทะเบียน / Open events:', ...evs.map((v) => `• ${v.nameTh} — ${eventUrl(v.slug)}`), '', publicBase()].join('\n');
+    return ['กิจกรรมที่เปิดลงทะเบียน / Open events:', ...evs.map((v) => `• ${v.nameTh} — ${eventUrl(v.slug, undefined, lt)}`), '', publicBase()].join('\n');
   }
 }
