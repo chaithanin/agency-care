@@ -249,8 +249,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/agency-care/promotion-templates', label: 'Promotion Templates', icon: <MenuBookRoundedIcon /> },
     ] },
     { key: 'activity', label: 'Activity', items: [
-      // Visits is the one record set — Site Visit Report and Visit Summary Report fold into it
-      { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
+      // Action Plan (formerly Visits) is the one record set — Site Visit Report and Visit Summary Report fold into it
+      { to: '/action-plan', label: t('nav.actionPlan'), icon: <PlaceRoundedIcon /> },
       { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
       { to: '/plans', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
       { to: '/appointments', label: 'Calendar', icon: <CalendarMonthRoundedIcon /> },
@@ -273,7 +273,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/payments', label: 'Payment', icon: <PaymentsRoundedIcon /> },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true },
       { to: '/agency-matrix', label: 'Agency', icon: <GridViewRoundedIcon /> },
-      { to: '/visits', label: 'Visit', icon: <PlaceRoundedIcon /> },
+      { to: '/action-plan', label: t('nav.actionPlan'), icon: <PlaceRoundedIcon /> },
       { to: '/seller-performance', label: 'Seller Insights', icon: <InsightsRoundedIcon /> },
       { to: '/evaluations', label: 'Evaluation', icon: <HowToVoteRoundedIcon /> },
       { to: '/ai-center', label: 'AI Center', icon: <PsychologyRoundedIcon /> },
@@ -336,7 +336,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
     { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon /> },
-    { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
+    { to: '/action-plan', label: t('nav.actionPlan'), icon: <PlaceRoundedIcon /> },
     { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },

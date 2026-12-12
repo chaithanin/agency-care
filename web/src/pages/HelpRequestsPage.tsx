@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Box, Paper, Stack, Typography, Chip, Button, IconButton, Divider, TextField,
   Dialog, DialogTitle, DialogContent, DialogActions, Alert,
-  Table, TableHead, TableBody, TableRow, TableCell, MenuItem, Grid, useMediaQuery, Tooltip,
+  Table, TableHead, TableBody, TableRow, TableCell, MenuItem, Menu, Grid, useMediaQuery, Tooltip,
 } from '@mui/material';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import AddIcon from '@mui/icons-material/Add';
@@ -59,6 +59,19 @@ export default function HelpRequestsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [detail, setDetail] = useState<HelpRequest | null>(null);
   const [comment, setComment] = useState('');
+  // #activity-overhaul — @tagging: people who can be tagged in the thread, and who was picked
+  const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
+  const [mentionIds, setMentionIds] = useState<string[]>([]);
+  const [tagAnchor, setTagAnchor] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    api.get<{ id: string; name: string }[] | { users: { id: string; name: string }[] }>('/users', { params: { limit: 200, active: true } })
+      .then((r) => setPeople(Array.isArray(r.data) ? r.data : r.data?.users ?? [])).catch(() => setPeople([]));
+  }, []);
+  const tagPerson = (p: { id: string; name: string }) => {
+    setComment((c) => `${c}${c && !c.endsWith(' ') ? ' ' : ''}@${p.name} `);
+    setMentionIds((m) => (m.includes(p.id) ? m : [...m, p.id]));
+    setTagAnchor(null);
+  };
   const [rejectFor, setRejectFor] = useState<HelpRequest | null>(null);
   // attachment lightbox — images (zoomable) + PDFs (inline), loaded as an authed blob
   const [lightbox, setLightbox] = useState<{ url: string; name: string; kind: 'image' | 'pdf' } | null>(null);
@@ -123,7 +136,7 @@ export default function HelpRequestsPage() {
   };
   const sendComment = () => {
     if (!detail || !comment.trim()) return;
-    act(() => api.post(`/help-requests/${detail.id}/comments`, { message: comment })).then(() => setComment(''));
+    act(() => api.post(`/help-requests/${detail.id}/comments`, { message: comment, mentionedUserIds: mentionIds })).then(() => { setComment(''); setMentionIds([]); });
   };
 
   // #15 — CSV export incl. Description / Category / Priority / Status / Assigned To
@@ -346,7 +359,11 @@ export default function HelpRequestsPage() {
               </Stack>
 
               <Stack direction="row" spacing={1} mt={2}>
-                <TextField size="small" fullWidth placeholder="Add a comment…" value={comment} onChange={(e) => setComment(e.target.value)} />
+                <TextField size="small" fullWidth placeholder="Add a comment… (use @ to tag someone)" value={comment} onChange={(e) => setComment(e.target.value)} />
+                <Button size="small" variant="outlined" aria-label="Tag someone" onClick={(e) => setTagAnchor(e.currentTarget)}>@ Tag</Button>
+                <Menu anchorEl={tagAnchor} open={!!tagAnchor} onClose={() => setTagAnchor(null)} slotProps={{ paper: { sx: { maxHeight: 320 } } }}>
+                  {people.map((p) => <MenuItem key={p.id} onClick={() => tagPerson(p)}>@{p.name}</MenuItem>)}
+                </Menu>
                 <Button size="small" variant="contained" endIcon={<SendIcon />} onClick={sendComment} disabled={!comment.trim()}>Send</Button>
               </Stack>
             </DialogContent>

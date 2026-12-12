@@ -169,6 +169,9 @@ interface CalendarEvent {
   agencyId: string; agencyName: string; saleId?: string; saleName?: string;
   color: string; apptNo?: string; meetingRoom?: string;
   purpose?: string; customerName?: string; photoCount?: number;
+  // #activity-overhaul — plan events carry their kind, plan note and report
+  activityKind?: string | null; activityKindLabel?: string; hasReport?: boolean;
+  reportSummary?: string; reportResult?: string; reportProblem?: string; planNote?: string;
 }
 interface Appointment {
   id: string; sourceType?: string; apptNo: string; status: string; apptType: string; meetingType: string;
@@ -225,8 +228,12 @@ export default function AppointmentPage() {
     setView(v);
     setSearchParams((p) => { p.set('view', v); return p; }, { replace: true });
   };
-  const [calMode, setCalMode] = useState<'month' | 'week' | 'day'>('month');
-  const [curDate, setCurDate] = useState(new Date());
+  // #activity-overhaul — the calendar keeps its place: mode, date and filters live in the URL, so opening an
+  // activity and pressing Back lands on the same day / view / filters instead of resetting to today.
+  const qp = (k: string) => searchParams.get(k) ?? '';
+  const [calMode, setCalMode] = useState<'month' | 'week' | 'day'>(() => (['month', 'week', 'day'].includes(qp('mode')) ? qp('mode') as 'month' | 'week' | 'day' : 'month'));
+  const [curDate, setCurDate] = useState(() => (/^\d{4}-\d{2}-\d{2}$/.test(qp('date')) ? new Date(`${qp('date')}T12:00:00`) : new Date()));
+  const [showPlans, setShowPlans] = useState(() => qp('plans') !== '0');
 
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -247,6 +254,7 @@ export default function AppointmentPage() {
   const openOfficeVisit = (id: string) => { officeVisitsApi.get(id).then(setOvDetail).catch((e) => toast.error(errMsg(e))); };
   // แก้ site-visit plan ในปฏิทินโดยตรง (สถานะ / เลื่อนวัน) — docx 114
   const [planEditId, setPlanEditId] = useState<string | null>(null);
+  const [evInfo, setEvInfo] = useState<CalendarEvent | null>(null); // #activity-overhaul — plan + report popup
   const [taskEdit, setTaskEdit] = useState<CalendarEvent | null>(null);
 
   // ลบงาน (soft delete) — ระบบเก็บ log ว่าใครลบไว้ และงานจะหายจากทุกหน้า/รายงาน
@@ -285,14 +293,14 @@ export default function AppointmentPage() {
   const openCreate = () => { const b = blankForm(); setForm(b); setFormInitial(b); setError(''); setAddOpen(true); };
   const openReportForm = (next: typeof reportForm) => { setReportForm(next); setReportInitial(next); setReportOpen(true); };
 
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterSearch, setFilterSearch] = useState('');
+  const [filterStatus, setFilterStatus] = useState(() => qp('st'));
+  const [filterSearch, setFilterSearch] = useState(() => qp('q'));
   // Default = today (Thai timezone) so the page doesn't show everything on open
-  const [filterFrom, setFilterFrom] = useState(() => toBKKDate(new Date()));
-  const [filterTo, setFilterTo] = useState(() => toBKKDate(new Date()));
-  const [filterSeller, setFilterSeller] = useState('');
-  const [filterAgency, setFilterAgency] = useState('');
-  const [filterCategory, setFilterCategory] = useState('');
+  const [filterFrom, setFilterFrom] = useState(() => qp('from') || toBKKDate(new Date()));
+  const [filterTo, setFilterTo] = useState(() => qp('to') || toBKKDate(new Date()));
+  const [filterSeller, setFilterSeller] = useState(() => qp('seller'));
+  const [filterAgency, setFilterAgency] = useState(() => qp('agency'));
+  const [filterCategory, setFilterCategory] = useState(() => qp('cat'));
   const [listPage, setListPage] = useState(0); // #all-appointments — 0-based page for server pagination
 
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
@@ -331,12 +339,13 @@ export default function AppointmentPage() {
       const p = new URLSearchParams({ from: toBKKDate(from), to: toBKKDate(to) });
       if (filterSearch) p.set('search', filterSearch);
       if (filterSeller) p.set('saleId', filterSeller);
+      if (showPlans) p.set('plans', '1');
       // #all-appointments — Category now means workflow family (list-only); the calendar does not filter by it.
       const r = await api.get<CalendarEvent[]>(`/appointments/calendar?${p}`);
       setEvents(r.data);
       setEventsError(null);
     } catch (e) { setEventsError(errMsg(e)); }
-  }, [calMode, curDate, filterSearch, filterSeller]);
+  }, [calMode, curDate, filterSearch, filterSeller, showPlans]);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
@@ -407,6 +416,19 @@ export default function AppointmentPage() {
     setDetailError(null);
     try { const r = await api.get<Appointment>(`/appointments/${id}`); setDetail(r.data); } catch (e) { setDetailError(errMsg(e)); }
   }, []);
+
+  // write the calendar's place into the URL (replace, so Back leaves the page rather than stepping through every click)
+  useEffect(() => {
+    setSearchParams((p) => {
+      const put = (k: string, v: string, dflt = '') => { if (v && v !== dflt) p.set(k, v); else p.delete(k); };
+      put('mode', calMode, 'month'); put('date', toBKKDate(curDate), toBKKDate(new Date()));
+      put('q', filterSearch); put('seller', filterSeller); put('st', filterStatus); put('agency', filterAgency); put('cat', filterCategory);
+      put('from', filterFrom, toBKKDate(new Date())); put('to', filterTo, toBKKDate(new Date()));
+      if (showPlans) p.delete('plans'); else p.set('plans', '0');
+      return p;
+    }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calMode, curDate, filterSearch, filterSeller, filterStatus, filterAgency, filterCategory, filterFrom, filterTo, showPlans]);
 
   useEffect(() => { fetchDashboard(); }, [fetchDashboard]);
   useEffect(() => { if (view === 'calendar' || exportDialogOpen) fetchEvents(); }, [view, exportDialogOpen, fetchEvents]);
@@ -548,12 +570,52 @@ export default function AppointmentPage() {
       }}
     >
       {ev.startTime && <span>{ev.startTime}</span>}
-      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } else if (ev.sourceType === 'site_visit') { setPlanEditId(ev.id); } else if (ev.sourceType === 'task') { setTaskEdit(ev); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
+      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } else if (ev.sourceType === 'site_visit') { setEvInfo(ev); } else if (ev.sourceType === 'task') { setTaskEdit(ev); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
         {ev.title}
       </span>
       {!!ev.photoCount && <span style={{ whiteSpace: 'nowrap' }} title={`${ev.photoCount} photos`}>📷{ev.photoCount}</span>}
+      {ev.sourceType === 'site_visit' && <span style={{ whiteSpace: 'nowrap' }} title={ev.hasReport ? 'Report written' : 'No report yet'}>{ev.hasReport ? '📄' : '⏳'}</span>}
       {ev.agencyId && <span onClick={e => { e.stopPropagation(); setSelectedAgencyId(ev.agencyId); setAgencyDetailOpen(true); }} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }} title="Agency details" role="button" aria-label="Agency details">📌</span>}
     </Box>
+  );
+
+  const PlanInfoDialog = () => (
+    <Dialog open={!!evInfo} maxWidth="sm" fullWidth onClose={() => setEvInfo(null)}>
+      <DialogTitle>
+        <Box display="flex" justifyContent="space-between" alignItems="center">
+          <Typography fontWeight={700}>{evInfo?.activityKindLabel ?? 'Activity'} — {evInfo?.agencyName}</Typography>
+          <IconButton aria-label="Close" onClick={() => setEvInfo(null)}><Close /></IconButton>
+        </Box>
+      </DialogTitle>
+      <DialogContent dividers>
+        {evInfo && (
+          <Stack spacing={1.5}>
+            <Typography variant="body2" color="text.secondary">
+              {formatDate(evInfo.date)}{evInfo.startTime ? ` · ${evInfo.startTime}` : ' · no time set'} · {evInfo.saleName ?? '—'} · {evInfo.status}
+            </Typography>
+            <Box>
+              <Typography variant="caption" color="text.secondary">Plan</Typography>
+              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{evInfo.planNote || '—'}</Typography>
+            </Box>
+            <Divider />
+            <Box>
+              <Typography variant="caption" color="text.secondary">Report</Typography>
+              {evInfo.hasReport ? (
+                <>
+                  <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{evInfo.reportSummary}</Typography>
+                  {evInfo.reportResult && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mt: 0.5 }}><b>Result / next action:</b> {evInfo.reportResult}</Typography>}
+                  {evInfo.reportProblem && <Typography variant="body2" color="warning.main" sx={{ whiteSpace: 'pre-wrap', mt: 0.5 }}><b>Problem / help needed:</b> {evInfo.reportProblem}</Typography>}
+                </>
+              ) : <Typography variant="body2" color="text.secondary">No report has been written yet.</Typography>}
+            </Box>
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => { if (evInfo) setPlanEditId(evInfo.id); setEvInfo(null); }}>Edit / reschedule</Button>
+        <Button variant="contained" onClick={() => { if (evInfo) routerNav(`/visits/${evInfo.id}`); }}>Open plan / report</Button>
+      </DialogActions>
+    </Dialog>
   );
 
   const FormDialog = ({ open, title, onClose, onSave, isNew }: { open: boolean; title: string; onClose: () => void; onSave: () => void; isNew?: boolean }) => (
@@ -816,6 +878,7 @@ export default function AppointmentPage() {
                 <ToggleButton value="week">Week</ToggleButton>
                 <ToggleButton value="day">Day</ToggleButton>
               </ToggleButtonGroup>
+              <Button size="small" variant={showPlans ? 'contained' : 'outlined'} onClick={() => setShowPlans(v => !v)}>Activity plans</Button>
               <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh calendar" onClick={fetchEvents}><Refresh /></IconButton></Tooltip>
               <Button size="small" variant="outlined" startIcon={<Download />} onClick={() => setExportDialogOpen(true)}>Export</Button>
             </Box>
@@ -1246,6 +1309,8 @@ export default function AppointmentPage() {
           </>
         )}
       </Dialog>
+
+      {PlanInfoDialog()}
 
       {/* ── PLAN QUICK-EDIT (site-visit plan clicked in calendar) ── */}
       {planEditId && (

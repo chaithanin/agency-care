@@ -23,6 +23,8 @@ export interface WorkflowProgress {
   currentStep: string; currentLabel: string; percent: number;
   outcome: string | null; nextActionType: string | null; nextActionAt: string | null;
   canCheckout: boolean;
+  // #activity-overhaul — follow-up plan scheduled by Next Action, and the plan that scheduled this one
+  nextPlanId?: string | null; nextPlanDate?: string | null; previousPlanId?: string | null;
 }
 
 // ผลการเข้าพบ (Visit Outcome) — แยกจาก "ทำตามแผนหรือไม่"

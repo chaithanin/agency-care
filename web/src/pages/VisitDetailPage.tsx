@@ -54,6 +54,8 @@ import VisitWorkflowPanel, { WorkflowProgress } from '../components/VisitWorkflo
 import WorkflowProgressBar from '../components/WorkflowProgressBar';
 import VisitEntriesReview from '../components/VisitEntriesReview';
 import WorkflowTemplateSelector from '../components/WorkflowTemplateSelector';
+import ActivityKindPanel from '../components/ActivityKindPanel';
+import { REMOTE_KIND_LIST, kindOf, ACTIVITY_KINDS, type ActivityKind } from '../constants/activityKinds';
 import NextActionSection, { nextActionVisible } from '../components/NextActionSection';
 import { OFFICE_PURPOSES } from '../constants/purposes';
 import { statusColor, statusLabel } from '../utils/status';
@@ -99,6 +101,16 @@ interface Plan {
   communicationType?: string | null;
   communicationPlatform?: string | null;
   communicationPlatformOther?: string | null;
+  // #activity-overhaul
+  activityKind?: string | null;
+  workflowTemplate?: string | null;
+  employeeId?: string;
+  participantEmployeeIds?: string[];
+  coUserIds?: string[];
+  projectsShownMode?: string | null;
+  projectsShownIds?: string[];
+  startTime?: string | null;
+  previousPlanId?: string | null;
 }
 interface FollowUp { id: string; title: string; detail?: string; dueDate?: string; status: string }
 
@@ -317,6 +329,9 @@ export default function VisitDetailPage() {
       </Paper>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {/* #activity-overhaul — the activity's own type (11 kinds), participants, co-user, projects shown, time */}
+      <ActivityKindPanel plan={plan} isSales={isSales} reload={load} bumpWf={bumpWf} />
 
       {/* Guided workflow: stepper + checklist + outcome + next action.
           #call-text-redesign — hidden for Call / Text, which renders its own 4-stage UI below. */}
@@ -1247,7 +1262,9 @@ function CallTextFlow({
 function CallTextStage({
   plan, isSales, reload, bumpWf,
 }: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
-  const [type, setType] = useState<'call' | 'text' | ''>('');
+  const planKind = kindOf(plan);
+  const [kind, setKind] = useState<ActivityKind | ''>(planKind && ACTIVITY_KINDS[planKind].channel ? planKind : '');
+  const type: 'call' | 'text' | '' = kind ? ACTIVITY_KINDS[kind].channel ?? '' : '';
   const [platform, setPlatform] = useState('');
   const [platformOther, setPlatformOther] = useState('');
   const [saving, setSaving] = useState(false);
@@ -1264,6 +1281,8 @@ function CallTextStage({
     if (!ready) return;
     setSaving(true); setErr('');
     try {
+      // #activity-overhaul — record WHICH of the four call/text kinds this is (we called / they called …)
+      if (kind && kind !== planKind) await api.patch(`/visits/plans/${plan.id}/activity-kind`, { activityKind: kind });
       await api.post(`/visits/plans/${plan.id}/communication`, {
         communicationType: type, communicationPlatform: platform,
         communicationPlatformOther: platform === 'Others' ? platformOther.trim() : undefined,
@@ -1286,13 +1305,18 @@ function CallTextStage({
 
   return (
     <Paper sx={{ p: 2, mb: 2 }}>
-      <Typography variant="h6" fontWeight={700} mb={1}>Call / Text</Typography>
+      <Typography variant="h6" fontWeight={700} mb={1}>{planKind ? ACTIVITY_KINDS[planKind].label : 'Call / Text'}</Typography>
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
       {isSales ? (
         <Stack spacing={2}>
-          <Stack direction="row" spacing={1}>
-            <Button fullWidth size="large" variant={type === 'call' ? 'contained' : 'outlined'} onClick={() => { setType('call'); setPlatform(''); }}>Call</Button>
-            <Button fullWidth size="large" variant={type === 'text' ? 'contained' : 'outlined'} onClick={() => { setType('text'); setPlatform(''); }}>Text</Button>
+          <Typography variant="caption" color="text.secondary">Plan to …</Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
+            {REMOTE_KIND_LIST.map((k) => (
+              <Button key={k.key} size="large" sx={{ flex: '1 1 160px', textTransform: 'none' }}
+                variant={kind === k.key ? 'contained' : 'outlined'} onClick={() => { setKind(k.key); setPlatform(''); }}>
+                {k.emoji} {k.label}
+              </Button>
+            ))}
           </Stack>
 
           {type && (
@@ -1306,7 +1330,7 @@ function CallTextStage({
           )}
 
           <Button variant="contained" size="large" disabled={!ready || saving} onClick={record}>
-            {saving ? 'Saving...' : 'Record Call / Text & Continue'}
+            {saving ? 'Saving...' : `Record ${kind ? ACTIVITY_KINDS[kind].label : 'Call / Text'} & Continue`}
           </Button>
 
           <Divider />
@@ -1383,7 +1407,7 @@ function CallTextReport({
   return (
     <Paper sx={{ p: 2, mb: 2 }}>
       <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} />
-      <Typography variant="h6" fontWeight={700} mb={1}>Call / Text Report</Typography>
+      <Typography variant="h6" fontWeight={700} mb={1}>{(() => { const k = kindOf(plan); return k ? `${ACTIVITY_KINDS[k].label} — Report` : 'Call / Text Report'; })()}</Typography>
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
       <Stack spacing={2}>
         <TextField label="Recipient Name *" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} disabled={!isSales} />
@@ -1429,7 +1453,7 @@ function CallTextNextAction({
           <TextField select size="small" label="Task" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 180 }}>
             {CT_NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}
           </TextField>
-          <TextField size="small" type="date" label="Due date *" value={at} onChange={(e) => setAt(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <TextField size="small" type="date" label="Next plan date *" value={at} onChange={(e) => setAt(e.target.value)} InputLabelProps={{ shrink: true }} helperText="Schedules the next activity automatically" />
           <Button variant="contained" onClick={save} disabled={!ready || saving}>{saving ? 'Saving...' : unable ? 'Save & Cancel' : 'Save & Complete'}</Button>
         </Stack>
       ) : <Typography variant="body2" color="text.secondary">—</Typography>}

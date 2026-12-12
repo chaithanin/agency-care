@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { agencyDisplayName } from '../utils/agencyName';
 import { toast } from '../components/toast';
 import {
   Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
@@ -480,7 +481,7 @@ export default function PlansPage() {
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                   <Typography component={Link} to={`/visits/${p.id}`} variant="body2" fontWeight={700}
                     sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
-                    {p.agency.code} — {p.agency.name}
+                    <span title={p.agency.code}>{agencyDisplayName(p.agency.name)}</span>
                   </Typography>
                   <Tooltip title="Open agency card">
                     <IconButton size="small" aria-label="Open agency card" onClick={() => setCardFor(p.agency.id)} sx={{ p: 0.2 }}>
@@ -578,7 +579,7 @@ export default function PlansPage() {
                 <TableCell>
                   <Typography component={Link} to={`/visits/${p.id}`} variant="body2"
                     sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
-                    {p.agency.code} — {p.agency.name}
+                    <span title={p.agency.code}>{agencyDisplayName(p.agency.name)}</span>
                   </Typography>
                   <Tooltip title="Open agency card">
                     <IconButton size="small" aria-label="Open agency card" onClick={() => setCardFor(p.agency.id)} sx={{ p: 0.2 }}>
@@ -852,7 +853,7 @@ export default function PlansPage() {
       <Dialog open={!!callFor} onClose={() => setCallFor(null)} maxWidth="xs" fullWidth>
         <DialogTitle>
           <Phone sx={{ mr: 1, verticalAlign: 'middle' }} fontSize="small" />
-          {t('pl2.callDialogTitle')} — {callFor?.agency.name}
+          {t('pl2.callDialogTitle')} — {agencyDisplayName(callFor?.agency.name)}
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
@@ -886,7 +887,7 @@ export default function PlansPage() {
       <Dialog open={!!suggestFor} onClose={() => setSuggestFor(null)} maxWidth="sm" fullWidth>
         <DialogTitle>
           <SwapHoriz sx={{ mr: 1, verticalAlign: 'middle' }} fontSize="small" />
-          {t('pl2.replaceDialogTitle')} — {suggestFor?.agency.name}
+          {t('pl2.replaceDialogTitle')} — {agencyDisplayName(suggestFor?.agency.name)}
         </DialogTitle>
         <DialogContent dividers>
           <Typography variant="body2" color="text.secondary" mb={1}>

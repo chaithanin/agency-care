@@ -53,7 +53,7 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
         <Stack direction="row" spacing={1}>
           <Button
             size="small" endIcon={<OpenInNewIcon />} component={RouterLink}
-            to={`/visits?agencyId=${agencyId}`}
+            to={`/action-plan?agencyId=${agencyId}`}
           >
             All visits
           </Button>

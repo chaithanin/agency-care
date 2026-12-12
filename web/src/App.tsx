@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { CircularProgress, Box } from '@mui/material';
 import { useAuth } from './auth/AuthContext';
 import { AppThemeProvider } from './theme/ThemeContext';
@@ -139,6 +139,11 @@ function Splash() {
   );
 }
 
+function LegacyVisitsRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/action-plan${search}`} replace />;
+}
+
 export default function App() {
   const { user, loading } = useAuth();
   if (loading) return <Splash />;
@@ -241,7 +246,7 @@ export default function App() {
               path="/site-visit-report"
               element={(
                 <FoldedRoute
-                  to="/visits"
+                  to="/action-plan"
                   preset={{ visitType: 'site_visit' }}
                   carry={['from', 'to', 'agencyId', 'projectId']}
                   employeeIdAs="saleId"
@@ -254,7 +259,7 @@ export default function App() {
               path="/visit-summary-report"
               element={(
                 <FoldedRoute
-                  to="/visits"
+                  to="/action-plan"
                   carry={['from', 'to', 'agencyId', 'projectId']}
                   employeeIdAs="saleId"
                   legacy={<VisitSummaryReportPage />}
@@ -371,7 +376,9 @@ export default function App() {
         <Route path="/social" element={<SocialHub />} />
         <Route path="/settings/integrations/social" element={<SocialSettingsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
-        <Route path="/visits" element={<VisitsPage />} />
+        <Route path="/action-plan" element={<VisitsPage />} />
+        {/* "Visits" was renamed "Action Plan" — the old URL (bookmarks, links) keeps working and keeps its query */}
+        <Route path="/visits" element={<LegacyVisitsRedirect />} />
         <Route path="/visits/:id" element={<VisitDetailPage />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/line-connection" element={<LineConnectionPage />} />
