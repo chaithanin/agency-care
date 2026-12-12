@@ -11,8 +11,12 @@ export const ticketsUrl = (registrationId: string, key: string) => `${publicBase
 const fmt = (d: Date | string, lang: 'th' | 'en') =>
   new Date(d).toLocaleString('en-GB', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short' });
 
-/** English by default (owner's rule: the system's own words are English). An event can opt into Thai with settings.notificationLang = 'th', and supply its own Thai wording via settings.notificationTemplates / welcomeText. */
-export const evLang = (ev: { settings?: unknown }): 'th' | 'en' => ((ev.settings as any)?.notificationLang === 'th' ? 'th' : 'en');
+/**
+ * Always English (owner's rule: the system's own words are English; the user confirmed on 2026-12-12 that the
+ * Events LINE messages must be English). settings.notificationLang = 'th' is no longer honoured; an event can still
+ * supply its own English wording via settings.notificationTemplates[kind].en / welcomeText.
+ */
+export const evLang = (_ev: { settings?: unknown }): 'th' | 'en' => 'en';
 
 export type EvLite = { nameTh: string; nameEn: string; startsAt: Date; venue: string; slug: string; settings?: unknown };
 

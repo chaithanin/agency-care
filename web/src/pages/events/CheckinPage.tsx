@@ -9,8 +9,8 @@ type Dev = { id: string; name: string };
 type Queued = { token: string; scannedAt: string };
 const COLORS: Record<string, string> = { green: '#2e7d32', yellow: '#ed6c02', red: '#c62828' };
 const LABEL: Record<string, string> = {
-  SUCCESS: 'เช็คอินสำเร็จ / Checked in', ALREADY_CHECKED_IN: 'เช็คอินไปแล้ว / Already checked in', INVALID_TICKET: 'QR ไม่ถูกต้อง / Invalid QR',
-  WRONG_EVENT: 'ผิดอีเวนต์ / Wrong event', CANCELLED: 'ยกเลิกแล้ว / Cancelled', REVOKED: 'ตั๋วถูกยกเลิก / Ticket revoked', PENDING_VERIFICATION: 'รอตรวจสอบ / Pending verification', EXPIRED: 'ตั๋วหมดอายุ / Expired',
+  SUCCESS: 'Checked in', ALREADY_CHECKED_IN: 'Already checked in', INVALID_TICKET: 'Invalid QR',
+  WRONG_EVENT: 'Wrong event', CANCELLED: 'Cancelled', REVOKED: 'Ticket revoked', PENDING_VERIFICATION: 'Pending verification', EXPIRED: 'Expired',
 };
 const qKey = (id: string) => `evt_offline_${id}`;
 const loadQ = (id: string): Queued[] => { try { return JSON.parse(localStorage.getItem(qKey(id)) ?? '[]'); } catch { return []; } };
@@ -44,14 +44,14 @@ export default function CheckinPage() {
     ev.addDevice(id, label).then((d) => { localStorage.setItem(`evt_device_${id}`, d.id); setDeviceId(d.id); }, () => undefined); // falls back to the picker below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
-  useEffect(() => { ev.get(id).then((e) => setTitle(`${e.nameTh} · ${fmtDate(e.startsAt)}`), () => undefined); ev.devices(id).then(setDevices, () => undefined); refresh(); const t = setInterval(refresh, 8000); return () => clearInterval(t); }, [id, refresh]);
+  useEffect(() => { ev.get(id).then((e) => setTitle(`${e.nameEn} · ${fmtDate(e.startsAt)}`), () => undefined); ev.devices(id).then(setDevices, () => undefined); refresh(); const t = setInterval(refresh, 8000); return () => clearInterval(t); }, [id, refresh]);
 
   const flush = useCallback(async () => {
     const q = loadQ(id); if (!q.length || !navigator.onLine || !deviceId) return;
     try {
       const r = await ev.sync(id, q, deviceId);
       localStorage.removeItem(qKey(id)); setQueued(0);
-      setMsg(`ซิงก์ ${q.length} รายการ: สำเร็จ ${r.applied}, ซ้ำ/ผิดพลาด ${r.conflicts}`); refresh();
+      setMsg(`Synced ${q.length}: ${r.applied} applied, ${r.conflicts} duplicate or failed`); refresh();
     } catch { /* stay queued, retry later */ }
   }, [id, deviceId, refresh]);
   useEffect(() => { window.addEventListener('online', flush); const t = setInterval(flush, 15000); return () => { window.removeEventListener('online', flush); clearInterval(t); }; }, [flush]);
@@ -96,7 +96,7 @@ export default function CheckinPage() {
           raf = window.setTimeout(tick, 150) as unknown as number;
         };
         tick();
-      } catch { setCamErr('เปิดกล้องไม่ได้ — ใช้การกรอกรหัสด้านล่างแทน / Camera unavailable — use manual entry below'); }
+      } catch { setCamErr('Camera unavailable — use manual entry below'); }
     })();
     return () => { stop = true; clearTimeout(raf); stream?.getTracks().forEach((t) => t.stop()); };
   }, [deviceId, handle]);
@@ -106,14 +106,14 @@ export default function CheckinPage() {
 
   if (!deviceId) return (
     <Paper sx={{ p: 2, maxWidth: 480 }}>
-      <Typography variant="h6" gutterBottom>เลือกอุปกรณ์เช็คอิน / Pick this device</Typography>
-      <TextField select fullWidth label="อุปกรณ์ / Device" value="" onChange={(e) => { localStorage.setItem(`evt_device_${id}`, e.target.value); setDeviceId(e.target.value); }}>
+      <Typography variant="h6" gutterBottom>Pick this device</Typography>
+      <TextField select fullWidth label="Device" value="" onChange={(e) => { localStorage.setItem(`evt_device_${id}`, e.target.value); setDeviceId(e.target.value); }}>
         {devices.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
       </TextField>
-      {!devices.length && <Alert severity="info" sx={{ mt: 1 }}>ยังไม่มีอุปกรณ์ — ให้ผู้ดูแลเพิ่มด้านล่าง / No devices yet — an admin can add one below.</Alert>}
+      {!devices.length && <Alert severity="info" sx={{ mt: 1 }}>No devices yet — an admin can add one below.</Alert>}
       <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
-        <TextField size="small" label="ชื่ออุปกรณ์ใหม่ / New device name" value={name} onChange={(e) => setName(e.target.value)} />
-        <Button variant="outlined" disabled={!name.trim()} onClick={addDevice}>เพิ่ม / Add</Button>
+        <TextField size="small" label="New device name" value={name} onChange={(e) => setName(e.target.value)} />
+        <Button variant="outlined" disabled={!name.trim()} onClick={addDevice}>Add</Button>
       </Stack>
       {msg && <Alert severity="warning" sx={{ mt: 1 }}>{msg}</Alert>}
     </Paper>
@@ -121,11 +121,11 @@ export default function CheckinPage() {
 
   return (
     <Stack spacing={2} sx={{ maxWidth: 560 }}>
-      <Typography variant="h6">{title || 'เช็คอิน / Check-in'}</Typography>
+      <Typography variant="h6">{title || 'Check-in'}</Typography>
       <Stack direction="row" spacing={1} flexWrap="wrap">
-        <Chip color="primary" label={`เช็คอิน ${stats?.checkedIn ?? '–'} / ${stats?.expected ?? '–'}`} />
-        <Chip label={`สแกนซ้ำ ${stats?.duplicateAttempts ?? 0}`} />
-        {queued > 0 && <Chip color="warning" label={`ค้างออฟไลน์ ${queued}`} onClick={flush} />}
+        <Chip color="primary" label={`Checked in ${stats?.checkedIn ?? '–'} / ${stats?.expected ?? '–'}`} />
+        <Chip label={`Repeat scans ${stats?.duplicateAttempts ?? 0}`} />
+        {queued > 0 && <Chip color="warning" label={`Waiting offline ${queued}`} onClick={flush} />}
         <Chip variant="outlined" label={devices.find((d) => d.id === deviceId)?.name ?? 'device'} onDelete={() => { localStorage.removeItem(`evt_device_${id}`); setDeviceId(''); }} />
       </Stack>
       <Box sx={{ position: 'relative', borderRadius: 2, overflow: 'hidden', bgcolor: '#000', minHeight: 260 }}>
@@ -133,10 +133,10 @@ export default function CheckinPage() {
         {out && (
           <Box role="status" aria-live="assertive" sx={{ position: 'absolute', inset: 0, bgcolor: bg, color: '#fff', display: 'grid', placeItems: 'center', textAlign: 'center', p: 2 }}>
             <Box>
-              <Typography variant="h5" fontWeight={800}>{out.result === 'QUEUED' ? 'บันทึกออฟไลน์ / Saved offline' : out.result === 'ERROR' ? 'ผิดพลาด / Error' : LABEL[out.result] ?? out.result}</Typography>
+              <Typography variant="h5" fontWeight={800}>{out.result === 'QUEUED' ? 'Saved offline' : out.result === 'ERROR' ? 'Error' : LABEL[out.result] ?? out.result}</Typography>
               {out.attendee?.name && <Typography variant="h6">{out.attendee.name}</Typography>}
               {out.attendee?.company && <Typography>{out.attendee.company}</Typography>}
-              {out.result === 'ALREADY_CHECKED_IN' && out.firstCheckedInAt && <Typography variant="body2">ครั้งแรก {fmtDate(out.firstCheckedInAt)}{out.firstDevice ? ` · ${out.firstDevice}` : ''}</Typography>}
+              {out.result === 'ALREADY_CHECKED_IN' && out.firstCheckedInAt && <Typography variant="body2">First at {fmtDate(out.firstCheckedInAt)}{out.firstDevice ? ` · ${out.firstDevice}` : ''}</Typography>}
             </Box>
           </Box>
         )}
@@ -144,8 +144,8 @@ export default function CheckinPage() {
       {camErr && <Alert severity="warning">{camErr}</Alert>}
       {msg && <Alert severity="info" onClose={() => setMsg('')}>{msg}</Alert>}
       <Stack direction="row" spacing={1}>
-        <TextField size="small" fullWidth label="วางรหัส QR / Paste ticket code" value={manual} onChange={(e) => setManual(e.target.value)} inputProps={{ autoCapitalize: 'off', autoCorrect: 'off' }} />
-        <Button variant="contained" disabled={!manual.trim()} onClick={() => { const t = manual.trim(); setManual(''); void handle(t); }}>เช็คอิน</Button>
+        <TextField size="small" fullWidth label="Paste ticket code" value={manual} onChange={(e) => setManual(e.target.value)} inputProps={{ autoCapitalize: 'off', autoCorrect: 'off' }} />
+        <Button variant="contained" disabled={!manual.trim()} onClick={() => { const t = manual.trim(); setManual(''); void handle(t); }}>Check in</Button>
       </Stack>
     </Stack>
   );

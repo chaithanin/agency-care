@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { InvitationsService, RSVP } from './invitations.service';
-import { eventUrl, publicBase } from './messages';
+import { eventUrl } from './messages';
 import { signLineLink } from './events.util';
 
 export interface LineEventLike {
@@ -55,6 +55,7 @@ export class EventsLineHandler {
     const lt = signLineLink(lineUserId); // ties the registration made from these links to THIS LINE account
     const evs = await this.prisma.evtEvent.findMany({ where: { status: 'published', endsAt: { gte: new Date() } }, orderBy: { startsAt: 'asc' }, take: 5 });
     if (!evs.length) return 'No events are open for registration right now.';
-    return ['Open events:', ...evs.map((v) => `• ${v.nameEn} — ${eventUrl(v.slug, undefined, lt)}`), '', publicBase()].join('\n');
+    // Only the registration link of each event - no link to the app itself (user, 2026-12-12).
+    return ['Open events:', ...evs.map((v) => `• ${v.nameEn} — ${eventUrl(v.slug, undefined, lt)}`)].join('\n');
   }
 }

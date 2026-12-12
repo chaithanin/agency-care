@@ -60,10 +60,11 @@ export const ev = {
 /** The server's typed errors are {error, message}; fall back to a generic text. */
 export function evErr(e: unknown): { code: string; message: string } {
   const d = (e as { response?: { data?: { error?: string; message?: string } } })?.response?.data;
-  return { code: d?.error ?? 'ERROR', message: d?.message ?? 'เกิดข้อผิดพลาด / Something went wrong' };
+  return { code: d?.error ?? 'ERROR', message: d?.message ?? 'Something went wrong' };
 }
 
-export const fmtDate = (s: string, lang: Lang = 'th') =>
+// English unless a page passes the guest's language (the public pages do); the staff pages are English.
+export const fmtDate = (s: string, lang: Lang = 'en') =>
   new Date(s).toLocaleString(lang === 'th' ? 'th-TH' : 'en-GB', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short' });
 
 export type DrillRow = { name: string; phone: string | null; email: string | null; company: string | null; owner: string; status: string; at: string; note: string };
