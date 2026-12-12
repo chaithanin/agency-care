@@ -19,6 +19,7 @@ import { applicablePref, resolveChannels } from '../notification-outbox/channels
 import { zeroOnError , describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
 import { businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
+import { timeOfCron } from '../notification-gate/notify-time';
 
 /** Who a scheduled message goes to. userId (the login) lets the person's own choice apply. */
 interface Recipient {
@@ -84,8 +85,9 @@ export class SmartNotificationService {
 
   /** The Notification Center page: channel masters + every notification, each with its current state. */
   async switches() {
-    const rows = await this.prisma.notificationSetting.findMany({ select: { notifType: true, isEnabled: true } });
+    const rows = await this.prisma.notificationSetting.findMany({ select: { notifType: true, isEnabled: true, cronTime: true } });
     const on = new Map(rows.map((r) => [r.notifType, r.isEnabled]));
+    const cron = new Map(rows.map((r) => [r.notifType, r.cronTime]));
     return {
       channels: CHANNELS.map((c) => ({
         ...c, switchKey: CHANNEL_SWITCH_KEY[c.key], enabled: on.get(CHANNEL_SWITCH_KEY[c.key]) ?? c.defaultOn,
@@ -95,6 +97,8 @@ export class SmartNotificationService {
         ...n,
         // a person-sent notification has no switch of its own — it follows the channel masters
         enabled: n.kind === 'manual' ? null : on.get(n.key) ?? n.defaultOn,
+        // a daily notification whose time can be changed here: the time it runs at now
+        ...(n.defaultTime ? { time: timeOfCron(cron.get(n.key)) ?? n.defaultTime } : {}),
       })),
     };
   }

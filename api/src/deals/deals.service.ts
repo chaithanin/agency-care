@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { carryAfterRedate } from '../task/task-overdue.rules';
+import { followUpTaskMoment, followUpTaskWhen } from './follow-up-task-when.rules';
 import { NOT_LEGACY, parsePipeline, pipelineWhere } from './pipeline.rules';
 import { dateCondition, needsActivity, needsLeadsCreated, parseDateOption } from './board-dates.rules';
 import { dealRowTerms, dealSearchSql, dealSearchWords } from './deal-search.rules';
@@ -15,8 +15,9 @@ import { photoUrls } from '../home/feed.rules';
 import { loadSellerReports } from './seller-report';
 import {
   MERGED_STAGE, RS_TO_STAGE, bucketForStage, isSubStatus, needsSubStatus, normaliseStageFilter,
-  reportStatusForStage, subStatusForReportStatus,
+  reportStatusForStage, subStatusForReportStatus, type ReportBucket,
 } from '../common/report-status-stage';
+import { reportCellList } from './report-cell.rules';
 import {
   QUOTA_CATEGORIES, SoldDealInput, agentMismatch, clearAgencyWhenDirect, conversionError,
   missingForSoldDeal, unitBlockedBy,
@@ -59,9 +60,21 @@ import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight,
 import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
 import { can } from '../common/role-access';
 import { assertDealInSight, assertMayAttach, dealSightWhere } from './deal-sight';
+import { followUpOwner, nextFollowUpProblem, sameMinute } from '../task/task-due.rules';
+import { startPlans } from './online-follow-up.plans';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
+
+/** The board's filters, as its query string names them; the calendar takes the same. */
+export interface BoardFilters {
+  owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
+  q?: string; label?: string; labels?: string; nextAction?: string;
+  probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
+  missing?: string;
+  /** sales | online | all (default) - see pipeline.rules.ts */
+  pipeline?: string;
+}
 
 /**
  * Deals = Booking ที่ขยายให้ครอบคลุมต้นน้ำ (Open → … → Completed)
@@ -269,7 +282,18 @@ export class DealsService {
    * คอลัมน์: No. of Customer / Holding(reserve+booking) / Reservation / Open /
    *          1st-2nd-3rd Follow Up (นับจำนวนครั้งที่ติดตาม/คุยในดีล) / Missed(not_meet_closer+cancelled)
    */
-  async report(user: RequestUser, f: { period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string; pipeline?: string }) {
+  /**
+   * The Lead Status Quantitative Report.
+   *
+   * B2 (owner, 2026-12-09, 64.jpg: "add date range and keyword search", "clicking a number opens the
+   * list"): `q` is the board's own search (searchTerms), and `row` + `col` ask for the deals behind one
+   * number - `row` is a row's `key` ('' = every row, the Total line), `col` a column key or
+   * `customers`. The list is cut from the same deals the counts come from, so it always adds up.
+   */
+  async report(user: RequestUser, f: {
+    period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string; pipeline?: string;
+    q?: string; row?: string; col?: string;
+  }) {
     const where: any = { deletedAt: null };
     const and: any[] = [];
     // the deals in this person's sight (deals/deal-sight.ts); nothing for a manager
@@ -297,6 +321,8 @@ export class DealsService {
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
     (where.AND = where.AND ?? []).push(NOT_LEGACY);
+    // the board's search, word for word (customer, phone, project, agency, seller, deal no., tags)
+    if (f.q?.trim()) where.AND.push(...(await this.searchTerms(f.q)));
     const reportFloor = await this.startDateWhere();
     if (reportFloor) (where.AND = where.AND ?? []).push(reportFloor);
     // The board it sits under, when it is one of the two (owner, 2026-11-30): the Online Pipeline's
@@ -354,10 +380,13 @@ export class DealsService {
 
     // หนึ่งแถวต่อทีม (Sales team × Closer team) — ดีลหนึ่งเข้าได้แค่แถวเดียว (ไม่นับซ้ำ)
     interface Row {
+      key: string;
       saleId: string | null; salesName: string; closerId: string | null; closerName: string;
       customerKeys: Set<string>; holding: number; reservation: number; open: number;
       followUp1: number; followUp2: number; followUp3: number; followUp4: number; missed: number;
       closedDeals: number; cancelled: number;
+      /** The deals behind the numbers, with the column each is counted in. */
+      cells: { deal: (typeof deals)[number]; col: ReportBucket }[];
     }
     const rows = new Map<string, Row>();
     for (const d of deals) {
@@ -375,12 +404,14 @@ export class DealsService {
       let r = rows.get(key);
       if (!r) {
         r = {
+          key,
           saleId: salesTeam[0] ?? null,
           salesName: salesTeam.length ? salesTeam.map(nameOf).join(' · ') : 'Unassigned',
           closerId: closerTeam[0] ?? null,
           closerName: closerTeam.length ? closerTeam.map(nameOf).join(' · ') : '—',
           customerKeys: new Set(), holding: 0, reservation: 0, open: 0,
           followUp1: 0, followUp2: 0, followUp3: 0, followUp4: 0, missed: 0, closedDeals: 0, cancelled: 0,
+          cells: [],
         };
         rows.set(key, r);
       }
@@ -389,11 +420,12 @@ export class DealsService {
       // Never uses stale reportStatus. Unmapped/inactive stages fall in no bucket (still counted as a customer).
       // Holding and Reservation stay two columns after the merge — the sub status decides which.
       const col = bucketForStage(d.status, d.subStatus);
-      if (col) r[col]++;
+      if (col) { r[col]++; r.cells.push({ deal: d, col }); }
     }
 
     const salesRows = [...rows.values()]
       .map((r) => ({
+        key: r.key,
         saleId: r.saleId, salesName: r.salesName, closerId: r.closerId, closerName: r.closerName,
         customers: r.customerKeys.size, holding: r.holding, reservation: r.reservation, open: r.open,
         followUp1: r.followUp1, followUp2: r.followUp2, followUp3: r.followUp3, followUp4: r.followUp4, missed: r.missed,
@@ -407,7 +439,12 @@ export class DealsService {
       COLS.map((c) => [c, salesRows.reduce((n, r) => n + (r[c] as number), 0)]),
     ) as Record<(typeof COLS)[number], number>;
 
-    return { salesRows, totals, dealCount: deals.length, truncated: reportRead.truncated, cap: LIST_CAP.dealReport };
+    // the deals behind one number, when asked (row '' = the Total line)
+    const list = f.col !== undefined
+      ? reportCellList([...rows.values()], f.row ?? '', f.col)
+      : undefined;
+
+    return { salesRows, totals, dealCount: deals.length, truncated: reportRead.truncated, cap: LIST_CAP.dealReport, ...(list ? { list } : {}) };
   }
 
   /**
@@ -857,6 +894,12 @@ export class DealsService {
       remark: audit?.remark ?? 'Created new deal',
     });
     this.realtime.emitChange('deals', { id: created.id });
+    // An online deal made with its seller starts the 3-day follow-up. Lead Registration's own deal
+    // names whoever registered the lead when nobody is assigned; that is not a seller's plan.
+    if (created.saleId && created.leadId && !created.agencyId) {
+      await this.startOnlinePlans(user, [created.id], { sellerMustOwnCustomer: !!dto._system })
+        .catch((e) => this.logger.warn(`online follow-up plan of ${created.id} failed: ${(e as Error).message}`));
+    }
     return created;
   }
 
@@ -1293,16 +1336,14 @@ export class DealsService {
     };
   }
 
-  async board(user: RequestUser, f: {
-    owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
-    q?: string; label?: string; labels?: string; nextAction?: string;
-    probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
-    missing?: string;
-    /** sales | online | all (default) - see pipeline.rules.ts */
-    pipeline?: string;
-  }) {
-    const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
-
+  /**
+   * The deals the board reads, with its filters: the viewer's sight (`dealsInSight`), the legacy
+   * filter, the start-date floor, the pipeline, its order and its cap. The board and its calendar
+   * (deal-calendar.service.ts) both read through here, so the calendar can never show a deal the board
+   * would not. `missing` is applied after the read, by each caller, with `matchesMissingFilter`.
+   * `elsewhere: false` skips counting a search on the other pipeline, which only the board says.
+   */
+  async boardRows(user: RequestUser, f: BoardFilters, opts: { elsewhere?: boolean } = {}) {
     const where: any = { deletedAt: null }; // ดีลที่ถูกลบไม่ขึ้นบอร์ดและไม่ถูกนับในยอด
     const and: any[] = [];
     // multi-assignee: a deal shows on every assigned Sales/Closer's board (via the linked lead's owner/closer lists)
@@ -1377,7 +1418,7 @@ export class DealsService {
       // split it sat on the Online Pipeline). Count the same search there, with every other filter
       // and the viewer's own visibility, so the page can say where it is. Skipped under `missing`,
       // the one filter applied after the query, where a count would overstate.
-      if (f.q?.trim() && !f.missing) {
+      if (f.q?.trim() && !f.missing && opts.elsewhere !== false) {
         const other = pipeline === 'sales' ? 'online' : 'sales';
         const count = await this.prisma.booking.count({ where: { AND: [{ ...where, AND: [...(where.AND ?? [])] }, pipelineWhere(other, onlineLeadIds)!] } });
         elsewhere = { pipeline: other, count };
@@ -1390,7 +1431,14 @@ export class DealsService {
       await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: cappedTake(LIST_CAP.board) }),
       LIST_CAP.board,
     );
+    return { read, pipeline, elsewhere, dated };
+  }
+
+  async board(user: RequestUser, f: BoardFilters) {
+    const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
+    const { read, pipeline, elsewhere, dated } = await this.boardRows(user, f);
     const deals = read.rows;
+    const now = new Date();
 
     // ชื่อ sale/closer/agency
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
@@ -1675,7 +1723,10 @@ export class DealsService {
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((s) => s.key);
     const lostKeys = (await this.prisma.dealStage.findMany({ where: { isLost: true }, select: { key: true } })).map((s) => s.key);
     const statusKeys = f.status === 'lost' ? lostKeys : f.status === 'all' ? [...wonKeys, ...lostKeys] : wonKeys;
-    const where: any = { deletedAt: null, status: { in: statusKeys.length ? statusKeys : ['completed'] } };
+    // Imported history (`legacy`) is left out, as on the board and the other Booking tabs
+    // (2026-12-09): it is on /venio, and here nothing kept it out of "Won deals".
+    // The start date does not apply: a sale made is a sale made, whenever its customer arrived.
+    const where: any = { deletedAt: null, dataScope: { not: 'legacy' }, status: { in: statusKeys.length ? statusKeys : ['completed'] } };
     const and: any[] = [];
     // the deals in this person's sight (deals/deal-sight.ts); nothing for a manager
     const inSight = await this.dealsInSight(user);
@@ -2439,7 +2490,16 @@ export class DealsService {
         : (Array.isArray(dto.labels) ? dto.labels.map(String) : []));
     }
     if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);
-    if (dto.nextFollowUpAt !== undefined) set('nextFollowUpAt', dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null);
+    if (dto.nextFollowUpAt !== undefined) {
+      const at = dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null;
+      // A follow-up moved to another time may not be in the past (owner, 2026-12-09, 53.jpg). One left
+      // as it was is not asked again: the dialog sends it back on every save, overdue or not.
+      if (!sameMinute(at, before.nextFollowUpAt)) {
+        const why = nextFollowUpProblem(at);
+        if (why) throw new BadRequestException(why);
+      }
+      set('nextFollowUpAt', at);
+    }
     // โอน/เปลี่ยนผู้รับผิดชอบ (เซลส์) และย้าย agency — เฉพาะ manager+ (เป็นการโอนกรรมสิทธิ์ดีล)
     // The closer role keeps this on a deal in their sight (asserted at the top of this method).
     if (this.writesLikeManager(user)) {
@@ -2518,6 +2578,10 @@ export class DealsService {
         this.logger.warn(`syncFollowUpTask(${id}) failed: ${(e as Error).message}`),
       );
     }
+    // A new seller on an online deal: its 3-day follow-up starts (online-follow-up.rules.ts)
+    if (changes.includes('saleId') && updated.saleId) {
+      await this.startOnlinePlans(user, [id]).catch((e) => this.logger.warn(`online follow-up plan of ${id} failed: ${(e as Error).message}`));
+    }
 
     void this.audit.log(user.id, 'update', 'deal', id, {
       changes,
@@ -2595,31 +2659,57 @@ export class DealsService {
       return;
     }
 
-    // หา Employee เจ้าของงาน: sale ก่อน แล้วค่อยผู้แก้ไข
+    // หา Employee เจ้าของงาน: sale ก่อน แล้วค่อยผู้แก้ไข. One `findFirst` over both, with no order, gave
+    // the task to whichever row the database returned first - often the person saving, not the
+    // deal's seller (owner, 2026-12-09, 53.jpg). Both are read and the seller is chosen.
     const ownerUserIds = [deal.saleId, user.id].filter(Boolean) as string[];
-    const emp = ownerUserIds.length
-      ? await this.prisma.employee.findFirst({ where: { userId: { in: ownerUserIds } }, select: { id: true, userId: true } })
-      : null;
+    const emp = followUpOwner(ownerUserIds, ownerUserIds.length
+      ? await this.prisma.employee.findMany({ where: { userId: { in: ownerUserIds } }, select: { id: true, userId: true } })
+      : []);
     if (!emp) return; // ไม่มี Employee ผูก → สร้าง Task ไม่ได้ (ดีลยังบันทึกวันนัดไว้ปกติ)
 
     const title = `Follow up deal: ${deal.customerName || deal.bookingNo || 'no name'}`;
     if (existing) {
       await this.prisma.task.update({
         where: { id: existing.id },
-        // a new follow-up date starts the task again: the lateness the nightly roll-over carried
-        // belonged to the old date (task-overdue.rules.ts, owner 2026-12-01)
-        data: { dueDate: deal.nextFollowUpAt, title, assignedToId: emp.id, assigneeIds: [emp.id], ...carryAfterRedate(existing.dueDate, deal.nextFollowUpAt) },
+        // The Bangkok day and time of the follow-up (follow-up-task-when.rules.ts). A new follow-up
+        // day starts the task again: the lateness the nightly roll-over carried belonged to the old
+        // date (task-overdue.rules.ts, owner 2026-12-01); a new moment can ring again.
+        data: { title, assignedToId: emp.id, assigneeIds: [emp.id], ...followUpTaskMoment(existing, deal.nextFollowUpAt) },
       });
     } else {
       await this.prisma.task.create({
         data: {
           title, type: 'auto', tag: 'followup', status: 'pending',
-          dueDate: deal.nextFollowUpAt, assignedToId: emp.id, assigneeIds: [emp.id],
+          ...followUpTaskWhen(deal.nextFollowUpAt), assignedToId: emp.id, assigneeIds: [emp.id],
           agencyId: deal.agencyId, customerName: deal.customerName, dealId: deal.id,
           createdById: user.id,
         },
       });
     }
+  }
+
+  /**
+   * An online deal given a seller starts its 3-day follow-up (owner, 2026-12-09, 53.jpg;
+   * online-follow-up.rules.ts): day 1 is today, the Next follow-up moves to it, and the one follow-up
+   * task of the deal moves with it - to the new seller. Any other deal is left as it is. Public: the
+   * customer page and Online Sale give sellers through CustomerLeadService.
+   */
+  async startOnlinePlans(user: RequestUser, dealIds: string[], opts: { sellerMustOwnCustomer?: boolean } = {}) {
+    const started = await startPlans(this.prisma, this.audit, user.id, dealIds, opts);
+    for (const d of started) {
+      await this.syncFollowUpTask(user, d).catch((e) => this.logger.warn(`syncFollowUpTask(${d.id}) for the online plan failed: ${(e as Error).message}`));
+      this.realtime.emitChange('deals', { id: d.id });
+    }
+    return started.map((d) => d.id);
+  }
+
+  /** A deal this person may work on, by the deal's own rule (`assertDealAccess`), for the services beside this one. */
+  async dealToWorkOn(user: RequestUser, id: string) {
+    const d = await this.prisma.booking.findUnique({ where: { id } });
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
+    await this.assertDealAccess(user, d);
+    return d;
   }
 
   /**

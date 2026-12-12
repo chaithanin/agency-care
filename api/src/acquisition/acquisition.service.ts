@@ -136,11 +136,23 @@ export class AcquisitionService {
   /** `GET /acquisition/leads/:id`: {@link findOne}, refused unless the lead is in the caller's sight. */
   async open(id: string, viewer: AcquisitionViewer) {
     const lead = await this.findOne(id);
-    const scoped = await this.scopeFor(viewer);
-    if (scoped && !(await this.prisma.agencyLead.findFirst({ where: { AND: [{ id }, scoped] }, select: { id: true } }))) {
-      throw new ForbiddenException(NOT_YOUR_ACQUISITION_LEAD);
-    }
+    await this.assertInSight(id, viewer);
     return lead;
+  }
+
+  /**
+   * Refuse a lead outside the caller's sight (403), before any `:id` route reads or writes it (owner,
+   * 2026-12-10: a seller works their own prospective agencies, a manager every one). Every write here
+   * answers with the lead's row - its phone, email and notes - so a write left open was a read left
+   * open too, as well as a way to move or reassign another seller's lead. No viewer = an in-process
+   * caller, not limited; a lead that does not exist is the route's own 404.
+   */
+  async assertInSight(id: string, viewer?: AcquisitionViewer): Promise<void> {
+    const scoped = await this.scopeFor(viewer);
+    if (!scoped) return;
+    if (await this.prisma.agencyLead.findFirst({ where: { AND: [{ id }, scoped] }, select: { id: true } })) return;
+    const exists = await this.prisma.agencyLead.findFirst({ where: { id }, select: { id: true } });
+    throw exists ? new ForbiddenException(NOT_YOUR_ACQUISITION_LEAD) : new NotFoundException('Lead not found');
   }
 
   async findOne(id: string) {
@@ -404,8 +416,14 @@ export class AcquisitionService {
     return written;
   }
 
-  async dashboard() {
-    const all = await this.prisma.agencyLead.findMany({ select: { status: true, createdAt: true } });
+  /**
+   * The Dashboard tab's figures, over the leads in the caller's sight (owner, 2026-12-10). They were
+   * the whole company's beside a list that is the seller's own, so the two tabs disagreed and every
+   * seller read the company's recruiting counts.
+   */
+  async dashboard(viewer?: AcquisitionViewer) {
+    const scoped = await this.scopeFor(viewer);
+    const all = await this.prisma.agencyLead.findMany({ ...(scoped ? { where: scoped } : {}), select: { status: true, createdAt: true } });
     const byStatus: Record<string, number> = {};
     for (const s of STEP_ORDER) byStatus[s] = 0;
     byStatus['not_qualified'] = 0;

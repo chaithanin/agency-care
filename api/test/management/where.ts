@@ -6,7 +6,7 @@
 export type Row = Record<string, any>;
 
 const time = (v: unknown) => (v instanceof Date ? v.getTime() : v ?? null);
-const OPS = new Set(['in', 'notIn', 'has', 'hasSome', 'lt', 'lte', 'gt', 'gte', 'not', 'contains', 'mode', 'equals', 'some', 'is']);
+const OPS = new Set(['in', 'notIn', 'has', 'hasSome', 'lt', 'lte', 'gt', 'gte', 'not', 'contains', 'mode', 'equals', 'some', 'none', 'is']);
 
 function holds(value: any, c: any): boolean {
   if (c === undefined) return true;
@@ -20,6 +20,7 @@ function holds(value: any, c: any): boolean {
       case 'mode': return true;
       case 'is': return !!value && matches(value, x);
       case 'some': return (value ?? []).some((v: Row) => matches(v, x));
+      case 'none': return !(value ?? []).some((v: Row) => matches(v, x));
       case 'equals': return time(value) === time(x);
       // SQL: a comparison with an empty column is never true
       case 'in': return value != null && x.includes(value);

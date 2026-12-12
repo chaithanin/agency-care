@@ -13,6 +13,7 @@ import { InboxService } from './inbox.service';
 import { InboxBoardService } from './inbox-board.service';
 import { InboxFileService } from './inbox-file.service';
 import { InboxHistoryService } from './inbox-history.service';
+import { InboxLeadService } from './inbox-lead.service';
 import { InboxRespondIoService } from './inbox-respondio.service';
 import { InboxSpaceService } from './inbox-space.service';
 
@@ -24,6 +25,6 @@ import { InboxSpaceService } from './inbox-space.service';
 @Module({
   imports: [PrismaModule, StorageModule, NotificationOutboxModule, TaskModule, CustomerLeadModule, OnlineSaleModule, MetaModule, InboxIntakeModule],
   controllers: [InboxController],
-  providers: [InboxService, InboxBoardService, InboxFileService, InboxHistoryService, InboxRespondIoService, InboxSpaceService, LineService],
+  providers: [InboxService, InboxBoardService, InboxFileService, InboxHistoryService, InboxLeadService, InboxRespondIoService, InboxSpaceService, LineService],
 })
 export class InboxModule {}

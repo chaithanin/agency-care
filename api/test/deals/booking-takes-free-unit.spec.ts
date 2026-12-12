@@ -271,9 +271,10 @@ describe('POST /bookings/units/import', () => {
     expect(may(importUnits, undefined)).toBe(false);
   });
 
-  it('control: creating a booking is still open to a salesperson', () => {
-    // So the harness above can tell a guarded handler from an unguarded one.
-    expect(Reflect.getMetadata(ROLES_KEY, BookingController.prototype.create)).toBeUndefined();
-    expect(may(BookingController.prototype.create, { role: 'sales' })).toBe(true);
+  it('control: reading the units is still open to a salesperson', () => {
+    // So the harness above can tell a guarded handler from an unguarded one. (This was creating a
+    // booking until 2026-12-09, when the Booking page became management's.)
+    expect(Reflect.getMetadata(ROLES_KEY, BookingController.prototype.units)).toBeUndefined();
+    expect(may(BookingController.prototype.units, { role: 'sales' })).toBe(true);
   });
 });

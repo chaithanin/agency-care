@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
-import { seesEveryDeal, visibleDealOr } from '../common/deal-visibility';
+import { seesEveryDeal, visibleDealWhere } from '../common/deal-visibility';
 import { PLAN_WRITTEN_SELECT, planWritten } from '../common/written-report';
 import { onTaskWhere } from '../task/task-people.rules';
 import { taskLink } from '../notification/notify-templates';
@@ -67,10 +67,11 @@ export class PerformanceWeekService {
     };
     const activity: Prisma.VisitReportWhereInput = { createdAt: { gte: since }, visitPlan: { employeeId: me } };
     const task: Prisma.TaskWhereInput = { ...onTaskWhere(me), updatedAt: { gte: since } };
-    const deal = async (): Promise<Prisma.BookingWhereInput> => ({
-      createdAt: { gte: since }, deletedAt: null, dataScope: { not: 'legacy' },
-      ...(everyone ? {} : { OR: await visibleDealOr(this.prisma, { ...user, employeeId: emp?.id }) }),
-    });
+    // the deals the board shows them (owner, 2026-12-10: deals/deal-sight.ts, through deal-visibility)
+    const deal = async (): Promise<Prisma.BookingWhereInput> => {
+      const inSight = everyone ? null : await visibleDealWhere(this.prisma, user);
+      return { createdAt: { gte: since }, deletedAt: null, dataScope: { not: 'legacy' }, ...(inSight ? { AND: [inSight] } : {}) };
+    };
     return { everyone, conversation, newCustomer, activity, task, deal };
   }
 

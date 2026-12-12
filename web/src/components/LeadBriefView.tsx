@@ -69,7 +69,7 @@ export default function LeadBriefView({ brief: b }: { brief: LeadBrief }) {
       {part('Nationality', b.nationality ?? NOT_RECORDED)}
       {part('Purpose', b.purpose ?? NOT_RECORDED)}
       {part('Contacted', <LeadContacted brief={b} />)}
-      {part('Assigned', assignedText(b.assigned) + (b.assigned.at ? ` · ${formatDate(b.assigned.at)}` : ''))}
+      {part('Assigned', assignedText(b.assigned) + (b.assigned.rule ? ` (${b.assigned.rule})` : '') + (b.assigned.at ? ` · ${formatDate(b.assigned.at)}` : ''))}
       {part('Next plan', <LeadNext brief={b} />)}
       {part('Pipeline', <LeadPipeline brief={b} />)}
       {part('What was discussed', <LeadDiscussed brief={b} lines={12} />, true)}

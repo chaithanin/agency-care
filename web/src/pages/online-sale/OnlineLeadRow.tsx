@@ -24,7 +24,7 @@ export interface LeadItem {
 
 export interface Journey {
   contacts: { total: number; chatDays: number };
-  assignment: { state: 'waiting'; minutes: number } | { state: 'assigned'; how: LeadBrief['assigned']['how'] | null; by: string | null; at: string | null; minutes: number | null };
+  assignment: { state: 'waiting'; minutes: number } | { state: 'assigned'; how: LeadBrief['assigned']['how'] | null; by: string | null; at: string | null; minutes: number | null; rule?: string };
   appointment: { state: 'came' | 'booked' | 'no_show' | 'not_came' | 'none'; at: string | null; booked: number; came: number };
 }
 
@@ -63,10 +63,11 @@ function Assignment({ it }: { it: LeadItem }) {
   const a = it.journey?.assignment;
   if (!a) return null;
   if (a.state === 'waiting') return <Typography variant="body2" color="warning.main" fontWeight={600}>Waiting {howLong(a.minutes)} for a seller</Typography>;
-  const how = a.how ? assignedText({ how: a.how, by: a.by, at: a.at }) : null;
+  const how = a.how ? assignedText({ how: a.how, by: a.by, at: a.at, rule: a.rule }) : null;
   return (
     <Typography variant="body2" color="text.secondary">
       {how && <>{how}<br /></>}
+      {a.rule && <>Rule: {a.rule}<br /></>}
       {a.minutes != null ? <>Given <b>{howLong(a.minutes)}</b> after arriving</> : 'Time it was given: not recorded'}
     </Typography>
   );

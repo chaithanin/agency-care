@@ -7,7 +7,7 @@ import { ReadTally } from '../common/partial-read';
 import { SELLING_POSITIONS } from '../common/positions';
 import { NO_TEAM_MESSAGE, WorkVisibilityService } from '../common/work-visibility';
 import {
-  OFFICE_VISIT_WRITTEN_SELECT, PLAN_WRITTEN_SELECT, officeVisitWritten, planWritten, readPlanConversations,
+  OFFICE_VISIT_WRITTEN_SELECT, PLAN_WRITTEN_SELECT, officeVisitWritten, planWritten, readPlanConversations, withoutSystemTags,
 } from '../common/written-report';
 import { connectedCallWhere } from '../calling/agency-phone-match.rules';
 import { isRental, salesValueOf } from '../deals/deal-kind';
@@ -16,9 +16,10 @@ import { sellerIdsOf } from '../report/seller-dashboard.rules';
 import { reportsFor } from '../visit/visit-attendees.rules';
 import { RoomSalesService, type RoomSales } from './room-sales.service';
 import { sameRoom, type RoomRow } from './room-sales.rules';
+import { APPOINTMENT_DONE_STATUSES } from '../agency-matrix/matrix-letters.rules';
 import {
-  BLANK, WORK_KINDS, WORK_KIND_INFO, WorkItem, WorkKind, byAgency, byPerson, dealKind, isWorkKind, matchesWords, newestFirst,
-  officeVisitKinds, planKinds, sumOf, withoutRepeats,
+  BLANK, MARK_WORK_LETTERS, WORK_KINDS, WORK_KIND_INFO, WorkItem, WorkKind, appointmentKinds, byAgency, byPerson, dealKind, isWorkKind,
+  markKinds, matchesWords, newestFirst, officeVisitKinds, planKinds, sumOf, withoutRepeats,
 } from './work-ledger.rules';
 
 const READ_GUARD = 50_000;
@@ -86,7 +87,7 @@ export class WorkLedgerService {
   async load(q: { from?: string; to?: string }, texts = false): Promise<Ledger> {
     const { today, from, to, keys, instants } = this.rangeOf(q);
     const reads = new ReadTally(this.logger, 'Work ledger');
-    const [people, plans, visits, calls, moves, stages, rooms] = await Promise.all([
+    const [people, plans, visits, calls, moves, stages, rooms, marks, appointments] = await Promise.all([
       this.prisma.employee.findMany({ select: PERSON_SELECT, orderBy: { name: 'asc' } }) as Promise<Person[]>,
       this.prisma.visitPlan.findMany({ where: { planDate: keys, AND: [workedWhere()] }, select: PLAN_SELECT, take: READ_GUARD })
         .catch(reads.emptyOn('visits, calls and messages')),
@@ -110,6 +111,22 @@ export class WorkLedgerService {
       }).catch(reads.emptyOn('the deal board')),
       this.prisma.dealStage.findMany({ select: { key: true, isWon: true } }).catch(reads.emptyOn('the deal stages')),
       this.rooms.load(instants, reads),
+      // V, U, B, C and L ticked on the Agency Matrix; most have a plan too, and withoutRepeats keeps one
+      this.prisma.agencyActivityMark.findMany({
+        where: { date: keys, status: 'done', activityType: { in: [...MARK_WORK_LETTERS] } },
+        select: { id: true, agencyId: true, employeeId: true, date: true, activityType: true, status: true, note: true, reason: true, purpose: true, customerName: true },
+        take: READ_GUARD,
+      }).catch(reads.emptyOn('the Agency Matrix')),
+      // the old U / V / C / B appointments that took place: they tick the Matrix and make no plan
+      this.prisma.appointment.findMany({
+        where: { apptDate: keys, deletedAt: null, meetingMode: null, agencyId: { not: null }, status: { in: APPOINTMENT_DONE_STATUSES } },
+        select: {
+          id: true, apptNo: true, apptDate: true, startTime: true, agencyId: true, saleId: true, closerId: true, createdById: true,
+          apptType: true, status: true, meetingMode: true, customerName: true, purpose: true, notes: true,
+          report: { select: { result: true, topics: true, salesOpportunity: true, remarks: true } },
+        },
+        take: READ_GUARD,
+      }).catch(reads.emptyOn('appointments')),
     ]);
     const personOfUser = new Map(people.filter((p) => p.userId).map((p) => [p.userId as string, p.id]));
     const ofUsers = (ids: readonly (string | null | undefined)[]) =>
@@ -126,6 +143,32 @@ export class WorkLedgerService {
         ...BLANK, id: `plan:${p.id}`, recordId: p.id, source: 'plan', kinds, date: p.planDate.toISOString().slice(0, 10), time: p.planTime ?? null,
         people: reportsFor(p.employeeId, p.attendees ?? []), agencyId: p.agencyId ?? null,
         written: texts ? planWritten(p, talks.get(p.id)) : null, reportState: progressOf(p, today).reportState,
+      });
+    }
+    // The words of an appointment or a tick are on the row already read, so they are always given
+    // (`texts` saves the conversation logs of the plans, a read of its own). Its report is the meeting
+    // report of the appointment, or what was typed on the tick; without one it is missing, as a plan's is.
+    for (const a of appointments) {
+      const kinds = appointmentKinds(a);
+      if (!kinds.length) continue;
+      // credited as the Matrix credits it: the seller (or whoever booked it), and the closer who came
+      const people = ofUsers([a.saleId || a.createdById, a.closerId]);
+      const report = [a.report?.result, a.report?.topics, a.report?.salesOpportunity, a.report?.remarks].map((x) => x?.trim()).filter(Boolean);
+      items.push({
+        ...BLANK, id: `appointment:${a.id}`, recordId: a.id, source: 'appointment', kinds, date: a.apptDate.toISOString().slice(0, 10), time: clock.format(a.startTime),
+        people, sellerText: people.length ? null : 'No seller on the appointment', agencyId: a.agencyId, customer: a.customerName,
+        written: [`Appointment ${a.apptNo} · ${a.status.replace(/_/g, ' ')}`, ...report, a.purpose?.trim(), a.notes?.trim()].filter(Boolean).join('\n'),
+        reportState: report.length ? 'written' : 'missing',
+      });
+    }
+    for (const m of marks) {
+      const kinds = markKinds(m);
+      if (!kinds.length) continue;
+      const typed = [m.purpose?.trim(), withoutSystemTags(m.note), m.reason?.trim()].filter(Boolean);
+      items.push({
+        ...BLANK, id: `matrix:${m.id}`, recordId: m.id, source: 'matrix', kinds, date: m.date.toISOString().slice(0, 10),
+        people: [m.employeeId], agencyId: m.agencyId, customer: m.customerName?.trim() || null,
+        written: ['Ticked on the Agency Matrix', ...typed].join('\n'), reportState: typed.length ? 'written' : 'missing',
       });
     }
     for (const v of visits) {

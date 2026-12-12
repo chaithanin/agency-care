@@ -39,9 +39,21 @@ export function followUpProblem(origin: FollowUpOrigin, ask: FollowUpAsk | null 
   const missing = [...(c.type ? [] : ['the next step']), ...(c.date ? [] : ['the date']), ...(c.time ? [] : ['the time'])];
   if (missing.length) return `Set the follow-up to finish the report. Still missing: ${missing.join(', ')}.`;
   if (origin !== 'office_visit' && !isNextAction(c.type)) return 'Choose the next step of the follow-up from the list.';
-  if (!parseDayUTC(c.date)) return 'The follow-up date is not a real day.';
-  if (!TIME.test(c.time)) return 'The follow-up time must be a time of day, such as 14:30.';
-  if (c.date <= bangkokToday(now)) return 'The follow-up date must be later than today.';
+  return whenProblem(c.date, c.time, now, 'tomorrow');
+}
+
+/**
+ * The date and time of a follow-up: a real day, a time of day, and not too early. The one date rule,
+ * shared by the visit report (`tomorrow`: from the next Bangkok day) and by every task or report made
+ * for a deal or a customer (`now`: this minute or later, Bangkok time; owner, 2026-12-09, 53.jpg).
+ */
+export function whenProblem(date: string, time: string, now: Date, earliest: 'tomorrow' | 'now'): string | null {
+  if (!parseDayUTC(date)) return 'The follow-up date is not a real day.';
+  if (!TIME.test(time)) return 'The follow-up time must be a time of day, such as 14:30.';
+  if (earliest === 'tomorrow' && date <= bangkokToday(now)) return 'The follow-up date must be later than today.';
+  if (earliest === 'now' && dueAtOf(date, time).getTime() < Math.floor(now.getTime() / 60_000) * 60_000) {
+    return 'The follow-up must be now or later (Bangkok time), not in the past.';
+  }
   return null;
 }
 

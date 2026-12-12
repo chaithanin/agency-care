@@ -102,6 +102,10 @@ export class WorkflowService {
     const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { name: true, ownerIds: true } });
     const ownerEmpId = lead?.ownerIds?.[0];
     if (!ownerEmpId) return;
+    // One live follow-up task per deal (owner, 2026-12-09, 53.jpg): an online deal's 3-day follow-up
+    // has already given it one, due today, to the same seller (deals/online-follow-up.rules.ts).
+    const followUp = await this.prisma.task.findFirst({ where: { dealId, type: 'auto', status: { notIn: ['done', 'cancelled'] as never } }, select: { id: true } }).catch(() => null);
+    if (followUp) return;
     // idempotent — อย่าสร้าง auto call-task ซ้ำถ้ายังเปิดค้างอยู่
     const dup = await this.prisma.task.findFirst({
       where: { tag: 'auto_call', assignedToId: ownerEmpId, customerName: lead!.name, status: { in: ['pending', 'in_progress'] as never } },

@@ -27,13 +27,13 @@ interface Report extends WorkHead { rows: AgencyRow[] }
 /** The columns in the words of the request: what we did for them, what they did for us. */
 const COLS: { key: string; label: string; hint: string }[] = [
   { key: 'call_agency', label: 'We called', hint: 'Calls to the agency: reported by a seller, or connected in the phone log' },
-  { key: 'text_agency', label: 'We texted', hint: 'Messages to the agency that a seller reported' },
-  { key: 'call_or_text', label: 'Call or text', hint: 'Call / Text activities where nobody chose call or text' },
-  { key: 'visit_agency', label: 'We visited', hint: 'Visits to the agency\'s office that were made' },
-  { key: 'agency_visits_us', label: 'They visited us', hint: 'Visits of the agency to our office' },
+  { key: 'text_agency', label: 'We texted', hint: 'Messages to the agency that a seller reported, and L ticked on the Agency Matrix' },
+  { key: 'call_or_text', label: 'Call or text', hint: 'Call / Text activities where nobody chose call or text, C ticked on the Agency Matrix, and appointments by phone that took place' },
+  { key: 'visit_agency', label: 'We visited', hint: 'Visits to the agency\'s office: an activity checked in, reported or finished, an appointment to visit them that took place, or V ticked on the Agency Matrix. One visit in more than one place is counted once' },
+  { key: 'agency_visits_us', label: 'They visited us', hint: 'Visits of the agency to our office: office visits, reports, showroom appointments that took place and U on the Agency Matrix, each visit once' },
   { key: 'agency_called_us', label: 'They called us', hint: 'Agency Called Us reports, and incoming calls from the agency\'s number' },
   { key: 'agency_texted_us', label: 'They texted us', hint: 'Agency Texted Us reports' },
-  { key: 'have_customer', label: 'Brought a customer', hint: 'Visits where the agency brought a customer' },
+  { key: 'have_customer', label: 'Brought a customer', hint: 'Visits where the agency brought a customer, Bring Customer appointments that took place and B on the Agency Matrix, each once' },
   { key: 'orientation', label: 'Orientation', hint: 'Project orientations for the agency' },
   { key: 'holding', label: 'Holding', hint: 'Rooms put on hold or reserved through the agency' },
   { key: 'sold', label: 'Sold', hint: 'Rooms sold through the agency, in Mango' },
