@@ -2,6 +2,7 @@ import { Controller, Post, Req, Res, HttpCode, Logger, Optional } from '@nestjs/
 import type { Request, Response } from 'express';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { ConfigService } from '@nestjs/config';
+import { ModuleRef } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from './line.service';
 import { LineContactService } from '../line-contact/line-contact.service';
@@ -37,6 +38,7 @@ export class LineWebhookController {
     private readonly lineContacts: LineContactService,
     private readonly richMenu: LineRichMenuService,
     private readonly agencyBot: AgencyLineBotService,
+    private readonly moduleRef: ModuleRef,
     @Optional() private readonly inbox?: InboxIntakeService,
   ) {}
 
@@ -99,6 +101,17 @@ export class LineWebhookController {
 
     const lineUserId = event.source?.userId;
     if (!lineUserId) return;
+
+    // Events module (CEMS): ONLY `cems_*` postbacks and the `#event` keyword, and ONLY when EVENTS_ENABLED=1.
+    // Everything else — including all existing commands/postbacks — falls through below exactly as before.
+    if (process.env.EVENTS_ENABLED === '1') {
+      const evt = this.eventsHandler();
+      if (evt?.handles(event)) {
+        const reply = await evt.handle(event).catch((e: Error) => { this.logger.warn(`events handler failed: ${e.message.slice(0, 120)}`); return ''; });
+        if (reply) await this.replyText(event.replyToken, reply);
+        return;
+      }
+    }
 
     // Follow event — user adds the bot
     if (event.type === 'follow') {
@@ -205,6 +218,11 @@ export class LineWebhookController {
         }
       }
     }
+  }
+
+  /** Lazy lookup keeps NotificationModule free of a dependency on EventsModule (which itself imports NotificationModule). */
+  private eventsHandler(): { handles(e: LineEvent): boolean; handle(e: LineEvent): Promise<string> } | null {
+    try { return this.moduleRef.get('EVENTS_LINE_HANDLER', { strict: false }); } catch { return null; }
   }
 
   private async replyText(replyToken: string | undefined, text: string) {
