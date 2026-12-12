@@ -1,20 +1,39 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Paper, Stack, Typography, TextField, Chip,
+  Avatar, Box, Paper, Stack, Typography, TextField, Chip, Collapse,
   FormControl, InputLabel, Select, MenuItem, Button,
 } from '@mui/material';
 import HistoryIcon from '@mui/icons-material/History';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import EventIcon from '@mui/icons-material/Event';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import { api, errMsg } from '../api/client';
-import { formatDateTime } from '../utils/format';
+import { formatDate, formatDateTime } from '../utils/format';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
 import { ListSkeleton } from './Skeletons';
 import { Link as RouterLink } from 'react-router-dom';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import { eventLabel, eventHref, plannedVsActual, filterTimelineEvents, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelineEvents';
+import {
+  eventLabel, eventHref, plannedVsActual, filterTimelineEvents, timelineAuthor, upcomingHeading, TIMELINE_TYPES, type TimelineEvent,
+} from '../utils/timelineEvents';
 import AuthImg from './AuthImg';
 import SearchField from './SearchField';
+import { initialsOf } from './PersonChip';
+import { staffPhotoFor, useStaffPhotos, type StaffPhotos } from '../hooks/useStaffPhotos';
+
+/** The face and name of who did it (2026-12-12), initials when there is no photo. */
+function Author({ e, faces }: { e: TimelineEvent; faces: StaffPhotos }) {
+  const who = timelineAuthor(e);
+  if (!who) return null;
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+      <Avatar src={staffPhotoFor(faces, who)} alt="" sx={{ width: 18, height: 18, fontSize: 9 }}>{initialsOf(who.name)}</Avatar>
+      <Typography variant="caption" color="text.disabled">{who.name}</Typography>
+    </Stack>
+  );
+}
 
 interface Emp { id: string; name: string }
 
@@ -42,6 +61,15 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
    */
   const [query, setQuery] = useState('');
   const shown = useMemo(() => filterTimelineEvents(events, query), [events, query]);
+  /**
+   * Plans and appointments that have not happened yet (manager, 2026-12-12). They stood at the top
+   * of the history, above everything that had happened; now they are kept apart, closed until asked
+   * for, and the history below is what happened, newest first. The same filters and search apply.
+   */
+  const [upcoming, setUpcoming] = useState<TimelineEvent[]>([]);
+  const [showUpcoming, setShowUpcoming] = useState(false);
+  const shownUpcoming = useMemo(() => filterTimelineEvents(upcoming, query), [upcoming, query]);
+  const faces = useStaffPhotos();
 
   // names-only picker, callable by every signed-in user (`/employees` is admin/closer only)
   useEffect(() => { api.get<Emp[]>('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
@@ -55,9 +83,10 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
     if (types.length) params.type = types.join(',');
     if (employeeId) params.employeeId = employeeId;
     if (project) params.project = project;
-    api.get<{ events: TimelineEvent[]; projects?: string[]; totalBeforeProject?: number; venioBasis?: string }>(`/agencies/${agencyId}/timeline`, { params })
+    api.get<{ events: TimelineEvent[]; upcoming?: TimelineEvent[]; projects?: string[]; totalBeforeProject?: number; venioBasis?: string }>(`/agencies/${agencyId}/timeline`, { params })
       .then((r) => {
         setEvents(r.data?.events ?? []);
+        setUpcoming(r.data?.upcoming ?? []);
         setProjects(r.data?.projects ?? []);
         setVenioBasis(r.data?.venioBasis ?? '');
         setTotalBeforeProject(r.data?.totalBeforeProject ?? (r.data?.events?.length ?? 0));
@@ -114,7 +143,7 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
         */
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
           Showing {events.length} of {totalBeforeProject} events. Project applies to bookings,
-          appointments and office visits; other entries have no project recorded.
+          appointments, office visits and the notes and follow-ups on a deal; other entries have no project recorded.
         </Typography>
       )}
       <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap mb={2}>
@@ -130,6 +159,48 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
           {venioBasis}
         </Typography>
+      )}
+
+      {!loading && !err && shownUpcoming.length > 0 && (
+        <Paper variant="outlined" sx={{ mb: 2, borderStyle: 'dashed' }}>
+          <Button fullWidth size="small" color="inherit" onClick={() => setShowUpcoming((v) => !v)}
+            aria-expanded={showUpcoming} aria-controls="agency-upcoming"
+            startIcon={<EventIcon fontSize="small" />} endIcon={showUpcoming ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+            sx={{ justifyContent: 'flex-start', textTransform: 'none', fontWeight: 700, px: 1.5, py: 0.75 }}>
+            {upcomingHeading(shownUpcoming.length)}
+            <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1, fontWeight: 400 }}>
+              not happened yet · soonest first
+            </Typography>
+          </Button>
+          <Collapse in={showUpcoming} unmountOnExit>
+            <Stack id="agency-upcoming" spacing={0.75} sx={{ px: 1.5, pb: 1.25 }}>
+              {shownUpcoming.map((e, i) => {
+                const { title, detail, color } = eventLabel(e);
+                const href = eventHref(e);
+                return (
+                  <Stack key={`u${i}`} direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between"
+                    sx={{ borderLeft: `3px solid ${color}`, pl: 1, py: 0.25 }}>
+                    <Box sx={{ minWidth: 0 }}>
+                      {href ? (
+                        <Typography component={RouterLink} to={href} variant="body2" fontWeight={600}
+                          sx={{ color: 'primary.main', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>
+                          {title}
+                        </Typography>
+                      ) : (
+                        <Typography variant="body2" fontWeight={600}>{title}</Typography>
+                      )}
+                      {detail && <Typography variant="caption" color="text.secondary" display="block">{detail}</Typography>}
+                    </Box>
+                    <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
+                      <Typography variant="caption" color="text.secondary" display="block">{formatDate(e.date)}</Typography>
+                      <Author e={e} faces={faces} />
+                    </Box>
+                  </Stack>
+                );
+              })}
+            </Stack>
+          </Collapse>
+        </Paper>
       )}
 
       {loading ? (
@@ -224,7 +295,7 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                       </Box>
                       <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
                         <Typography variant="caption" color="text.secondary" display="block">{formatDateTime(e.date)}</Typography>
-                        {e.actor && e.actor !== 'System' && <Typography variant="caption" color="text.disabled">{e.actor}</Typography>}
+                        <Author e={e} faces={faces} />
                       </Box>
                     </Stack>
                     {photos.length > 0 && (

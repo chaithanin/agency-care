@@ -54,6 +54,16 @@ import {
   type ContactKind, type MasterFigures, type MasterRecordKind, type MasterRecordPerson, type MasterRecordRow, type WonDealRow,
 } from './agency-master.rules';
 import { bangkokDayOf, calendarDayOf, dayInPeriod, type MasterPeriod } from './master-period.rules';
+import {
+  LAST_ACTIVITY_BASIS, MARK_LAST_KIND, lastKindOfPlan, latestNoteOf, noteLastDay, planKind, planKindLabel,
+  type LastDates, type LatestNote, type LatestNoteRow,
+} from './last-activity.rules';
+import {
+  TIMELINE_CAPS, agencyNoteEvents, appointmentState, customerReportEvents, dealFollowUpEvents, isUpcoming, markState,
+  matrixMarkEvents, phoneCallEvents, planState, uniqueById,
+  type AgencyNoteRow, type CustomerNoteRow, type DealFollowUpRow, type DealRef, type MatrixMarkRow, type People, type PersonRef,
+  type PhoneCallRow,
+} from './timeline-activity.rules';
 
 /**
  * What the "with us" figures read from a won deal - the agency page, the Master Agency list and the
@@ -1065,8 +1075,9 @@ export class AgencyService {
    *
    * By the agency page's own definitions (`relationship` above) through the same rules
    * (agency-master.rules, relationship.rules), so a number on the list is the number on the page it
-   * opens. Counted by the database in ten queries at most, grouped by agency, however many agencies there
-   * are - never one query per row.
+   * opens. Counted by the database in twelve queries at most, grouped by agency, however many agencies
+   * there are - never one query per row. (Ten until 2026-12-12; the last visit / call / text added the
+   * worked plans by kind and the Matrix ticks.)
    *
    * Management only (the controller), like the list itself: it is every agency's figures side by
    * side, which the owner called confidential. An agency with nothing to show is left out of the
@@ -1074,16 +1085,21 @@ export class AgencyService {
    *
    * Over a period (2026-12-10, Agencies → Scores: "a from–to date search", "all years, a single
    * year, or several years"): the same conditions with the period's dates added (`masterWhere`,
-   * master-period.rules), still in ten queries. No period is all time, exactly as before. A won deal
+   * master-period.rules), still in twelve queries. No period is all time, exactly as before. A won deal
    * is placed by the day it was sold; one with no date is counted under all time only, and
    * `undatedWonLeftOut` says how many a period could not place. `lastContact` is the latest contact
    * of any kind in the period - the Scores page's "no contact for N days".
+   *
+   * `lastVisit`, `lastCall`, `lastText` and `lastActivity` (manager, 2026-12-12: "show last visit
+   * date, last call date ... so we can see each agency's last activity") read every worked plan by
+   * its kind (last-activity.rules), so a Matrix C or a call_followup is a call there while the counts
+   * beside them keep their own, older rule.
    */
   async masterStats(period: MasterPeriod | null = null) {
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
     const anyAgency = { not: null } as const;
     const w = masterWhere(anyAgency, period);
-    const [won, visits, callText, phone, office, attended, withVisit, leads] = await Promise.all([
+    const [won, visits, callText, phone, office, attended, withVisit, leads, workedKinds, marks] = await Promise.all([
       wonKeys.length
         ? this.prisma.booking.findMany({ where: w.won(wonKeys), select: { agencyId: true, ...WON_DEAL_SELECT } })
         : Promise.resolve([]),
@@ -1094,6 +1110,17 @@ export class AgencyService {
       this.prisma.appointment.findMany({ where: w.attended, select: { id: true, agencyId: true, apptDate: true } }),
       this.prisma.officeVisit.findMany({ where: { deletedAt: null, appointmentId: anyAgency }, select: { appointmentId: true } }),
       this.prisma.customerLead.groupBy({ by: ['agencyId'], where: w.leads, _count: { _all: true }, _max: { createdAt: true } }),
+      // The last visit / call / text (manager, 2026-12-12): every worked plan, grouped by what
+      // decides its kind, so the kind is read by the one rule (last-activity.rules) and not in SQL.
+      this.prisma.visitPlan.groupBy({
+        by: ['agencyId', 'workflowTemplate', 'actionType', 'communicationType', 'plannedCommunicationType'],
+        where: w.worked, _max: { planDate: true },
+      }),
+      // A Matrix L tick is the only record of that text; V and C ticks are there for completeness.
+      // Soft: the list is still the list if the Matrix cannot be read.
+      Promise.resolve()
+        .then(() => this.prisma.agencyActivityMark.groupBy({ by: ['agencyId', 'activityType'], where: w.marks, _max: { date: true } }))
+        .catch((e) => { this.logger.warn(`masterStats: matrix ticks unreadable: ${(e as Error).message}`); return [] as { agencyId: string; activityType: string; _max: { date: Date | null } | null }[]; }),
     ]);
 
     // A won deal belongs to the period it was SOLD in (SALE_DATE_BASIS). Undated: all time only.
@@ -1130,6 +1157,12 @@ export class AgencyService {
     for (const [id, day] of lastAppointment) contact(id, 'visited_us', day);
     for (const g of leads) contact(g.agencyId, 'customer', bangkokDayOf(g._max?.createdAt));
 
+    // The last visit, call and text, by one classification (last-activity.rules); the counts are untouched.
+    const lastDates = new Map<string, LastDates>();
+    for (const g of workedKinds) noteLastDay(lastDates, g.agencyId, lastKindOfPlan(g), calendarDayOf(g._max?.planDate));
+    for (const g of marks) noteLastDay(lastDates, g.agencyId, MARK_LAST_KIND[g.activityType], calendarDayOf(g._max?.date));
+    for (const g of phone) noteLastDay(lastDates, g.agencyId, 'call', bangkokDayOf(g._max?.startedAt ?? g._max?.createdAt));
+
     const inputs = {
       wonDeals: byAgency(await this.withProjectNames(wonInPeriod)),
       visitsWeMade: countsByAgency(visits),
@@ -1141,11 +1174,12 @@ export class AgencyService {
       appointmentIdsWithOfficeVisit: new Set(withVisit.map((v) => v.appointmentId).filter((x): x is string => !!x)),
       customersBrought: countsByAgency(leads),
       lastContacts,
+      lastDates,
     };
     const ids = new Set<string>([
       ...inputs.wonDeals.keys(), ...inputs.visitsWeMade.keys(), ...inputs.callTextActivities.keys(),
       ...inputs.phoneCalls.keys(), ...inputs.officeVisits.keys(), ...attendedAppointments.keys(),
-      ...inputs.customersBrought.keys(),
+      ...inputs.customersBrought.keys(), ...lastDates.keys(),
     ]);
     const agencies: Record<string, MasterFigures> = {};
     for (const id of ids) {
@@ -1158,6 +1192,96 @@ export class AgencyService {
       undatedWonLeftOut,
       basis: MASTER_BASIS,
     };
+  }
+
+  /**
+   * What a seller last wrote about each agency (manager, 2026-12-12: "show ... the text the seller
+   * entered"). Management only, like `masterStats` beside it: the list page reads it once.
+   *
+   * ONE query for every agency, never one per row: the newest written words from every place a seller
+   * writes about an agency, joined in a UNION and cut to one row per agency by `DISTINCT ON`:
+   *
+   *   visit_reports        through its plan's agency; summary, result, problems and next plan
+   *   conversation_logs    the agency's own, or one on a plan of the agency
+   *   agency_notes         the red notes on the agency's page
+   *   customer_records     notes and conversations on a customer of the agency - the lead's agency,
+   *                        or the agency of one of the customer's deals (the deal's "Last report")
+   *   office_visits        our result and the note, when the agency's customer came to us
+   *   call_history         a phone call's summary
+   *   agency_activity_marks the note on a Matrix tick (the appointment's own mark is not a person's words)
+   *   deal_follow_ups      a follow-up recorded on one of the agency's deals
+   *
+   * Each branch keeps 400 characters at most, so the sort carries no long text; the people are named
+   * only for the one row kept per agency. Every source is read whole: there are no indexes for "the
+   * newest note of an agency" across eight tables, and at today's size (about 2,000 agencies, tens of
+   * thousands of notes) one sort of them is cheaper than eight indexed lookups per agency.
+   */
+  async latestNotes(): Promise<{ notes: Record<string, LatestNote>; basis: string }> {
+    const rows = await this.prisma.$queryRaw<LatestNoteRow[]>`
+      WITH written AS (
+        SELECT vp.agency_id,
+               LEFT(concat_ws(' · ', NULLIF(btrim(vr.summary), ''), NULLIF(btrim(vr.conversation), ''),
+                    NULLIF(btrim(vr.problems), ''), NULLIF(btrim(vr.action_plan), '')), 400) AS text,
+               vr.created_at AS at, NULL::text AS by_name, NULL::text AS by_user_id, vp.employee_id AS by_employee_id,
+               'visit_report'::text AS kind
+          FROM visit_reports vr JOIN visit_plans vp ON vp.id = vr.visit_plan_id
+        UNION ALL
+        SELECT COALESCE(cl.agency_id, vp.agency_id),
+               LEFT(COALESCE(NULLIF(concat_ws(' · ', NULLIF(btrim(cl.result), ''), NULLIF(btrim(cl.details), '')), ''), btrim(cl.topic)), 400),
+               cl.created_at, NULL, cl.author_id, NULL, 'conversation'
+          FROM conversation_logs cl LEFT JOIN visit_plans vp ON vp.id = cl.visit_plan_id
+        UNION ALL
+        SELECT an.agency_id, LEFT(btrim(an.body), 400), an.created_at, an.created_by_name, an.created_by_id, NULL, 'agency_note'
+          FROM agency_notes an
+        UNION ALL
+        SELECT ag.agency_id,
+               LEFT(COALESCE(NULLIF(btrim(cr.data->>'note'), ''), NULLIF(btrim(cr.data->>'message'), ''), NULLIF(btrim(cr.data->>'text'), ''),
+                    concat_ws(' · ', NULLIF(btrim(cr.data->>'callOutcome'), ''), NULLIF(btrim(cr.data->>'description'), ''),
+                    NULLIF(btrim(cr.data->>'feedback'), ''))), 400),
+               cr.created_at, NULL, cr.created_by_id, NULL, 'customer_note'
+          FROM customer_records cr
+          JOIN (
+            SELECT id AS lead_id, agency_id FROM customer_leads WHERE agency_id IS NOT NULL
+            UNION
+            SELECT lead_id, agency_id FROM bookings WHERE deleted_at IS NULL AND lead_id IS NOT NULL AND agency_id IS NOT NULL
+          ) ag ON ag.lead_id = cr.customer_lead_id
+         WHERE cr.kind IN ('conversation', 'note')
+        UNION ALL
+        SELECT ov.agency_id,
+               LEFT(concat_ws(' · ', NULLIF(btrim(ov.result), ''), NULLIF(btrim(ov.note), ''), NULLIF(btrim(ov.feedback), '')), 400),
+               ov.visit_at, NULL, COALESCE(ov.sale_id, ov.created_by_id), NULL, 'office_visit'
+          FROM office_visits ov
+         WHERE ov.deleted_at IS NULL AND ov.agency_id IS NOT NULL
+        UNION ALL
+        SELECT ch.agency_id, LEFT(btrim(ch.summary), 400), COALESCE(ch.started_at, ch.created_at), NULL, ch.created_by_id, ch.employee_id, 'phone_call'
+          FROM call_history ch
+         WHERE ch.agency_id IS NOT NULL
+        UNION ALL
+        SELECT m.agency_id, LEFT(NULLIF(NULLIF(btrim(m.note), '[appointment]'), '[matrix]'), 400), m.created_at, NULL, NULL, m.employee_id, 'matrix'
+          FROM agency_activity_marks m
+        UNION ALL
+        SELECT b.agency_id, LEFT(btrim(f.note), 400), f.created_at, NULL, f.by_id, NULL, 'deal_follow_up'
+          FROM deal_follow_ups f JOIN bookings b ON b.id = f.booking_id AND b.deleted_at IS NULL
+         WHERE b.agency_id IS NOT NULL
+      ), latest AS (
+        SELECT DISTINCT ON (agency_id) *
+          FROM written
+         WHERE agency_id IS NOT NULL AND text IS NOT NULL AND text <> ''
+         ORDER BY agency_id, at DESC
+      )
+      SELECT l.agency_id AS "agencyId", l.text, l.at, l.kind,
+             COALESCE(NULLIF(btrim(l.by_name), ''), e.name, u.name) AS "byName",
+             COALESCE(l.by_user_id, e.user_id) AS "byUserId",
+             l.by_employee_id AS "byEmployeeId"
+        FROM latest l
+        LEFT JOIN employees e ON e.id = l.by_employee_id
+        LEFT JOIN users u ON u.id = l.by_user_id`;
+    const notes: Record<string, LatestNote> = {};
+    for (const r of rows) {
+      const n = latestNoteOf(r);
+      if (n && r.agencyId) notes[r.agencyId] = n;
+    }
+    return { notes, basis: LAST_ACTIVITY_BASIS.latestNote };
   }
 
   /**
@@ -1590,28 +1714,44 @@ export class AgencyService {
   // ── Agency Timeline ────────────────────────────────────────────────────────
   async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string; project?: string }, user?: RequestUser) {
     await this.assertAgencyAccess(agencyId, user);
-    const [agency, visits, auditEntries, assignments, bookings, officeVisits, promotions] = await Promise.all([
+    /**
+     * Upcoming apart from what happened (manager, 2026-12-12, timeline-activity.rules). A plan is
+     * dated by its plan day, so plans for next week stood above this morning's visit, and the 100
+     * plans read were the newest by plan day - plans ahead took the room of the ones made. Plans and
+     * appointments up to today are read newest first with their own room; the ones after today have
+     * their own read, soonest first.
+     */
+    const today = bangkokToday();
+    const endOfToday = new Date(`${today}T00:00:00.000Z`); // a DATE column's day sits at UTC midnight
+    const planInclude = {
+      employee: { select: { id: true, name: true, code: true } },
+      report: { select: { ...PLAN_WRITTEN_SELECT.report.select, visitType: true, purposes: true, interestLevel: true, newLeads: true } },
+      checkin: {
+        select: {
+          checkinAt: true, checkOutAt: true, durationMinutes: true,
+          // Check-in photos (owner, 2026-10-05): the visit's pictures were taken and stored,
+          // and the agency's own page was the one place that never showed them.
+          photos: { select: { id: true, url: true, phase: true }, orderBy: { takenAt: 'asc' as const } },
+        },
+      },
+      workPhotos: { select: { id: true, url: true, caption: true }, orderBy: { takenAt: 'asc' as const } },
+      // FR14 - participants. A visit run by three sellers is ONE visit with three people on
+      // it, and the agency's own history was the place that showed only the owner.
+      attendees: { select: { employee: { select: { id: true, name: true } } } },
+    } satisfies Prisma.VisitPlanInclude;
+    const [agency, pastVisits, aheadVisits, auditEntries, assignments, bookings, officeVisits, promotions] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, code: true, createdAt: true } }),
       this.prisma.visitPlan.findMany({
-        where: { agencyId },
-        include: {
-          employee: { select: { name: true, code: true } },
-          report: { select: { ...PLAN_WRITTEN_SELECT.report.select, visitType: true, purposes: true, interestLevel: true, newLeads: true } },
-          checkin: {
-            select: {
-              checkinAt: true, checkOutAt: true, durationMinutes: true,
-              // Check-in photos (owner, 2026-10-05): the visit's pictures were taken and stored,
-              // and the agency's own page was the one place that never showed them.
-              photos: { select: { id: true, url: true, phase: true }, orderBy: { takenAt: 'asc' } },
-            },
-          },
-          workPhotos: { select: { id: true, url: true, caption: true }, orderBy: { takenAt: 'asc' } },
-          // FR14 - participants. A visit run by three sellers is ONE visit with three people on
-          // it, and the agency's own history was the place that showed only the owner.
-          attendees: { select: { employee: { select: { id: true, name: true } } } },
-        },
+        where: { agencyId, planDate: { lte: endOfToday } },
+        include: planInclude,
         orderBy: { planDate: 'desc' },
-        take: 100,
+        take: TIMELINE_CAPS.pastPlans,
+      }),
+      this.prisma.visitPlan.findMany({
+        where: { agencyId, planDate: { gt: endOfToday } },
+        include: planInclude,
+        orderBy: { planDate: 'asc' },
+        take: TIMELINE_CAPS.upcomingPlans,
       }),
       this.prisma.auditLog.findMany({
         where: { entity: 'agency', entityId: agencyId },
@@ -1679,7 +1819,11 @@ export class AgencyService {
     type TimelineEvent = {
       type: string; date: string; actor?: string;
       icon?: string; description: string; metadata?: any;
+      /** Not happened yet: answered under `upcoming`, apart from the history. */
+      upcoming?: boolean;
     };
+    // Each plan once, however the two reads meet.
+    const visits = uniqueById(pastVisits, aheadVisits);
 
     // FR03 — office visits store a projectId, not a name; the timeline shows names.
     const ovProjectIds = [...new Set((officeVisits as any[]).map((o) => o.projectId).filter(Boolean))] as string[];
@@ -1721,7 +1865,16 @@ export class AgencyService {
         on_route: '🚗 On route', waiting_confirmation: '⏳ Awaiting confirmation', postponed: '📌 Postponed',
       };
       const reported = reportOnlyType(v.workflowTemplate)?.label ?? null; // an orientation is not a visit we made (2026-12-08)
-      const typeLabel = reported ?? (v.report?.visitType === 'agency_brings_client' ? 'Agency brings client' : 'Visit agency');
+      /**
+       * What the plan WAS (manager, 2026-12-12): every plan read "Visit agency" / "Site visit", so a
+       * Call Agency plan, a Text Agency plan or a Matrix C looked like a trip to the office. The kind
+       * is read by the one rule the work ledger uses (template first, action second), with the
+       * seller's own type name when there is one (last-activity.rules).
+       */
+      const kind = planKind(v);
+      const kindLabel = planKindLabel(v);
+      const typeLabel = reported ?? (kind === 'visit' && v.report?.visitType === 'agency_brings_client' ? 'Agency brings client' : kindLabel);
+      const ahead = isUpcoming(calendarDayOf(v.planDate), today, planState(v));
       /**
        * The visit's pictures (owner, 2026-10-05). A visit can carry two sets that were taken in
        * different ways — work photos, which need no check-in, and the check-in photos themselves —
@@ -1737,9 +1890,18 @@ export class AgencyService {
         type: 'visit', date: v.planDate.toISOString(),
         actor: v.employee.name, icon: 'visit',
         description: `${statusLabel[v.status] ?? v.status} — ${typeLabel}${photos.length ? ` · 📷 ${photos.length}` : ''}`,
+        ...(ahead ? { upcoming: true } : {}),
         metadata: {
           status: v.status,
           reportType: reported,
+          // what the plan was: 'visit' | 'call' | 'text' | 'line' | ..., and its name
+          kind,
+          kindLabel: typeLabel,
+          actionType: v.actionType ?? null,
+          workflowTemplate: v.workflowTemplate ?? null,
+          communicationType: v.communicationType ?? v.plannedCommunicationType ?? null,
+          planTime: v.planTime ?? null,
+          authorEmployeeId: v.employee.id,
           visitType: v.report?.visitType,
           purposes: v.report?.purposes ?? [],
           // everything the seller wrote on it, not the summary box alone (2026-12-08); a plan's own note is no report
@@ -1875,9 +2037,15 @@ export class AgencyService {
     // ── Additional sources: appointments, follow-ups, tasks, conversation logs, leads ──
     const visitIds = visits.map((v) => v.id);
     const seenTasks = await seenBy(this.prisma, user?.id);
-    const [appts, followUps, tasks, convLogs, leads] = await Promise.all([
+    const [pastAppts, aheadAppts, followUps, tasks, convLogs, leads] = await Promise.all([
+      // up to today and after it apart, like the plans: appointments ahead must not take the room
       this.prisma.appointment.findMany({
-        where: { agencyId, deletedAt: null }, include: { sale: { select: { name: true } } }, orderBy: { apptDate: 'desc' }, take: 50,
+        where: { agencyId, deletedAt: null, apptDate: { lte: endOfToday } }, include: { sale: { select: { id: true, name: true } } },
+        orderBy: { apptDate: 'desc' }, take: TIMELINE_CAPS.appointments,
+      }).catch(() => [] as any[]),
+      this.prisma.appointment.findMany({
+        where: { agencyId, deletedAt: null, apptDate: { gt: endOfToday } }, include: { sale: { select: { id: true, name: true } } },
+        orderBy: { apptDate: 'asc' }, take: TIMELINE_CAPS.appointments,
       }).catch(() => [] as any[]),
       this.prisma.followUpTask.findMany({
         where: { agencyId }, orderBy: { createdAt: 'desc' }, take: 50,
@@ -1902,11 +2070,13 @@ export class AgencyService {
     const fuEmps = fuEmpIds.length ? await this.prisma.employee.findMany({ where: { id: { in: fuEmpIds } }, select: { id: true, name: true } }) : [];
     const fuEmpMap = new Map(fuEmps.map((e) => [e.id, e.name]));
 
-    for (const a of appts as any[]) {
+    for (const a of uniqueById(pastAppts as any[], aheadAppts as any[]) as any[]) {
+      const ahead = isUpcoming(calendarDayOf(a.apptDate), today, appointmentState(a.status));
       events.push({
         type: 'appointment', date: new Date(a.apptDate).toISOString(), actor: a.sale?.name, icon: 'appointment',
         description: `📅 Appointment [${a.status}]${a.apptType ? ' · ' + a.apptType : ''}${a.meetingRoom ? ' @' + a.meetingRoom : ''}`,
-        metadata: { status: a.status, apptType: a.apptType, purpose: a.purpose, customerName: a.customerName, project: a.projectName ?? null },
+        ...(ahead ? { upcoming: true } : {}),
+        metadata: { status: a.status, apptType: a.apptType, purpose: a.purpose, customerName: a.customerName, project: a.projectName ?? null, authorUserId: a.sale?.id ?? null },
       });
     }
     for (const f of followUps as any[]) {
@@ -1970,27 +2140,127 @@ export class AgencyService {
       for (const ev of leadPhotoEvents(photoRows, names)) events.push(ev as TimelineEvent);
     }
 
+    // -- What the sellers did and wrote around this agency (manager, 2026-12-12) --
+    //
+    // "All seller activities under each agency need to show in the agency activities": the notes and
+    // conversations on its customers (a deal's "Last report"), the follow-ups on its deals, phone
+    // calls, the notes on the agency itself and the Matrix ticks' own words - none of which the
+    // history read (timeline-activity.rules). A customer is the agency's when the lead is registered
+    // to it OR one of the customer's deals is with it: Khun Pallavi's note was on a lead of the deal.
+    // Each source is best-effort and logged, like the two above.
+    const soft = <T>(what: string) => (e: unknown): T[] => {
+      this.logger.warn(`timeline(${agencyId}): ${what} unreadable: ${(e as Error).message}`);
+      return [];
+    };
+    const deals = await this.prisma.booking.findMany({
+      where: { agencyId, deletedAt: null },
+      select: { id: true, leadId: true, customerName: true, projectName: true, unit: true },
+      orderBy: { createdAt: 'desc' }, take: 2000,
+    }).catch(soft<DealRef>('deals'));
+    const agencyLeadIds = new Set(agencyLeads.map((l) => l.id));
+    const leadNames = new Map(agencyLeads.map((l) => [l.id, l.name]));
+    const dealOfLead = new Map<string, DealRef>();
+    for (const d of deals) if (d.leadId && !dealOfLead.has(d.leadId)) dealOfLead.set(d.leadId, d);
+    const dealLeadIds = [...dealOfLead.keys()].filter((id) => !agencyLeadIds.has(id));
+    const customerIds = [...agencyLeadIds, ...dealLeadIds];
+    const [customerNotes, phoneCalls, agencyNotes, dealFollowUps, pastMarks, aheadMarks, dealLeads] = await Promise.all([
+      customerIds.length
+        ? this.prisma.customerRecord.findMany({
+          where: { kind: { in: ['conversation', 'note'] }, customerLeadId: { in: customerIds } },
+          select: { id: true, customerLeadId: true, kind: true, data: true, createdById: true, createdAt: true },
+          orderBy: { createdAt: 'desc' }, take: TIMELINE_CAPS.customerReports,
+        }).catch(soft<CustomerNoteRow>('customer notes'))
+        : Promise.resolve([] as CustomerNoteRow[]),
+      this.prisma.callHistory.findMany({
+        where: { OR: [{ agencyId }, ...(customerIds.length ? [{ leadId: { in: customerIds } }] : [])] },
+        select: {
+          id: true, leadId: true, employeeId: true, createdById: true, direction: true, status: true, startedAt: true, createdAt: true,
+          durationSec: true, summary: true, followUp: true, contactName: true,
+        },
+        orderBy: { createdAt: 'desc' }, take: TIMELINE_CAPS.phoneCalls,
+      }).catch(soft<PhoneCallRow>('phone calls')),
+      this.prisma.agencyNote.findMany({
+        where: { agencyId }, orderBy: { createdAt: 'desc' }, take: TIMELINE_CAPS.agencyNotes,
+      }).catch(soft<AgencyNoteRow>('agency notes')),
+      deals.length
+        ? this.prisma.dealFollowUp.findMany({
+          where: { bookingId: { in: deals.map((d) => d.id) } }, orderBy: { createdAt: 'desc' }, take: TIMELINE_CAPS.dealFollowUps,
+        }).catch(soft<DealFollowUpRow>('deal follow-ups'))
+        : Promise.resolve([] as DealFollowUpRow[]),
+      // ticks up to today and after it apart, like the plans
+      this.prisma.agencyActivityMark.findMany({
+        where: { agencyId, date: { lte: endOfToday } }, orderBy: { date: 'desc' }, take: TIMELINE_CAPS.matrixMarks,
+      }).catch(soft<MatrixMarkRow>('matrix ticks')),
+      this.prisma.agencyActivityMark.findMany({
+        where: { agencyId, date: { gt: endOfToday } }, orderBy: { date: 'asc' }, take: TIMELINE_CAPS.upcomingPlans,
+      }).catch(soft<MatrixMarkRow>('matrix ticks ahead')),
+      dealLeadIds.length
+        ? this.prisma.customerLead.findMany({ where: { id: { in: dealLeadIds } }, select: { id: true, name: true } })
+          .catch(soft<{ id: string; name: string }>('deal customers'))
+        : Promise.resolve([] as { id: string; name: string }[]),
+    ]);
+    for (const l of dealLeads) leadNames.set(l.id, l.name);
+    const marks = uniqueById(pastMarks, aheadMarks);
+    // Who did it, named once for all of them: logins by user id, staff by employee id.
+    const userIds = [...new Set([
+      ...customerNotes.map((r) => r.createdById), ...phoneCalls.map((c) => c.createdById),
+      ...agencyNotes.map((n) => n.createdById), ...dealFollowUps.map((f) => f.byId),
+    ].filter((x): x is string => !!x))];
+    const employeeIds = [...new Set([...phoneCalls.map((c) => c.employeeId), ...marks.map((m) => m.employeeId)].filter((x): x is string => !!x))];
+    const [users, staff] = await Promise.all([
+      userIds.length
+        ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }).catch(soft<PersonRef>('people'))
+        : Promise.resolve([] as PersonRef[]),
+      employeeIds.length
+        ? this.prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, name: true, userId: true } }).catch(soft<PersonRef>('staff'))
+        : Promise.resolve([] as PersonRef[]),
+    ]);
+    const people: People = { users: new Map(users.map((u) => [u.id, u])), employees: new Map(staff.map((e) => [e.id, e])) };
+    const sellerEvents = [
+      ...customerReportEvents(customerNotes, { agencyLeadIds, leadNames, dealOfLead, people }),
+      ...phoneCallEvents(phoneCalls, { leadNames, people }),
+      ...agencyNoteEvents(agencyNotes, people),
+      ...dealFollowUpEvents(dealFollowUps, { deals: new Map(deals.map((d) => [d.id, d])), people }),
+    ];
+    for (const ev of sellerEvents) events.push(ev as TimelineEvent);
+    const markById = new Map(marks.map((m) => [m.id, m]));
+    for (const ev of matrixMarkEvents(marks, people)) {
+      const m = markById.get(String(ev.metadata?.markId));
+      const ahead = !!m && isUpcoming(calendarDayOf(m.date), today, markState(m.status));
+      events.push({ ...(ev as TimelineEvent), ...(ahead ? { upcoming: true } : {}) });
+    }
+    // An added note is on the history now, with its words: its bare "Updated" entry would say it twice.
+    const notesShown = new Set(agencyNotes.map((n) => n.id));
+    for (let i = events.length - 1; i >= 0; i--) {
+      const noteId = events[i].type === 'updated' ? events[i].metadata?.noteId : null;
+      if (noteId && notesShown.has(String(noteId))) events.splice(i, 1);
+    }
+
     // ── Filters (date range / type / responsible) ──
-    let out = events;
+    // Upcoming and the history go through the same filters; only the history is newest first.
+    let out = events.filter((e) => !e.upcoming);
+    let upcoming = events.filter((e) => e.upcoming);
+    const keep = (test: (e: TimelineEvent) => boolean) => { out = out.filter(test); upcoming = upcoming.filter(test); };
     // Bangkok days (owner, 2026-11-19). Most events are timestamps; the date-only ones (a plan's or
     // an appointment's day) sit at UTC midnight, which is inside the same Bangkok day, so one instant
     // range serves both. Read by the shared rule: a bad or backwards range is a 400, not an empty list.
     const asked = businessInstants(dayRangeFilter(filters?.from, filters?.to, 'The timeline date range'));
-    if (asked?.gte) { const f = asked.gte.getTime(); out = out.filter((e) => new Date(e.date).getTime() >= f); }
-    if (asked?.lt) { const t = asked.lt.getTime(); out = out.filter((e) => new Date(e.date).getTime() < t); }
-    if (filters?.type) { const types = filters.type.split(',').filter(Boolean); if (types.length) out = out.filter((e) => types.includes(e.type)); }
+    if (asked?.gte) { const f = asked.gte.getTime(); keep((e) => new Date(e.date).getTime() >= f); }
+    if (asked?.lt) { const t = asked.lt.getTime(); keep((e) => new Date(e.date).getTime() < t); }
+    if (filters?.type) { const types = filters.type.split(',').filter(Boolean); if (types.length) keep((e) => types.includes(e.type)); }
     if (filters?.employeeId) {
       const emp = await this.prisma.employee.findUnique({ where: { id: filters.employeeId }, select: { name: true } }).catch(() => null);
       const name = emp?.name;
-      if (name) out = out.filter((e) => e.actor === name);
+      if (name) keep((e) => e.actor === name);
     }
 
     /**
      * FR03 — narrow to one project.
      *
-     * Only four of the twelve event kinds have a project at all: booking, appointment,
-     * office_visit and lead. The other eight - created, updated, assigned, visit, deposit,
-     * followup, task, conversation - have no project dimension in the data, so asking for a
+     * Only a few event kinds have a project at all: booking, appointment, office_visit, lead, and
+     * (2026-12-12) a customer note or deal follow-up on one of the agency's deals. The others -
+     * created, updated, assigned, visit, deposit, followup, task, conversation, phone calls, notes
+     * on the agency, Matrix ticks - have no project dimension in the data, so asking for a
      * project legitimately removes them. That is not a bug, but it IS surprising: pick a project
      * and most of the timeline disappears.
      *
@@ -2001,19 +2271,24 @@ export class AgencyService {
     const beforeProject = out.length;
     // Built BEFORE the filter runs, or choosing a project would empty the picker that chose it.
     const projectsOnTimeline = [...new Set(
-      out.map((e) => String(e.metadata?.project ?? '').trim()).filter(Boolean),
+      [...out, ...upcoming].map((e) => String(e.metadata?.project ?? '').trim()).filter(Boolean),
     )].sort();
     if (filters?.project) {
       const want = filters.project.trim().toLowerCase();
       out = out.filter((e) => String(e.metadata?.project ?? '').trim().toLowerCase() === want);
+      upcoming = upcoming.filter((e) => String(e.metadata?.project ?? '').trim().toLowerCase() === want);
     }
 
     out.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    upcoming.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
     return {
       agencyId,
       agencyName: agency.name,
+      /** What happened, newest first. */
       events: out,
+      /** Plans, appointments and Matrix ticks that have not happened yet, soonest first (timeline-activity.rules). */
+      upcoming,
       /** Events before the project filter, so the screen can say "N of M". */
       totalBeforeProject: beforeProject,
       /** Every project on this agency's timeline, for the picker. Unaffected by the filter. */

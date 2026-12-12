@@ -5,6 +5,24 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agencies: each agency's last activity on the list, and every seller activity on its Activity tab
+
+- **Agency list (managers and admins):** a manager asked on 2026-12-12 to see each agency's last visit, last call and the text the seller entered, and to filter by visit, call, text or sold.
+  - Five new columns: **Last visit**, **Last call**, **Last text** (shown as "3 days ago", the date on hover, "—" when never), **Last activity** (a Visit / Call / Text / Sold chip and the day) and **Seller's latest note** (one line; the whole text, who wrote it, when and where on hover). Each sorts like the other columns. On a phone the card shows the last activity and two lines of the note.
+  - A **Last activity** filter: Visit / Call / Text / Sold (the agency's most recent activity is of that kind), or no activity in 30 / 60 / 90 days.
+  - `GET /agencies/master-stats` adds `lastVisit`, `lastCall`, `lastText` and `lastActivity`. They are read by one rule over every worked plan (`last-activity.rules.ts`), so a Matrix C is a call and a Call / Text plan sent as a message is a text. A done Matrix L tick is a text, and a connected outgoing phone call is a call. This takes two more grouped queries; the WE VISITED and CALLS counts are unchanged.
+  - New `GET /agencies/latest-notes` (management only) is one query for every agency. It takes the newest words from visit reports, conversations, notes on the agency, notes on its customers (the lead's agency or a deal's), office visits, phone call summaries, Matrix notes and deal follow-ups.
+- **Agency → Activity tab:**
+  - **Upcoming:** plans, appointments and Matrix ticks that have not happened yet are kept apart. They sit in a collapsed "N upcoming plans" section, soonest first, and the history below shows only what happened, newest first. The past and the future are read separately, so plans ahead no longer take the room of the ones made. The answer has a new `upcoming` list.
+  - **New entries**, each with who did it (face and name), when and what was written:
+    - notes and conversations on the agency's customers, including a customer whose deal is with the agency (the Khun Pallavi case), each listed once;
+    - phone calls;
+    - notes on the agency, which replace their bare "Updated" entry;
+    - deal follow-ups;
+    - Matrix ticks with their own words, and every L / E tick.
+    Each has its own filter chip, and the date, type, Responsible, project and search filters apply to it and to Upcoming.
+  - **Plan labels:** each plan is named by what it was ("Call Agency", "Text Agency", "Call" for a Matrix C) instead of "Site visit".
+
 ## Unreleased — Events: English LINE replies with only the registration link, and English staff pages
 
 - **LINE replies:** the user asked on 2026-12-12 that the Events LINE replies be English and carry only the registration link, not a link to the app.

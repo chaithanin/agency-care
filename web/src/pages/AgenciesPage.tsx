@@ -72,6 +72,11 @@ import { useAuth } from '../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { ASSIGNEE_POSITIONS, assigneeChoices, managesAssignments, mayAssignAgencies } from '../auth/assignmentAccess';
 import { useRealtime } from '../realtime/realtime';
+import { businessToday } from '../utils/today';
+import {
+  LAST_ACTIVITY_FILTERS, LAST_KIND_COLOR, LAST_KIND_LABEL, matchesLastActivity, noteByline, sinceLabel,
+  type LastActivity, type LatestNote,
+} from '../utils/agencyLastActivity';
 
 /** ค่าพิเศษของฟิลเตอร์ Seller = agency ที่ยังไม่ได้ assign ใครเลย */
 const SELLER_NONE = '__none__';
@@ -80,7 +85,8 @@ const SELLER_NONE = '__none__';
 type SortKey =
   | 'code' | 'name' | 'grade' | 'tags' | 'seller' | 'lastVisit'
   | 'visits' | 'calls' | 'clients' | 'commission' | 'tier' | 'zone'
-  | 'units' | 'lastSale' | 'visitsMade' | 'callsMade' | 'customers';
+  | 'units' | 'lastSale' | 'visitsMade' | 'callsMade' | 'customers'
+  | 'lastVisitMade' | 'lastCall' | 'lastText' | 'lastActivity' | 'latestNote';
 
 /**
  * One agency's figures on the Master Agency list (owner, 2026-12-10: "how many units they sold for
@@ -94,11 +100,63 @@ interface MasterFigures {
   undatedWon: number;
   visitsWeMade: number; lastVisitWeMade: string | null;
   callsWeMade: number; theyVisitedUs: number; customersBrought: number;
+  /**
+   * The last visit, call and text, and the newest of those and the last sale (manager, 2026-12-12).
+   * Read by one rule over every worked plan (api last-activity.rules), so a Matrix C is a call here.
+   * Optional: an older answer has none and reads as never.
+   */
+  lastVisit?: string | null; lastCall?: string | null; lastText?: string | null;
+  lastActivity?: LastActivity | null;
 }
 const NO_FIGURES: MasterFigures = {
   unitsSold: 0, dealsWon: 0, salesValue: 0, projects: [], lastSale: null, undatedWon: 0,
   visitsWeMade: 0, lastVisitWeMade: null, callsWeMade: 0, theyVisitedUs: 0, customersBrought: 0,
+  lastVisit: null, lastCall: null, lastText: null, lastActivity: null,
 };
+
+/** A last day, compact: "3 days ago", the date itself on hover; "—" when never. */
+function LastDay({ day, today, what }: { day?: string | null; today: string; what: string }) {
+  if (!day) {
+    return <Tooltip title={`No ${what} recorded`}><Typography variant="caption" color="text.disabled">—</Typography></Tooltip>;
+  }
+  return (
+    <Tooltip title={`${what[0].toUpperCase()}${what.slice(1)}: ${formatDate(day)}`}>
+      <Typography variant="caption" sx={{ whiteSpace: 'nowrap' }}>{sinceLabel(day, today)}</Typography>
+    </Tooltip>
+  );
+}
+
+/** The newest activity and its kind, as a chip and a day. */
+function LastActivityCell({ last, today }: { last?: LastActivity | null; today: string }) {
+  if (!last) return <Typography variant="caption" color="text.disabled">—</Typography>;
+  return (
+    <Tooltip title={`${LAST_KIND_LABEL[last.kind]} on ${formatDate(last.date)}`}>
+      <Stack direction="row" spacing={0.5} alignItems="center" sx={{ whiteSpace: 'nowrap' }}>
+        <Chip size="small" color={LAST_KIND_COLOR[last.kind]} label={LAST_KIND_LABEL[last.kind]} sx={{ height: 18, fontSize: 10 }} />
+        <Typography variant="caption">{sinceLabel(last.date, today)}</Typography>
+      </Stack>
+    </Tooltip>
+  );
+}
+
+/** What the seller last wrote: one line here, the whole of it with who and when on hover. */
+function NoteCell({ note, lines = 1 }: { note?: LatestNote | null; lines?: number }) {
+  if (!note) return <Typography variant="caption" color="text.disabled">—</Typography>;
+  return (
+    <Tooltip title={(
+      <Box sx={{ whiteSpace: 'pre-wrap' }}>
+        <Typography variant="body2">{note.text}</Typography>
+        <Typography variant="caption" sx={{ opacity: 0.8 }}>{noteByline(note, formatDateTime(note.date))}</Typography>
+      </Box>
+    )}>
+      <Typography variant="caption" sx={{
+        display: '-webkit-box', WebkitLineClamp: lines, WebkitBoxOrient: 'vertical', overflow: 'hidden', wordBreak: 'break-word',
+      }}>
+        {note.text}
+      </Typography>
+    </Tooltip>
+  );
+}
 
 /** The agency page, opened on the tab that lists the rows behind a figure. */
 const agencyTab = (id: string, tab: string) => `/agencies/${id}?tab=${encodeURIComponent(tab)}`;
@@ -609,12 +667,19 @@ export default function AgenciesPage() {
   // Loaded beside the list, like the Mango figures: the list must draw even if this read fails.
   const [stats, setStats] = useState<Record<string, MasterFigures> | null>(null);
   const [statsBasis, setStatsBasis] = useState<Record<string, string>>({});
+  // What a seller last wrote about each agency (2026-12-12) - one request for all of them.
+  const [notes, setNotes] = useState<Record<string, LatestNote> | null>(null);
   const loadStats = () => {
     if (!seesMaster) return;
     api.get<{ agencies: Record<string, MasterFigures>; basis?: Record<string, string> }>('/agencies/master-stats')
       .then((r) => { setStats(r.data?.agencies ?? {}); setStatsBasis(r.data?.basis ?? {}); })
       .catch(() => setStats(null));
+    api.get<{ notes: Record<string, LatestNote> }>('/agencies/latest-notes')
+      .then((r) => setNotes(r.data?.notes ?? {}))
+      .catch(() => setNotes(null));
   };
+  // The Bangkok day the "3 days ago" are counted to.
+  const today = useMemo(() => businessToday(), []);
   useEffect(loadStats, [seesMaster]);
   const figuresOf = (id: string): MasterFigures | null => (stats ? stats[id] ?? NO_FIGURES : null);
   const [rows, setRows] = useState<Agency[]>([]);
@@ -673,15 +738,18 @@ export default function AgenciesPage() {
   const [filterTags, setFilterTags] = useState('');
   // stage มาจาก URL ?stage= (คลิกจากหน้า Pipeline funnel)
   const [filterStage, setFilterStage] = useState(() => new URLSearchParams(window.location.search).get('stage') ?? '');
+  // What the agency's most recent activity was, or how long it has been quiet (2026-12-12)
+  const [filterLast, setFilterLast] = useState('');
 
   const clearFilters = () => {
     setFilterQ(''); setFilterGrade(''); setFilterOffice(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage('');
+    setFilterLast('');
   };
-  const selectFilterCount = [filterStatus, filterOffice, filterGrade, filterClassification, filterSeller, filterStage].filter(Boolean).length;
+  const selectFilterCount = [filterStatus, filterOffice, filterGrade, filterClassification, filterSeller, filterStage, filterLast].filter(Boolean).length;
   const clearSelectFilters = () => {
-    setFilterStatus(''); setFilterOffice(''); setFilterGrade(''); setFilterClassification(''); setFilterSeller(''); setFilterStage('');
+    setFilterStatus(''); setFilterOffice(''); setFilterGrade(''); setFilterClassification(''); setFilterSeller(''); setFilterStage(''); setFilterLast('');
   };
-  const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage);
+  const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage || filterLast);
 
   // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
   const [sortKey, setSortKey] = useState<SortKey | ''>('');
@@ -728,6 +796,12 @@ export default function AgenciesPage() {
       case 'visitsMade': return figuresOf(a.id)?.visitsWeMade ?? '';
       case 'callsMade': return figuresOf(a.id)?.callsWeMade ?? '';
       case 'customers': return figuresOf(a.id)?.customersBrought ?? '';
+      // days as yyyy-mm-dd sort as text; "never" is empty and goes last either way
+      case 'lastVisitMade': return figuresOf(a.id)?.lastVisit ?? '';
+      case 'lastCall': return figuresOf(a.id)?.lastCall ?? '';
+      case 'lastText': return figuresOf(a.id)?.lastText ?? '';
+      case 'lastActivity': return figuresOf(a.id)?.lastActivity?.date ?? '';
+      case 'latestNote': return notes?.[a.id]?.date ?? '';
       default: return '';
     }
   };
@@ -770,9 +844,11 @@ export default function AgenciesPage() {
       } else if (filterSeller && !(a.assignments ?? []).some((x) => x.employee?.id === filterSeller)) return false;
       if (filterClassification && a.classification !== filterClassification) return false;
       if (filterStage && (a.pipelineStage ?? 'active') !== filterStage) return false;
+      // only once the figures are in: before that every agency would read as "never"
+      if (filterLast && stats && !matchesLastActivity((stats[a.id] ?? NO_FIGURES).lastActivity, filterLast, today)) return false;
       return true;
     });
-  }, [rows, ownerScope, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage]);
+  }, [rows, ownerScope, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage, filterLast, stats, today]);
 
   const sorted = useMemo(() => {
     if (!sortKey) return filtered;
@@ -790,7 +866,7 @@ export default function AgenciesPage() {
       return String(vx).localeCompare(String(vy), undefined, { numeric: true, sensitivity: 'base' }) * dir;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtered, sortKey, sortDir, stats]);
+  }, [filtered, sortKey, sortDir, stats, notes]);
   // ─────────────────────────────────────────────────────────────────────────
 
   // ── Multi-select & Bulk Plan ───────────────────────────────────────────────
@@ -1052,6 +1128,16 @@ export default function AgenciesPage() {
           <Autocomplete freeSolo size="small" options={tagOptions} value={filterTags || null}
             onChange={(_, v) => setFilterTags(String(v ?? ''))} onInputChange={(_, _v, reason) => { if (reason === 'clear') setFilterTags(''); }}
             sx={{ minWidth: 170 }} renderInput={(p) => <TextField {...p} label="Tag" />} />
+          {/* the agency's most recent activity, or how long it has been quiet (2026-12-12) */}
+          {stats && (
+            <TextField select size="small" label="Last activity" value={filterLast}
+              onChange={(e) => setFilterLast(e.target.value)} sx={{ minWidth: 170 }}>
+              <MenuItem value="">{t('c.all')}</MenuItem>
+              {LAST_ACTIVITY_FILTERS.map((o) => (
+                <MenuItem key={o.value} value={o.value} divider={o.value === 'sale'}>{o.label}</MenuItem>
+              ))}
+            </TextField>
+          )}
           <TextField select size="small" label={t('c.seller')} value={filterSeller}
             onChange={(e) => setFilterSeller(e.target.value)} sx={{ minWidth: 160 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
@@ -1170,10 +1256,23 @@ export default function AgenciesPage() {
                       const f = figuresOf(a.id);
                       if (!f) return null;
                       return (
-                        <Typography variant="caption" sx={{ cursor: 'pointer' }} onClick={() => navigate(`/agencies/${a.id}`)}>
-                          <b>Units sold:</b> {f.unitsSold} · <b>Last sale:</b> {f.lastSale ? formatDate(f.lastSale.date) : f.dealsWon ? 'Not recorded' : '—'}
-                          {' · '}<b>We visited:</b> {f.visitsWeMade} · <b>Calls:</b> {f.callsWeMade} · <b>Customers:</b> {f.customersBrought}
-                        </Typography>
+                        <>
+                          <Typography variant="caption" sx={{ cursor: 'pointer' }} onClick={() => navigate(`/agencies/${a.id}`)}>
+                            <b>Units sold:</b> {f.unitsSold} · <b>Last sale:</b> {f.lastSale ? formatDate(f.lastSale.date) : f.dealsWon ? 'Not recorded' : '—'}
+                            {' · '}<b>We visited:</b> {f.visitsWeMade} · <b>Calls:</b> {f.callsWeMade} · <b>Customers:</b> {f.customersBrought}
+                          </Typography>
+                          {/* the last activity and what the seller last wrote (2026-12-12) */}
+                          <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
+                            <Typography variant="caption"><b>Last activity:</b></Typography>
+                            <LastActivityCell last={f.lastActivity} today={today} />
+                          </Stack>
+                          {notes?.[a.id] && (
+                            <Box>
+                              <Typography variant="caption"><b>Latest note:</b></Typography>
+                              <NoteCell note={notes[a.id]} lines={2} />
+                            </Box>
+                          )}
+                        </>
                       );
                     })()}
                     <Typography variant="caption"><b>Contact:</b> {a.ownerName || '—'}{a.province ? ` · ${a.province}` : ''}</Typography>
@@ -1259,6 +1358,12 @@ export default function AgenciesPage() {
                   <SortHead k="visitsMade" label="We visited" minWidth={80} align="right" {...sortProps} />
                   <SortHead k="callsMade" label="Calls" minWidth={70} align="right" {...sortProps} />
                   <SortHead k="customers" label="Customers" minWidth={80} align="right" {...sortProps} />
+                  {/* each agency's last activity, and what the seller last wrote (manager, 2026-12-12) */}
+                  <SortHead k="lastVisitMade" label="Last visit" minWidth={84} {...sortProps} />
+                  <SortHead k="lastCall" label="Last call" minWidth={84} {...sortProps} />
+                  <SortHead k="lastText" label="Last text" minWidth={84} {...sortProps} />
+                  <SortHead k="lastActivity" label="Last activity" minWidth={120} {...sortProps} />
+                  <SortHead k="latestNote" label="Seller's latest note" minWidth={200} {...sortProps} />
                 </>
               )}
               {seesMango && mango && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>Mango commission</TableCell>}
@@ -1267,7 +1372,7 @@ export default function AgenciesPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading && <TableSkeleton cols={14 + (seesMango && mango ? 1 : 0) + (stats ? 5 : 0)} />}
+            {loading && <TableSkeleton cols={14 + (seesMango && mango ? 1 : 0) + (stats ? 10 : 0)} />}
             {!loading && paged.map((a, i) => {
               const isSelected = selectedIds.has(a.id);
               return (
@@ -1377,6 +1482,11 @@ export default function AgenciesPage() {
                           <FigureLink value={String(f.customersBrought)} muted={!f.customersBrought} to={agencyTab(a.id, 'Leads & Deals')}
                             title={`${statsBasis.customers ?? ''} Opens the agency's leads.`} />
                         </TableCell>
+                        <TableCell><LastDay day={f.lastVisit} today={today} what="visit" /></TableCell>
+                        <TableCell><LastDay day={f.lastCall} today={today} what="call" /></TableCell>
+                        <TableCell><LastDay day={f.lastText} today={today} what="text" /></TableCell>
+                        <TableCell><LastActivityCell last={f.lastActivity} today={today} /></TableCell>
+                        <TableCell sx={{ maxWidth: 240 }}><NoteCell note={notes?.[a.id]} /></TableCell>
                       </>
                     );
                   })()}

@@ -288,7 +288,7 @@ describe('the master figures over a period are the same conditions plus dates', 
   });
 
   it('a period costs no more queries than all time', async () => {
-    const count = (db: any) => ['booking', 'visitPlan', 'callHistory', 'officeVisit', 'appointment', 'customerLead', 'dealStage', 'agency', 'project']
+    const count = (db: any) => ['booking', 'visitPlan', 'callHistory', 'officeVisit', 'appointment', 'customerLead', 'dealStage', 'agency', 'project', 'agencyActivityMark']
       .reduce((n, m) => n + Object.values(db[m]).reduce((k: number, fn: any) => k + (fn.mock?.calls.length ?? 0), 0), 0);
     const a = world();
     await agencyService(a).masterStats();
@@ -296,7 +296,8 @@ describe('the master figures over a period are the same conditions plus dates', 
     await agencyService(b).masterStats(NOV);
     // (November names no project, so it skips the one lookup that names them)
     expect(count(b)).toBeLessThanOrEqual(count(a));
-    expect(count(a)).toBe(10);
+    // ten until 2026-12-12; the last visit / call / text read the worked plans by kind and the Matrix ticks
+    expect(count(a)).toBe(12);
   });
 
   it('the last contact is the newest day; a tie is named by the first kind', () => {

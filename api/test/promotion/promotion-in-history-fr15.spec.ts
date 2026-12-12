@@ -66,7 +66,8 @@ describe('promotions reach the agency timeline', () => {
 
   it('they are fetched for the agency', () => {
     expect(svc).toContain('this.prisma.agencyPromotion.findMany({');
-    expect(svc).toContain('const [agency, visits, auditEntries, assignments, bookings, officeVisits, promotions] = await Promise.all([');
+    // (2026-12-12: the plans are read in two, up to today and after it - timeline-activity.rules)
+    expect(svc).toContain('const [agency, pastVisits, aheadVisits, auditEntries, assignments, bookings, officeVisits, promotions] = await Promise.all([');
   });
 
   it('an unreadable promotion table does not take the whole timeline down', () => {

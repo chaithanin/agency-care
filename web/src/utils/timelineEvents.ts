@@ -1,12 +1,18 @@
 // Shared Agency timeline event model + English label mapping (used by dialogs and the full history view)
 import { queryWords, textMatches, type SearchValue } from './textMatch';
 
-export interface TimelineEvent { type: string; date: string; actor?: string; description?: string; metadata?: any }
+export interface TimelineEvent {
+  type: string; date: string; actor?: string; description?: string; metadata?: any;
+  /** Not happened yet - the server answers these under `upcoming`, apart from the history. */
+  upcoming?: boolean;
+}
 
 const VISIT_STATUS_EN: Record<string, string> = {
   done: 'Completed', cancelled: 'Cancelled', pending: 'Pending',
   on_route: 'On route', waiting_confirmation: 'Awaiting confirmation', postponed: 'Postponed',
+  rescheduled: 'Rescheduled',
 };
+const MARK_STATUS_EN: Record<string, string> = { done: 'Done', planned: 'Planned', cancelled: 'Cancelled' };
 const PROMO_TYPE_EN: Record<string, string> = {
   cash_bonus: 'Cash bonus', additional_commission: 'Extra commission',
   fixed_commission: 'Fixed commission', cash_back: 'Cash back',
@@ -28,12 +34,46 @@ export function eventLabel(e: TimelineEvent): { title: string; detail: string; c
     case 'assigned':
       return { title: 'Seller assigned', detail: e.actor && e.actor !== 'System' ? e.actor : 'Responsibility updated', color: '#7b1fa2' };
     case 'visit': {
+      // `kindLabel` (2026-12-12) says what the plan was - "Call Agency", "Text Agency", "Call" for a
+      // Matrix C - so a call no longer reads as a site visit. Older answers carry only `reportType`.
+      const named = m.kindLabel ?? m.reportType;
       const bits = [VISIT_STATUS_EN[m.status] ?? m.status];
-      bits.push(m.reportType ?? (m.visitType === 'agency_brings_client' ? 'Agency brought client' : 'Site visit'));
+      bits.push(named ?? (m.visitType === 'agency_brings_client' ? 'Agency brought client' : 'Site visit'));
       if (m.newLeads) bits.push(`${m.newLeads} lead(s)`);
       if (m.duration) bits.push(`${m.duration} min on site`);
-      return { title: `${m.reportType ?? 'Visit'} — ${VISIT_STATUS_EN[m.status] ?? m.status}`, detail: [m.summary, bits.filter(Boolean).join(' · ')].filter(Boolean).join(' — '), color: '#1565c0' };
+      const color = m.kind === 'call' ? '#6a1b9a' : m.kind === 'text' || m.kind === 'line' ? '#2e7d32' : '#1565c0';
+      return { title: `${named ?? 'Visit'} — ${VISIT_STATUS_EN[m.status] ?? m.status}`, detail: [m.summary, bits.filter(Boolean).join(' · ')].filter(Boolean).join(' — '), color };
     }
+    case 'customer_report':
+      // A note or conversation on one of the agency's customers - the deal's "Last report".
+      return {
+        title: `Note on the customer${m.leadName ? ` · ${m.leadName}` : ''}`,
+        detail: [m.text, [m.project, m.unit && `Unit ${m.unit}`].filter(Boolean).join(' · ')].filter(Boolean).join(' — '),
+        color: '#0d47a1',
+      };
+    case 'phone_call':
+      return {
+        title: m.title ?? 'Phone call',
+        detail: [m.contactName ?? m.customer, m.summary, m.followUp && `Follow up: ${m.followUp}`].filter(Boolean).join(' · '),
+        color: '#6a1b9a',
+      };
+    case 'agency_note':
+      return { title: 'Note on the agency', detail: m.text ?? '', color: '#c62828' };
+    case 'deal_followup':
+      return {
+        title: m.title ?? 'Follow-up on a deal',
+        detail: [m.note, [m.customer, m.project, m.unit && `Unit ${m.unit}`].filter(Boolean).join(' · ')].filter(Boolean).join(' — '),
+        color: '#ef6c00',
+      };
+    case 'matrix':
+      return {
+        title: `Matrix ${m.letter ?? ''} · ${m.markLabel ?? 'tick'}`.replace('  ', ' '),
+        detail: [
+          m.note, m.purpose && `Purpose: ${m.purpose}`, m.customer && `Customer: ${m.customer}`, m.reason && `Reason: ${m.reason}`,
+          MARK_STATUS_EN[m.status] ?? m.status,
+        ].filter(Boolean).join(' · '),
+        color: '#455a64',
+      };
     case 'appointment':
       return { title: `Appointment [${m.status ?? ''}]`, detail: [m.apptType, m.purpose, m.customerName].filter(Boolean).join(' · '), color: '#3949ab' };
     case 'conversation':
@@ -121,8 +161,9 @@ export function eventHref(e: TimelineEvent): string | null {
       const visitId = id(m.visitId);
       return visitId ? `/office-visits?open=${encodeURIComponent(visitId)}` : null;
     }
-    case 'photo': {
-      // The customer record the pictures belong to, where they can be added to and removed.
+    case 'photo':
+    case 'customer_report': {
+      // The customer record the pictures or the note belong to.
       const leadId = id(m.leadId);
       return leadId ? `/customers/${encodeURIComponent(leadId)}` : null;
     }
@@ -154,7 +195,14 @@ export const TIMELINE_TYPES: { key: string; label: string }[] = [
   { key: 'created', label: 'Created' },
   { key: 'updated', label: 'Profile edit' },
   { key: 'assigned', label: 'Assignment' },
-  { key: 'visit', label: 'Site visit' },
+  // Every plan: a visit, a call, a text ... each labelled by what it was (2026-12-12).
+  { key: 'visit', label: 'Visit / Call / Text' },
+  // What sellers did and wrote around the agency (manager, 2026-12-12).
+  { key: 'customer_report', label: 'Customer report' },
+  { key: 'phone_call', label: 'Phone call' },
+  { key: 'agency_note', label: 'Note' },
+  { key: 'deal_followup', label: 'Deal follow-up' },
+  { key: 'matrix', label: 'Matrix' },
   { key: 'appointment', label: 'Appointment' },
   { key: 'conversation', label: 'Conversation' },
   { key: 'followup', label: 'Follow-up' },
@@ -206,4 +254,21 @@ export function timelineSearchFields(e: TimelineEvent): SearchValue[] {
 export function filterTimelineEvents(events: TimelineEvent[], query: string): TimelineEvent[] {
   if (!queryWords(query).length) return events;
   return events.filter((e) => textMatches(timelineSearchFields(e), query));
+}
+
+/**
+ * Who an entry is by, for their face: the ids the server sends (`authorEmployeeId`, `authorUserId`)
+ * and the name shown. `staffPhotoFor` takes an id first and the name only when there is no id.
+ */
+export function timelineAuthor(e: TimelineEvent): { name: string; employeeId?: string; userId?: string } | null {
+  const name = (e.actor ?? '').trim();
+  if (!name || name === 'System') return null;
+  const m = e.metadata ?? {};
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  return { name, employeeId: str(m.authorEmployeeId), userId: str(m.authorUserId) };
+}
+
+/** "3 upcoming plans" - the heading of the collapsed Upcoming section. */
+export function upcomingHeading(n: number): string {
+  return `${n.toLocaleString('en-US')} upcoming ${n === 1 ? 'plan' : 'plans'}`;
 }
