@@ -16,7 +16,7 @@ import { ListSkeleton } from './Skeletons';
 import { Link as RouterLink } from 'react-router-dom';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import {
-  eventLabel, eventHref, plannedVsActual, filterTimelineEvents, timelineAuthor, upcomingHeading, TIMELINE_TYPES, type TimelineEvent,
+  eventLabel, eventHref, plannedVsActual, filterTimelineEvents, timelineAuthor, upcomingHeading, maskedLabelOf, TIMELINE_TYPES, type TimelineEvent,
 } from '../utils/timelineEvents';
 import AuthImg from './AuthImg';
 import SearchField from './SearchField';
@@ -268,6 +268,13 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                           <Typography variant="body2" fontWeight={700}>{title}</Typography>
                         )}
                         {detail && <Typography variant="caption" color="text.secondary">{detail}</Typography>}
+                        {/* Another seller's customer (owner, 2026-12-10): the entry stays, its phone,
+                            note, photos and link do not - as on the agency's Customers brought tab. */}
+                        {e.metadata?.masked && (
+                          <Box>
+                            <Chip size="small" variant="outlined" label={maskedLabelOf(e)} sx={{ mt: 0.5, height: 20, fontSize: 11 }} />
+                          </Box>
+                        )}
                         {/* FR14 - planned purpose and what was reported are different claims and
                             are labelled as such. Planned shows even with no report yet, which is
                             the case this timeline used to render as "no purpose". */}

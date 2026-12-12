@@ -178,6 +178,14 @@ export function eventHref(e: TimelineEvent): string | null {
 }
 
 /**
+ * The mark on an entry about another seller's customer (owner, 2026-12-10; api timeline-sight.rules):
+ * the server keeps the entry and leaves out its phone, note, photos and link. The server's own words
+ * when it sent them, else the Customers brought tab's.
+ */
+export const maskedLabelOf = (e: TimelineEvent): string =>
+  String(e.metadata?.maskedLabel ?? '').trim() || "Another seller's customer";
+
+/**
  * What the seller SAID they were going for, versus what they reported doing (FR14).
  *
  * `plannedPurpose` is set at the Plan stage before leaving; `purposes` comes from the report

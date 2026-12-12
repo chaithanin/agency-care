@@ -6,8 +6,9 @@ import { bangkokToday } from '../../src/common/day-range';
 import {
   appointmentState, dealInSight, isUpcoming, markShown, markState, phoneCallTitle, planState, TIMELINE_CAPS,
 } from '../../src/agency/timeline-activity.rules';
+import { appointmentInSight, isAgencyOfficeVisit, maskedMetadata, officeVisitInSight } from '../../src/agency/timeline-sight.rules';
 import {
-  TIMELINE_TYPES, eventHref, eventLabel, filterTimelineEvents, timelineAuthor, upcomingHeading, withUpcoming,
+  TIMELINE_TYPES, eventHref, eventLabel, filterTimelineEvents, maskedLabelOf, timelineAuthor, upcomingHeading, withUpcoming,
 } from '../../../web/src/utils/timelineEvents';
 
 /**
@@ -471,6 +472,110 @@ describe('customer sight: opening an agency does not open its customers (owner, 
     expect(dealInSight(seller, { leadId: null, closerId: 'u-nok' }, new Set())).toBe(true);
     expect(dealInSight(seller, { leadId: null, createdById: 'u-other' }, new Set())).toBe(false);
     expect(dealInSight({ all: true }, { leadId: null }, new Set())).toBe(true);
+  });
+
+  // The entries the history showed before 2026-12-12 (leads, lead photos, customer office visits,
+  // appointments): another seller's customer keeps the entry and loses its phone, note, photos and
+  // link (timeline-sight.rules) - as on the agency's Customers brought tab.
+  const ov = (id: string, over: Row): Row => ({
+    id, agencyId: 'ag-trivedi', deletedAt: null, leadId: null, saleId: null, saleIds: [], createdById: 'u-mgr',
+    purpose: 'walk_in', customerName: 'Guest', note: null, result: null, status: 'completed', photos: [], visitAt: at(-4), projectId: null, ...over,
+  });
+  const older = (somchaiCloser: string | null = null) => {
+    const base = extra();
+    return {
+      ...base,
+      customerLead: leads.map((l) => ({ ...l, phone: `08-${l.id}` })),
+      booking: deals(null).map((d) => (d.id === 'b-own' ? { ...d, closerId: somchaiCloser } : d)),
+      customerRecord: [
+        ...base.customerRecord,
+        { id: 'ph-own', customerLeadId: 'l-own', kind: 'photo', data: { name: 'somchai-passport.jpg' }, createdById: 'u-naam', createdAt: at(-3) },
+        { id: 'ph-nok', customerLeadId: 'l-nok', kind: 'photo', data: { name: 'nida.jpg' }, createdById: 'u-nok', createdAt: at(-3) },
+      ],
+      officeVisit: [
+        ov('ov-somchai', { leadId: 'l-own', saleId: 'u-naam', saleIds: ['u-naam'], createdById: 'u-naam', customerName: 'Khun Somchai', note: 'Budget 12M, wants a sea view', result: 'Interested', photos: [{ url: 'https://x/somchai.jpg' }] }),
+        ov('ov-nida', { leadId: 'l-nok', saleId: 'u-nok', saleIds: ['u-nok'], createdById: 'u-nok', customerName: 'Khun Nida', note: 'Nida brought her husband', photos: [{ url: 'https://x/nida.jpg' }] }),
+        ov('ov-agency', { saleId: 'u-naam', saleIds: ['u-naam'], createdById: 'u-naam', purpose: 'agency_meeting', customerName: 'Trivedi staff', note: 'Agency staff training' }),
+        ov('ov-recorded-by-nok', { saleId: 'u-other', createdById: 'u-nok', customerName: 'Walk-in guest', note: 'Recorded by Nok' }),
+      ],
+      appointment: [
+        { id: 'a-naam', agencyId: 'ag-trivedi', deletedAt: null, status: 'completed', apptDate: day(-8), apptType: 'showroom', purpose: 'Second viewing, price talk', customerName: 'Khun Somchai', sale: { id: 'u-naam', name: 'Naam' }, saleId: 'u-naam', createdById: 'u-naam', projectName: 'Sky Villa' },
+        { id: 'a-nok', agencyId: 'ag-trivedi', deletedAt: null, status: 'completed', apptDate: day(-9), apptType: 'showroom', purpose: 'First viewing', customerName: 'Khun Nida', sale: { id: 'u-nok', name: 'Nok' }, saleId: 'u-nok', createdById: 'u-nok', projectName: 'Sky Villa' },
+      ],
+    };
+  };
+  const viewOlder = async (user: unknown, somchaiCloser: string | null = null) =>
+    (await service(trivedi(older(somchaiCloser))).getTimeline('ag-trivedi', undefined, user as never)) as any;
+  const entry = (t: any, type: string, customerName: string) => t.events.find((e: any) => e.type === type && e.metadata?.customerName === customerName);
+  const leadEntry = (t: any, name: string) => t.events.find((e: any) => e.type === 'lead' && e.metadata?.name === name);
+
+  it('older entries: another seller\'s lead stays, with no phone and no link; the seller\'s own lead is whole', async () => {
+    const t = await viewOlder(NOK);
+    expect(leadEntry(t, 'Khun Somchai').metadata).toMatchObject({ name: 'Khun Somchai', phone: null, leadId: null, masked: true, maskedLabel: "Another seller's customer" });
+    const nida = leadEntry(t, 'Khun Nida');
+    expect(nida.metadata).toMatchObject({ leadId: 'l-nok', phone: '08-l-nok' });
+    expect(nida.metadata.masked).toBeUndefined();
+  });
+
+  it('older entries: another seller\'s customer\'s photos, office-visit note, result, photos and link, and appointment purpose are held back', async () => {
+    const t = await viewOlder(NOK);
+    expect(ids(t.events, 'photo', 'leadId')).toEqual(['l-nok']);
+    const somchaiVisit = entry(t, 'office_visit', 'Khun Somchai');
+    expect(somchaiVisit.metadata).toMatchObject({ visitId: null, note: null, result: null, photos: [], photoCount: 0, masked: true, customerName: 'Khun Somchai' });
+    expect(somchaiVisit.description).not.toContain('📷');
+    expect(eventHref(somchaiVisit)).toBeNull();
+    expect(entry(t, 'appointment', 'Khun Somchai').metadata).toMatchObject({ purpose: null, masked: true });
+    const words = JSON.stringify(t);
+    for (const secret of ['08-l-own', 'Budget 12M', 'somchai.jpg', 'somchai-passport', 'Second viewing']) expect(words).not.toContain(secret);
+  });
+
+  it('older entries: the seller\'s own customer, a visit about the agency itself and a visit the seller recorded stay whole', async () => {
+    const t = await viewOlder(NOK);
+    expect(entry(t, 'office_visit', 'Khun Nida').metadata).toMatchObject({ visitId: 'ov-nida', note: 'Nida brought her husband', photoCount: 1 });
+    expect(entry(t, 'office_visit', 'Trivedi staff').metadata).toMatchObject({ visitId: 'ov-agency', note: 'Agency staff training' });
+    expect(entry(t, 'office_visit', 'Walk-in guest').metadata).toMatchObject({ visitId: 'ov-recorded-by-nok', note: 'Recorded by Nok' });
+    const nidaAppt = entry(t, 'appointment', 'Khun Nida');
+    expect(nidaAppt.metadata).toMatchObject({ purpose: 'First viewing' });
+    expect(nidaAppt.metadata.masked).toBeUndefined();
+  });
+
+  it('older entries: added to Khun Somchai\'s deal, the seller sees his lead, photos and visit whole', async () => {
+    const t = await viewOlder(NOK, 'u-nok');
+    expect(leadEntry(t, 'Khun Somchai').metadata).toMatchObject({ leadId: 'l-own', phone: '08-l-own' });
+    expect(ids(t.events, 'photo', 'leadId').sort()).toEqual(['l-nok', 'l-own']);
+    expect(entry(t, 'office_visit', 'Khun Somchai').metadata).toMatchObject({ visitId: 'ov-somchai', note: 'Budget 12M, wants a sea view' });
+  });
+
+  it('older entries: a manager sees every one of them whole', async () => {
+    const t = await viewOlder(MGR);
+    expect(t.events.filter((e: any) => e.metadata?.masked)).toEqual([]);
+    expect(ids(t.events, 'photo', 'leadId').sort()).toEqual(['l-nok', 'l-own']);
+    expect(JSON.stringify(t)).toContain('Budget 12M');
+  });
+
+  it('the rules: an office visit by its customer or the people on it, an agency visit always; an appointment by its sale or maker', () => {
+    const seller = { all: false as const, employeeIds: ['e-nok'], userIds: ['u-nok'], teamIds: [], dealLeadIds: [], dealAgencyIds: [] };
+    expect(officeVisitInSight(seller, { leadId: 'l-x', saleId: 'u-naam' }, new Set(['l-x']))).toBe(true);
+    expect(officeVisitInSight(seller, { leadId: 'l-x', saleId: 'u-naam' }, new Set())).toBe(false);
+    expect(officeVisitInSight(seller, { leadId: 'l-x', saleIds: ['u-naam', 'u-nok'] }, new Set())).toBe(true);
+    expect(officeVisitInSight(seller, { purpose: 'agency_meeting', saleId: 'u-naam' }, new Set())).toBe(true);
+    expect(officeVisitInSight(seller, { purpose: 'new_agency' }, new Set())).toBe(true);
+    expect(officeVisitInSight({ all: true }, { leadId: 'l-x' }, new Set())).toBe(true);
+    expect(isAgencyOfficeVisit('walk_in')).toBe(false);
+    expect(appointmentInSight(seller, { saleId: 'u-naam', createdById: 'u-nok' })).toBe(true);
+    expect(appointmentInSight(seller, { saleId: 'u-naam', createdById: 'u-naam' })).toBe(false);
+    expect(appointmentInSight({ all: true }, {})).toBe(true);
+    expect(maskedMetadata('lead', { name: 'A', phone: '1', leadId: 'l' })).toEqual({ name: 'A', phone: null, leadId: null, masked: true, maskedLabel: "Another seller's customer" });
+    // a kind that is not a customer's keeps everything and is not marked
+    expect(maskedMetadata('promotion', { title: 'X' })).toEqual({ title: 'X' });
+  });
+
+  it('the page marks a held-back entry with the Customers brought words', () => {
+    const src = readFileSync(join(__dirname, '../../../web/src/components/AgencyTimeline.tsx'), 'utf8');
+    expect(src).toMatch(/e\.metadata\?\.masked/);
+    expect(src).toMatch(/maskedLabelOf\(e\)/);
+    expect(maskedLabelOf({ type: 'lead', date: '', metadata: { masked: true } } as any)).toBe("Another seller's customer");
+    expect(maskedLabelOf({ type: 'lead', date: '', metadata: { masked: true, maskedLabel: 'X' } } as any)).toBe('X');
   });
 });
 

@@ -21,6 +21,7 @@ import { AuditService } from '../audit/audit.service';
 import { changedFields } from '../audit/audit-changes';
 import { auditChanges as safeChanges } from '../audit/audit-record';
 import { VENIO_TIMELINE_BASIS, leadIsFromVenio, leadPhotoEvents, officeVisitPhotos, venioDealEvent } from './timeline-extra.rules';
+import { appointmentInSight, maskedMetadata, officeVisitInSight } from './timeline-sight.rules';
 import { agencyNamesEverUsed } from './agency-names.rules';
 import {
   describePeriod, locationView, soldUnitsSummary,
@@ -1714,6 +1715,9 @@ export class AgencyService {
   // ── Agency Timeline ────────────────────────────────────────────────────────
   async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string; project?: string }, user?: RequestUser) {
     await this.assertAgencyAccess(agencyId, user);
+    // Whose customers this viewer may see (owner, 2026-12-10; common/customer-sight.ts): opening the
+    // agency does not open its customers. Read once; every customer entry below is judged by it.
+    const sight: Sight = user ? await this.sight.sightFor(user) : { all: true };
     /**
      * Upcoming apart from what happened (manager, 2026-12-12, timeline-activity.rules). A plan is
      * dated by its plan day, so plans for next week stood above this morning's visit, and the 100
@@ -2016,20 +2020,31 @@ export class AgencyService {
         walk_in: 'Walk-in', appointment: 'Appointment', payment: 'Payment',
         document: 'Document signing', inspection: 'Follow-up', other: 'Other',
       };
+      // Another seller's customer keeps the entry and loses its note, result, photos and link
+      // (timeline-sight.rules). The customers among the visits this viewer may see, read once.
+      const ovLeadIds = sight.all ? [] : [...new Set((officeVisits as any[]).map((o) => o.leadId).filter(Boolean))] as string[];
+      const ovSeen = new Set(ovLeadIds.length
+        ? (await this.prisma.customerLead.findMany({
+          where: { id: { in: ovLeadIds } }, select: { id: true, ownerIds: true, closerIds: true, teamId: true },
+        }).catch(() => [] as { id: string; ownerIds: string[]; closerIds: string[]; teamId: string | null }[]))
+          .filter((l) => leadInSight(sight, l)).map((l) => l.id)
+        : []);
       for (const o of officeVisits as any[]) {
-        const photoCount = Array.isArray(o.photos) ? o.photos.length : 0;
+        const shown = officeVisitInSight(sight, o, ovSeen);
+        const photoCount = shown && Array.isArray(o.photos) ? o.photos.length : 0;
+        const metadata = {
+          project: o.projectId ? ovProjectMap.get(o.projectId) ?? null : null,
+          visitId: o.id, purpose: o.purpose, customerName: o.customerName,
+          note: o.note, result: o.result, status: o.status, photoCount,
+          // With ids: stored as `[{ url, name }]`, they were passed through as they were and the
+          // page keyed every thumbnail `undefined`.
+          photos: shown ? officeVisitPhotos(o.id, o.photos) : [],
+        };
         events.push({
           type: 'office_visit', date: new Date(o.visitAt).toISOString(),
           actor: o.saleId ? ovSaleMap.get(o.saleId) : undefined, icon: 'office_visit',
           description: `🏢 Customer office visit · ${purposeLabel[o.purpose] ?? o.purpose} · ${o.customerName}${photoCount ? ` · 📷 ${photoCount} photos` : ''}${o.status === 'completed' ? ' ✅' : ''}`,
-          metadata: {
-            project: o.projectId ? ovProjectMap.get(o.projectId) ?? null : null,
-            visitId: o.id, purpose: o.purpose, customerName: o.customerName,
-            note: o.note, result: o.result, status: o.status, photoCount,
-            // With ids: stored as `[{ url, name }]`, they were passed through as they were and the
-            // page keyed every thumbnail `undefined`.
-            photos: officeVisitPhotos(o.id, o.photos),
-          },
+          metadata: shown ? metadata : maskedMetadata('office_visit', metadata),
         });
       }
     }
@@ -2058,7 +2073,13 @@ export class AgencyService {
         orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
       this.prisma.customerLead.findMany({
-        where: { agencyId }, select: { id: true, name: true, primaryType: true, leadType: true, phone: true, createdAt: true, dealStages: true, dataScope: true, venioDealNo: true }, orderBy: { createdAt: 'desc' }, take: 50,
+        where: { agencyId },
+        select: {
+          id: true, name: true, primaryType: true, leadType: true, phone: true, createdAt: true, dealStages: true, dataScope: true, venioDealNo: true,
+          // whose customer it is, for the viewer's sight (timeline-sight.rules)
+          ownerIds: true, closerIds: true, teamId: true,
+        },
+        orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
     ]);
 
@@ -2072,11 +2093,13 @@ export class AgencyService {
 
     for (const a of uniqueById(pastAppts as any[], aheadAppts as any[]) as any[]) {
       const ahead = isUpcoming(calendarDayOf(a.apptDate), today, appointmentState(a.status));
+      const metadata = { status: a.status, apptType: a.apptType, purpose: a.purpose, customerName: a.customerName, project: a.projectName ?? null, authorUserId: a.sale?.id ?? null };
       events.push({
         type: 'appointment', date: new Date(a.apptDate).toISOString(), actor: a.sale?.name, icon: 'appointment',
         description: `📅 Appointment [${a.status}]${a.apptType ? ' · ' + a.apptType : ''}${a.meetingRoom ? ' @' + a.meetingRoom : ''}`,
         ...(ahead ? { upcoming: true } : {}),
-        metadata: { status: a.status, apptType: a.apptType, purpose: a.purpose, customerName: a.customerName, project: a.projectName ?? null, authorUserId: a.sale?.id ?? null },
+        // another seller's customer: the appointment stays, its purpose does not (timeline-sight.rules)
+        metadata: appointmentInSight(sight, a) ? metadata : maskedMetadata('appointment', metadata),
       });
     }
     for (const f of followUps as any[]) {
@@ -2101,13 +2124,15 @@ export class AgencyService {
       });
     }
     for (const l of leads as any[]) {
+      const metadata = { leadId: l.id, name: l.name, primaryType: l.primaryType, leadType: l.leadType, phone: l.phone, dealStages: l.dealStages, fromVenio: leadIsFromVenio(l), venioDealNo: l.venioDealNo ?? null };
       events.push({
         type: 'lead', date: l.createdAt.toISOString(), icon: 'lead',
         description: `🎯 Lead · ${l.name}${l.leadType ? ` (${l.leadType})` : ''} [${l.primaryType}]${l.dealStages?.length ? ' · ' + l.dealStages.join(', ') : ''}${leadIsFromVenio(l) ? ' · from Venio' : ''}`,
         // Leads imported from Venio were always listed here, as ordinary leads with nothing to say
         // where they came from - which is why an agency could show 50 leads on its history and 8
         // on its customer list (the list leaves imported rows out).
-        metadata: { leadId: l.id, name: l.name, primaryType: l.primaryType, leadType: l.leadType, phone: l.phone, dealStages: l.dealStages, fromVenio: leadIsFromVenio(l), venioDealNo: l.venioDealNo ?? null },
+        // Another seller's customer: the entry stays, its phone and link do not (timeline-sight.rules).
+        metadata: leadInSight(sight, l) ? metadata : maskedMetadata('lead', metadata),
       });
     }
 
@@ -2128,11 +2153,14 @@ export class AgencyService {
     // Every lead of this agency, not only the fifty newest shown as entries above: a photo belongs
     // on the history however old the lead it was taken for.
     const agencyLeads = await this.prisma.customerLead.findMany({
-      where: { agencyId }, select: { id: true, name: true }, take: 2000,
-    }).catch(() => [] as { id: string; name: string }[]);
-    if (agencyLeads.length) {
+      where: { agencyId }, select: { id: true, name: true, ownerIds: true, closerIds: true, teamId: true }, take: 2000,
+    }).catch(() => [] as { id: string; name: string; ownerIds: string[]; closerIds: string[]; teamId: string | null }[]);
+    // Only the photos of customers this viewer may see: a photo is the customer's own record
+    // (timeline-sight.rules), and the page could not open another seller's anyway.
+    const photoLeadIds = agencyLeads.filter((l) => leadInSight(sight, l)).map((l) => l.id);
+    if (photoLeadIds.length) {
       const photoRows = await this.prisma.customerRecord.findMany({
-        where: { kind: 'photo', customerLeadId: { in: agencyLeads.map((l) => l.id) } },
+        where: { kind: 'photo', customerLeadId: { in: photoLeadIds } },
         select: { id: true, customerLeadId: true, createdAt: true, data: true },
         orderBy: { createdAt: 'desc' }, take: 600,
       }).catch((e) => { this.logger.warn(`timeline(${agencyId}): lead photos unreadable: ${(e as Error).message}`); return []; });
@@ -2158,7 +2186,6 @@ export class AgencyService {
       this.logger.warn(`timeline(${agencyId}): ${what} unreadable: ${(e as Error).message}`);
       return [];
     };
-    const sight: Sight = user ? await this.sight.sightFor(user) : { all: true };
     const deals = await this.prisma.booking.findMany({
       where: { agencyId, deletedAt: null },
       select: { id: true, leadId: true, customerName: true, projectName: true, unit: true, saleId: true, closerId: true, createdById: true },

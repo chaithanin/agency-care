@@ -164,7 +164,8 @@ describe('leads that came from Venio', () => {
 
   it('the history reads the two fields it needs to tell', () => {
     const svc = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'src', 'agency', 'agency.service.ts'), 'utf8');
-    expect(svc).toContain('dealStages: true, dataScope: true, venioDealNo: true }');
+    // the lead read also carries whose customer it is since 2026-12-12 (timeline-sight.rules)
+    expect(svc).toContain('dealStages: true, dataScope: true, venioDealNo: true,');
     expect(svc).toContain('fromVenio: leadIsFromVenio(l)');
   });
 });
@@ -245,7 +246,8 @@ describe('the page says what "from Venio" covers', () => {
   });
 
   it('office-visit photos are normalised on the way out', () => {
-    expect(SVC).toContain('photos: officeVisitPhotos(o.id, o.photos),');
+    // only for a visit the viewer may see whole since 2026-12-12 (timeline-sight.rules)
+    expect(SVC).toContain('photos: shown ? officeVisitPhotos(o.id, o.photos) : [],');
     expect(SVC).not.toContain('photoCount, photos: o.photos,');
   });
 });
