@@ -272,3 +272,17 @@ export function timelineAuthor(e: TimelineEvent): { name: string; employeeId?: s
 export function upcomingHeading(n: number): string {
   return `${n.toLocaleString('en-US')} upcoming ${n === 1 ? 'plan' : 'plans'}`;
 }
+
+/**
+ * The history and the Upcoming entries as one list, newest first - what `/agencies/:id/timeline`
+ * answered before Upcoming was kept apart (2026-12-12). For the dialogs that list everything in one
+ * column (the agency list's History, the Reports page's agency dialogs), so they still show the
+ * plans ahead, at the top as they always were.
+ */
+export function withUpcoming<T extends { date: string } = TimelineEvent>(
+  data: { events?: unknown; upcoming?: unknown } | null | undefined,
+): T[] {
+  const list = (v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+  const time = (e: T) => { const t = new Date(e.date).getTime(); return Number.isNaN(t) ? 0 : t; };
+  return [...list(data?.upcoming), ...list(data?.events)].sort((a, b) => time(b) - time(a));
+}

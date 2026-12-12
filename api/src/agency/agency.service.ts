@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
-import { CustomerSightService, agencySightWhere } from '../common/customer-sight';
+import { CustomerSightService, agencySightWhere, leadInSight, type Sight } from '../common/customer-sight';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import { seenBy } from '../task/task-private.rules';
 
@@ -59,7 +59,7 @@ import {
   type LastDates, type LatestNote, type LatestNoteRow,
 } from './last-activity.rules';
 import {
-  TIMELINE_CAPS, agencyNoteEvents, appointmentState, customerReportEvents, dealFollowUpEvents, isUpcoming, markState,
+  TIMELINE_CAPS, agencyNoteEvents, appointmentState, customerReportEvents, dealFollowUpEvents, dealInSight, isUpcoming, markState,
   matrixMarkEvents, phoneCallEvents, planState, uniqueById,
   type AgencyNoteRow, type CustomerNoteRow, type DealFollowUpRow, type DealRef, type MatrixMarkRow, type People, type PersonRef,
   type PhoneCallRow,
@@ -2148,31 +2148,49 @@ export class AgencyService {
     // history read (timeline-activity.rules). A customer is the agency's when the lead is registered
     // to it OR one of the customer's deals is with it: Khun Pallavi's note was on a lead of the deal.
     // Each source is best-effort and logged, like the two above.
+    //
+    // Customer sight (owner, 2026-12-10; common/customer-sight.ts): opening an agency does NOT open
+    // its customers. What is tied to a customer - their notes, a call about them, a follow-up on their
+    // deal - is shown only for a customer the viewer may see (their own, their team's as its leader,
+    // or one of a deal they are on), or on a deal they are on. Company viewers see all of it. What is
+    // tied to the agency alone - its notes, the Matrix, a call with no customer - is the agency's.
     const soft = <T>(what: string) => (e: unknown): T[] => {
       this.logger.warn(`timeline(${agencyId}): ${what} unreadable: ${(e as Error).message}`);
       return [];
     };
+    const sight: Sight = user ? await this.sight.sightFor(user) : { all: true };
     const deals = await this.prisma.booking.findMany({
       where: { agencyId, deletedAt: null },
-      select: { id: true, leadId: true, customerName: true, projectName: true, unit: true },
+      select: { id: true, leadId: true, customerName: true, projectName: true, unit: true, saleId: true, closerId: true, createdById: true },
       orderBy: { createdAt: 'desc' }, take: 2000,
-    }).catch(soft<DealRef>('deals'));
+    }).catch(soft<DealRef & { saleId: string | null; closerId: string | null; createdById: string | null }>('deals'));
     const agencyLeadIds = new Set(agencyLeads.map((l) => l.id));
     const leadNames = new Map(agencyLeads.map((l) => [l.id, l.name]));
     const dealOfLead = new Map<string, DealRef>();
     for (const d of deals) if (d.leadId && !dealOfLead.has(d.leadId)) dealOfLead.set(d.leadId, d);
     const dealLeadIds = [...dealOfLead.keys()].filter((id) => !agencyLeadIds.has(id));
     const customerIds = [...agencyLeadIds, ...dealLeadIds];
+    // The customers among them this viewer may see; read once, unreadable = none (the safe answer).
+    const seenIds = sight.all || !customerIds.length ? customerIds : (await this.prisma.customerLead.findMany({
+      where: { id: { in: customerIds } }, select: { id: true, ownerIds: true, closerIds: true, teamId: true },
+    }).catch(soft<{ id: string; ownerIds: string[]; closerIds: string[]; teamId: string | null }>('customer sight')))
+      .filter((l) => leadInSight(sight, l)).map((l) => l.id);
+    const seen = new Set(seenIds);
+    const dealsSeen = deals.filter((d) => dealInSight(sight, d, seen));
     const [customerNotes, phoneCalls, agencyNotes, dealFollowUps, pastMarks, aheadMarks, dealLeads] = await Promise.all([
-      customerIds.length
+      seenIds.length
         ? this.prisma.customerRecord.findMany({
-          where: { kind: { in: ['conversation', 'note'] }, customerLeadId: { in: customerIds } },
+          where: { kind: { in: ['conversation', 'note'] }, customerLeadId: { in: seenIds } },
           select: { id: true, customerLeadId: true, kind: true, data: true, createdById: true, createdAt: true },
           orderBy: { createdAt: 'desc' }, take: TIMELINE_CAPS.customerReports,
         }).catch(soft<CustomerNoteRow>('customer notes'))
         : Promise.resolve([] as CustomerNoteRow[]),
       this.prisma.callHistory.findMany({
-        where: { OR: [{ agencyId }, ...(customerIds.length ? [{ leadId: { in: customerIds } }] : [])] },
+        // a company viewer: every call with the agency or its customers; anybody else: the agency's
+        // calls about no customer, and the calls about the customers they may see
+        where: sight.all
+          ? { OR: [{ agencyId }, ...(customerIds.length ? [{ leadId: { in: customerIds } }] : [])] }
+          : { OR: [{ agencyId, leadId: null }, ...(seenIds.length ? [{ leadId: { in: seenIds } }] : [])] },
         select: {
           id: true, leadId: true, employeeId: true, createdById: true, direction: true, status: true, startedAt: true, createdAt: true,
           durationSec: true, summary: true, followUp: true, contactName: true,
@@ -2182,9 +2200,9 @@ export class AgencyService {
       this.prisma.agencyNote.findMany({
         where: { agencyId }, orderBy: { createdAt: 'desc' }, take: TIMELINE_CAPS.agencyNotes,
       }).catch(soft<AgencyNoteRow>('agency notes')),
-      deals.length
+      dealsSeen.length
         ? this.prisma.dealFollowUp.findMany({
-          where: { bookingId: { in: deals.map((d) => d.id) } }, orderBy: { createdAt: 'desc' }, take: TIMELINE_CAPS.dealFollowUps,
+          where: { bookingId: { in: dealsSeen.map((d) => d.id) } }, orderBy: { createdAt: 'desc' }, take: TIMELINE_CAPS.dealFollowUps,
         }).catch(soft<DealFollowUpRow>('deal follow-ups'))
         : Promise.resolve([] as DealFollowUpRow[]),
       // ticks up to today and after it apart, like the plans

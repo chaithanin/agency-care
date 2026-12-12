@@ -21,6 +21,8 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
     - deal follow-ups;
     - Matrix ticks with their own words, and every L / E tick.
     Each has its own filter chip, and the date, type, Responsible, project and search filters apply to it and to Upcoming.
+  - **Customer sight:** a customer's notes, a call about them and a follow-up on their deal are shown only for customers the viewer may see (`customer-sight.ts`: their own, their team's as its leader, or those of a deal they are on). Managers and admins see all of them. Entries tied only to the agency (its notes, Matrix ticks, calls with no customer) are shown to anyone who can open the agency.
+  - The agency list's History dialog and the Reports page's agency dialogs still list the plans ahead, merged newest first as before.
   - **Plan labels:** each plan is named by what it was ("Call Agency", "Text Agency", "Call" for a Matrix C) instead of "Site visit".
 
 ## Unreleased — Events: English LINE replies with only the registration link, and English staff pages

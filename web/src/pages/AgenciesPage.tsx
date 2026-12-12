@@ -73,6 +73,7 @@ import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { ASSIGNEE_POSITIONS, assigneeChoices, managesAssignments, mayAssignAgencies } from '../auth/assignmentAccess';
 import { useRealtime } from '../realtime/realtime';
 import { businessToday } from '../utils/today';
+import { withUpcoming } from '../utils/timelineEvents';
 import {
   LAST_ACTIVITY_FILTERS, LAST_KIND_COLOR, LAST_KIND_LABEL, matchesLastActivity, noteByline, sinceLabel,
   type LastActivity, type LatestNote,
@@ -440,7 +441,8 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
   const loadEvents = () => {
     setLoading(true); setErr('');
     api.get(`/agencies/${agencyId}/timeline`)
-      .then((r) => setEvents(Array.isArray(r.data?.events) ? r.data.events : []))
+      // the plans ahead come apart from the history now (`upcoming`); this list shows both, as before
+      .then((r) => setEvents(withUpcoming<TimelineEvent>(r.data)))
       .catch((e) => setErr(errMsg(e)))
       .finally(() => setLoading(false));
   };

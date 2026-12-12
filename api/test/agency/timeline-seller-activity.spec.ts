@@ -4,9 +4,11 @@ import { join } from 'path';
 import { AgencyService } from '../../src/agency/agency.service';
 import { bangkokToday } from '../../src/common/day-range';
 import {
-  appointmentState, isUpcoming, markShown, markState, phoneCallTitle, planState, TIMELINE_CAPS,
+  appointmentState, dealInSight, isUpcoming, markShown, markState, phoneCallTitle, planState, TIMELINE_CAPS,
 } from '../../src/agency/timeline-activity.rules';
-import { TIMELINE_TYPES, eventHref, eventLabel, filterTimelineEvents, timelineAuthor, upcomingHeading } from '../../../web/src/utils/timelineEvents';
+import {
+  TIMELINE_TYPES, eventHref, eventLabel, filterTimelineEvents, timelineAuthor, upcomingHeading, withUpcoming,
+} from '../../../web/src/utils/timelineEvents';
 
 /**
  * The agency's Activity tab (manager, 2026-12-12): "all seller activities under each agency need to
@@ -359,6 +361,116 @@ describe('the page', () => {
     const note = { type: 'customer_report', date: 'x', actor: 'Naam', metadata: { recordId: 'r-xyz', leadId: 'l-xyz', leadName: 'Khun Pallavi', text: 'corner unit' } };
     expect(filterTimelineEvents([note], 'pallavi corner')).toHaveLength(1);
     expect(filterTimelineEvents([note], 'r-xyz')).toHaveLength(0);
+  });
+});
+
+describe('the dialogs that list everything in one column still show the plans ahead', () => {
+  const WEB = (...p: string[]) => readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', ...p), 'utf8');
+
+  it('the agency list\'s History and both Reports page dialogs read `upcoming` as well as `events`', () => {
+    const list = WEB('pages', 'AgenciesPage.tsx');
+    const reports = WEB('pages', 'ReportsPage.tsx');
+    expect(list).toContain('.then((r) => setEvents(withUpcoming<TimelineEvent>(r.data)))');
+    expect(reports).toContain('.then((r) => setEvents(withUpcoming(r.data)))');
+    expect(reports).toContain("api.get(`/agencies/${agencyId}/timeline`).then((r) => setEvents(withUpcoming(r.data))).catch(() => {}),");
+    // nobody reads the history alone into a one-column list any more
+    expect(reports).not.toContain('setEvents(r.data?.events ?? [])');
+    expect(list).not.toContain('r.data?.events');
+  });
+
+  it('in the order they always had: newest first, the plans ahead at the top', async () => {
+    const t = await timeline();
+    const merged = withUpcoming(t);
+    expect(merged).toHaveLength(t.events.length + t.upcoming.length);
+    const times = merged.map((e) => new Date(e.date).getTime());
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+    expect(merged[0].metadata?.planId).toBe('p-24');
+    expect(withUpcoming({ events: [{ type: 'x', date: '2026-12-01' }] })).toHaveLength(1); // an older answer
+    expect(withUpcoming(null)).toEqual([]);
+  });
+});
+
+describe('customer sight: opening an agency does not open its customers (owner, 2026-12-10)', () => {
+  // Nok is a seller with Trivedi assigned; Naam is the seller of Khun Somchai and Khun Pallavi.
+  const NOK = { id: 'u-nok', role: 'sales', activeRole: 'sales', employeeId: 'e-nok', name: 'Nok' } as never;
+  const NOK_EMP = { id: 'e-nok', name: 'Nok', code: 'S-09', userId: 'u-nok', isActive: true };
+  const leads = [
+    { id: 'l-own', agencyId: 'ag-trivedi', name: 'Khun Somchai', ownerIds: ['e-naam'], closerIds: [], teamId: null, createdAt: new Date('2026-11-01') },
+    { id: 'l-pallavi', agencyId: 'ag-other', name: 'Khun Pallavi', ownerIds: ['e-naam'], closerIds: [], teamId: null, createdAt: new Date('2026-11-02') },
+    { id: 'l-nok', agencyId: 'ag-trivedi', name: 'Khun Nida', ownerIds: ['e-nok'], closerIds: [], teamId: null, createdAt: new Date('2026-11-04') },
+  ];
+  const deals = (pallaviCloser: string | null) => [
+    { id: 'b-pallavi', agencyId: 'ag-trivedi', leadId: 'l-pallavi', deletedAt: null, customerName: 'Khun Pallavi', projectName: 'Sky Villa', unit: 'A-12', status: 'booking', saleId: 'u-naam', closerId: pallaviCloser, createdById: 'u-naam', createdAt: new Date('2026-11-05') },
+    { id: 'b-own', agencyId: 'ag-trivedi', leadId: 'l-own', deletedAt: null, customerName: 'Khun Somchai', projectName: null, unit: null, status: 'booking', saleId: 'u-naam', closerId: null, createdById: 'u-naam', createdAt: new Date('2026-11-06') },
+    // a deal with no customer record, Nok's own: its follow-up is hers
+    { id: 'b-nok', agencyId: 'ag-trivedi', leadId: null, deletedAt: null, customerName: 'Walk-in', projectName: null, unit: null, status: 'booking', saleId: 'u-nok', closerId: null, createdById: 'u-nok', createdAt: new Date('2026-11-07') },
+  ];
+  const extra = (pallaviCloser: string | null = null) => ({
+    employee: [NAAM, NOK_EMP],
+    user: [{ id: 'u-naam', name: 'Naam' }, { id: 'u-mgr', name: 'Manager Mai' }, { id: 'u-nok', name: 'Nok' }],
+    team: [],
+    customerLead: leads,
+    booking: deals(pallaviCloser),
+    customerRecord: [
+      { id: 'r-pallavi', customerLeadId: 'l-pallavi', kind: 'note', data: { note: 'Customer wants the corner unit' }, createdById: 'u-naam', createdAt: at(0, '08:02') },
+      { id: 'r-own', customerLeadId: 'l-own', kind: 'conversation', data: { description: 'Asked for the price list' }, createdById: 'u-naam', createdAt: at(-2) },
+      { id: 'r-nok', customerLeadId: 'l-nok', kind: 'note', data: { note: 'Nida will come on Sunday' }, createdById: 'u-nok', createdAt: at(-1) },
+    ],
+    callHistory: [
+      { id: 'c-agency', agencyId: 'ag-trivedi', leadId: null, employeeId: NAAM.id, direction: 'outbound', status: 'completed', durationSec: 190, startedAt: at(-1, '03:00'), createdAt: at(-1, '03:05') },
+      { id: 'c-somchai', agencyId: 'ag-trivedi', leadId: 'l-own', employeeId: NAAM.id, direction: 'outbound', status: 'completed', durationSec: 60, startedAt: at(-1, '04:00'), createdAt: at(-1, '04:00') },
+      { id: 'c-pallavi', agencyId: null, leadId: 'l-pallavi', employeeId: NAAM.id, direction: 'inbound', status: 'completed', durationSec: 30, startedAt: null, createdAt: at(-2, '04:00') },
+      { id: 'c-nida', agencyId: null, leadId: 'l-nok', employeeId: 'e-nok', direction: 'outbound', status: 'completed', durationSec: 30, startedAt: at(-2), createdAt: at(-2) },
+    ],
+    dealFollowUp: [
+      { id: 'f-pallavi', bookingId: 'b-pallavi', withWhom: 'customer', channel: 'line', note: 'Sent the floor plan', byId: 'u-naam', createdAt: at(-1, '06:00') },
+      { id: 'f-own', bookingId: 'b-own', withWhom: 'customer', channel: null, note: 'Price list sent', byId: 'u-naam', createdAt: at(-1, '07:00') },
+      { id: 'f-nok', bookingId: 'b-nok', withWhom: 'agency', channel: null, note: 'Walk-in paperwork', byId: 'u-nok', createdAt: at(-1, '08:00') },
+    ],
+  });
+  const view = async (user: unknown, pallaviCloser: string | null = null) =>
+    (await service(trivedi(extra(pallaviCloser))).getTimeline('ag-trivedi', undefined, user as never)) as any;
+  const shown = (t: any) => ({
+    notes: ids(t.events, 'customer_report', 'recordId').sort(),
+    calls: ids(t.events, 'phone_call', 'callId').sort(),
+    followUps: ids(t.events, 'deal_followup', 'followUpId').sort(),
+  });
+
+  it('a seller sees the notes, calls and follow-ups of their own customers only - not another seller\'s customer of the same agency', async () => {
+    const t = await view(NOK);
+    expect(shown(t)).toEqual({ notes: ['r-nok'], calls: ['c-agency', 'c-nida'], followUps: ['f-nok'] });
+    const words = JSON.stringify(t);
+    for (const secret of ['corner unit', 'price list', 'Sent the floor plan']) expect(words.toLowerCase()).not.toContain(secret.toLowerCase());
+  });
+
+  it('what belongs to the agency alone stays: its notes, its Matrix ticks, a call about no customer', async () => {
+    const t = await view(NOK);
+    expect(t.events.some((e: any) => e.type === 'agency_note')).toBe(true);
+    expect(ids(t.events, 'matrix', 'markId')).toEqual(expect.arrayContaining(['m-line', 'm-visit-note']));
+    expect(ids(t.events, 'phone_call', 'callId')).toContain('c-agency');
+  });
+
+  it('added to Khun Pallavi\'s deal, the seller sees her note, her call and the deal\'s follow-up - still not Khun Somchai\'s', async () => {
+    const t = await view(NOK, 'u-nok');
+    expect(shown(t)).toEqual({ notes: ['r-nok', 'r-pallavi'], calls: ['c-agency', 'c-nida', 'c-pallavi'], followUps: ['f-nok', 'f-pallavi'] });
+  });
+
+  it('a manager sees all of it', async () => {
+    const t = await view(MGR);
+    expect(shown(t)).toEqual({
+      notes: ['r-nok', 'r-own', 'r-pallavi'],
+      calls: ['c-agency', 'c-nida', 'c-pallavi', 'c-somchai'],
+      followUps: ['f-nok', 'f-own', 'f-pallavi'],
+    });
+  });
+
+  it('the deal rule: its customer in sight, or the viewer on it; a company viewer always', () => {
+    const seller = { all: false as const, employeeIds: ['e-nok'], userIds: ['u-nok'], teamIds: [], dealLeadIds: [], dealAgencyIds: [] };
+    expect(dealInSight(seller, { leadId: 'l-x', saleId: 'u-naam' }, new Set(['l-x']))).toBe(true);
+    expect(dealInSight(seller, { leadId: 'l-x', saleId: 'u-naam' }, new Set())).toBe(false);
+    expect(dealInSight(seller, { leadId: null, closerId: 'u-nok' }, new Set())).toBe(true);
+    expect(dealInSight(seller, { leadId: null, createdById: 'u-other' }, new Set())).toBe(false);
+    expect(dealInSight({ all: true }, { leadId: null }, new Set())).toBe(true);
   });
 });
 

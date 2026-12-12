@@ -1,3 +1,4 @@
+import type { Sight } from '../common/customer-sight';
 import { isOffPlan, isWorked, type ProgressPlan } from '../common/activity-progress';
 import { withoutSystemTags } from '../common/written-report';
 import { followUpTitle } from '../deals/deal-activity.rules';
@@ -316,4 +317,19 @@ export function uniqueById<T extends { id: string }>(...lists: readonly (readonl
   const out: T[] = [];
   for (const list of lists) for (const r of list) if (!seen.has(r.id)) { seen.add(r.id); out.push(r); }
   return out;
+}
+
+/**
+ * Is this deal in the viewer's sight (owner, 2026-12-10; common/customer-sight.ts)? When its customer
+ * is (`seenLeadIds`, already read by `leadInSight`), or when they are on it - its sale, closer or
+ * creator, themselves or, for a team's leader, a member. A deal with no customer is theirs only so.
+ */
+export function dealInSight(
+  sight: Sight,
+  deal: { leadId?: string | null; saleId?: string | null; closerId?: string | null; createdById?: string | null },
+  seenLeadIds: ReadonlySet<string>,
+): boolean {
+  if (sight.all) return true;
+  if (deal.leadId && seenLeadIds.has(deal.leadId)) return true;
+  return [deal.saleId, deal.closerId, deal.createdById].some((id) => !!id && sight.userIds.includes(id));
 }
