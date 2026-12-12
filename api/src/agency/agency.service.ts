@@ -526,6 +526,27 @@ export class AgencyService {
     });
   }
 
+  // ── Notes on an agency's page (shown in red) ───────────────────────────────
+  async listNotes(agencyId: string, user?: RequestUser) {
+    await this.assertAgencyAccess(agencyId, user);
+    return this.prisma.agencyNote.findMany({ where: { agencyId }, orderBy: { createdAt: 'desc' }, take: 200 });
+  }
+
+  async addNote(agencyId: string, body: { body?: string }, user: RequestUser) {
+    const text = String(body?.body ?? '').trim();
+    if (!text) throw new BadRequestException('Write something in the note first');
+    if (text.length > 2000) throw new BadRequestException('A note can be at most 2000 characters');
+    await this.assertCanEditAgency(agencyId, user);
+    const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true } });
+    if (!agency) throw new NotFoundException('Agency not found');
+    const note = await this.prisma.agencyNote.create({
+      data: { agencyId, body: text, createdById: user?.id ?? null, createdByName: user?.name ?? null },
+    });
+    // The note's words stay out of History - it names that a note was added, not what it says.
+    this.audited(user?.id, 'update', agencyId, { note: 'added a note', noteId: note.id });
+    return note;
+  }
+
   async addStaff(agencyId: string, dto: any, actorId?: string) {
     const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true } });
     if (!agency) throw new NotFoundException('Agency not found');

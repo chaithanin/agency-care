@@ -42,6 +42,7 @@ import AgencyDocumentsTab from '../components/agency/AgencyDocumentsTab';
 import AgencyExpensesTab from '../components/agency/AgencyExpensesTab';
 import AgencyTasksTab from '../components/agency/AgencyTasksTab';
 import AgencyStaffTab from '../components/agency/AgencyStaffTab';
+import AgencyNotesCard from '../components/agency/AgencyNotesCard';
 import AgencyTagsEditor from '../components/agency/AgencyTagsEditor';
 import { AgencyNoteBanner, AgencyNoteChip, AgencyNoteDialog } from '../components/agency/AgencyNote';
 import AgencyCommissionTab from '../components/agency/AgencyCommissionTab';
@@ -423,6 +424,9 @@ export default function AgencyDetailPage() {
 
         {/* Right — Last Visit (computed), then the people, then the agency's own details */}
         <Grid item xs={12} md={4}>
+          <Box sx={{ mb: 2 }}>
+            <AgencyNotesCard agencyId={String(id)} />
+          </Box>
           <Box sx={{ mb: 2 }}>
             <AgencyLastVisitCard agencyId={String(id)} />
           </Box>
