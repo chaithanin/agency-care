@@ -549,6 +549,21 @@ model VisitPlan {
   communicationType          String?     @map("communication_type")
   communicationPlatform      String?     @map("communication_platform")
   communicationPlatformOther String?     @map("communication_platform_other")
+  // #activity-overhaul — additive. `activityKind` = the activity's own type (see src/visit/activity-kinds.ts);
+  // null on rows written before it existed (kindOf() derives their kind). `participantEmployeeIds` =
+  // extra salespeople on the same activity; `coUserIds` = another user profile attached to it.
+  // `projectsShownMode` = none|one|several with `projectsShownIds` (Project ids). `previousPlanId` links a
+  // follow-up plan to the plan that created it; `recurrenceGroupId` ties generated recurring plans together
+  // and `recurrenceIntervalDays` carries the "custom every N days" option.
+  activityKind          String?    @map("activity_kind")
+  participantEmployeeIds String[]  @default([]) @map("participant_employee_ids")
+  coUserIds             String[]   @default([]) @map("co_user_ids")
+  projectsShownMode     String?    @map("projects_shown_mode")
+  projectsShownIds      String[]   @default([]) @map("projects_shown_ids")
+  previousPlanId        String?    @map("previous_plan_id")
+  recurrenceGroupId     String?    @map("recurrence_group_id")
+  recurrenceIntervalDays Int?      @map("recurrence_interval_days")
+  startTime             String?    @map("start_time") // "HH:mm" — shown on the Calendar
   // Plan-adherence escalation (L1 reminder → L2 manager escalation → L3 notify sales)
   reminderSentAt       DateTime?          @map("reminder_sent_at")
   escalatedAt          DateTime?          @map("escalated_at")
@@ -586,6 +601,8 @@ model VisitPlan {
   @@index([agencyId, planDate])
   @@index([planDate, status])
   @@index([actionType])
+  @@index([previousPlanId])
+  @@index([recurrenceGroupId])
   @@map("visit_plans")
 }
 
@@ -871,6 +888,7 @@ model Task {
   rejectReason       String?      @map("reject_reason") // เหตุผลตอนส่งกลับให้แก้ไข
   projectName        String?      @map("project_name")
   unitNo             String?      @map("unit_no")
+  helpRequestId      String?      @map("help_request_id") // #activity-overhaul — the Help Request (thread) behind a "problem / help needed" task
   createdAt          DateTime     @default(now()) @map("created_at")
   updatedAt          DateTime     @updatedAt @map("updated_at")
 
@@ -883,6 +901,7 @@ model Task {
   @@index([agencyId])
   @@index([tag])
   @@index([dealId])
+  @@index([helpRequestId])
   @@map("tasks")
 }
 
@@ -2614,6 +2633,12 @@ model OfficeVisit {
   projectId      String?   @map("project_id") // the project actually visited (interestedProjects means something else)
   unitNo         String?   @map("unit_no") // the unit shown on a site visit
   agencyStaffId  String?   @map("agency_staff_id") // the agent who was met
+  // #activity-overhaul — additive: the activity's own type, and what projects were shown (none|one|several + ids)
+  activityKind      String?   @map("activity_kind")
+  projectsShownMode String?   @map("projects_shown_mode")
+  projectsShownIds  String[]  @default([]) @map("projects_shown_ids")
+  coUserIds         String[]  @default([]) @map("co_user_ids")
+  linkedAgencyId    String?   @map("linked_agency_id") // New Agency: the Agency row created/matched by the visit
   feedback       String? // the other side's view — `result` is ours
   bookingId      String?   @map("booking_id") // the deal this visit belongs to
   photos         Json      @default("[]") // [{url,name}] สูงสุด 10 รูป
@@ -3158,6 +3183,7 @@ model HelpRequestEvent {
   actorId   String?  @map("actor_id")
   type      String // created|accepted|rejected|status|comment|completed
   message   String?
+  mentionedUserIds String[] @default([]) @map("mentioned_user_ids") // #activity-overhaul — @tagged users in a comment
   createdAt DateTime @default(now()) @map("created_at")
 
   request HelpRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)

@@ -30,6 +30,8 @@ import {
   ReportDto,
   RescheduleDto,
   SetCommunicationDto,
+  SetActivityKindDto,
+  PlanExtrasDto,
   UnableToCheckinDto,
   UpdatePlanInfoDto,
   UpdatePlanStatusDto,
@@ -148,6 +150,17 @@ export class VisitController {
   @Post('plans/:id/communication')
   setCommunication(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: SetCommunicationDto) {
     return this.service.setCommunication(user, id, dto);
+  }
+
+  // #activity-overhaul
+  @Patch('plans/:id/activity-kind')
+  setActivityKind(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: SetActivityKindDto) {
+    return this.service.setActivityKind(user, id, dto.activityKind);
+  }
+
+  @Patch('plans/:id/extras')
+  setPlanExtras(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: PlanExtrasDto) {
+    return this.service.setPlanExtras(user, id, dto);
   }
 
   @Post('plans/:id/call-text-unable')
