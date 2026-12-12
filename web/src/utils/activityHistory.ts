@@ -78,6 +78,8 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/online-sale(?:\/|$)/, label: 'Online leads', entities: ['customer_lead', 'customer_record', 'online_lead_rules'] },
   { re: /^\/deals\/departed(?:\/|$)/, label: 'Departed deals', entities: ['deal', 'legacy_activate_deal'] },
   { re: /^\/deals\/hidden(?:\/|$)/, label: 'Hidden deals', entities: ['deal'] },
+  // Events module (CEMS): its tables are evt_*, not audit rows.
+  { re: /^\/(?:event-admin|event-checkin|events|my-tickets)(?:\/|$)/, label: 'Events', entities: NONE },
   { re: /^\/deals-venio(?:\/|$)/, label: 'Venio', entities: NONE },
   { re: /^\/deals(?:\/|$)/, label: 'Leads', entities: [...DEAL_FAMILY, 'deals_settings'] },
   { re: /^\/pipeline(?:\/|$)/, label: 'Pipeline', entities: ['deal', 'deal_stage'] },

@@ -9,7 +9,10 @@ export const eventUrl = (slug: string, inv?: string, lineLink?: string) => {
 export const ticketsUrl = (registrationId: string, key: string) => `${publicBase()}/my-tickets?r=${registrationId}&k=${key}`;
 
 const fmt = (d: Date | string, lang: 'th' | 'en') =>
-  new Date(d).toLocaleString(lang === 'th' ? 'th-TH' : 'en-GB', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short' });
+  new Date(d).toLocaleString('en-GB', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short' });
+
+/** English by default (owner's rule: the system's own words are English). An event can opt into Thai with settings.notificationLang = 'th', and supply its own Thai wording via settings.notificationTemplates / welcomeText. */
+export const evLang = (ev: { settings?: unknown }): 'th' | 'en' => ((ev.settings as any)?.notificationLang === 'th' ? 'th' : 'en');
 
 export type EvLite = { nameTh: string; nameEn: string; startsAt: Date; venue: string; slug: string; settings?: unknown };
 
@@ -19,11 +22,11 @@ const custom = (ev: EvLite, kind: string, lang: 'th' | 'en', vars: Record<string
   return t ? t.replace(/\{(\w+)\}/g, (_m, k) => vars[k] ?? '') : null;
 };
 
-export function invitationMessage(ev: EvLite, invId: string, lang: 'th' | 'en' = 'th'): EvtMsg[] {
+export function invitationMessage(ev: EvLite, invId: string, lang: 'th' | 'en' = evLang(ev)): EvtMsg[] {
   const name = lang === 'th' ? ev.nameTh : ev.nameEn;
   const url = eventUrl(ev.slug, invId);
   const body = custom(ev, 'invitation', lang, { name, date: fmt(ev.startsAt, lang), venue: ev.venue, url })
-    ?? (lang === 'th' ? `คุณได้รับเชิญเข้าร่วม ${name}\n${fmt(ev.startsAt, lang)}\n${ev.venue}` : `You are invited to ${name}\n${fmt(ev.startsAt, lang)}\n${ev.venue}`);
+    ?? (`You are invited to ${name}\n${fmt(ev.startsAt, lang)}\n${ev.venue}`);
   const btn = (label: string, data: string, style: string) => ({ type: 'button', style, height: 'sm', action: { type: 'postback', label, data, displayText: label } });
   return [{
     type: 'flex', altText: name,
@@ -34,9 +37,9 @@ export function invitationMessage(ev: EvLite, invId: string, lang: 'th' | 'en' =
         { type: 'text', text: body, wrap: true, size: 'sm', color: '#555555' },
       ] },
       footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
-        { type: 'button', style: 'primary', height: 'sm', action: { type: 'uri', label: lang === 'th' ? 'ลงทะเบียน' : 'Register', uri: url } },
-        btn(lang === 'th' ? 'จะไป' : "I'll attend", `action=cems_rsvp&inv=${invId}&r=yes`, 'secondary'),
-        btn(lang === 'th' ? 'ไม่สะดวก' : "Can't make it", `action=cems_rsvp&inv=${invId}&r=no`, 'secondary'),
+        { type: 'button', style: 'primary', height: 'sm', action: { type: 'uri', label: 'Register', uri: url } },
+        btn("I'll attend", `action=cems_rsvp&inv=${invId}&r=yes`, 'secondary'),
+        btn("Can't make it", `action=cems_rsvp&inv=${invId}&r=no`, 'secondary'),
       ] },
     },
   }];
@@ -46,7 +49,7 @@ export type QrCard = { name: string; qrUrl: string };
 export const qrImageUrl = (registrationId: string, attendeeId: string, key: string) => `${publicBase()}/api/public/registrations/${registrationId}/qr/${attendeeId}?k=${key}`;
 
 /** Text + one QR card per attendee (LINE flex: image hero), so the guest can show the QR straight from the chat. */
-export function confirmationMessage(ev: EvLite, url: string, lang: 'th' | 'en' = 'th', cards: QrCard[] = []): EvtMsg[] {
+export function confirmationMessage(ev: EvLite, url: string, lang: 'th' | 'en' = evLang(ev), cards: QrCard[] = []): EvtMsg[] {
   const base = confirmationText(ev, url, lang);
   if (!cards.length) return base;
   const bubbles = cards.slice(0, 10).map((c) => ({
@@ -54,37 +57,37 @@ export function confirmationMessage(ev: EvLite, url: string, lang: 'th' | 'en' =
     hero: { type: 'image', url: c.qrUrl, size: 'full', aspectRatio: '1:1', aspectMode: 'fit', backgroundColor: '#FFFFFF', action: { type: 'uri', uri: url } },
     body: { type: 'box', layout: 'vertical', contents: [
       { type: 'text', text: c.name, weight: 'bold', wrap: true, align: 'center' },
-      { type: 'text', text: lang === 'th' ? 'แสดง QR นี้ที่หน้างาน' : 'Show this QR at the entrance', size: 'xs', color: '#888888', align: 'center', wrap: true },
+      { type: 'text', text: 'Show this QR at the entrance', size: 'xs', color: '#888888', align: 'center', wrap: true },
     ] },
   }));
-  return [...base, { type: 'flex', altText: lang === 'th' ? 'ตั๋ว QR ของคุณ' : 'Your QR ticket', contents: { type: 'carousel', contents: bubbles } }];
+  return [...base, { type: 'flex', altText: 'Your QR ticket', contents: { type: 'carousel', contents: bubbles } }];
 }
 
 /** Sent after a successful check-in. Per-event override: settings.welcomeText. */
-export function welcomeMessage(ev: EvLite, who?: string, lang: 'th' | 'en' = 'th'): EvtMsg[] {
+export function welcomeMessage(ev: EvLite, who?: string, lang: 'th' | 'en' = evLang(ev)): EvtMsg[] {
   const name = lang === 'th' ? ev.nameTh : ev.nameEn;
   const custom = (ev.settings as any)?.welcomeText as string | undefined;
-  const text = custom ?? (lang === 'th' ? `ยินดีต้อนรับสู่ ${name} 🎉` : `Welcome to ${name} 🎉`);
+  const text = custom ?? (`Welcome to ${name} 🎉`);
   return [{ type: 'text', text: who ? `${text}\n${who}` : text }];
 }
 
 function confirmationText(ev: EvLite, url: string, lang: 'th' | 'en'): EvtMsg[] {
   const name = lang === 'th' ? ev.nameTh : ev.nameEn;
   const text = custom(ev, 'confirmation', lang, { name, date: fmt(ev.startsAt, lang), venue: ev.venue, url })
-    ?? (lang === 'th' ? `ลงทะเบียนสำเร็จ ✅ ${name}\n${fmt(ev.startsAt, lang)}\n${ev.venue}\nตั๋ว QR ของคุณ: ${url}` : `You're registered ✅ ${name}\n${fmt(ev.startsAt, lang)}\n${ev.venue}\nYour QR tickets: ${url}`);
+    ?? (`You're registered ✅ ${name}\n${fmt(ev.startsAt, lang)}\n${ev.venue}\nYour QR tickets: ${url}`);
   return [{ type: 'text', text }];
 }
 
-export function reminderMessage(ev: EvLite, url: string, lang: 'th' | 'en' = 'th'): EvtMsg[] {
+export function reminderMessage(ev: EvLite, url: string, lang: 'th' | 'en' = evLang(ev)): EvtMsg[] {
   const name = lang === 'th' ? ev.nameTh : ev.nameEn;
   const text = custom(ev, 'reminder', lang, { name, date: fmt(ev.startsAt, lang), venue: ev.venue, url })
-    ?? (lang === 'th' ? `เตือนความจำ: ${name} ใกล้ถึงแล้ว\n${fmt(ev.startsAt, lang)} @ ${ev.venue}\nตั๋วของคุณ: ${url}` : `Reminder: ${name} is coming up\n${fmt(ev.startsAt, lang)} @ ${ev.venue}\nYour tickets: ${url}`);
+    ?? (`Reminder: ${name} is coming up\n${fmt(ev.startsAt, lang)} @ ${ev.venue}\nYour tickets: ${url}`);
   return [{ type: 'text', text }];
 }
 
-export function thankYouMessage(ev: EvLite, lang: 'th' | 'en' = 'th'): EvtMsg[] {
+export function thankYouMessage(ev: EvLite, lang: 'th' | 'en' = evLang(ev)): EvtMsg[] {
   const name = lang === 'th' ? ev.nameTh : ev.nameEn;
   const text = custom(ev, 'thankyou', lang, { name, date: '', venue: '', url: '' })
-    ?? (lang === 'th' ? `ขอบคุณที่มาร่วมงาน ${name} 🙏` : `Thank you for joining ${name} 🙏`);
+    ?? (`Thank you for joining ${name} 🙏`);
   return [{ type: 'text', text }];
 }

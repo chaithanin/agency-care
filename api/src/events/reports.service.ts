@@ -142,7 +142,7 @@ export class EventsReportsService {
     const rows = await this.prisma.$queryRaw<Row[]>(Prisma.sql`
       SELECT ra.name AS name, coalesce(ra.phone, CASE WHEN ra.is_primary THEN g.phone END) AS phone, g.email, r.company, coalesce(u.name,'') AS owner,
              r.status AS status, coalesce(att.first_at, r.created_at) AS at,
-             CASE WHEN ra.is_primary THEN '' ELSE 'ผู้ติดตามของ ' || g.full_name END AS note
+             CASE WHEN ra.is_primary THEN '' ELSE 'Companion of ' || g.full_name END AS note
       FROM evt_attendees ra JOIN evt_registrations r ON r.id = ra.registration_id AND ra.active
       JOIN evt_guests g ON g.id = r.guest_id LEFT JOIN users u ON u.id = r.sales_owner_id
       LEFT JOIN LATERAL (SELECT min(scanned_at) first_at FROM evt_attendance l WHERE l.attendee_id = ra.id AND l.result = 'SUCCESS') att ON true

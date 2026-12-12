@@ -38,8 +38,8 @@ export class LineWebhookController {
     private readonly lineContacts: LineContactService,
     private readonly richMenu: LineRichMenuService,
     private readonly agencyBot: AgencyLineBotService,
-    private readonly moduleRef: ModuleRef,
     @Optional() private readonly inbox?: InboxIntakeService,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   /** LINE Webhook endpoint — ลงทะเบียนที่ LINE Developers Console */
@@ -222,7 +222,7 @@ export class LineWebhookController {
 
   /** Lazy lookup keeps NotificationModule free of a dependency on EventsModule (which itself imports NotificationModule). */
   private eventsHandler(): { handles(e: LineEvent): boolean; handle(e: LineEvent): Promise<string> } | null {
-    try { return this.moduleRef.get('EVENTS_LINE_HANDLER', { strict: false }); } catch { return null; }
+    try { return this.moduleRef?.get('EVENTS_LINE_HANDLER', { strict: false }) ?? null; } catch { return null; }
   }
 
   private async replyText(replyToken: string | undefined, text: string) {

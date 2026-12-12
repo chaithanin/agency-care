@@ -78,6 +78,8 @@ function modulePaths(): string[] {
  * Not a menu screen, and not meant to become one. Each line says what reaches it instead.
  */
 const BY_DESIGN: Record<string, string> = {
+  '/events': 'public guest registration page of the Events module (no staff login); the staff screens are /event-admin and /event-checkin',
+  '/my-tickets': 'public guest ticket wallet of the Events module, opened from a LINE message',
   '/login': 'where api/client.ts sends a caller whose token has gone — not navigated to',
   '/profile': "the avatar menu in Layout.tsx, which is not one of the three navs",
   '/notifications': 'opened by the bell in NotificationCenter.tsx',

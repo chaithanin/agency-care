@@ -169,7 +169,7 @@ export class RegistrationService {
     const cards = atts.map((a) => ({ name: a.name, qrUrl: qrImageUrl(registrationId, a.id, accessKey) }));
     return this.notify.enqueueForGuest(this.prisma, guestId, {
       eventId, kind: 'confirmation', dedupeKey: `confirm:${registrationId}:${reason}`,
-      messages: confirmationMessage(ev, ticketsUrl(registrationId, accessKey), 'th', cards),
+      messages: confirmationMessage(ev, ticketsUrl(registrationId, accessKey), undefined, cards),
     });
   }
 

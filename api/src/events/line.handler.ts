@@ -42,17 +42,17 @@ export class EventsLineHandler {
     if (!(RSVP as readonly string[]).includes(response)) return '';
     const inv = await this.prisma.evtInvitation.findUnique({ where: { id: invId }, include: { event: true } });
     const link = inv ? await this.prisma.evtLineLink.findUnique({ where: { lineUserId } }) : null;
-    if (!inv || !link || link.guestId !== inv.guestId) return 'ไม่พบคำเชิญนี้ / Invitation not found';
+    if (!inv || !link || link.guestId !== inv.guestId) return 'Invitation not found.';
     await this.invitations.rsvp(inv.id, response);
     const url = eventUrl(inv.event.slug, inv.id, signLineLink(lineUserId));
-    return response === 'yes' ? `ขอบคุณครับ/ค่ะ 🙏 กรุณาลงทะเบียนเพื่อรับตั๋ว QR: ${url}\nThanks! Please register to get your QR ticket: ${url}`
-      : response === 'no' ? 'รับทราบ ขอบคุณที่แจ้งให้ทราบ / Noted, thank you for letting us know.' : `รับทราบ หากสะดวกลงทะเบียนได้ที่ ${url}`;
+    return response === 'yes' ? `Thanks! Please register to get your QR ticket: ${url}`
+      : response === 'no' ? 'Noted, thank you for letting us know.' : `Noted. You can still register here: ${url}`;
   }
 
   private async listEvents(lineUserId: string): Promise<string> {
     const lt = signLineLink(lineUserId); // ties the registration made from these links to THIS LINE account
     const evs = await this.prisma.evtEvent.findMany({ where: { status: 'published', endsAt: { gte: new Date() } }, orderBy: { startsAt: 'asc' }, take: 5 });
-    if (!evs.length) return 'ขณะนี้ยังไม่มีอีเวนต์ที่เปิดลงทะเบียน / No events are open for registration right now.';
-    return ['กิจกรรมที่เปิดลงทะเบียน / Open events:', ...evs.map((v) => `• ${v.nameTh} — ${eventUrl(v.slug, undefined, lt)}`), '', publicBase()].join('\n');
+    if (!evs.length) return 'No events are open for registration right now.';
+    return ['Open events:', ...evs.map((v) => `• ${v.nameEn} — ${eventUrl(v.slug, undefined, lt)}`), '', publicBase()].join('\n');
   }
 }

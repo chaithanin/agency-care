@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, Interval } from '@nestjs/schedule';
+import { CatchCron } from '../common/catch-cron';
 import { EventsSenderService } from './sender.service';
 import { eventsEnabled } from './events.enabled';
 import { eventsTablesReady } from './events.migrations';
@@ -19,6 +20,7 @@ export class EventsJobs {
   }
 
   @Cron('0 */10 * * * *')
+  @CatchCron({ everySeconds: 600 })
   async schedule() {
     if (!eventsEnabled() || !eventsTablesReady()) return;
     try {
