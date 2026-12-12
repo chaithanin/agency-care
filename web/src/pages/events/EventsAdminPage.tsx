@@ -17,26 +17,26 @@ export default function EventsAdminPage() {
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
-        <Typography variant="h5" fontWeight={700}>Events / อีเวนต์</Typography>
-        {manage && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpen(true)}>สร้างอีเวนต์</Button>}
+        <Typography variant="h5" fontWeight={700}>Events</Typography>
+        {manage && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpen(true)}>New event</Button>}
       </Stack>
       {err && <Alert severity="error">{err}</Alert>}
       {!rows && !err && <LinearProgress />}
       {rows && (
         <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small">
-            <TableHead><TableRow><TableCell>อีเวนต์</TableCell><TableCell>วันที่</TableCell><TableCell>สถานะ</TableCell><TableCell align="right">ที่นั่ง</TableCell><TableCell /></TableRow></TableHead>
+            <TableHead><TableRow><TableCell>Event</TableCell><TableCell>Date</TableCell><TableCell>Status</TableCell><TableCell align="right">Seats</TableCell><TableCell /></TableRow></TableHead>
             <TableBody>
               {rows.map((e) => (
                 <TableRow key={e.id} hover sx={{ cursor: 'pointer' }} onClick={() => nav(`/event-admin/${e.id}`)}>
-                  <TableCell><b>{e.nameTh}</b><Typography variant="caption" display="block" color="text.secondary">{e.code} · {e.nameEn}</Typography></TableCell>
+                  <TableCell><b>{e.nameEn}</b><Typography variant="caption" display="block" color="text.secondary">{e.code} · {e.nameTh}</Typography></TableCell>
                   <TableCell>{fmtDate(e.startsAt)}</TableCell>
                   <TableCell><Chip size="small" color={STATUS_COLOR[e.status] ?? 'default'} label={e.status} /></TableCell>
                   <TableCell align="right">{e.seatsUsed} / {e.capacity}</TableCell>
-                  <TableCell onClick={(x) => x.stopPropagation()}><Button size="small" component={RouterLink} to={`/event-checkin/${e.id}`}>เช็คอิน</Button></TableCell>
+                  <TableCell onClick={(x) => x.stopPropagation()}><Button size="small" component={RouterLink} to={`/event-checkin/${e.id}`}>Check-in</Button></TableCell>
                 </TableRow>
               ))}
-              {!rows.length && <TableRow><TableCell colSpan={5} align="center">ยังไม่มีอีเวนต์</TableCell></TableRow>}
+              {!rows.length && <TableRow><TableCell colSpan={5} align="center">No events yet</TableCell></TableRow>}
             </TableBody>
           </Table>
         </Paper>

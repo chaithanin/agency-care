@@ -25,27 +25,27 @@ export default function EventFormDialog({ open, event, onClose, onSaved }: { ope
   }
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>{event ? 'แก้ไขอีเวนต์ / Edit event' : 'สร้างอีเวนต์ / New event'}</DialogTitle>
+      <DialogTitle>{event ? 'Edit event' : 'New event'}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
           {!event && <TextField required label="Code (A-Z 0-9 - _)" {...t('code')} inputProps={{ maxLength: 30 }} />}
-          <TextField required label="ชื่อ (ไทย)" {...t('nameTh')} /><TextField required label="Name (English)" {...t('nameEn')} />
-          <TextField multiline minRows={2} label="รายละเอียด (ไทย)" {...t('descriptionTh')} /><TextField multiline minRows={2} label="Description (English)" {...t('descriptionEn')} />
-          <TextField label="สถานที่ / Venue" {...t('venue')} /><TextField label="Map URL" {...t('mapUrl')} />
-          <TextField label="ภาพปก / Banner URL" {...t('bannerUrl')} helperText="เช่น /event-banners/loveit-showroom.webp หรือ https://..." />
-          <TextField required type="datetime-local" label="เริ่ม / Starts" InputLabelProps={{ shrink: true }} {...t('startsAt')} />
-          <TextField required type="datetime-local" label="จบ / Ends" InputLabelProps={{ shrink: true }} {...t('endsAt')} />
-          <TextField type="datetime-local" label="ปิดรับลงทะเบียน / Registration deadline" InputLabelProps={{ shrink: true }} {...t('registrationDeadline')} />
+          <TextField required label="Name (Thai)" {...t('nameTh')} /><TextField required label="Name (English)" {...t('nameEn')} />
+          <TextField multiline minRows={2} label="Description (Thai)" {...t('descriptionTh')} /><TextField multiline minRows={2} label="Description (English)" {...t('descriptionEn')} />
+          <TextField label="Venue" {...t('venue')} /><TextField label="Map URL" {...t('mapUrl')} />
+          <TextField label="Banner URL" {...t('bannerUrl')} helperText="For example /event-banners/loveit-showroom.webp or https://..." />
+          <TextField required type="datetime-local" label="Starts" InputLabelProps={{ shrink: true }} {...t('startsAt')} />
+          <TextField required type="datetime-local" label="Ends" InputLabelProps={{ shrink: true }} {...t('endsAt')} />
+          <TextField type="datetime-local" label="Registration deadline" InputLabelProps={{ shrink: true }} {...t('registrationDeadline')} />
           <Stack direction="row" spacing={2}>
-            <TextField type="number" label="ที่นั่ง / Capacity" {...t('capacity')} inputProps={{ min: 1, max: 100000 }} />
-            <TextField type="number" label="ผู้ติดตามสูงสุด / Max companions" {...t('maxCompanions')} inputProps={{ min: 0, max: 20 }} />
+            <TextField type="number" label="Capacity" {...t('capacity')} inputProps={{ min: 1, max: 100000 }} />
+            <TextField type="number" label="Max companions" {...t('maxCompanions')} inputProps={{ min: 0, max: 20 }} />
           </Stack>
-          <FormControlLabel control={<Switch checked={f.requireApproval} onChange={(e) => setF({ ...f, requireApproval: e.target.checked })} />} label="ต้องอนุมัติก่อน / Require approval" />
-          <FormControlLabel control={<Switch checked={f.waitlistEnabled} onChange={(e) => setF({ ...f, waitlistEnabled: e.target.checked })} />} label="เปิดรายชื่อสำรอง / Waitlist" />
+          <FormControlLabel control={<Switch checked={f.requireApproval} onChange={(e) => setF({ ...f, requireApproval: e.target.checked })} />} label="Require approval" />
+          <FormControlLabel control={<Switch checked={f.waitlistEnabled} onChange={(e) => setF({ ...f, waitlistEnabled: e.target.checked })} />} label="Waitlist" />
           {err && <Alert severity="error">{err}</Alert>}
         </Stack>
       </DialogContent>
-      <DialogActions><Button onClick={onClose}>ยกเลิก</Button><Button variant="contained" disabled={busy || !f.nameTh || !f.nameEn || !f.startsAt || !f.endsAt || (!event && !f.code)} onClick={save}>บันทึก</Button></DialogActions>
+      <DialogActions><Button onClick={onClose}>Cancel</Button><Button variant="contained" disabled={busy || !f.nameTh || !f.nameEn || !f.startsAt || !f.endsAt || (!event && !f.code)} onClick={save}>Save</Button></DialogActions>
     </Dialog>
   );
 }

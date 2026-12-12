@@ -15,13 +15,13 @@ export default function CheckinHomePage() {
   return (
     <Box sx={{ maxWidth: 520 }}>
       <Typography variant="h5" fontWeight={700} gutterBottom>Event Check-in</Typography>
-      {!rows.length && <Alert severity="info">ขณะนี้ไม่มีอีเวนต์ที่เปิดอยู่ / No open events right now.</Alert>}
+      {!rows.length && <Alert severity="info">No open events right now.</Alert>}
       <Stack spacing={2}>
         {rows.map((e) => (
           <Card key={e.id} variant="outlined"><CardContent>
-            <Typography fontWeight={700}>{e.nameTh}</Typography>
+            <Typography fontWeight={700}>{e.nameEn}</Typography>
             <Typography variant="body2" color="text.secondary" gutterBottom>{fmtDate(e.startsAt)}{e.venue ? ` · ${e.venue}` : ''}</Typography>
-            <Button component={RouterLink} to={`/event-checkin/${e.id}`} variant="contained" size="large" fullWidth startIcon={<QrCodeScannerIcon />}>สแกนลงทะเบียน / Scan & register</Button>
+            <Button component={RouterLink} to={`/event-checkin/${e.id}`} variant="contained" size="large" fullWidth startIcon={<QrCodeScannerIcon />}>Scan & register</Button>
           </CardContent></Card>
         ))}
       </Stack>

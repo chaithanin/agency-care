@@ -50,3 +50,23 @@ describe('Events band on the default rich menu', () => {
     expect(await h.handle(band)).toBe('No events are open for registration right now.');
   });
 });
+
+describe('Events LINE replies (user, 2026-12-12: English, and only the registration link)', () => {
+  it('the band reply has no link to the app itself, only each event\'s registration link', async () => {
+    const { h } = handler([{ slug: 'loveit-grand-opening', nameEn: 'LOVE it Grand Opening' }]);
+    const text = await h.handle(band);
+    const links = text.match(/https?:\/\/\S+/g) ?? [];
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatch(/\/events\/loveit-grand-opening\?lt=/);
+    expect(text).not.toMatch(/[\u0E00-\u0E7F]/);
+  });
+
+  it('guest messages are English even if an event asked for Thai', () => {
+    const { confirmationMessage, welcomeMessage, reminderMessage, thankYouMessage, invitationMessage, evLang } = jest.requireActual('../../src/events/messages');
+    const ev = { nameTh: 'งานเปิดตัว', nameEn: 'Grand Opening', startsAt: new Date('2026-12-18T03:00:00Z'), venue: 'Showroom', slug: 's', settings: { notificationLang: 'th' } };
+    expect(evLang(ev)).toBe('en');
+    const all = [...confirmationMessage(ev, 'https://x/t'), ...welcomeMessage(ev), ...reminderMessage(ev, 'https://x/t'), ...thankYouMessage(ev), ...invitationMessage(ev, 'inv1')];
+    expect(JSON.stringify(all)).not.toMatch(/[\u0E00-\u0E7F]/);
+    expect(JSON.stringify(all)).toContain('Grand Opening');
+  });
+});

@@ -5,6 +5,14 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Events: English LINE replies with only the registration link, and English staff pages
+
+- **LINE replies:** the user asked on 2026-12-12 that the Events LINE replies be English and carry only the registration link, not a link to the app.
+  - The "Event registration" band and `#event` now answer with "Open events:" and one registration link per event. The link to the app's front page that followed the list is gone.
+  - Every Events LINE message (invitation, confirmation with QR, reminder, welcome, thank-you) is English. `settings.notificationLang = 'th'` is no longer honoured; an event can still give its own English wording in `settings.notificationTemplates[kind].en` or `welcomeText`.
+  - The confirmation and reminder still carry the guest's own ticket link (`/my-tickets`), because that is where the QR is.
+- **Staff pages in English:** the Events pages inside Agency Care (Events list, event detail, the event form, check-in) showed Thai while the rest of the app is English, so the language picked in the Google Translate menu did not apply to them. They are now English like every other page, and their dates are English. The guest pages keep their own ไทย / EN switch.
+
 ## Unreleased — LINE: an "Event registration" band on the Get started menu
 
 - **What:** the OA's default rich menu ("Get started", which anyone not linked as staff or agency sees) gets a band across the top: **Event registration**, "Register for an event and get your QR ticket in LINE". The user asked for it on 2026-12-12 ("เพิ่มแถบข้างบน สำหรับ register เข้างาน").
