@@ -67,6 +67,12 @@ export class EventsSalesController {
   @Get(':id/metrics')
   async metrics(@CurrentUser() u: RequestUser, @Param('id') id: string) { return this.reports.metrics(id, await ownerScope(this.prisma, u)); }
 
+  /** People behind a dashboard number (click-through). Same scope + masking as /metrics. */
+  @Get(':id/metrics/detail')
+  async metricsDetail(@CurrentUser() u: RequestUser, @Param('id') id: string, @Query() q: Record<string, string>) {
+    return this.reports.drill(u, id, String(q.kind ?? ''), q.ownerId || undefined, q.owner === 'none');
+  }
+
   @Get(':id/reports/sales')
   sales(@CurrentUser() u: RequestUser, @Param('id') id: string) { return this.reports.sales(u, id); }
 

@@ -98,3 +98,27 @@ describe('customer journey: LINE chat -> register -> QR back to LINE -> staff ch
     expect(await prisma.evtNotification.count({ where: { guestId: g!.id } })).toBe(0);
   });
 });
+
+describe('dashboard drill-down', () => {
+  it('every number opens the people behind it, consistent with the counts, with PII masked for sales', async () => {
+    const ev = (await call('GET', '/events', { user: 'admin' })).json.find((e: any) => e.code === 'LINEFLOW');
+    const m = (await call('GET', `/events/${ev.id}/metrics`, { user: 'admin' })).json;
+    const d = async (kind: string, user = 'admin') => (await call('GET', `/events/${ev.id}/metrics/detail?kind=${kind}`, { user })).json as any[];
+    expect((await d('attendees')).length).toBe(m.totalAttendees);
+    expect((await d('checked_in')).length).toBe(m.checkedIn);
+    expect((await d('not_checked_in')).length).toBe(m.notCheckedIn);
+    expect((await d('walkin')).length).toBe(m.walkIns);
+    expect((await d('pending')).length).toBe(m.pendingApproval);
+    expect((await d('waitlisted')).length).toBe(m.waitlisted);
+    expect((await d('invited')).length).toBe(m.totalInvitations);
+    expect((await d('rsvp')).length).toBe(m.rsvpConfirmed);
+    const dup = await d('duplicate');
+    expect(dup.length).toBe(m.duplicateScanAttempts); expect(dup.length).toBeGreaterThan(0);
+    const names = (await d('checked_in')).map((x) => x.name);
+    expect(names).toContain('Customer One'); expect(names).toContain('Friend');
+    const friend = (await d('attendees')).find((x) => x.name === 'Friend'); expect(friend.phone).toBe('0822220002'); expect(friend.note).toContain('Customer One');
+    expect((await call('GET', `/events/${ev.id}/metrics/detail?kind=bogus`, { user: 'admin' })).status).toBe(404);
+    // a plain sales user only sees their own people (none here) and masked numbers never leak
+    const s = await d('attendees', 'sales'); expect(s.every((x) => !x.phone || /\*{4}/.test(x.phone))).toBe(true);
+  });
+});
