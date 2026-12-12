@@ -96,8 +96,9 @@ const READ_METHODS = ['GET', 'HEAD', 'OPTIONS'];
  * A write that a read-only account must still be able to make (2026-12-10).
  *
  * Only for a write about the account's own session that changes no company data: accepting the
- * daily data-property warning, without which a read-only account could never get past it. Every
- * other write stays closed to read-only accounts.
+ * daily data-property warning, without which a read-only account could never get past it, and
+ * changing the account's own password from the Profile page (2026-12-11). Every other write stays
+ * closed to read-only accounts.
  */
 export const ALLOW_READ_ONLY_KEY = 'allowReadOnly';
 export const AllowReadOnly = () => SetMetadata(ALLOW_READ_ONLY_KEY, true);

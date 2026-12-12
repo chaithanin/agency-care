@@ -74,9 +74,9 @@ describe('the six still hidden are marked, and the count is stated', () => {
     expect(lines.some((l) => l.includes(`label: '${label}'`))).toBe(true);
   });
 
-  it('Booking is back and carries no flag (owner, 2026-11-20)', () => {
+  it('Booking is back and carries no flag (owner, 2026-11-20) — in the management menu only since 2026-12-09', () => {
     const lines = hideableLines.filter((l) => l.includes("to: '/bookings'"));
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(1);
     for (const l of lines) expect(l).not.toContain('HIDDEN_FOR_NOW');
   });
 });

@@ -84,11 +84,31 @@ export class OnlineSaleService {
 
     const leads = await this.prisma.customerLead.findMany({ where: { id: { in: ids }, ...ONLINE_BASE }, select: { id: true, name: true, ownerIds: true } });
     if (leads.length !== ids.length) throw new BadRequestException('Only online leads can be assigned here');
+    return this.handOver(user, leads, seller, { by: `Assigned by ${me.name ?? 'Online Sale'}` });
+  }
+
+  /**
+   * Give online leads to one seller, and tell them once. Assign above, and the online-lead rules
+   * (lead-rules.service.ts) both come here, so a lead the rules give is given exactly as one a person
+   * gives. `user` is null when the rules give it on arrival: nobody did it, and the log says so.
+   * `ruleOf` names the rule that gave each lead; it marks the lead's `assign` entry as the rules'
+   * (lead-brief.ts assignedOf reads it). `by` ends the seller's message: "Assigned by Nina".
+   */
+  async handOver(
+    user: RequestUser | null,
+    leads: { id: string; name: string; ownerIds: string[] }[],
+    seller: { id: string; name: string; userId: string | null },
+    how: { by: string; ruleOf?: (leadId: string) => { name: string; reason?: string | null } | null },
+  ) {
     const changed = leads.filter((l) => !(l.ownerIds?.length === 1 && l.ownerIds[0] === seller.id));
     // Through the customer's own update, one lead at a time — the SAME path as reassigning on the
     // customer page (review, 2026-11-27): it moves the lead's deals to the new seller and writes the
     // per-lead "assign" entry the deal timeline shows. A bulk write here skipped both.
-    for (const l of changed) await this.customers.update(l.id, { ownerIds: [seller.id] }, user as never);
+    for (const l of changed) {
+      const rule = how.ruleOf?.(l.id);
+      if (rule) await this.customers.update(l.id, { ownerIds: [seller.id] }, (user ?? undefined) as never, { rule: rule.name, reason: rule.reason });
+      else await this.customers.update(l.id, { ownerIds: [seller.id] }, user as never);
+    }
 
     let told = 0;
     if (changed.length && seller.userId) {
@@ -97,7 +117,7 @@ export class OnlineSaleService {
       told = await this.outbox.emit(ASSIGN_EVENT, [seller.userId], {
         refId: `online-assign:${seller.id}:${Date.now()}`,
         title: changed.length === 1 ? 'An online lead was assigned to you' : `${changed.length} online leads were assigned to you`,
-        body: `${names}${more}\nAssigned by ${me.name ?? 'Online Sale'}. Answer within 1 hour.`,
+        body: `${names}${more}\n${how.by}. Answer within 1 hour.`,
         link: changed.length === 1 ? `/customers/${changed[0].id}` : '/online-sale?view=mine',
       });
     }

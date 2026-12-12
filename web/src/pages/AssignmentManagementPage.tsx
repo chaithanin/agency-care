@@ -46,6 +46,7 @@ import {
 } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { managesAssignments } from '../auth/assignmentAccess';
 import { PdfExportButton } from '../utils/pdf';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import CapacityMatrixView from './CapacityMatrixView';
@@ -608,6 +609,13 @@ export default function AssignmentManagementPage() {
   const { user } = useAuth();
   const { t } = useT();
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
+  /**
+   * Quick Auto-Assign and Assignment History show a non-manager only the agencies they may assign -
+   * theirs, their team's if they lead one, and those with no seller yet (owner's sight rule,
+   * 2026-12-10; the server decides, api/src/assignment/assignment-sight.ts). Said on screen, so a
+   * shorter list does not look like missing data. Managers see everything, as before.
+   */
+  const scopedToMine = !managesAssignments(user);
 
   // Main tab state
   // The main tab lives in the address (2026-11-28), so /auto-assign and /quick-assign can open
@@ -1004,6 +1012,12 @@ export default function AssignmentManagementPage() {
         <Typography variant="body2" color="text.secondary" mb={2}>
           Distribute agencies to <b>Sales</b> only (no Closers), balanced by zone — limit {maxPerSales || '∞'}/person (Phase 5)
         </Typography>
+        {scopedToMine && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Only the agencies you may assign are proposed: yours, your team&apos;s if you lead one, and those with no seller
+            yet. You are not offered as a seller. A manager can distribute any agency.
+          </Alert>
+        )}
 
         {autoLoading && <LinearProgress sx={{ mb: 2 }} />}
         {autoMsg && (
@@ -1193,6 +1207,11 @@ export default function AssignmentManagementPage() {
             />
           )}
         </Stack>
+        {scopedToMine && (
+          <Alert severity="info" sx={{ mb: 1 }}>
+            Showing the agencies that are yours, or your team&apos;s if you lead one. A manager sees every assignment.
+          </Alert>
+        )}
         {historyLoading && <LinearProgress sx={{ mb: 1 }} />}
         {historyError && <LoadError what="assignment history" error={historyError} onRetry={loadHistory} />}
         <Paper sx={{ overflowX: 'auto' }}>

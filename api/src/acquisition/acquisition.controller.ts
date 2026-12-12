@@ -28,12 +28,15 @@ import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guar
  * Agency hub, and neither `booking/` nor `agency-mobile` references it at all. So refusing external
  * accounts here cannot break a feature that exists.
  *
- * ## What this does NOT fix
+ * ## Whose lead
  *
- * It answers "internal at all", not "which internal role", and not "whose lead". Any employee can
- * still edit any acquisition lead. That is the same ladder the rest of the app is on, and changing
- * it is a decision about who owns a lead rather than a hole to close — see the survey note in
- * `common/internal-only.guard.ts`, and do not sweep the other controllers without being asked.
+ * The guard answers "internal at all". "Whose lead" was decided by the owner on 2026-12-10: a seller
+ * sees and works only their own prospective agencies (assigned to them or recorded by them, their
+ * team's if they are the leader set on it), a manager every one. The list and the lead page asked
+ * that from the same day; the dashboard counts and the fourteen `:id` writes did not, so any employee
+ * could still move, reassign or fill in another seller's lead - and read it back in the answer.
+ * They ask it now too. There is no shared pool: a lead nobody is assigned to is its recorder's and
+ * the managers', who assign it.
  */
 @UseGuards(InternalOnlyGuard)
 @InternalSection('Agency acquisition')
@@ -42,12 +45,14 @@ export class AcquisitionController {
   constructor(private svc: AcquisitionService) {}
 
   // The caller's sight (owner, 2026-12-10): a manager every lead, anybody else the ones assigned to
-  // them or recorded by them (and their team's if they lead one) - AcquisitionService.scopeFor.
+  // them or recorded by them (and their team's if they lead one) - AcquisitionService.scopeFor. The
+  // list, the dashboard and every `:id` route below ask it; a lead outside it is refused with 403
+  // before anything is read or written (`assertInSight`).
   @Get('leads')
   list(@CurrentUser() u: RequestUser, @Query() q: any) { return this.svc.list(q, u); }
 
   @Get('leads/dashboard')
-  dashboard() { return this.svc.dashboard(); }
+  dashboard(@CurrentUser() u: RequestUser) { return this.svc.dashboard(u); }
 
   @Get('leads/employees')
   employees() { return this.svc.employees(); }
@@ -61,50 +66,86 @@ export class AcquisitionController {
   findOne(@CurrentUser() u: RequestUser, @Param('id') id: string) { return this.svc.open(id, u); }
 
   @Patch('leads/:id')
-  update(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.update(id, dto, u?.id); }
+  async update(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.update(id, dto, u?.id);
+  }
 
   @Post('leads/:id/assign')
-  assign(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: { employeeId: string }) {
+  async assign(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: { employeeId: string }) {
+    await this.svc.assertInSight(id, u);
     return this.svc.assign(id, dto.employeeId, u?.id);
   }
 
   @Patch('leads/:id/status')
-  updateStatus(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: { newStatus: string }) {
+  async updateStatus(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: { newStatus: string }) {
+    await this.svc.assertInSight(id, u);
     return this.svc.updateLeadStatus(id, dto.newStatus, u?.id);
   }
 
   @Post('leads/:id/qualify')
-  qualify(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.saveQualification(id, dto, u?.id); }
+  async qualify(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.saveQualification(id, dto, u?.id);
+  }
 
   @Post('leads/:id/contacts')
-  addContact(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.addContact(id, dto, u?.id); }
+  async addContact(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.addContact(id, dto, u?.id);
+  }
 
   @Post('leads/:id/appointments')
-  addAppointment(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.addAppointment(id, dto, u?.id); }
+  async addAppointment(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.addAppointment(id, dto, u?.id);
+  }
 
   @Post('leads/:id/site-visits')
-  addSiteVisit(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.addSiteVisit(id, dto, u?.id); }
+  async addSiteVisit(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.addSiteVisit(id, dto, u?.id);
+  }
 
   @Patch('leads/:id/evaluation')
-  saveEvaluation(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.saveEvaluation(id, dto, u?.id); }
+  async saveEvaluation(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.saveEvaluation(id, dto, u?.id);
+  }
 
   @Patch('leads/:id/approval')
-  saveApproval(@Param('id') id: string, @CurrentUser() u: RequestUser, @Body() dto: any) {
+  async saveApproval(@Param('id') id: string, @CurrentUser() u: RequestUser, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
     return this.svc.saveApproval(id, u.id, dto);
   }
 
   @Patch('leads/:id/agreement')
-  saveAgreement(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.saveAgreement(id, dto, u?.id); }
+  async saveAgreement(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.saveAgreement(id, dto, u?.id);
+  }
 
   @Patch('leads/:id/onboarding')
-  saveOnboarding(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.saveOnboarding(id, dto, u?.id); }
+  async saveOnboarding(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.saveOnboarding(id, dto, u?.id);
+  }
 
   @Patch('leads/:id/training')
-  saveTraining(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.saveTraining(id, dto, u?.id); }
+  async saveTraining(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.saveTraining(id, dto, u?.id);
+  }
 
   @Post('leads/:id/marketing')
-  addMarketing(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.addMarketingItem(id, dto, u?.id); }
+  async addMarketing(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.addMarketingItem(id, dto, u?.id);
+  }
 
   @Post('leads/:id/first-sale')
-  firstSale(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.recordFirstSale(id, dto, u?.id); }
+  async firstSale(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) {
+    await this.svc.assertInSight(id, u);
+    return this.svc.recordFirstSale(id, dto, u?.id);
+  }
 }

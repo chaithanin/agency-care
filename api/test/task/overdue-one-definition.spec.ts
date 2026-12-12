@@ -253,8 +253,12 @@ describe('the other readers', () => {
   });
 
   it('a deal follow-up moved to a new date clears the carry of its task (deals.service syncFollowUpTask)', () => {
+    // Since 2026-12-11 the day (and time) comes from follow-up-task-when.rules.ts, which clears the
+    // carry the same way; test/deals/follow-up-task-when.spec.ts has the cases.
     const src = readFileSync(join(__dirname, '../../src/deals/deals.service.ts'), 'utf8');
-    expect(src).toMatch(/dueDate: deal\.nextFollowUpAt, title, assignedToId: emp\.id, assigneeIds: \[emp\.id\], \.\.\.carryAfterRedate\(existing\.dueDate, deal\.nextFollowUpAt\)/);
+    expect(src).toMatch(/title, assignedToId: emp\.id, assigneeIds: \[emp\.id\], \.\.\.followUpTaskMoment\(existing, deal\.nextFollowUpAt\)/);
+    const rule = readFileSync(join(__dirname, '../../src/deals/follow-up-task-when.rules.ts'), 'utf8');
+    expect(rule).toMatch(/\.\.\.carryAfterRedate\(existing\.dueDate, when\.dueDate\)/);
   });
 });
 

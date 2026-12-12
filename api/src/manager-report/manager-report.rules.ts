@@ -258,6 +258,49 @@ export function cleanTarget(key: TargetKey, raw: unknown): number | null | undef
   return key === 'salesTarget' ? Math.round(n * 100) / 100 : Math.round(n);
 }
 
+/**
+ * A visit to an agency that no plan holds, as a row of "We visited agencies" (2026-12-10: "not
+ * integrated, data not showing"): an appointment to visit the agency that took place, or a V ticked on
+ * the Agency Matrix with no plan behind it. The work ledger counts both (work-ledger.rules.ts), and the
+ * sellers' table and the targets read the ledger, so the section lists them too: without them the
+ * section's "Visits made" and the sellers' "We visit the agency" would be two numbers for one question.
+ * The row has the fields of a plan row; `link` opens the record itself, which is not a plan.
+ */
+export function ledgerVisitRow(
+  i: {
+    id: string; source: string; recordId: string; date: string; time: string | null; people: string[]; sellerText: string | null;
+    agencyId: string | null; written: string | null; reportState: string | null;
+  },
+  names: { person: ReadonlyMap<string, string>; agency: ReadonlyMap<string, string> },
+) {
+  const appointment = i.source === 'appointment';
+  return {
+    id: i.id,
+    date: i.date,
+    time: i.time,
+    employeeId: i.people[0] ?? '',
+    people: i.people,
+    seller: i.people.map((id) => names.person.get(id)).filter(Boolean).join(', ') || i.sellerText || '—',
+    faces: i.people.map((id) => ({ employeeId: id, name: names.person.get(id) ?? '—' })),
+    via: null,
+    photos: 0,
+    agencyId: i.agencyId,
+    agency: (i.agencyId && names.agency.get(i.agencyId)) || '—',
+    type: appointment ? 'Appointment · We Visit the Agency' : 'Agency Matrix · V',
+    status: 'done',
+    outcome: null,
+    done: true,
+    reportComplete: i.reportState === 'written',
+    reportState: i.reportState === 'written' ? 'written' as const : 'missing' as const,
+    worked: true,
+    followUpMissing: false,
+    summary: null,
+    written: i.written,
+    recipient: null,
+    link: appointment ? `/appointments?appointment=${i.recordId}` : i.agencyId ? `/agencies/${i.agencyId}` : '/agency-matrix',
+  };
+}
+
 /** Group 'YYYY-MM-DD' rows by day, oldest first, filling the days with nothing as zeros. */
 export function eachDay(from: string, to: string): string[] {
   const out: string[] = [];

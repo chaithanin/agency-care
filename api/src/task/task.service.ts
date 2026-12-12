@@ -32,14 +32,15 @@ import type {
 } from '../task-link/task-link.rules';
 import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
 import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
-import { isAboveSales } from '../common/role-access';
 import { canSeeTask, taskScopeFor, taskScopeWhere } from './task-sight';
+import { ADMIN_ROLES, can, isAboveSales } from '../common/role-access';
 import {
   TaskActor, allowedStatuses, canChangeTask, fieldRefusal, managedIn, mayOpenTask, statusChangeRefusal,
 } from './task-edit.rules';
 import {
   TaskViewer, auditTitle, deletedTaskRecord, maySeeTask, privateChoice, privateOwnerAfter, privateOwnerFor, seenTaskWhere, taskViewer, visibilityOf,
 } from './task-private.rules';
+import { needsFollowUpWhen, taskWhenProblem } from './task-due.rules';
 
 /** May this person see this task? The list's rule, for one task — it lives in task-sight.ts. */
 export { canSeeTask } from './task-sight';
@@ -155,6 +156,12 @@ export class TaskService {
    * request body onto it.
    */
   async create(user: RequestUser, dto: CreateTaskDto, owned: OwnedOrigin = {}) {
+    // A task for a deal or a customer is a follow-up: it needs its day and time, from now on
+    // (owner, 2026-12-09, 53.jpg; task-due.rules.ts). Asked before anything is looked up or written.
+    if (needsFollowUpWhen({ dealId: owned.dealId, customerLeadId: owned.customerLeadId ?? pickClientOrigins(dto).customerLeadId })) {
+      const why = taskWhenProblem(dto);
+      if (why) throw new BadRequestException(why);
+    }
     const callerEmp = await this.callerEmployee(user.id);
     const assignedToId = dto.assignedToId ?? callerEmp.id;
 
@@ -505,7 +512,7 @@ export class TaskService {
     const decides = (await this.linked?.closableBy(rows, user).catch(() => null)) ?? new Set<string>();
     return rows.map((t) => {
       const canEdit = canChangeTask(user, me, t);
-      return { ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t, { mayDecide: decides.has(t.id) }) : [], managedIn: managedIn(t), teamRequest: isTeamRequestTask(t), visibility: visibilityOf(t) };
+      return { ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t, { mayDecide: decides.has(t.id), manager: can(user, ADMIN_ROLES) }) : [], managedIn: managedIn(t), teamRequest: isTeamRequestTask(t), visibility: visibilityOf(t) };
     });
   }
 
@@ -558,7 +565,7 @@ export class TaskService {
     // save, and re-sending "done" used to re-run everything that finishing a task sets off.
     const nextStatus = dto.status !== undefined && dto.status !== task.status ? dto.status : undefined;
     if (nextStatus) {
-      const why = statusChangeRefusal(task, nextStatus, dto.reason);
+      const why = statusChangeRefusal(task, nextStatus, dto.reason, { manager: can(user, ADMIN_ROLES) });
       if (why) throw new BadRequestException(why);
     }
     const mayReassign = isAboveSales(user);
@@ -589,7 +596,11 @@ export class TaskService {
     if (dto.priority !== undefined) data.priority = dto.priority;
     if (nextStatus && !viaRecord) {
       data.status = nextStatus;
-      if (nextStatus === 'done') data.doneAt = new Date();
+      if (nextStatus === 'done') {
+        data.doneAt = new Date();
+        // Management closing a report-flow task itself is the approval (task-edit.rules.ts allowedStatuses)
+        if (managedIn(task) === 'management') Object.assign(data, { approvedAt: new Date(), approvedById: user.id, rejectReason: null });
+      }
       else if (task.status === 'done') data.doneAt = null; // reopened
       if (nextStatus === 'in_progress' && !task.startedAt) data.startedAt = new Date();
       // reopening a cancelled task drops the reason it was cancelled for
