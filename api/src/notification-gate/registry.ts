@@ -240,6 +240,9 @@ export const NOTIFICATIONS: NotificationDef[] = [
   auto({ key: 'help_request_updates', section: 'Help Requests', label: 'Help Request Updates', when: 'Created · status changed · new comment', to: 'Handlers or requester', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Help request progress' }),
   auto({ key: 'help_request_sla', section: 'Help Requests', label: 'Help Request Overdue (SLA)', when: 'Every 15 min', to: 'Handlers · Managers', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'A help request is past its SLA' }),
 
+  // ── Events (CEMS module) ──────────────────────────────────────────────
+  auto({ key: 'events_line', section: 'Announcements & Broadcasts', label: 'Events: Registration, QR Ticket & Check-in Messages', when: 'On registration / approval / reminder / check-in', to: 'Registered event guests (LINE)', channels: ['LINE'], defaultOn: false, description: 'The Events module messages guests who linked LINE: invitation, QR ticket, reminder, welcome at check-in. OFF until an administrator turns it on; the LINE channel master and the daily Events budget (EVENTS_LINE_DAILY_BUDGET) also apply.' }),
+
   // ── Regulations ─────────────────────────────────────────────────────────────
   manual({ key: 'regulation_published', section: 'Regulations', label: 'Regulation Published', when: 'When someone publishes a version', to: 'Regulation audience', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Sent when a person publishes' }),
   auto({ key: 'regulation_ack_reminder', section: 'Regulations', label: 'Regulation Not Acknowledged', when: '10:00 (day 1 / 3 / 7)', to: 'Members who have not acknowledged', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Please read and acknowledge' }),

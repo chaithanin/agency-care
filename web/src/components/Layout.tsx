@@ -102,6 +102,8 @@ import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
 import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
 import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
+import EventRoundedIcon from '@mui/icons-material/EventRounded';
+import QrCodeScannerRoundedIcon from '@mui/icons-material/QrCodeScannerRounded';
 import CallRoundedIcon from '@mui/icons-material/CallRounded';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
@@ -138,6 +140,7 @@ import { useT } from '../i18n';
 import { api } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
 import { MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
+import { ev as eventsApi } from '../api/events';
 
 const DRAWER_WIDTH = 252;
 
@@ -262,6 +265,13 @@ export default function Layout({ children }: { children: ReactNode }) {
   useEffect(loadChatUnread, [loadChatUnread]);
   useRealtime('chat', loadChatUnread);
 
+  // Events module: the menu entry only appears when the server has EVENTS_ENABLED=1 (the API answers 404 otherwise).
+  const [eventsOn, setEventsOn] = useState(false);
+  useEffect(() => { if (user) eventsApi.enabled().then(setEventsOn); }, [user]);
+  const eventsItem = eventsOn ? [
+    { to: '/event-checkin', label: 'Event Check-in', icon: <QrCodeScannerRoundedIcon /> },
+    { to: '/event-admin', label: 'Events', icon: <EventRoundedIcon /> },
+  ] : [];
   useEffect(() => {
     if (!user || isManager) return;
     if (sessionStorage.getItem('loginNotified')) return;
@@ -333,6 +343,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'online', label: 'Online Sale', visible: seesOnline, items: onlineSaleItems },
     { key: 'sales', label: 'Sales', items: [
+      ...eventsItem,
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
@@ -458,6 +469,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     // Internal chat is for every employee. It was only in the manager menu, so the people it was
     // built for could reach it by typing the URL and no other way.
     { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
+    ...eventsItem,
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
@@ -493,6 +505,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const staffNav = [
     { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
     { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
+    ...eventsItem,
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },

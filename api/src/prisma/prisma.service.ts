@@ -1,3 +1,4 @@
+import { applyEventsMigrations } from '../events/events.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -1129,6 +1130,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   private async applyPendingMigrations() {
+    // Events module (CEMS): additive-only, and ONLY when explicitly enabled — production is untouched until then.
+    if (process.env.EVENTS_ENABLED === '1') await applyEventsMigrations(this);
+
     // Idempotent: creates broadcast tables if they don't exist yet.
     // Uses the shared connection pool (POOL_SIZE connections).
 
