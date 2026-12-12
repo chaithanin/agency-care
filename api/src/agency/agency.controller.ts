@@ -282,6 +282,18 @@ export class AgencyController {
     return this.service.logCommunication(user, id, body?.channel ?? 'other');
   }
 
+  // ── Notes on the agency page (shown in red). Writing follows the rule for editing an agency.
+  @Get(':id/notes')
+  listNotes(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.listNotes(id, user);
+  }
+
+  @Roles('admin', 'super_admin', 'manager', 'closer', 'sales', 'staff')
+  @Post(':id/notes')
+  addNote(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { body?: string }) {
+    return this.service.addNote(id, body, user);
+  }
+
   // ── พนักงานในออฟฟิศของ agency ────────────────────────────────────────────
   @Get(':id/staff')
   listStaff(@CurrentUser() user: RequestUser, @Param('id') id: string) {

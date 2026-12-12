@@ -37,6 +37,9 @@ export default function AgencyTagsEditor({ agencyId, value, onSaved, extraOption
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [tags, setTags] = useState<string[]>(splitTags(value));
+  // What is typed but not yet turned into a chip by Enter. Pressing Save with it still in the box
+  // used to drop it, so a NEW tag never reached the agency (owner, 2026-12-12: "+ Tag cannot add").
+  const [typed, setTyped] = useState('');
   const [options, setOptions] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -51,12 +54,14 @@ export default function AgencyTagsEditor({ agencyId, value, onSaved, extraOption
 
   const save = async () => {
     // a comma inside a tag would split it into two on the next read
-    const clean = [...new Set(tags.map((t) => t.replace(/,/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean))];
+    const clean = [...new Set([...tags, typed].map((t) => t.replace(/,/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean))];
+    if (clean.join(', ') === splitTags(value).join(', ')) { setAnchor(null); return; }
     setSaving(true); setError('');
     try {
       const next = clean.join(', ');
       await api.patch(`/agencies/${agencyId}`, { tags: next });
       onSaved?.(next);
+      setTyped('');
       setAnchor(null);
     } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
   };
@@ -65,16 +70,17 @@ export default function AgencyTagsEditor({ agencyId, value, onSaved, extraOption
   return (
     <>
       <TagChips tags={shown} />
-      <Chip size="small" variant="outlined" label={shown.length ? 'Edit tags' : '+ Tag'} onClick={(e) => { setAnchor(e.currentTarget); setError(''); }}
+      <Chip size="small" variant="outlined" label={shown.length ? 'Edit tags' : '+ Tag'} onClick={(e) => { setAnchor(e.currentTarget); setError(''); setTyped(''); setTags(splitTags(value)); }}
         sx={{ height: 20, fontSize: 11, borderStyle: 'dashed' }} />
       <Popover open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}>
         <Box sx={{ p: 2, width: 340 }}>
           <Typography variant="subtitle2" fontWeight={700} gutterBottom>Agency tags</Typography>
           {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
-          <Autocomplete multiple freeSolo size="small" value={tags}
+          <Autocomplete multiple freeSolo size="small" value={tags} inputValue={typed}
+            onInputChange={(_, v) => setTyped(v)}
             options={[...new Set([...options, ...extraOptions])].filter((o) => !tags.includes(o))}
             onChange={(_, v) => setTags(v.map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean))}
-            renderInput={(p) => <TextField {...p} autoFocus placeholder="Type a tag and press Enter" />} />
+            renderInput={(p) => <TextField {...p} autoFocus placeholder="Type a tag, press Enter, then Save" />} />
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
             Search the Agencies list by any of these tags.
           </Typography>

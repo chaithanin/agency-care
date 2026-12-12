@@ -429,6 +429,7 @@ model Agency {
   assignments      AgencyAssignment[]
   transferRequests AgencyTransferRequest[]
   staff            AgencyStaff[]
+  notes            AgencyNote[]
   visitPlans       VisitPlan[]
   models           Model[] // อุปกรณ์ที่อยู่ที่ร้านนี้ตอนนี้
   modelTxns        ModelTransaction[]
@@ -3630,6 +3631,21 @@ model AgencyStaff {
 
   @@index([agencyId])
   @@map("agency_staff")
+}
+
+// Notes written on an agency's page — free text, shown in red so they are not missed
+model AgencyNote {
+  id            String   @id @default(cuid())
+  agencyId      String   @map("agency_id")
+  body          String   @db.Text
+  createdById   String?  @map("created_by_id")
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  agency Agency @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@index([agencyId, createdAt])
+  @@map("agency_notes")
 }
 
 model Regulation {
