@@ -429,6 +429,7 @@ model Agency {
   assignments      AgencyAssignment[]
   transferRequests AgencyTransferRequest[]
   staff            AgencyStaff[]
+  notes            AgencyNote[]
   visitPlans       VisitPlan[]
   models           Model[] // อุปกรณ์ที่อยู่ที่ร้านนี้ตอนนี้
   modelTxns        ModelTransaction[]
@@ -3299,6 +3300,9 @@ model CallHistory {
   // (called | no_answer | busy | invalid_number | call_back) - see special-task.rules.ts
   campaignTargetId   String? @map("campaign_target_id")
   campaignCallStatus String? @map("campaign_call_status")
+  // how many people are coming, told with a confirmed / interested answer (the invitee included) -
+  // see call-campaign.rules.ts readGuestCount. On the attempt, like the answer it belongs to.
+  campaignGuestCount Int?    @map("campaign_guest_count")
   createdById    String?   @map("created_by_id")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
@@ -3652,6 +3656,21 @@ model AgencyStaff {
 
   @@index([agencyId])
   @@map("agency_staff")
+}
+
+// Notes written on an agency's page — free text, shown in red so they are not missed
+model AgencyNote {
+  id            String   @id @default(cuid())
+  agencyId      String   @map("agency_id")
+  body          String   @db.Text
+  createdById   String?  @map("created_by_id")
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  agency Agency @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@index([agencyId, createdAt])
+  @@map("agency_notes")
 }
 
 model Regulation {
@@ -6360,8 +6379,7 @@ model AgencySaleCustomer {
   @@map("agency_sale_customers")
 }
 
-// ============================================================
-// Marketing Center phase 3 (2026-11-27): budgets, ad drafts and their two-step approval.
+// =====================================================// Marketing Center phase 3 (2026-11-27): budgets, ad drafts and their two-step approval.
 // Created by inline SQL in prisma.service.ts (ensureMarketingPlan). Nothing here calls Meta.
 // ============================================================
 model MarketingBudget {
@@ -7100,4 +7118,287 @@ model BookingUserProject {
   @@id([bookingUserId, projectKey])
   @@index([projectId])
   @@map("booking_user_projects")
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// Events module (CEMS) — ตาราง evt_* ทั้งหมด เพิ่มอย่างเดียว ไม่แตะตารางเดิม
+// - อ้าง User/Employee ด้วย id แบบ String ธรรมดา (ไม่มี FK/relation) เพื่อไม่แก้ model เดิม
+// - partial unique index (เช็คอินครั้งเดียว/คน, phone/email ไม่ซ้ำ) สร้างใน events.migrations.ts (SQL)
+// - เปิดใช้ด้วย EVENTS_ENABLED=1 เท่านั้น (migration + routes)
+// ════════════════════════════════════════════════════════════════════════════
+model EvtEvent {
+  id                    String    @id @default(cuid())
+  code                  String    @unique
+  slug                  String    @unique
+  nameTh                String    @map("name_th")
+  nameEn                String    @map("name_en")
+  descriptionTh         String    @default("") @map("description_th")
+  descriptionEn         String    @default("") @map("description_en")
+  bannerUrl             String?   @map("banner_url")
+  venue                 String    @default("")
+  mapUrl                String?   @map("map_url")
+  startsAt              DateTime  @map("starts_at")
+  endsAt                DateTime  @map("ends_at")
+  registrationStartsAt  DateTime? @map("registration_starts_at")
+  registrationDeadline  DateTime? @map("registration_deadline")
+  capacity              Int       @default(500)
+  status                String    @default("draft") // draft|published|closed|completed|cancelled
+  requireApproval       Boolean   @default(false) @map("require_approval")
+  waitlistEnabled       Boolean   @default(false) @map("waitlist_enabled")
+  maxCompanions         Int       @default(3) @map("max_companions")
+  customFields          Json      @default("[]") @map("custom_fields")
+  settings              Json      @default("{}") // { qrRules, checkinRules, registrationRules, notificationTemplates }
+  createdBy             String?   @map("created_by")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  categories    EvtCategory[]
+  staff         EvtStaff[]
+  devices       EvtDevice[]
+  registrations EvtRegistration[]
+  attendees     EvtAttendee[]
+  tickets       EvtTicket[]
+  attendance    EvtAttendance[]
+  invitations   EvtInvitation[]
+
+  @@index([status, startsAt])
+  @@map("evt_events")
+}
+
+model EvtCategory {
+  id        String    @id @default(cuid())
+  code      String
+  nameTh    String    @map("name_th")
+  nameEn    String    @map("name_en")
+  isCustom  Boolean   @default(false) @map("is_custom")
+  eventId   String?   @map("event_id") // null = global
+  createdAt DateTime  @default(now()) @map("created_at")
+  event     EvtEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@map("evt_categories")
+}
+
+model EvtStaff {
+  id        String   @id @default(cuid())
+  eventId   String   @map("event_id")
+  userId    String   @map("user_id")
+  duty      String   @default("checkin")
+  createdAt DateTime @default(now()) @map("created_at")
+  event     EvtEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@map("evt_staff")
+}
+
+model EvtDevice {
+  id           String    @id @default(cuid())
+  eventId      String    @map("event_id")
+  name         String
+  registeredBy String?   @map("registered_by")
+  lastSeenAt   DateTime? @map("last_seen_at")
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  event        EvtEvent  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId])
+  @@map("evt_devices")
+}
+
+model EvtGuest {
+  id                   String    @id @default(cuid())
+  fullName             String    @map("full_name")
+  phone                String?
+  phoneNorm            String?   @map("phone_norm")
+  email                String?
+  emailNorm            String?   @map("email_norm")
+  company              String?
+  agency               String?
+  agencyId             String?   @map("agency_id") // อ้าง Agency (เดิม) แบบ id ธรรมดา อ่านอย่างเดียว
+  marketingConsent     Boolean   @default(false) @map("marketing_consent")
+  marketingConsentAt   DateTime? @map("marketing_consent_at")
+  anonymizedAt         DateTime? @map("anonymized_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  registrations EvtRegistration[]
+  invitations   EvtInvitation[]
+  lineLinks     EvtLineLink[]
+
+  @@index([agencyId])
+  @@map("evt_guests")
+}
+
+model EvtRegistration {
+  id               String   @id @default(cuid())
+  eventId          String   @map("event_id")
+  guestId          String   @map("guest_id")
+  categoryId       String?  @map("category_id")
+  channel          String // liff|web|walkin|admin
+  status           String // pending|confirmed|waitlisted|cancelled|rejected
+  salesOwnerId     String?  @map("sales_owner_id")
+  agency           String?
+  company          String?
+  notes            String?
+  customAnswers    Json     @default("{}") @map("custom_answers")
+  companionsCount  Int      @default(0) @map("companions_count")
+  pdpaAcceptedAt   DateTime @map("pdpa_accepted_at")
+  pdpaVersion      String   @map("pdpa_version")
+  marketingConsent Boolean  @default(false) @map("marketing_consent")
+  accessTokenHash  String   @map("access_token_hash")
+  invitationId     String?  @map("invitation_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  event     EvtEvent         @relation(fields: [eventId], references: [id])
+  guest     EvtGuest         @relation(fields: [guestId], references: [id])
+  attendees EvtAttendee[]
+
+  @@unique([eventId, guestId])
+  @@index([eventId, status])
+  @@index([salesOwnerId])
+  @@map("evt_registrations")
+}
+
+model EvtAttendee {
+  id             String   @id @default(cuid())
+  registrationId String   @map("registration_id")
+  eventId        String   @map("event_id")
+  name           String
+  phone          String?
+  isPrimary      Boolean  @default(false) @map("is_primary")
+  seq            Int      @default(0)
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  registration EvtRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  event        EvtEvent        @relation(fields: [eventId], references: [id])
+  tickets      EvtTicket[]
+  attendance   EvtAttendance[]
+
+  @@unique([registrationId, seq])
+  @@index([eventId, active])
+  @@map("evt_attendees")
+}
+
+model EvtTicket {
+  id         String    @id @default(cuid())
+  eventId    String    @map("event_id")
+  attendeeId String    @map("attendee_id")
+  tokenHash  String    @unique @map("token_hash")
+  tokenEnc   String    @map("token_enc") // AES-256-GCM (ให้เจ้าของเปิด QR ซ้ำได้) — QR ไม่มีข้อมูลส่วนตัว
+  status     String    @default("active") // active|revoked|cancelled
+  version    Int       @default(1)
+  expiresAt  DateTime? @map("expires_at")
+  issuedAt   DateTime  @default(now()) @map("issued_at")
+
+  event    EvtEvent    @relation(fields: [eventId], references: [id])
+  attendee EvtAttendee @relation(fields: [attendeeId], references: [id], onDelete: Cascade)
+  attendance EvtAttendance[]
+
+  @@index([attendeeId])
+  @@index([eventId])
+  @@map("evt_tickets")
+}
+
+model EvtAttendance {
+  id         String   @id @default(cuid())
+  eventId    String   @map("event_id")
+  ticketId   String?  @map("ticket_id")
+  attendeeId String?  @map("attendee_id")
+  result     String // SUCCESS|ALREADY_CHECKED_IN|INVALID|EXPIRED|WRONG_EVENT|CANCELLED|...
+  method     String   @default("qr") // qr|manual|walkin
+  deviceId   String?  @map("device_id")
+  staffId    String?  @map("staff_id")
+  offline    Boolean  @default(false)
+  scannedAt  DateTime @default(now()) @map("scanned_at")
+  recordedAt DateTime @default(now()) @map("recorded_at")
+
+  event    EvtEvent     @relation(fields: [eventId], references: [id])
+  ticket   EvtTicket?   @relation(fields: [ticketId], references: [id])
+  attendee EvtAttendee? @relation(fields: [attendeeId], references: [id])
+
+  // unique index "evt_attendance_one_success_uq" (attendee_id WHERE result='SUCCESS') อยู่ใน events.migrations.ts
+  @@index([eventId, scannedAt])
+  @@map("evt_attendance")
+}
+
+model EvtInvitation {
+  id           String    @id @default(cuid())
+  eventId      String    @map("event_id")
+  guestId      String    @map("guest_id")
+  salesOwnerId String?   @map("sales_owner_id")
+  status       String    @default("invited") // invited|delivered|rsvp|registered|checked_in|no_show
+  categoryId   String?   @map("category_id")
+  invitedAt    DateTime  @default(now()) @map("invited_at")
+  deliveredAt  DateTime? @map("delivered_at")
+  rsvpAt       DateTime? @map("rsvp_at")
+  registeredAt DateTime? @map("registered_at")
+  checkedInAt  DateTime? @map("checked_in_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  event EvtEvent    @relation(fields: [eventId], references: [id])
+  guest EvtGuest    @relation(fields: [guestId], references: [id])
+  rsvps EvtRsvp[]
+
+  @@unique([eventId, guestId])
+  @@index([salesOwnerId])
+  @@map("evt_invitations")
+}
+
+model EvtRsvp {
+  id           String        @id @default(cuid())
+  invitationId String        @map("invitation_id")
+  response     String // yes|no|maybe
+  respondedAt  DateTime      @default(now()) @map("responded_at")
+  invitation   EvtInvitation @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+
+  @@map("evt_rsvp")
+}
+
+model EvtLineLink {
+  id          String   @id @default(cuid())
+  lineUserId  String   @unique @map("line_user_id")
+  guestId     String   @map("guest_id")
+  displayName String?  @map("display_name")
+  followed    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+  guest       EvtGuest @relation(fields: [guestId], references: [id])
+
+  @@index([guestId])
+  @@map("evt_line_links")
+}
+
+model EvtNotification {
+  id           String   @id @default(cuid())
+  eventId      String?  @map("event_id")
+  guestId      String?  @map("guest_id")
+  lineUserId   String   @map("line_user_id")
+  kind         String // invitation|confirmation|ticket|reminder|announcement|thankyou
+  payload      Json // LINE message objects
+  dedupeKey    String?  @unique @map("dedupe_key")
+  status       String   @default("pending") // pending|sending|sent|failed|dead
+  attempts     Int      @default(0)
+  maxAttempts  Int      @default(5) @map("max_attempts")
+  runAfter     DateTime @default(now()) @map("run_after")
+  lastError    String?  @map("last_error")
+  invitationId String?  @map("invitation_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([status, runAfter])
+  @@map("evt_notifications")
+}
+
+model EvtNotificationLog {
+  id         String   @id @default(cuid())
+  queueId    String?  @map("queue_id")
+  eventId    String?  @map("event_id")
+  guestId    String?  @map("guest_id")
+  kind       String
+  outcome    String // delivered|failed|mock
+  httpStatus Int?     @map("http_status")
+  detail     String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([eventId, outcome])
+  @@map("evt_notification_logs")
 }

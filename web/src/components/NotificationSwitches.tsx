@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Card, CardContent, Chip, FormControlLabel, Grid, InputAdornment, LinearProgress, Stack, Switch,
+  Alert, Box, Button, Card, CardContent, Chip, FormControlLabel, Grid, InputAdornment, LinearProgress, Stack, Switch,
   TextField, Typography,
 } from '@mui/material';
 import { Search } from '@mui/icons-material';
@@ -16,6 +16,8 @@ interface ChannelRow { key: string; label: string; description: string; switchKe
 interface NotifRow {
   key: string; section: string; label: string; when: string; to: string; channels: string[];
   kind: 'auto' | 'manual'; description: string; sample?: string; enabled: boolean | null;
+  /** A daily notification whose time can be changed here (Bangkok, HH:mm). */
+  time?: string;
 }
 interface SwitchesData { channels: ChannelRow[]; sections: string[]; notifications: NotifRow[] }
 
@@ -41,6 +43,22 @@ export default function NotificationSwitches({ canControl }: { canControl: boole
     try {
       await api.patch(`/notifications/smart/settings/${key}`, { isEnabled: enabled });
       toast.success(`${label}: ${enabled ? 'on' : 'off'} for everyone`);
+      load();
+    } catch (e) { toast.error(errMsg(e)); }
+    finally { setSaving(null); }
+  };
+
+  // The time of a daily notification, kept as the setting's cron ("10 8 * * *"; notify-time.ts on the server)
+  const [times, setTimes] = useState<Record<string, string>>({});
+  const saveTime = async (key: string, label: string) => {
+    const time = times[key];
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time ?? '');
+    if (!m) { toast.error('Choose a time of day'); return; }
+    setSaving(key);
+    try {
+      await api.patch(`/notifications/smart/settings/${key}`, { cronTime: `${Number(m[2])} ${Number(m[1])} * * *` });
+      toast.success(`${label}: every day at ${time}`);
+      setTimes((t) => { const { [key]: _done, ...rest } = t; return rest; });
       load();
     } catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(null); }
@@ -146,6 +164,16 @@ export default function NotificationSwitches({ canControl }: { canControl: boole
                                 onChange={(e) => flip(n.key, e.target.checked, n.label)} />}
                               label={<Typography variant="caption">{n.enabled ? 'On for everyone' : 'Off for everyone'}</Typography>}
                             />
+                          )}
+                          {n.time && (
+                            <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.75 }}>
+                              <TextField type="time" size="small" label="Time (Bangkok)" value={times[n.key] ?? n.time}
+                                disabled={!canControl || saving === n.key} InputLabelProps={{ shrink: true }} sx={{ width: 150 }}
+                                onChange={(e) => setTimes((t) => ({ ...t, [n.key]: e.target.value }))} />
+                              {times[n.key] !== undefined && times[n.key] !== n.time && (
+                                <Button size="small" variant="outlined" disabled={!canControl || saving === n.key} onClick={() => saveTime(n.key, n.label)}>Save time</Button>
+                              )}
+                            </Stack>
                           )}
                           {blockedBy.length > 0 && (n.kind === 'manual' || n.enabled) && (
                             <Typography variant="caption" color="warning.main" sx={{ display: 'block' }}>

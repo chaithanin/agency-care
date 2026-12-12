@@ -35,9 +35,10 @@ const PICK_MAX = 50;
 /**
  * One chat: who it is and what is agreed about it on top, the messages with our notes and tasks between
  * them, and the box to answer. Mounted again for each chat (key), so nothing of one shows in another.
+ * `compact`: in a small window (a deal's chat, 2026-12-11), laid out as on a phone at any width.
  */
-export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged, onLabelsChanged, onGone }: {
-  id: string; messageId: string | null; setup: Setup; tick: number; onBack?: () => void; onChanged: () => void; onLabelsChanged: () => void; onGone: () => void;
+export default function ChatPane({ id, messageId, setup, tick, onBack, compact = false, onChanged, onLabelsChanged, onGone }: {
+  id: string; messageId: string | null; setup: Setup; tick: number; onBack?: () => void; compact?: boolean; onChanged: () => void; onLabelsChanged: () => void; onGone: () => void;
 }) {
   const [open, setOpen] = useState<OpenChat | null>(null);
   const [error, setError] = useState('');
@@ -158,6 +159,7 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
   }
 
   const { chat } = open;
+  const small = !!onBack || compact;
   const state = stateOf(chat);
   const resolved = chat.status === 'resolved';
   const links = [chat.customer && { to: `/customers/${chat.customer.id}`, label: 'Open the customer' }, chat.agency && { to: `/agencies/${chat.agency.id}`, label: 'Open the agency' }].filter((x): x is { to: string; label: string } => !!x);
@@ -216,9 +218,9 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
             </Stack>
             <Typography variant="body2" color="text.secondary" noWrap title={line}>{line}</Typography>
           </Box>
-          {!onBack && <Tooltip title="Find in this chat"><IconButton onClick={() => (finding ? closeFind() : setFinding(true))} aria-label="Find in this chat" aria-expanded={finding}><SearchRoundedIcon /></IconButton></Tooltip>}
-          <Tooltip title="Follow-up, person, tasks"><IconButton onClick={() => setDetails((d) => !d)} aria-label="Follow-up, person, tasks" aria-expanded={details} sx={{ display: { md: 'none' } }}><TuneRoundedIcon /></IconButton></Tooltip>
-          {onBack ? (
+          {!small && <Tooltip title="Find in this chat"><IconButton onClick={() => (finding ? closeFind() : setFinding(true))} aria-label="Find in this chat" aria-expanded={finding}><SearchRoundedIcon /></IconButton></Tooltip>}
+          <Tooltip title="Follow-up, person, tasks"><IconButton onClick={() => setDetails((d) => !d)} aria-label="Follow-up, person, tasks" aria-expanded={details} sx={compact ? undefined : { display: { md: 'none' } }}><TuneRoundedIcon /></IconButton></Tooltip>
+          {small ? (
             // a phone has no room for the word beside the name
             <IconButton color={resolved ? 'primary' : 'success'} disabled={saving} onClick={settle} aria-label={resolved ? 'Reopen' : 'Resolve'}>{resolved ? <ReplayRoundedIcon /> : <CheckRoundedIcon />}</IconButton>
           ) : (
@@ -226,8 +228,8 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
           )}
           <IconButton edge="end" onClick={(e) => setMenuAt(e.currentTarget)} aria-label="More" aria-haspopup="menu"><MoreVertRoundedIcon /></IconButton>
         </Stack>
-        <Box sx={{ display: { xs: 'none', md: 'block' } }}>{agreed}</Box>
-        <Collapse in={details} sx={{ display: { md: 'none' } }}>{agreed}</Collapse>
+        {!compact && <Box sx={{ display: { xs: 'none', md: 'block' } }}>{agreed}</Box>}
+        <Collapse in={details} sx={compact ? undefined : { display: { md: 'none' } }}>{agreed}</Collapse>
         <Collapse in={finding} unmountOnExit>
           <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" pt={1.25}>
             <TextField size="small" autoFocus value={words} onChange={(e) => setWords(e.target.value)} placeholder="Words in this chat" inputProps={{ 'aria-label': 'Find in this chat' }} sx={{ flex: '1 1 200px' }}
@@ -261,7 +263,7 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
       <Composer open={open} setup={setup} away={!!picked} onSent={() => { atEnd.current = true; if (!isSending(id)) load(); onChanged(); }} />
 
       <Menu open={!!menuAt} anchorEl={menuAt} onClose={() => setMenuAt(null)}>
-        {onBack && <MenuItem onClick={() => { setMenuAt(null); setFinding(true); }}>Find in this chat</MenuItem>}
+        {small && <MenuItem onClick={() => { setMenuAt(null); setFinding(true); }}>Find in this chat</MenuItem>}
         {links.map((l) => <MenuItem key={l.to} component={RouterLink} to={l.to}>{l.label}</MenuItem>)}
         <MenuItem onClick={() => { setLabelsAt(menuAt); setMenuAt(null); }}><ListItemText primary="Labels" secondary={chat.labels.join(', ') || undefined} /></MenuItem>
         <MenuItem onClick={() => { setMenuAt(null); setRemind('chat'); }}>Remind me about this chat</MenuItem>

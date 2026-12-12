@@ -27,6 +27,8 @@ export const LIST_CAP = {
   leads: 50_000,
   /** The deal report's source rows. */
   dealReport: 5000,
+  /** Booking → All deals: the cap it always read with (it said nothing until 2026-12-09). */
+  bookings: 500,
 } as const;
 
 /** What to ask the database for: one more than the cap, so the extra row reveals there is more. */

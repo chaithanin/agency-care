@@ -125,7 +125,8 @@ describe('the five endpoints now share it', () => {
   const files = [
     ['training', 'training.controller.ts'],
     ['expenses', 'expenses.controller.ts'],
-    ['booking', 'booking.service.ts'],
+    // the booking list's filter moved into its rules file, shared with the stage counts (2026-12-09)
+    ['booking', 'booking-list.rules.ts'],
     ['agency-onboarding', 'agency-onboarding.service.ts'],
     ['scheduling', 'scheduling.service.ts'],
   ] as const;

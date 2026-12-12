@@ -8,6 +8,7 @@ import type { CreateTaskDto } from '../../task/dto/task.dto';
 import { TaskService } from '../../task/task.service';
 import { WA_MESSAGE_SOURCE } from '../../task-link/task-link.rules';
 import { InboxIntakeService } from '../../inbox/inbox-intake.service';
+import { OnlineArrival } from '../../online-sale/online-arrival';
 import { MetaConnectionService } from './meta-connection.service';
 import { appSecretProof } from './meta.rules';
 import {
@@ -40,6 +41,7 @@ export class MetaWhatsAppService {
     private readonly conn: MetaConnectionService,
     @Optional() private readonly tasks?: TaskService,
     @Optional() private readonly inbox?: InboxIntakeService,
+    @Optional() private readonly arrival?: OnlineArrival,
   ) {}
 
   get repliesEnabled() { return process.env.META_WA_REPLIES_ENABLED === 'true'; }
@@ -69,7 +71,7 @@ export class MetaWhatsAppService {
   /** One inbound message. Unique wamid: a retried webhook is a no-op. */
   async ingest(m: WaInbound): Promise<boolean> {
     if (await this.prisma.waMessage.findUnique({ where: { wamid: m.wamid }, select: { id: true } })) return false;
-    const customerLeadId = await this.customerFor(m);
+    const { id: customerLeadId, created } = await this.customerFor(m);
     let saved: { id: string };
     try {
       saved = await this.prisma.waMessage.create({
@@ -82,6 +84,8 @@ export class MetaWhatsAppService {
       return false; // the same message arrived twice at once
     }
     await this.inbox?.whatsapp({ ...m, direction: 'in', customerLeadId, name: m.profileName }, saved.id);
+    // a new online lead, its first message saved: the online-lead rules may give it a seller (2026-12-10)
+    if (created) void this.arrival?.arrived([customerLeadId]);
     return true;
   }
 
@@ -90,22 +94,22 @@ export class MetaWhatsAppService {
    * their phone, else a new Online Lead. Several customers on one phone → a new lead rather than a
    * guess; the inbox shows it and a person decides.
    */
-  private async customerFor(m: WaInbound): Promise<string> {
+  private async customerFor(m: WaInbound): Promise<{ id: string; created: boolean }> {
     const known = await this.prisma.customerLead.findFirst({ where: { externalRecordId: externalIdOfWa(m.waId) }, select: { id: true } });
-    if (known) return known.id;
+    if (known) return { id: known.id, created: false };
     const earlier = await this.prisma.waMessage.findFirst({ where: { waId: m.waId, customerLeadId: { not: null } }, select: { customerLeadId: true } });
-    if (earlier?.customerLeadId) return earlier.customerLeadId;
+    if (earlier?.customerLeadId) return { id: earlier.customerLeadId, created: false };
     const keys = phoneKeysOf([`+${m.waId}`]);
     const rows = await this.prisma.customerLead.findMany({ select: { id: true, phone: true, mobile: true } });
     const idx = buildIndex(rows);
     const hits = new Set<string>();
     for (const k of keys) for (const id of idx.byPhone.get(k) ?? []) hits.add(id);
-    if (hits.size === 1) return [...hits][0];
+    if (hits.size === 1) return { id: [...hits][0], created: false };
     const created = await this.prisma.customerLead.create({ data: customerFromWa(m, new Date()) as never, select: { id: true } });
     await this.prisma.customerRecord.create({
       data: { customerLeadId: created.id, kind: 'attribution', data: { source: 'meta', platform: 'whatsapp', waId: m.waId, possibleDuplicates: [...hits] } as never },
     });
-    return created.id;
+    return { id: created.id, created: true };
   }
 
   /** Conversations, newest first: one per sender, with whether a reply is still allowed. */

@@ -170,7 +170,10 @@ describe('closers approve the agency lines', () => {
   });
 
   it('the panel is told exactly what each person may do to each entry', async () => {
-    const d = db({ entries: [
+    // the closer is this deal's closer: a deal's commission opens for the people on it (the deals
+    // board's rule since 2026-12-10 - deals/deal-sight.ts through common/deal-visibility.ts, which now
+    // reads who is on the deal instead of handing the query a clause this mock ignored)
+    const d = db({ deal: { ...DEAL, closerId: 'u1' }, entries: [
       entry({ id: 'a', lineKind: 'commission', status: 'pending_approval' }),
       entry({ id: 'b', recipientType: 'seller', lineKind: 'commission', status: 'pending_approval' }),
     ] });
