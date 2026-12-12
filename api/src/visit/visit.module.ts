@@ -6,9 +6,11 @@ import { VisitController } from './visit.controller';
 import { TaskModule } from '../task/task.module';
 import { NotificationModule } from '../notification/notification.module';
 import { SellerFollowUpModule } from '../seller-follow-up/seller-follow-up.module';
+import { PlanCreatedModule } from '../plan-created/plan-created.module';
 
 @Module({
-  imports: [TaskModule, NotificationModule, SellerFollowUpModule],
+  // PlanCreatedModule: the chosen people are told when somebody enters a plan (2026-12-12)
+  imports: [TaskModule, NotificationModule, SellerFollowUpModule, PlanCreatedModule],
   controllers: [VisitController],
   providers: [VisitService, VisitWorkflowService, ComplianceReminderService],
 })

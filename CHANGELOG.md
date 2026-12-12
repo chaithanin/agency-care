@@ -5,6 +5,24 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Visits: real photos, faces, who planned it, and a message when a plan is entered
+
+- **Photos on the Visits page:** the manager asked on 2026-12-12 for the photos to show and for a way to add one.
+  - Planned-visit rows used to say "no photos" whatever the seller took. They now carry the plan's own photos: check-in photos, work photos, image files on the plan, its conversation-log images, and the photo and pre-plan-check photos of the matching Agency Matrix cell (same agency, seller, day and letter). Duplicates are removed, and each source is read once for the whole page.
+  - A plan file goes out by its attachment id only and opens through `GET /attachments/file/:id`, which checks the plan.
+  - The PHOTOS cell shows the first 3 thumbnails and "+N" for the rest. A click opens the lightbox at that photo, full size. "no photos" stays when there are none.
+  - **Add photo** shows on a row the reader may edit. A plan takes a work photo (`POST /visits/plans/:id/work-photos`). An office visit uses the private upload, then the new `POST /visit-records/:visitId/photos/attach`. That endpoint takes only a `visit-photos/` path and an image type, appends in one statement that keeps the 10-photo limit, and is recorded in History.
+- **Visited by** shows the person's face. Office visits use the login, plans the employee.
+- **Planned by:** a plan row says who entered it.
+  - The source is the new nullable column **`visit_plans.created_by_id`** (TEXT, a user id, no foreign key). It is added at startup with `ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "created_by_id" TEXT` and is not backfilled.
+  - It is set by Activity Plan / My Day / Add Visit, bulk plans, a Matrix mark that makes a plan, a seller follow-up, assignment plans (generate and publish) and a reschedule.
+  - For an older plan the page uses its History "create" row. A yearly auto-assign or AI auto-plan plan reads "System". Anything else shows nothing.
+- **New notification "New Plan Entered"** (`plan_created`, Planning & Visits, on by default):
+  - The people chosen under the switch on the Notification Center page get one bell and phone push per save. A bulk or repeating plan is one summary.
+  - The list is stored in `app_settings` (`plan_created_recipients`). Admins, super admins and managers can edit it, and it starts empty, so nobody is told until people are chosen.
+  - It never goes to the person who entered the plan, and never for a plan the system makes.
+  - It is sent after the plan is written and never awaited, so a failed push cannot fail the plan.
+
 ## Unreleased — Online Pipeline: every online lead shows, as a "New leads — no deal yet" column
 
 - **Why:** a manager asked on 2026-12-12 that "all incoming leads from online always show on the Online Pipeline". The board lists deals, and no intake makes one (Zoho, Meta Lead Ads, Facebook / Instagram messages, WhatsApp, respond.io, the online-lead rules), so an automatic lead reached the board only after somebody pressed Create Deal. The owner chose to show those leads as cards and **not** to make deals automatically.
