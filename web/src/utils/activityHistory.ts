@@ -74,9 +74,12 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/online-sale\/inbox(?:\/|$)/, label: 'Unified Inbox', entities: ['inbox_conversation', 'inbox_message', 'inbox_pipeline', 'inbox_card', 'wa_message'] },
   // the chats with agencies have a page of their own (2026-12-10); their records are the Inbox's
   { re: /^\/agency-inbox(?:\/|$)/, label: 'Agency Inbox', entities: ['inbox_conversation', 'inbox_message', 'inbox_pipeline', 'inbox_card', 'wa_message'] },
-  { re: /^\/online-sale(?:\/|$)/, label: 'Online leads', entities: ['customer_lead', 'customer_record'] },
+  // the online-lead rules are changed from Online Leads (2026-12-10)
+  { re: /^\/online-sale(?:\/|$)/, label: 'Online leads', entities: ['customer_lead', 'customer_record', 'online_lead_rules'] },
   { re: /^\/deals\/departed(?:\/|$)/, label: 'Departed deals', entities: ['deal', 'legacy_activate_deal'] },
   { re: /^\/deals\/hidden(?:\/|$)/, label: 'Hidden deals', entities: ['deal'] },
+  // Events module (CEMS): its tables are evt_*, not audit rows.
+  { re: /^\/(?:event-admin|event-checkin|events|my-tickets)(?:\/|$)/, label: 'Events', entities: NONE },
   { re: /^\/deals-venio(?:\/|$)/, label: 'Venio', entities: NONE },
   { re: /^\/deals(?:\/|$)/, label: 'Leads', entities: [...DEAL_FAMILY, 'deals_settings'] },
   { re: /^\/pipeline(?:\/|$)/, label: 'Pipeline', entities: ['deal', 'deal_stage'] },

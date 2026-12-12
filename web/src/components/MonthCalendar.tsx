@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { Box, Chip, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
+import { useMemo, type ReactElement } from 'react';
+import { Box, Button, Chip, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import TodayIcon from '@mui/icons-material/Today';
@@ -33,6 +33,10 @@ export interface CalendarItem {
   /** A quieter second line on the chip's tooltip. */
   sub?: string | null;
   color?: 'default' | 'primary' | 'success' | 'warning' | 'error' | 'info';
+  /** A face or an icon at the start of the chip, where there is room for one. */
+  avatar?: ReactElement;
+  /** What a screen reader says for the chip, when its label alone does not say what it is. */
+  ariaLabel?: string;
 }
 
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -44,7 +48,7 @@ const todayYmd = () => businessToday();
 
 
 export default function MonthCalendar({
-  month, onMonthChange, items, onItemClick, perDay = 3, emptyHint, dense = false,
+  month, onMonthChange, items, onItemClick, perDay = 3, emptyHint, dense = false, onMore, todayLabel,
 }: {
   /** YYYY-MM */
   month: string;
@@ -55,6 +59,10 @@ export default function MonthCalendar({
   perDay?: number;
   emptyHint?: string;
   dense?: boolean;
+  /** Makes "+N" a button that opens the whole day; without it "+N" is only a count. */
+  onMore?: (day: string) => void;
+  /** A worded button ("Today") instead of the calendar icon, for a page that has words beside it. */
+  todayLabel?: string;
 }) {
   // The arithmetic lives in monthGrid.ts, where a test can reach it without a browser.
   const { cells, byDay, undated, plotted } = useMemo(() => buildMonthGrid(month, items), [month, items]);
@@ -77,11 +85,17 @@ export default function MonthCalendar({
             <ChevronRightIcon />
           </IconButton>
         </Tooltip>
-        <Tooltip title="This month">
-          <IconButton size="small" aria-label="This month" onClick={() => onMonthChange(today.slice(0, 7))}>
-            <TodayIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
+        {todayLabel ? (
+          <Button size="small" variant="outlined" onClick={() => onMonthChange(today.slice(0, 7))} disabled={month === today.slice(0, 7)}>
+            {todayLabel}
+          </Button>
+        ) : (
+          <Tooltip title="This month">
+            <IconButton size="small" aria-label="This month" onClick={() => onMonthChange(today.slice(0, 7))}>
+              <TodayIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
         <Box sx={{ flexGrow: 1 }} />
         <Typography variant="caption" color="text.secondary">
           {plotted} in this month
@@ -118,6 +132,8 @@ export default function MonthCalendar({
                     <Chip
                       size="small"
                       label={it.label}
+                      avatar={it.avatar}
+                      aria-label={it.ariaLabel}
                       color={it.color && it.color !== 'default' ? it.color : undefined}
                       variant={it.color && it.color !== 'default' ? 'filled' : 'outlined'}
                       onClick={onItemClick ? () => onItemClick(it) : undefined}
@@ -125,15 +141,21 @@ export default function MonthCalendar({
                         height: 20, maxWidth: '100%',
                         cursor: onItemClick ? 'pointer' : 'default',
                         '& .MuiChip-label': { px: 0.75, fontSize: 11 },
+                        '& .MuiChip-avatar': { width: 16, height: 16, fontSize: 8, ml: 0.25, mr: -0.25 },
                       }}
                     />
                   </Tooltip>
                 ))}
-                {list.length > perDay && (
+                {list.length > perDay && (onMore ? (
+                  <Button size="small" onClick={() => onMore(day)} aria-label={`${list.length - perDay} more on ${day}`}
+                    sx={{ justifyContent: 'flex-start', minWidth: 0, py: 0, px: 0.5, fontSize: 11, textTransform: 'none' }}>
+                    +{list.length - perDay} more
+                  </Button>
+                ) : (
                   <Typography variant="caption" color="text.secondary" sx={{ pl: 0.5 }}>
                     +{list.length - perDay}
                   </Typography>
-                )}
+                ))}
               </Stack>
             </Box>
           );

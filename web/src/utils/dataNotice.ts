@@ -26,7 +26,7 @@ import { businessToday } from './today';
  */
 
 /** Which wording was shown. Change it when the words in DataNoticeGate.tsx change. */
-export const NOTICE_VERSION = 'data-property-v1-2026-12-10';
+export const NOTICE_VERSION = 'data-property-v2-2026-12-11';
 
 /** What the server answers (api/src/data-notice/data-notice.rules.ts, DataNoticeStatus). */
 export interface NoticeStatus {

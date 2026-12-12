@@ -22,7 +22,10 @@ export type FollowUpAnswer = '' | 'yes' | 'no';
  * `nextPlanStatus`), so the history screens that already show those show this report too.
  */
 export default function OldCustomerVisitSection(p: {
+  /** The visit's customer - their units are listed even when the person recording is not on the deal. */
   leadId?: string;
+  customerName?: string;
+  customerPhone?: string;
   unit: PurchasedUnit | null;
   onUnit: (u: PurchasedUnit | null) => void;
   purposes: string[];
@@ -47,7 +50,8 @@ export default function OldCustomerVisitSection(p: {
   onStatus: (v: string) => void;
   userOpts: UserOpt[];
 }) {
-  // ── A. the purchased unit: searched on the server, every word must match ──
+  // ── A. the purchased unit: searched on the server, every word must match. The visit's customer
+  // (lead, name, phone) is sent too, so their units - deals and Mango sales - come first. ──
   const [input, setInput] = useState('');
   const [opts, setOpts] = useState<PurchasedUnit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -56,13 +60,14 @@ export default function OldCustomerVisitSection(p: {
     let alive = true;
     setLoading(true);
     const t = setTimeout(() => {
-      officeVisitsApi.purchasedUnits(input.trim(), p.leadId)
+      officeVisitsApi.purchasedUnits(input.trim(), p.leadId, p.customerName, p.customerPhone)
         .then((r) => { if (alive) { setOpts(Array.isArray(r) ? r : []); setLoadErr(''); } })
         .catch((e) => { if (alive) { setOpts([]); setLoadErr(errMsg(e)); } })
         .finally(() => { if (alive) setLoading(false); });
     }, 300);
     return () => { alive = false; clearTimeout(t); };
-  }, [input, p.leadId]);
+  }, [input, p.leadId, p.customerName, p.customerPhone]);
+  const fromMango = (u: PurchasedUnit) => u.source === 'mango';
   // the chosen unit stays an option even when the current search no longer finds it
   const options = p.unit && !opts.some((o) => o.bookingId === p.unit!.bookingId) ? [p.unit, ...opts] : opts;
 
@@ -100,14 +105,16 @@ export default function OldCustomerVisitSection(p: {
             getOptionLabel={(o) => o.label}
             isOptionEqualToValue={(o, v) => o.bookingId === v.bookingId}
             loading={loading}
-            noOptionsText={input.trim() ? 'No purchased unit matches - try the customer name, phone, project or unit' : 'No purchased units to show'}
+            noOptionsText={input.trim()
+              ? 'No purchased unit matches - try the customer name, phone, project, unit or contract number'
+              : 'No purchased units found for this customer - search by name, phone, project or unit'}
             renderOption={(props, o) => (
               <li {...props} key={o.bookingId}>
                 <Stack direction="row" spacing={1} alignItems="center" sx={{ width: '100%' }}>
                   <Box sx={{ minWidth: 0, flex: 1 }}>
                     <Typography variant="body2" fontWeight={600}>{o.label}</Typography>
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                      {[o.customerName, o.customerPhone, o.bookingNo].filter(Boolean).join(' · ')}
+                      {[o.customerName, o.customerPhone, `${fromMango(o) ? 'Mango sale' : 'Deal'} ${o.bookingNo}`].filter(Boolean).join(' · ')}
                     </Typography>
                     {!o.projectName && !!o.interestedProjects?.length && (
                       <Typography variant="caption" color="warning.main" sx={{ display: 'block' }}>
@@ -137,13 +144,15 @@ export default function OldCustomerVisitSection(p: {
           />
           {p.unit ? (
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-              {[p.unit.customerName && `Customer: ${p.unit.customerName}`, `Deal ${p.unit.bookingNo}`, p.unit.purchaseStatusLabel]
+              {[p.unit.customerName && `Customer: ${p.unit.customerName}`,
+                `${fromMango(p.unit) ? 'Mango sale' : 'Deal'} ${p.unit.bookingNo}`, p.unit.purchaseStatusLabel]
                 .filter(Boolean).join(' · ')}
-              {p.unit.dealDeleted ? ' · this deal has since been deleted' : ''}
+              {p.unit.dealDeleted ? (fromMango(p.unit) ? ' · this sale is no longer in Mango' : ' · this deal has since been deleted') : ''}
             </Typography>
           ) : (
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-              Can't find the unit? Leave it empty and say which unit in the report.
+              Lists this customer's purchased and reserved units, from deals and from Mango. Units on Holding are not
+              purchases and are not listed. Can't find the unit? Leave it empty and say which unit in the report.
             </Typography>
           )}
           {loadErr && <Alert severity="warning" sx={{ mt: 1, py: 0 }}>Purchased units could not be loaded - {loadErr}</Alert>}

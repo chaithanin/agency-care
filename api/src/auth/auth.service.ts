@@ -18,6 +18,8 @@ import { featureFlags } from '../common/feature-flags';
 import * as argon2 from 'argon2';
 import { UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { newPasswordProblem } from './password.rules';
 import { JwtPayload } from './jwt.strategy';
 
 @Injectable()
@@ -98,6 +100,37 @@ export class AuthService {
       ...tokens,
       user: { id: user.id, email: user.email, name: user.name, role: user.role, activeRole: user.activeRole, additionalRoles: user.additionalRoles },
     };
+  }
+
+  /**
+   * Change one's own password (owner, 2026-12-11), from the Profile page.
+   *
+   * The current password must be typed and right; the new one must pass password.rules.ts. An
+   * administrator viewing the app as somebody else cannot do it: that would change another
+   * person's password. Answers 400, never 401, for a wrong current password, so the web does not
+   * take it for an expired session and sign the person out.
+   *
+   * The History gets one line ("password" changed), as when an administrator resets it; never the
+   * password or its hash. Sessions already signed in elsewhere stay signed in until their tokens
+   * expire: tokens are not stored, so there is nothing to revoke without a new column.
+   */
+  async changePassword(user: Pick<RequestUser, 'id' | 'isImpersonated'>, currentPassword: unknown, newPassword: unknown) {
+    if (user.isImpersonated) {
+      throw new ForbiddenException('You are viewing the app as somebody else. Sign in as yourself to change your password.');
+    }
+    const current = typeof currentPassword === 'string' ? currentPassword : '';
+    if (!current) throw new BadRequestException('Type your current password.');
+    const row = await this.prisma.user.findUnique({ where: { id: user.id }, select: { id: true, isActive: true, passwordHash: true } });
+    if (!row || !row.isActive) throw new UnauthorizedException();
+    const ok = await argon2.verify(row.passwordHash, current).catch(() => false);
+    if (!ok) throw new BadRequestException('Your current password is not correct.');
+    const problem = newPasswordProblem(current, newPassword);
+    if (problem) throw new BadRequestException(problem);
+
+    const passwordHash = await argon2.hash(newPassword as string);
+    await this.prisma.user.update({ where: { id: row.id }, data: { passwordHash } });
+    auditQuietly(() => this.audit?.log(row.id, 'update', 'user', row.id, { changes: ['password'], note: 'changed own password' }));
+    return { ok: true };
   }
 
   async refresh(refreshToken: string) {

@@ -22,7 +22,10 @@ import { AgencyMatrixService } from '../../src/agency-matrix/agency-matrix.servi
 function make(prisma: any): AgencyMatrixService {
   const storage = {} as any;
   const realtime = { emitChange: jest.fn() } as any;
-  return new AgencyMatrixService(prisma, storage, realtime);
+  // Whose mark a seller may delete is asked of the shared visibility rule (2026-12-09); a plain
+  // seller is 'self' there.
+  const visibility = { levelFor: jest.fn().mockResolvedValue('self'), teamEmployeeIds: jest.fn().mockResolvedValue(null) } as any;
+  return new AgencyMatrixService(prisma, storage, realtime, visibility);
 }
 
 const syncVisitPlan = (svc: AgencyMatrixService, ...args: any[]) => (svc as any).syncVisitPlan(...args) as Promise<void>;

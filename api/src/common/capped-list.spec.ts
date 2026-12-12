@@ -50,6 +50,6 @@ describe('trimming the extra row', () => {
 describe('the caps themselves', () => {
   it('are the values the endpoints were already reading with', () => {
     // unchanged on purpose: this work is about the silence, not about reading more rows
-    expect(LIST_CAP).toEqual({ board: 2000, closedDeals: 3000, leads: 50_000, dealReport: 5000 });
+    expect(LIST_CAP).toEqual({ board: 2000, closedDeals: 3000, leads: 50_000, dealReport: 5000, bookings: 500 });
   });
 });

@@ -102,6 +102,8 @@ import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
 import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
 import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
+import EventRoundedIcon from '@mui/icons-material/EventRounded';
+import QrCodeScannerRoundedIcon from '@mui/icons-material/QrCodeScannerRounded';
 import CallRoundedIcon from '@mui/icons-material/CallRounded';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
@@ -138,6 +140,7 @@ import { useT } from '../i18n';
 import { api } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
 import { MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
+import { ev as eventsApi } from '../api/events';
 
 const DRAWER_WIDTH = 252;
 
@@ -262,6 +265,13 @@ export default function Layout({ children }: { children: ReactNode }) {
   useEffect(loadChatUnread, [loadChatUnread]);
   useRealtime('chat', loadChatUnread);
 
+  // Events module: the menu entry only appears when the server has EVENTS_ENABLED=1 (the API answers 404 otherwise).
+  const [eventsOn, setEventsOn] = useState(false);
+  useEffect(() => { if (user) eventsApi.enabled().then(setEventsOn); }, [user]);
+  const eventsItem = eventsOn ? [
+    { to: '/event-checkin', label: 'Event Check-in', icon: <QrCodeScannerRoundedIcon /> },
+    { to: '/event-admin', label: 'Events', icon: <EventRoundedIcon /> },
+  ] : [];
   useEffect(() => {
     if (!user || isManager) return;
     if (sessionStorage.getItem('loginNotified')) return;
@@ -333,6 +343,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'online', label: 'Online Sale', visible: seesOnline, items: onlineSaleItems },
     { key: 'sales', label: 'Sales', items: [
+      ...eventsItem,
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
@@ -340,7 +351,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/management/sales-tasks', label: 'Sales Team Tasks', icon: <AssignmentRoundedIcon /> },
       // Booking (owner, 2026-11-20): Bookings, Holding and Sold Deals are ONE entry and one page with
       // three tabs (BookingHubPage). /holdings and /closed-deals still answer and hand over to the tab.
-      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
+      // Management only since 2026-12-09 — not closers, not the sales menu (auth/managementAccess.tsx).
+      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon />, adminOnly: true },
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon />, hidden: HIDDEN_FOR_NOW },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true , hidden: HIDDEN_FOR_NOW },
       { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> , hidden: HIDDEN_FOR_NOW },
@@ -459,6 +471,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     // Internal chat is for every employee. It was only in the manager menu, so the people it was
     // built for could reach it by typing the URL and no other way.
     { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
+    ...eventsItem,
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
@@ -476,9 +489,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon />, hidden: !seesAgencyInbox(user) },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
-    // One entry for Bookings, Holding and Sold Deals (owner, 2026-11-20). A seller sees the
-    // holdings and sold deals they are on; the server decides that.
-    { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
+    // Booking is not here since 2026-12-09: it is management's (owner: "restriction sales team cannot
+    // enter this page only managment"). A seller's own deals, holds and sales are on Leads.
     { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     // My Day and Task are one page since 2026-12-04 (it opens on Today)
@@ -495,6 +507,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const staffNav = [
     { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
     { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
+    ...eventsItem,
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
