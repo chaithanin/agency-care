@@ -2791,6 +2791,7 @@ model Booking {
   paymentMethod      String?   @map("payment_method")
   bookingDate        DateTime? @map("booking_date") @db.Date
   expireDate         DateTime? @map("expire_date") @db.Date
+  paymentDeadlineAt  DateTime? @map("payment_deadline_at") // holding payment deadline (date + time); null = not set
   lostReason         String?   @map("lost_reason") // เหตุผลเมื่อ cancelled
   note               String?
   createdById        String?   @map("created_by_id")

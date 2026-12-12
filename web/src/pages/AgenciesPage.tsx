@@ -567,22 +567,24 @@ export default function AgenciesPage() {
   const [filterQ, setFilterQ] = useState('');
   const [filterGrade, setFilterGrade] = useState('');
   const [filterOffice, setFilterOffice] = useState('');
-  const [filterSeller, setFilterSeller] = useState('');
+  // Dashboard deep-links: ?status=active · ?assigned=1 (agencies with an active seller assignment) · ?seller=<employeeId>
+  const [filterSeller, setFilterSeller] = useState(() => new URLSearchParams(window.location.search).get('seller') ?? '');
+  const [filterAssigned, setFilterAssigned] = useState(() => new URLSearchParams(window.location.search).get('assigned') === '1');
   const [filterClassification, setFilterClassification] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
+  const [filterStatus, setFilterStatus] = useState(() => new URLSearchParams(window.location.search).get('status') ?? '');
   // ค้นในช่อง tag/note โดยเฉพาะ — คั่นด้วย , = ทุกคำต้องเจอ (สเปก: search by 1 tag or few tags)
   const [filterTags, setFilterTags] = useState('');
   // stage มาจาก URL ?stage= (คลิกจากหน้า Pipeline funnel)
   const [filterStage, setFilterStage] = useState(() => new URLSearchParams(window.location.search).get('stage') ?? '');
 
   const clearFilters = () => {
-    setFilterQ(''); setFilterGrade(''); setFilterOffice(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage('');
+    setFilterQ(''); setFilterGrade(''); setFilterOffice(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage(''); setFilterAssigned(false);
   };
   const selectFilterCount = [filterStatus, filterOffice, filterGrade, filterClassification, filterSeller, filterStage].filter(Boolean).length;
   const clearSelectFilters = () => {
-    setFilterStatus(''); setFilterOffice(''); setFilterGrade(''); setFilterClassification(''); setFilterSeller(''); setFilterStage('');
+    setFilterStatus(''); setFilterOffice(''); setFilterGrade(''); setFilterClassification(''); setFilterSeller(''); setFilterStage(''); setFilterAssigned(false);
   };
-  const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage);
+  const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage || filterAssigned);
 
   // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
   const [sortKey, setSortKey] = useState<SortKey | ''>('');
@@ -656,6 +658,7 @@ export default function AgenciesPage() {
         if (!tagWords.every((w) => tagHay.includes(w))) return false;
       }
       if (filterStatus && a.status !== filterStatus) return false;
+      if (filterAssigned && !(a.assignments ?? []).some((x) => x.employee)) return false;
       if (filterGrade && a.gradeRelationship !== filterGrade) return false;
       if (filterOffice) { if (filterOffice === '__none__') { if (a.officeType) return false; } else if (a.officeType !== filterOffice) return false; }
       if (filterSeller === SELLER_NONE) {
@@ -665,7 +668,7 @@ export default function AgenciesPage() {
       if (filterStage && (a.pipelineStage ?? 'active') !== filterStage) return false;
       return true;
     });
-  }, [rows, ownerScope, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage]);
+  }, [rows, ownerScope, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage, filterAssigned]);
 
   const sorted = useMemo(() => {
     if (!sortKey) return filtered;

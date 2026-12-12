@@ -107,7 +107,10 @@ export class MangoService {
       };
       const ex = await this.prisma.customerLead.findFirst({ where: { externalRecordId: extId }, select: { id: true } }).catch(() => null);
       if (ex) { await this.prisma.customerLead.update({ where: { id: ex.id }, data }).catch(() => { skipped++; }); updated++; }
-      else { await this.prisma.customerLead.create({ data: data as never }).catch(() => { skipped++; }); created++; }
+      else {
+        const ok = await this.prisma.customerLead.create({ data: data as never }).then(() => true).catch(() => false);
+        if (ok) created++; else skipped++;
+      }
     }
     this.realtime.emitChange('customer-leads');
     return { source: 'Customer_ReadList', total: rows.length, created, updated, skipped };
@@ -209,8 +212,9 @@ export class MangoService {
       if (ex) { await this.prisma.booking.update({ where: { id: ex.id }, data }); updated++; }
       else {
         const bookingNo = `MNG-${externalId}`;
-        await this.prisma.booking.create({ data: { bookingNo, venioDealNo: externalId, source: 'mango', stageChangedAt: new Date(), ...data } as never }).catch(() => { skipped++; });
-        created++;
+        // count only rows that were really written (a failed insert used to be counted as both skipped AND created)
+        const ok = await this.prisma.booking.create({ data: { bookingNo, venioDealNo: externalId, source: 'mango', stageChangedAt: new Date(), ...data } as never }).then(() => true).catch(() => false);
+        if (ok) created++; else skipped++;
       }
     }
     this.realtime.emitChange('deals');

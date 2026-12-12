@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
-import { DashboardService } from './dashboard.service';
+import { ActivityMetric, DashboardService } from './dashboard.service';
 import { Roles } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 @Roles('admin', 'closer')
 @Controller('dashboard')
@@ -27,6 +28,25 @@ export class DashboardController {
     return this.service.overview(from, to, team, seller);
   }
 
+  // One normalised activity list behind every activity-style number (see DashboardService.activities)
+  @Get('activities')
+  activities(
+    @Query('metric') metric: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+    @Query('employeeId') employeeId?: string,
+  ) {
+    return this.service.activities({ metric: metric as ActivityMetric, from, to, team, seller, employeeId });
+  }
+
+  // Last-synced per data source + data-quality counters (read-only)
+  @Get('sync-status')
+  syncStatus() {
+    return this.service.syncStatus();
+  }
+
   @Get('filters')
   filters() {
     return this.service.filters();
@@ -51,21 +71,25 @@ export class DashboardController {
   // New Lead Registered drill — list of leads behind the box (range + scope)
   @Get('new-leads')
   newLeads(
+    @CurrentUser() user: RequestUser,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('team') team?: string,
     @Query('seller') seller?: string,
   ) {
-    return this.service.newLeadsList(from, to, team, seller);
+    return this.service.newLeadsList(from, to, team, seller, user);
   }
 
   // Holding drill — list of holding deals behind the box (live + scope)
   @Get('holding')
   holding(
+    @CurrentUser() user: RequestUser,
     @Query('team') team?: string,
     @Query('seller') seller?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
-    return this.service.holdingList(team, seller);
+    return this.service.holdingList(team, seller, user, from, to);
   }
 
   @Get('today-plans')
