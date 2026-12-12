@@ -1481,6 +1481,18 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     )`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_staff_agency_idx" ON "agency_staff"("agency_id")`).catch(() => {});
     this.logger.log('AgencyStaff table ready');
+    // AgencyNote — notes on an agency's page (additive; shown in red)
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "agency_notes" (
+      "id" TEXT NOT NULL,
+      "agency_id" TEXT NOT NULL,
+      "body" TEXT NOT NULL,
+      "created_by_id" TEXT,
+      "created_by_name" TEXT,
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "agency_notes_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "agency_notes_agency_fk" FOREIGN KEY ("agency_id") REFERENCES "agencies"("id") ON DELETE CASCADE
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_notes_agency_idx" ON "agency_notes"("agency_id","created_at")`).catch(() => {});
     // ApprovalRequest — คำขออนุมัติ custom + tag ผู้อนุมัติ
     await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "approval_requests" (
       "id" TEXT NOT NULL,
