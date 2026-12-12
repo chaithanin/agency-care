@@ -21,6 +21,20 @@ Asked by Nina on 2026-12-12; the owner approved the approach. No new tables, col
   - **Has anyone contacted this customer?**: a new card on the Home tab, from the same brief Online Leads reads (`readLeadBriefs`). It shows contacted or not, the first and the last time and by whom, how the seller was given, the next step, the deal, and the last five things written about the customer. It works for every lead, not only online ones. The brief now also names who made the first and the last contact, when a record of that moment (within two minutes) names a person.
 - **Tests:** `test/customer-lead/lead-registration-details.spec.ts`, `test/web/lead-registration-details.spec.ts`, and two more cases in `test/integration/meta-leads.spec.ts`.
 
+## Unreleased — Events: a checked-in registration can be cancelled
+
+- The user asked on 2026-12-12 that a registration be cancellable after check-in. Cancel used to refuse with "Cannot cancel after check-in" (`ALREADY_ATTENDED`), so test registrations could not be removed.
+  - Cancel now works whatever the check-in state: the registration becomes `cancelled`, its tickets stop working (a later scan shows Cancelled) and freed seats go to the waitlist, as before.
+  - The gate's attendance rows stay as the record of what happened.
+- **Figures:** a cancelled registration leaves every figure.
+  - The main checked-in numbers already counted confirmed registrations only.
+  - Now the check-in screen's Checked in, Repeat scans (on both screens and in the drill-down) and the check-ins-by-time chart skip it too. The shared filter is `NOT_CANCELLED` in `events.util.ts`.
+- **Thank-you:** the message after the event goes only to guests whose registration is still confirmed.
+- **Registrations tab:**
+  - A "checked in" chip shows next to the status.
+  - Cancel on a checked-in registration asks for a clearer confirmation first.
+- No schema change.
+
 ## Unreleased — Events: English LINE replies with only the registration link, and English staff pages
 
 - **LINE replies:** the user asked on 2026-12-12 that the Events LINE replies be English and carry only the registration link, not a link to the app.

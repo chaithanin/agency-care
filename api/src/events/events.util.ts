@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Prisma } from '@prisma/client';
 
 export const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 export const randomToken = (bytes = 24) => crypto.randomBytes(bytes).toString('base64url');
@@ -67,3 +68,10 @@ export const bad = (code: string, msg?: string, extra?: Record<string, unknown>)
 export const notFound = (what: string) => new EvtError(404, `${what}_NOT_FOUND`);
 export const conflict = (code: string, msg?: string, extra?: Record<string, unknown>) => new EvtError(409, code, msg, extra);
 export const forbidden = (msg = 'Forbidden') => new EvtError(403, 'FORBIDDEN', msg);
+
+/**
+ * For a query over `evt_attendance l`: keeps the rows whose attendee's registration is not cancelled
+ * (rows with no attendee, such as an invalid QR, pass). A registration may be cancelled after check-in.
+ */
+export const NOT_CANCELLED = Prisma.sql`NOT EXISTS (SELECT 1 FROM evt_attendees xa JOIN evt_registrations xr ON xr.id = xa.registration_id
+  WHERE xa.id = l.attendee_id AND xr.status = 'cancelled')`;

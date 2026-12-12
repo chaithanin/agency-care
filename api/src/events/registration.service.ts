@@ -213,8 +213,8 @@ export class RegistrationService {
       const reg = await tx.evtRegistration.findUnique({ where: { id: registrationId } });
       if (!reg) throw notFound('REGISTRATION');
       if (reg.status === 'cancelled') return reg.eventId;
-      const checked = await tx.evtAttendance.findFirst({ where: { result: 'SUCCESS', attendee: { registrationId } }, select: { id: true } });
-      if (checked) throw conflict('ALREADY_ATTENDED', 'Cannot cancel after check-in');
+      // A checked-in registration can be cancelled too (a test, or a mistake at the gate; user, 2026-12-12).
+      // Its attendance rows stay as the gate's record, but every figure counts confirmed registrations only.
       await tx.evtRegistration.update({ where: { id: registrationId }, data: { status: 'cancelled' } });
       const atts = await tx.evtAttendee.findMany({ where: { registrationId }, select: { id: true } });
       if (atts.length) await tx.evtTicket.updateMany({ where: { attendeeId: { in: atts.map((a) => a.id) }, status: 'active' }, data: { status: 'cancelled' } });
