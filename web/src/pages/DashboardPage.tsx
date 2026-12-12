@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Box, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography, Grid, Card, CardContent,
-  Dialog, DialogTitle, DialogContent, IconButton, InputAdornment, Divider, MenuItem, Button,
+  Dialog, DialogTitle, DialogContent, IconButton, InputAdornment, Divider, MenuItem,
 } from '@mui/material';
 import {
   Search, Groups, EventNote, PeopleAlt, Close,
@@ -15,7 +15,8 @@ import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { statusColor, statusLabel } from '../utils/status';
-import { formatDate, formatMoney } from '../utils/format';
+import { formatDate } from '../utils/format';
+import { HoldingDialog, NewLeadsDialog } from './dashboard/DrillDialogs';
 
 interface OvSeller {
   id: string; name: string; code: string; position: string;
@@ -37,8 +38,6 @@ interface Overview {
 }
 interface FilterOpts { teams: { id: string; name: string }[]; sellers: { id: string; name: string; code: string; teamId: string | null; position: string }[] }
 interface ComplianceRow { name: string; position: string; planned: number; met: boolean }
-interface NewLeadRow { id: string; name: string; type: string; phone: string; email: string; sales: string; status: string; interestedProject: string; registered: string }
-interface HoldingRow { id: string; bookingNo: string; customer: string; phone: string; agency: string; project: string; unit: string; value: number | null; bookingFee: number | null; quota: string; bookingDate: string; sales: string; closer: string }
 interface PlanRow { id: string; date: string; agency: string; seller: string; status: string; reportComplete: boolean; reason: string }
 interface PlanReport {
   id: string; planDate: string; status: string; actionType?: string | null;
@@ -92,11 +91,9 @@ export default function DashboardPage() {
   const [planDrill, setPlanDrill] = useState<{ title: string; rows: PlanRow[] } | null>(null);
   const [report, setReport] = useState<PlanReport | null>(null);
   // New Lead drill (list + inline detail)
-  const [nlDrill, setNlDrill] = useState<{ rows: NewLeadRow[]; loading: boolean } | null>(null);
-  const [nlInfo, setNlInfo] = useState<NewLeadRow | null>(null);
+  const [nlOpen, setNlOpen] = useState(false);
   // Holding drill (list + inline detail)
-  const [holdDrill, setHoldDrill] = useState<{ rows: HoldingRow[]; loading: boolean } | null>(null);
-  const [holdInfo, setHoldInfo] = useState<HoldingRow | null>(null);
+  const [holdOpen, setHoldOpen] = useState(false);
   // Activity breakdown drill
   const [actDrill, setActDrill] = useState(false);
 
@@ -135,16 +132,8 @@ export default function DashboardPage() {
   const openReport = async (planId: string) => {
     try { const r = await api.get<PlanReport>(`/dashboard/plan/${planId}/report`); setReport(r.data); } catch (e) { toast.error(errMsg(e)); }
   };
-  const openNewLeads = async () => {
-    setNlDrill({ rows: [], loading: true });
-    try { const r = await api.get<NewLeadRow[]>(`/dashboard/new-leads?${q()}`); setNlDrill({ rows: r.data ?? [], loading: false }); }
-    catch { setNlDrill({ rows: [], loading: false }); }
-  };
-  const openHolding = async () => {
-    setHoldDrill({ rows: [], loading: true });
-    try { const r = await api.get<HoldingRow[]>(`/dashboard/holding?${scopeQ()}`); setHoldDrill({ rows: r.data ?? [], loading: false }); }
-    catch { setHoldDrill({ rows: [], loading: false }); }
-  };
+  const openNewLeads = () => setNlOpen(true);
+  const openHolding = () => setHoldOpen(true);
 
   const nl = ov?.newLeads;
   const breakdown = nl ? [
@@ -467,100 +456,8 @@ export default function DashboardPage() {
         </DialogContent>
       </Dialog>
 
-      {/* ── New Lead Registered drill: list ── */}
-      <Dialog open={!!nlDrill} onClose={() => setNlDrill(null)} maxWidth="md" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>New Leads Registered ({nlDrill?.rows.length ?? 0})<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography></Typography><Tooltip title="Close"><IconButton onClick={() => setNlDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers sx={{ overflowX: 'auto' }}>
-          {nlDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
-          <Table size="small" stickyHeader>
-            <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Name</TableCell><TableCell>Type</TableCell><TableCell>Registered</TableCell><TableCell>Sales</TableCell><TableCell>Phone</TableCell></TableRow></TableHead>
-            <TableBody>
-              {(nlDrill?.rows ?? []).map((r) => (
-                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setNlInfo(r)}>
-                  <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
-                  <TableCell><Typography variant="caption">{r.type}</Typography></TableCell>
-                  <TableCell><Typography variant="caption" color="text.secondary">{fmtShort(r.registered)}</Typography></TableCell>
-                  <TableCell><Typography variant="caption">{r.sales}</Typography></TableCell>
-                  <TableCell><Typography variant="caption" color="text.secondary">{r.phone || '—'}</Typography></TableCell>
-                </TableRow>
-              ))}
-              {!nlDrill?.loading && (nlDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary', py: 3 }}>No new leads in this range</TableCell></TableRow>}
-            </TableBody>
-          </Table>
-          <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a lead to see its details.</Typography>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── New Lead inline info modal ── */}
-      <Dialog open={!!nlInfo} onClose={() => setNlInfo(null)} maxWidth="xs" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Lead Details</Typography><Tooltip title="Close"><IconButton onClick={() => setNlInfo(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers>
-          {nlInfo && (
-            <Stack spacing={1.25}>
-              <Box><Typography variant="h6" fontWeight={800}>{nlInfo.name}</Typography><Chip size="small" label={nlInfo.type} variant="outlined" sx={{ mt: 0.5 }} /></Box>
-              {([
-                ['Contact', [nlInfo.phone, nlInfo.email].filter(Boolean).join(' · ')],
-                ['Assigned Sales', nlInfo.sales],
-                ['Status', nlInfo.status],
-                ['Interested Project', nlInfo.interestedProject],
-                ['Registered', fmtDate(nlInfo.registered)],
-              ] as [string, string][]).filter(([, v]) => v && v.trim()).map(([lab, v]) => (
-                <Box key={lab}><Typography variant="caption" color="text.secondary" fontWeight={700} display="block">{lab}</Typography><Typography variant="body2">{v}</Typography></Box>
-              ))}
-              <Button component={Link} to={`/customers/${nlInfo.id}`} variant="outlined" size="small" sx={{ alignSelf: 'flex-start', mt: 0.5 }}>→ Open full lead</Button>
-            </Stack>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Holding drill: list ── */}
-      <Dialog open={!!holdDrill} onClose={() => setHoldDrill(null)} maxWidth="md" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deals ({holdDrill?.rows.length ?? 0})<LivePill /></Typography><Tooltip title="Close"><IconButton onClick={() => setHoldDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers sx={{ overflowX: 'auto' }}>
-          {holdDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
-          <Table size="small" stickyHeader>
-            <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Customer</TableCell><TableCell>Agency</TableCell><TableCell>Project</TableCell><TableCell align="right">Value</TableCell><TableCell>Sales</TableCell></TableRow></TableHead>
-            <TableBody>
-              {(holdDrill?.rows ?? []).map((r) => (
-                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setHoldInfo(r)}>
-                  <TableCell sx={{ fontWeight: 600 }}>{r.customer}</TableCell>
-                  <TableCell><Typography variant="caption">{r.agency || '—'}</Typography></TableCell>
-                  <TableCell><Typography variant="caption">{r.project || '—'}</Typography></TableCell>
-                  <TableCell align="right"><Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatMoney(r.value)}</Typography></TableCell>
-                  <TableCell><Typography variant="caption">{r.sales || '—'}</Typography></TableCell>
-                </TableRow>
-              ))}
-              {!holdDrill?.loading && (holdDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary', py: 3 }}>No holding deals</TableCell></TableRow>}
-            </TableBody>
-          </Table>
-          <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a deal to see its details.</Typography>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Holding inline info modal ── */}
-      <Dialog open={!!holdInfo} onClose={() => setHoldInfo(null)} maxWidth="xs" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deal</Typography><Tooltip title="Close"><IconButton onClick={() => setHoldInfo(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers>
-          {holdInfo && (
-            <Stack spacing={1.25}>
-              <Box><Typography variant="h6" fontWeight={800}>{holdInfo.customer}</Typography>{holdInfo.phone && <Typography variant="caption" color="text.secondary">{holdInfo.phone}</Typography>}</Box>
-              {([
-                ['Agency', holdInfo.agency],
-                ['Sales / Closer', [holdInfo.sales, holdInfo.closer].filter(Boolean).join(' / ')],
-                ['Project / Unit', [holdInfo.project, holdInfo.unit].filter(Boolean).join(' · ')],
-                ['Selling Price', holdInfo.value != null ? formatMoney(holdInfo.value) : ''],
-                ['Booking Fee', holdInfo.bookingFee != null ? formatMoney(holdInfo.bookingFee) : ''],
-                ['Quota', holdInfo.quota],
-                ['Stage', 'Holding'],
-                ['Booking Date', holdInfo.bookingDate ? fmtDate(holdInfo.bookingDate) : ''],
-              ] as [string, string][]).filter(([, v]) => v && v.trim()).map(([lab, v]) => (
-                <Box key={lab}><Typography variant="caption" color="text.secondary" fontWeight={700} display="block">{lab}</Typography><Typography variant="body2">{v}</Typography></Box>
-              ))}
-              <Button component={Link} to={`/deals?q=${encodeURIComponent(holdInfo.bookingNo)}`} variant="outlined" size="small" sx={{ alignSelf: 'flex-start', mt: 0.5 }}>→ View on Lead Status board</Button>
-            </Stack>
-          )}
-        </DialogContent>
-      </Dialog>
+      <NewLeadsDialog open={nlOpen} onClose={() => setNlOpen(false)} initialFrom={from} initialTo={to} query={{ team, seller }} />
+      <HoldingDialog open={holdOpen} onClose={() => setHoldOpen(false)} query={{ team, seller }} titleExtra={<LivePill />} />
 
       {/* ── Activity breakdown drill ── */}
       <Dialog open={actDrill} onClose={() => setActDrill(false)} maxWidth="xs" fullWidth>

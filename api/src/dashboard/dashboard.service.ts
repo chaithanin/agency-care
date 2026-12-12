@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
+import { RequestUser } from '../common/current-user.decorator';
+import { maskEmail, maskPhone } from '../events/events.util';
 
 // Outcomes where the rep went/attempted but the visit did NOT succeed (kept out of "Visited Successfully").
 const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'];
@@ -312,8 +314,71 @@ export class DashboardService {
     });
   }
 
+  // ── shared helpers for the two drill dialogs ──
+  /** Roles that may see customer phone/email (everyone who can open the dashboard; others get masked values). */
+  private canSeePii(user?: RequestUser) {
+    if (!user) return true;
+    return ['super_admin', 'admin', 'manager', 'closer'].includes(user.role) || ['super_admin', 'admin', 'manager', 'closer'].includes(user.activeRole);
+  }
+
+  /** Latest sales report text + follow-up plan + fallback contact details per lead (conversation / contact records). */
+  private async leadExtras(leadIds: string[]) {
+    const out = new Map<string, { reportText: string; reportAt: string | null; reportBy: string; followUpPlan: string; followUpDate: string | null; phone: string; email: string }>();
+    if (!leadIds.length) return out;
+    const recs = await this.prisma.customerRecord.findMany({
+      where: { customerLeadId: { in: leadIds }, kind: { in: ['conversation', 'contact'] } },
+      orderBy: { createdAt: 'desc' },
+      select: { customerLeadId: true, kind: true, data: true, createdAt: true, createdById: true, dueDate: true },
+    });
+    const authorIds = [...new Set(recs.map((r) => r.createdById).filter(Boolean) as string[])];
+    const authors = authorIds.length ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true } }) : [];
+    const aName = new Map(authors.map((a) => [a.id, a.name]));
+    const get = (id: string) => {
+      let e = out.get(id);
+      if (!e) { e = { reportText: '', reportAt: null, reportBy: '', followUpPlan: '', followUpDate: null, phone: '', email: '' }; out.set(id, e); }
+      return e;
+    };
+    const t = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+    for (const r of recs) {
+      const e = get(r.customerLeadId);
+      const d = (r.data ?? {}) as Record<string, unknown>;
+      if (r.kind === 'contact') {
+        if (!e.phone) e.phone = t(d.mobile) || t(d.phone);
+        if (!e.email) e.email = t(d.email);
+        continue;
+      }
+      const text = t(d.note) || t(d.description) || t(d.summary) || t(d.callOutcome);
+      if (!e.reportText && text) {
+        e.reportText = text; e.reportAt = r.createdAt.toISOString(); e.reportBy = r.createdById ? (aName.get(r.createdById) ?? '') : '';
+      }
+      if (!e.followUpPlan && !e.followUpDate && (t(d.nextStep) || d.followUpDate || r.dueDate)) {
+        e.followUpPlan = t(d.nextStep);
+        const fd = (d.followUpDate as string | undefined) || (r.dueDate ? r.dueDate.toISOString() : '');
+        e.followUpDate = fd ? new Date(fd).toISOString() : null;
+      }
+    }
+    return out;
+  }
+
+  /** Employee (id, name, photo) keyed by Employee.id or by User.id. */
+  private async sellerCards(ids: string[], by: 'employee' | 'user') {
+    const map = new Map<string, { id: string; name: string; photoUrl: string | null }>();
+    if (!ids.length) return map;
+    const emps = await this.prisma.employee.findMany({
+      where: by === 'employee' ? { id: { in: ids } } : { userId: { in: ids } },
+      select: { id: true, name: true, userId: true, photoUrl: true, user: { select: { photoUrl: true } } },
+    });
+    for (const e of emps) map.set(by === 'employee' ? e.id : (e.userId as string), { id: e.id, name: e.name, photoUrl: e.photoUrl || e.user?.photoUrl || null });
+    return map;
+  }
+
+  private isImported(r: { dataSource?: string | null; venioDealNo?: string | null; importBatchId?: string | null; externalRecordId?: string | null; source?: string | null }) {
+    const ds = r.dataSource ?? 'system';
+    return ds !== 'system' || !!r.venioDealNo || !!r.importBatchId || !!r.externalRecordId || r.source === 'venio';
+  }
+
   // ── New Lead Registered drill (range-driven + scoped) — matches the overview newLeads.total count ──
-  async newLeadsList(fromStr?: string, toStr?: string, team?: string, seller?: string) {
+  async newLeadsList(fromStr?: string, toStr?: string, team?: string, seller?: string, user?: RequestUser) {
     const { d0, dayEnd } = this.bkkDay();
     const from = fromStr ? new Date(fromStr) : d0;
     const to = toStr ? new Date(new Date(toStr).setUTCHours(23, 59, 59, 999)) : dayEnd;
@@ -322,16 +387,21 @@ export class DashboardService {
       where: { createdAt: { gte: from, lte: to }, dataScope: { not: 'legacy' }, ...(filtered ? { ownerIds: { hasSome: empIds } } : {}) },
       orderBy: { createdAt: 'desc' },
       select: {
-        id: true, name: true, leadType: true, onlineChannel: true, phone: true, mobile: true, email: true,
-        ownerIds: true, reportStatus: true, status: true, interestedProjects: true, agencyName: true, createdAt: true,
+        id: true, name: true, leadType: true, onlineChannel: true, phone: true, mobile: true, email: true, nationality: true,
+        ownerIds: true, ownerName: true, reportStatus: true, status: true, interestedProjects: true, agencyId: true, agencyName: true,
+        nextFollowUpAt: true, createdAt: true, dataSource: true, venioDealNo: true, importBatchId: true, externalRecordId: true, source: true,
       },
     });
     const ownerIdSet = new Set<string>();
     for (const r of rows) for (const o of r.ownerIds) ownerIdSet.add(o);
-    const owners = ownerIdSet.size
-      ? await this.prisma.employee.findMany({ where: { id: { in: [...ownerIdSet] } }, select: { id: true, name: true } })
-      : [];
-    const ownerMap = new Map(owners.map((o) => [o.id, o.name]));
+    const [owners, extras] = await Promise.all([
+      this.sellerCards([...ownerIdSet], 'employee'),
+      this.leadExtras(rows.map((r) => r.id)),
+    ]);
+    // Agency-type leads keep their contact details on the Agency record when the lead itself has none.
+    const agIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
+    const ags = agIds.length ? await this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, code: true, name: true, phone: true, email: true } }) : [];
+    const agMap = new Map(ags.map((a) => [a.id, a]));
     const CH_LABEL: Record<string, string> = {
       facebook: 'Facebook', instagram: 'Instagram', google_ads: 'Google Ads', direct_call: 'Direct Call',
       whatsapp: 'WhatsApp', line: 'LINE', line_official: 'LINE Official', tiktok: 'TikTok', telegram: 'Telegram',
@@ -342,46 +412,103 @@ export class DashboardService {
       if (t === 'online') { const c = (ch ?? '').trim(); return c ? `Online · ${CH_LABEL[c] ?? c}` : 'Online'; }
       return 'Unspecified';
     };
-    return rows.map((r) => ({
-      id: r.id, name: r.name, type: typeLabel(r.leadType, r.onlineChannel),
-      phone: r.phone || r.mobile || '', email: r.email || '',
-      sales: r.ownerIds.map((o) => ownerMap.get(o) || '').filter(Boolean).join(', ') || '—',
-      status: r.reportStatus || r.status || '',
-      interestedProject: (r.interestedProjects || []).join(', '),
-      registered: r.createdAt.toISOString(),
-    }));
+    const pii = this.canSeePii(user);
+    return rows.map((r) => {
+      const x = extras.get(r.id);
+      const ag = r.agencyId ? agMap.get(r.agencyId) : undefined;
+      const phone = r.phone || r.mobile || x?.phone || ag?.phone || '';
+      const email = r.email || x?.email || ag?.email || '';
+      const sellers = r.ownerIds.map((o) => owners.get(o)).filter(Boolean) as { id: string; name: string; photoUrl: string | null }[];
+      return {
+        id: r.id, name: r.name, type: typeLabel(r.leadType, r.onlineChannel),
+        phone: pii ? phone : maskPhone(phone), email: pii ? email : maskEmail(email),
+        nationality: r.nationality || '',
+        agency: ag ? `${ag.code ? ag.code + ' ' : ''}${ag.name}`.trim() : (r.agencyName || ''), agencyId: r.agencyId || null,
+        sales: sellers.map((s) => s.name).join(', ') || r.ownerName || '—',
+        sellers,
+        status: r.reportStatus || r.status || '',
+        followUpPlan: x?.followUpPlan || '',
+        followUpDate: (r.nextFollowUpAt ?? (x?.followUpDate ? new Date(x.followUpDate) : null))?.toISOString() ?? null,
+        reportText: x?.reportText || '', reportAt: x?.reportAt ?? null, reportBy: x?.reportBy || '',
+        origin: this.isImported(r) ? 'imported' : 'manual',
+        interestedProject: (r.interestedProjects || []).join(', '),
+        registered: r.createdAt.toISOString(),
+      };
+    });
   }
 
   // ── Holding drill (live + scoped) — matches the overview holdings count (Booking.status='holding') ──
-  async holdingList(team?: string, seller?: string) {
+  async holdingList(team?: string, seller?: string, user?: RequestUser, fromStr?: string, toStr?: string) {
     const { userIds, filtered } = await this.scope(team, seller);
     const scopeUser = filtered ? { in: userIds } : undefined;
+    const dateWhere = fromStr || toStr
+      ? { bookingDate: { ...(fromStr ? { gte: new Date(fromStr) } : {}), ...(toStr ? { lte: new Date(toStr) } : {}) } }
+      : {};
     const rows = await this.prisma.booking.findMany({
-      where: { ...HOLDING_WHERE, ...(filtered ? { saleId: scopeUser } : {}) },
+      where: { ...HOLDING_WHERE, deletedAt: null, ...dateWhere, ...(filtered ? { saleId: scopeUser } : {}) },
       orderBy: { bookingDate: 'desc' },
       select: {
         id: true, bookingNo: true, dealName: true, customerName: true, customerPhone: true,
         agencyId: true, projectName: true, roomType: true, unit: true, building: true, floor: true,
         sellingPrice: true, bookingFee: true, quotaCategory: true, bookingDate: true, saleId: true, closerId: true,
+        leadId: true, status: true, subStatus: true, reportStatus: true, nextFollowUpAt: true, expireDate: true, paymentDeadlineAt: true,
+        objection: true, note: true, source: true, venioDealNo: true, dataSource: true, importBatchId: true, externalRecordId: true,
       },
     });
     const agencyIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
     const userIdSet = [...new Set(rows.flatMap((r) => [r.saleId, r.closerId]).filter(Boolean) as string[])];
-    const [agencies, users] = await Promise.all([
+    const leadIds = [...new Set(rows.map((r) => r.leadId).filter(Boolean) as string[])];
+    const [agencies, users, cards, leads, extras] = await Promise.all([
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, code: true, name: true } }) : Promise.resolve([] as { id: string; code: string; name: string }[]),
-      userIdSet.length ? this.prisma.user.findMany({ where: { id: { in: userIdSet } }, select: { id: true, name: true } }) : Promise.resolve([] as { id: string; name: string }[]),
+      userIdSet.length ? this.prisma.user.findMany({ where: { id: { in: userIdSet } }, select: { id: true, name: true, photoUrl: true } }) : Promise.resolve([] as { id: string; name: string; photoUrl: string | null }[]),
+      this.sellerCards(userIdSet, 'user'),
+      leadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true, phone: true, mobile: true, email: true, nationality: true } }) : Promise.resolve([]),
+      this.leadExtras(leadIds),
     ]);
-    const agMap = new Map(agencies.map((a) => [a.id, `${a.code ? a.code + ' ' : ''}${a.name}`.trim()]));
-    const uMap = new Map(users.map((u) => [u.id, u.name]));
+    const agMap = new Map(agencies.map((a) => [a.id, a]));
+    const uMap = new Map(users.map((u) => [u.id, u]));
+    const leadMap = new Map(leads.map((l) => [l.id, l]));
+    const stages = await this.prisma.dealStage.findMany({ select: { key: true, label: true } });
+    const stageLabel = new Map(stages.map((s) => [s.key, s.label]));
     const unitStr = (r: (typeof rows)[number]) => [r.roomType, [r.building, r.floor, r.unit].filter(Boolean).join('/')].filter(Boolean).join(' · ');
-    return rows.map((r) => ({
-      id: r.id, bookingNo: r.bookingNo,
-      customer: r.customerName || r.dealName || r.bookingNo, phone: r.customerPhone || '',
-      agency: r.agencyId ? (agMap.get(r.agencyId) || '') : '',
-      project: r.projectName || '', unit: unitStr(r),
-      value: r.sellingPrice ?? null, bookingFee: r.bookingFee ?? null,
-      quota: r.quotaCategory || '', bookingDate: r.bookingDate ? r.bookingDate.toISOString().slice(0, 10) : '',
-      sales: r.saleId ? (uMap.get(r.saleId) || '') : '', closer: r.closerId ? (uMap.get(r.closerId) || '') : '',
-    }));
+    const pii = this.canSeePii(user);
+    const now = Date.now();
+    const out = rows.map((r) => {
+      const lead = r.leadId ? leadMap.get(r.leadId) : undefined;
+      const x = r.leadId ? extras.get(r.leadId) : undefined;
+      const ag = r.agencyId ? agMap.get(r.agencyId) : undefined;
+      const sale = r.saleId ? uMap.get(r.saleId) : undefined;
+      // The booking's own phone is often blank (it is typed on the lead) — fall back to the linked customer.
+      const phone = r.customerPhone || lead?.phone || lead?.mobile || x?.phone || '';
+      const email = lead?.email || x?.email || '';
+      // Deadline: the explicit payment deadline; older deals fall back to their Expected Close Date (end of that day, Bangkok).
+      const deadline = r.paymentDeadlineAt ?? (r.expireDate ? new Date(r.expireDate.getTime() + (23 * 60 + 59) * 60000 - 7 * 3600000) : null);
+      const msLeft = deadline ? deadline.getTime() - now : null;
+      const followAt = r.nextFollowUpAt ?? (x?.followUpDate ? new Date(x.followUpDate) : null);
+      const card = r.saleId ? cards.get(r.saleId) : undefined;
+      return {
+        id: r.id, bookingNo: r.bookingNo,
+        customer: r.customerName || lead?.name || r.dealName || r.bookingNo,
+        phone: pii ? phone : maskPhone(phone), email: pii ? email : maskEmail(email),
+        nationality: lead?.nationality || '',
+        leadId: r.leadId || null,
+        agency: ag ? `${ag.code ? ag.code + ' ' : ''}${ag.name}`.trim() : '', agencyId: ag?.id ?? null,
+        project: r.projectName || '', unit: unitStr(r),
+        value: r.sellingPrice ?? null, bookingFee: r.bookingFee ?? null,
+        quota: r.quotaCategory || '', bookingDate: r.bookingDate ? r.bookingDate.toISOString().slice(0, 10) : '',
+        sales: sale?.name || '', saleEmployeeId: card?.id ?? null, salePhoto: card?.photoUrl ?? sale?.photoUrl ?? null,
+        closer: r.closerId ? (uMap.get(r.closerId)?.name || '') : '',
+        stage: r.status, stageLabel: stageLabel.get(r.status) ?? r.status, subStatus: r.subStatus || 'holding',
+        reportStatus: r.reportStatus || '',
+        followUpPlan: x?.followUpPlan || r.objection || '', followUpDate: followAt?.toISOString() ?? null,
+        reportText: x?.reportText || r.note || '', reportAt: x?.reportAt ?? null, reportBy: x?.reportBy || '',
+        paymentDeadline: deadline?.toISOString() ?? null,
+        deadlineSource: r.paymentDeadlineAt ? 'payment' : (r.expireDate ? 'expected_close' : null),
+        msLeft, overdue: msLeft != null && msLeft < 0,
+        followUpOverdue: !!followAt && followAt.getTime() < now,
+        origin: this.isImported(r) ? 'imported' : 'manual',
+      };
+    });
+    return out;
   }
 }

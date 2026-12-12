@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { DashboardService } from './dashboard.service';
 import { Roles } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 @Roles('admin', 'closer')
 @Controller('dashboard')
@@ -51,21 +52,25 @@ export class DashboardController {
   // New Lead Registered drill — list of leads behind the box (range + scope)
   @Get('new-leads')
   newLeads(
+    @CurrentUser() user: RequestUser,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('team') team?: string,
     @Query('seller') seller?: string,
   ) {
-    return this.service.newLeadsList(from, to, team, seller);
+    return this.service.newLeadsList(from, to, team, seller, user);
   }
 
   // Holding drill — list of holding deals behind the box (live + scope)
   @Get('holding')
   holding(
+    @CurrentUser() user: RequestUser,
     @Query('team') team?: string,
     @Query('seller') seller?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
-    return this.service.holdingList(team, seller);
+    return this.service.holdingList(team, seller, user, from, to);
   }
 
   @Get('today-plans')
