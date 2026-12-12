@@ -5,7 +5,7 @@ import { TaskService } from '../../src/task/task.service';
 import { HelpTaskLinkService } from '../../src/help-request/help-task-link.service';
 import { ManagementService } from '../../src/management/management.service';
 import {
-  MANAGEMENT_FLOW_TAGS, allowedStatuses, canChangeTask, fieldRefusal, managedIn, statusChangeRefusal,
+  MANAGEMENT_FLOW_TAGS, REPORT_FLOW_TAGS, allowedStatuses, canChangeTask, fieldRefusal, managedIn, statusChangeRefusal,
 } from '../../src/task/task-edit.rules';
 
 /**
@@ -127,7 +127,7 @@ function world(tasks: Row[], requests: Row[] = []) {
   const tasks2 = new TaskService(prisma as never, { get: () => undefined } as never, workflow as never,
     audit as never, messaging as never, notif as never, gate as never, link);
   const mgmt = new ManagementService(prisma as never, notif as never, {} as never, link);
-  return { prisma, svc: tasks2, mgmt, workflow, task: (id: string) => prisma.task.rows.find((r: Row) => r.id === id) };
+  return { prisma, audit, svc: tasks2, mgmt, workflow, task: (id: string) => prisma.task.rows.find((r: Row) => r.id === id) };
 }
 
 const plain = (over: Row = {}): Row => ({
@@ -154,13 +154,46 @@ describe('the transition rules', () => {
   });
   it('a Management-assigned task is moved only on its Management page, whatever its status', () => {
     expect(MANAGEMENT_FLOW_TAGS).toEqual(expect.arrayContaining(['verify_payment', 'general', 'follow_up_customer']));
+    expect(REPORT_FLOW_TAGS).not.toContain('general');
     for (const status of ['pending', 'in_progress', 'waiting', 'done', 'cancelled']) {
       expect(allowedStatuses({ status, tag: 'verify_payment' })).toEqual([]);
       expect(statusChangeRefusal({ status, tag: 'verify_payment' }, status === 'done' ? 'pending' : 'done')).toMatch(/Management page/);
     }
-    expect(managedIn({ tag: 'general' })).toBe('management');
+    expect(managedIn({ tag: 'general', type: 'manual' })).toBeNull(); // a General task has no report to hand in
+    expect(managedIn({ tag: 'follow_up_customer', type: 'manual' })).toBe('management');
     // a deal follow-up shares the tag 'followup' with the Management board, but has no approval step
     expect(managedIn({ tag: 'followup' })).toBeNull();
+  });
+  it('an auto-made task (meeting invitation / reminder, tag general) is closed by the person on it, even when overdue', () => {
+    const meeting = { tag: 'general', type: 'auto', sourceType: 'meeting_attend' };
+    expect(managedIn(meeting)).toBeNull();
+    for (const status of ['pending', 'overdue', 'in_progress', 'waiting']) {
+      expect(allowedStatuses({ status, ...meeting })).toEqual(expect.arrayContaining(['done']));
+      expect(statusChangeRefusal({ status, ...meeting }, 'done')).toBeNull();
+    }
+    expect(allowedStatuses({ status: 'pending', ...meeting })).toEqual(expect.arrayContaining(['in_progress', 'done']));
+    // an auto task is never a report-flow task, whatever its tag
+    expect(managedIn({ tag: 'follow_up_customer', type: 'auto' })).toBeNull();
+  });
+  it('a General Management task (an announcement) is completed by its responsible person; a report-flow one is not', () => {
+    const announcement = { tag: 'general', type: 'manual' };
+    for (const status of ['pending', 'overdue', 'in_progress']) expect(allowedStatuses({ status, ...announcement })).toContain('done');
+    expect(allowedStatuses({ status: 'in_progress', tag: 'verify_payment', type: 'manual' })).toEqual([]);
+  });
+  it('Management may close or cancel a report-flow task straight away (the approval), but the person on it may not', () => {
+    const visit = { tag: 'schedule_visit', type: 'manual' };
+    for (const status of ['pending', 'overdue', 'in_progress', 'waiting']) {
+      expect(allowedStatuses({ status: 'submitted', ...visit }, { manager: true })).toEqual([]); // approved with Approve
+      expect(allowedStatuses({ status, ...visit }, { manager: true })).toEqual(['done', 'cancelled']);
+      expect(statusChangeRefusal({ status, ...visit }, 'done', null, { manager: true })).toBeNull();
+      expect(statusChangeRefusal({ status, ...visit }, 'done')).toMatch(/Management page/);
+    }
+    expect(statusChangeRefusal({ status: 'overdue', ...visit }, 'cancelled', '', { manager: true })).toMatch(/reason/);
+    expect(allowedStatuses({ status: 'done', ...visit }, { manager: true })).toEqual([]);
+  });
+  it('the tag of a General task may be changed; a report-flow task keeps its type', () => {
+    expect(fieldRefusal(MAX as never, { status: 'pending', tag: 'general', type: 'auto' }, { tag: 'followup' })).toBeNull();
+    expect(fieldRefusal(MAX as never, { status: 'pending', tag: 'verify_payment', type: 'manual' }, { tag: 'general' })).toMatch(/cannot be changed/);
   });
   it('a help-request task only moves forward, and is not cancelled or reopened here', () => {
     expect(managedIn({ tag: 'help_request' })).toBe('help_request');
@@ -297,6 +330,33 @@ describe('PATCH /tasks/:id', () => {
       // the classic mix-up: the task's lead column compared to the caller's user id
       const w = world([plain({ assignedToId: 'u-hana', assigneeIds: ['u-hana'] })]);
       await expect(w.svc.update(HANA, 'T', { status: 'done' } as never)).rejects.toBeInstanceOf(ForbiddenException);
+    });
+  });
+
+  describe('closing an overdue task (owner, 2026-12-12)', () => {
+    const meeting = { tag: 'general', type: 'auto', sourceType: 'meeting_attend', sourceId: 'm1', status: 'overdue' };
+    it('the person on an auto meeting task sets it Done or In Progress themselves, with a note, and the audit says so', async () => {
+      const w = world([plain(meeting), plain({ ...meeting, id: 'T2' })]);
+      await expect(w.svc.update(SAM, 'T', { status: 'done', reason: 'Joined, agenda sent' } as never)).resolves.toBeDefined();
+      expect(w.task('T')).toMatchObject({ status: 'done', reason: 'Joined, agenda sent' });
+      expect(w.task('T').doneAt).toBeTruthy();
+      expect(w.audit.log).toHaveBeenCalledWith('u-sam', 'update', 'task', 'T', expect.objectContaining({ changes: expect.arrayContaining(['status']) }));
+      await expect(w.svc.update(SAM, 'T2', { status: 'in_progress' } as never)).resolves.toBeDefined();
+    });
+    it('the bulk close takes auto meeting tasks along, and the row offers Done', async () => {
+      const w = world([plain(meeting), plain({ ...meeting, id: 'T2' })]);
+      const res = await w.svc.bulkStatus(SAM, { ids: ['T', 'T2'], status: 'done' });
+      expect(res).toMatchObject({ changed: 2, refused: [] });
+      const rows = (await world([plain(meeting)]).svc.list(SAM, {})) as Row[];
+      expect(rows[0]).toMatchObject({ managedIn: null, allowedStatuses: expect.arrayContaining(['done']) });
+    });
+    it('a report-flow Management task: the person on it is still refused, a manager closes it and that is the approval', async () => {
+      const visit = { id: 'V', tag: 'schedule_visit', type: 'manual', status: 'overdue' };
+      const w = world([plain(visit)]);
+      await expect(w.svc.update(SAM, 'V', { status: 'done' } as never)).rejects.toThrow(/Management page/);
+      await expect(w.svc.update(MAX, 'V', { status: 'done', reason: 'Closed by manager' } as never)).resolves.toBeDefined();
+      expect(w.task('V')).toMatchObject({ status: 'done', approvedById: 'u-max' });
+      expect(w.task('V').approvedAt).toBeTruthy();
     });
   });
 

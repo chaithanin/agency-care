@@ -31,7 +31,7 @@ interface Detail extends Pick<TaskRow, 'firstDue' | 'lastWritten' | 'theirLast'>
   isRecurring?: boolean; recurringFreq?: string | null; recurringUntil?: string | null;
   followUps?: number; commentCount?: number; lastReminderAt?: string | null;
   waitingFor?: HubTask['waitingFor']; customer?: HubTask['customer'];
-  canEdit?: boolean; nextStatuses?: string[];
+  canEdit?: boolean; nextStatuses?: string[]; reportFlow?: boolean;
   /** 'private': seen only by `privateTo` and the people on it (components/task/TaskVisibility.tsx). */
   visibility?: string; privateTo?: string[]; canSetVisibility?: boolean;
   report?: Rpt | null;
@@ -343,7 +343,7 @@ export default function TaskDetailPage() {
             <Button fullWidth variant="contained" sx={bigBtn} disabled={busy}
               onClick={() => act('start', {}, 'Work started. Good luck!')}>Start working</Button>
           )}
-          {(t.status === 'in_progress' || t.status === 'waiting') && (
+          {(t.status === 'in_progress' || t.status === 'waiting') && t.reportFlow !== false && (
             <>
               {/* Step 3 — Sales รายงานผล (บังคับก่อน submit) */}
               <Paper ref={reportRef} id="report" variant="outlined" sx={{ p: 2, scrollMarginTop: 72 }}>
