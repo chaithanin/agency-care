@@ -5,6 +5,13 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Data notice: a large ATTENTION sign above the card
+
+- The owner asked on 2026-12-12 for a large "Attention" message above the daily data-property warning.
+  - A red ATTENTION sign with a warning icon now sits on the dimmed screen above the card (`web/src/components/DataNoticeGate.tsx`, `AttentionPaper`).
+  - The card, its words and its one button are unchanged. On a short window the card's text scrolls and the sign stays visible.
+- `NOTICE_VERSION` is now `data-property-v3-2026-12-12`, as the screen's words changed. Only the version stored with each acceptance changes; nobody is asked again the same day.
+
 ## Unreleased — Events: English LINE replies with only the registration link, and English staff pages
 
 - **LINE replies:** the user asked on 2026-12-12 that the Events LINE replies be English and carry only the registration link, not a link to the app.
