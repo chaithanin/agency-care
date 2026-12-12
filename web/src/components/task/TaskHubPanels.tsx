@@ -147,6 +147,9 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
   const [form, setForm] = useState({ title: '', description: '', dueDate: '', dueTime: '', priority: 'medium', customerName: '', visibility: 'managers' as TaskVisibility });
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState('');
+  // Done asks for an optional completion note (kept in the history), so it is one click + Enter
+  const [doneOpen, setDoneOpen] = useState(false);
+  const [doneNote, setDoneNote] = useState('');
   const next = t.nextStatuses ?? [];
 
   const edit = () => {
@@ -174,7 +177,7 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
     try {
       await api.patch(`/tasks/${t.id}`, { status, ...(why ? { reason: why } : {}) });
       toast.success(`Status: ${STATUS_WORDS[status] ?? status}`);
-      setCancelOpen(false); onChanged();
+      setCancelOpen(false); setDoneOpen(false); setDoneNote(''); onChanged();
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
 
@@ -186,11 +189,23 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
         {next.length > 0 && <Typography sx={{ ml: 1 }} color="text.secondary" fontWeight={700}>Move to:</Typography>}
         {next.map((s) => (
           <Button key={s} variant={s === 'done' ? 'contained' : 'outlined'} color={STATUS_COLOR[s] ?? 'inherit'} disabled={busy}
-            onClick={() => (s === 'cancelled' ? (setReason(''), setCancelOpen(true)) : move(s))} sx={{ fontWeight: 800 }}>
-            {STATUS_WORDS[s] ?? s}
+            onClick={() => (s === 'cancelled' ? (setReason(''), setCancelOpen(true)) : s === 'done' ? (setDoneNote(''), setDoneOpen(true)) : move(s))} sx={{ fontWeight: 800 }}>
+            {s === 'done' ? 'Complete / Done' : STATUS_WORDS[s] ?? s}
           </Button>
         ))}
       </Stack>
+
+      <Dialog open={doneOpen} onClose={() => !busy && setDoneOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Complete this task?</DialogTitle>
+        <DialogContent dividers>
+          <TextField autoFocus fullWidth multiline minRows={2} label="Completion note (optional)" value={doneNote}
+            onChange={(e) => setDoneNote(e.target.value)} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDoneOpen(false)} disabled={busy}>Back</Button>
+          <Button color="success" variant="contained" disabled={busy} onClick={() => move('done', doneNote.trim() || undefined)}>Mark as done</Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={open} onClose={() => !busy && setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>Edit the task</DialogTitle>

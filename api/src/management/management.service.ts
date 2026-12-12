@@ -20,7 +20,7 @@ import { AGENCY_REQUEST_TASK_TAG } from '../agency-request-task/agency-request-t
 import { EXPENSE_TASK_TAG } from '../expenses/expense-task-link.rules';
 import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
 import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } from '../task/task-overdue.rules';
-import { allowedStatuses, canChangeTask, mayOpenTask } from '../task/task-edit.rules';
+import { allowedStatuses, canChangeTask, managedIn, mayOpenTask } from '../task/task-edit.rules';
 import { TEAM_REQUEST_WHERE, isTeamRequestTask } from '../task/agency-team-request.rules';
 import { NOT_PRIVATE, maySeeTask, maySetVisibility, cannotBePrivate, privateOwnerFor, seenBy, taskViewer, visibilityOf } from '../task/task-private.rules';
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
@@ -418,7 +418,9 @@ export class ManagementService {
       // (the Tasks module's own rules - task-edit.rules.ts - so both pages refuse the same things)
       canEdit: canChangeTask(user, await this.actorOf(user), t as never),
       ...(await this.visibilityFor(user, t)),
-      nextStatuses: allowedStatuses(t as never),
+      nextStatuses: allowedStatuses(t as never, { manager: this.isManager(user) }),
+      // false for a General or auto-made task: nothing to report, the person on it just completes it
+      reportFlow: managedIn(t as never) === 'management',
       description: t.description, checklist: (t.checklist as any) ?? [], report: (t.report as any) ?? null, agencyName: t.agency?.name ?? null,
       assigneeId: t.assignedTo?.id,
       assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position),
