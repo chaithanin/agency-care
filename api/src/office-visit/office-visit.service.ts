@@ -13,6 +13,7 @@ import { ambiguityMessage, dealToSync, syncAuditNote } from './deal-sync.rules';
 import { UnitHoldService } from '../deals/unit-hold.service';
 import { CheckedFollowUp, FollowUpOf, SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 import { mayOpenOfficeVisit } from './office-visit-access';
+import { OFFICE_VISIT_MAX_PHOTOS, cleanAttachedPhoto } from './visit-photos.rules';
 import { dayText, timeText, visitFollowUpStep } from './visit-follow-up.rules';
 import { activityScope, closerFor } from './activity-scope';
 import { RequestUser } from '../common/current-user.decorator';
@@ -694,6 +695,47 @@ export class OfficeVisitService {
     const photos = Array.isArray(visit?.photos) ? (visit!.photos as Record<string, unknown>[]) : [];
     const hit = photos.find((p) => p?.path === path || p?.url === path);
     return hit ? { name: typeof hit.name === 'string' ? hit.name : undefined } : null;
+  }
+
+  /**
+   * Add one photo, already stored by `POST /visit-records/photos`, to a visit — the Visits page's
+   * "Add photo" (2026-12-12). Its own write rather than the edit form's `PATCH`: that save re-derives
+   * the report status and the follow-up from the whole form, which a photo must not touch.
+   *
+   * Who may: whoever may open and edit the visit (`mayOpenOfficeVisit`, the rule `update` asks). The
+   * append is ONE statement, so two photos added at the same moment are both kept, the limit of the
+   * forms holds, and the same photo sent twice is stored once.
+   */
+  async attachPhoto(id: string, user: RequestUser, body: unknown) {
+    assertInternal(user, 'Visits');
+    const clean = cleanAttachedPhoto(body);
+    if ('error' in clean) throw new BadRequestException(clean.error);
+    const row = await this.db.officeVisit.findUnique({
+      where: { id }, select: { id: true, createdById: true, saleId: true, saleIds: true, deletedAt: true, agencyId: true },
+    });
+    if (!row) throw new NotFoundException('Office visit not found');
+    if (row.deletedAt) throw new BadRequestException('This office visit was deleted and can no longer be edited');
+    await this.assertOfficeVisitAccess(row, user.id, user.role);
+
+    const photo = { ...clean.photo, addedAt: new Date().toISOString(), addedById: user.id };
+    const asArray = `CASE WHEN jsonb_typeof("photos") = 'array' THEN "photos" ELSE '[]'::jsonb END`;
+    const added = await this.db.$executeRawUnsafe(
+      `UPDATE "office_visits" SET "photos" = ${asArray} || $1::jsonb, "updated_at" = now()
+       WHERE "id" = $2 AND "deleted_at" IS NULL
+         AND jsonb_array_length(${asArray}) < $3
+         AND NOT (${asArray} @> $4::jsonb)`,
+      JSON.stringify([photo]), id, OFFICE_VISIT_MAX_PHOTOS, JSON.stringify([{ path: photo.path }]),
+    );
+    const after = await this.db.officeVisit.findUnique({ where: { id }, select: { photos: true } });
+    const photos = Array.isArray(after?.photos) ? after!.photos as Record<string, unknown>[] : [];
+    if (!added) {
+      // nothing written: already on the visit (fine, it is there), or the visit is full
+      if (photos.some((p) => p?.path === photo.path)) return { photos, photoCount: photos.length };
+      throw new BadRequestException(`A visit holds up to ${OFFICE_VISIT_MAX_PHOTOS} photos. Remove one in the visit before adding another.`);
+    }
+    this.realtime.emitChange('appointments', { agencyId: row.agencyId ?? undefined });
+    void this.audit.log(user.id, 'update', 'office_visit', id, { changes: ['photos'], note: 'photo added', via: 'visits_page' });
+    return { photos, photoCount: photos.length };
   }
 
   async create(userId: string, dto: any, user?: RequestUser) {

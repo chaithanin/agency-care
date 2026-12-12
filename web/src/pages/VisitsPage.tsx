@@ -8,13 +8,15 @@ import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import { api, errMsg } from '../api/client';
-import { EARLIER_VISIT_TYPES, VISIT_TYPE_LABEL, visitsApi, type VisitRecord } from '../api/visits';
+import { EARLIER_VISIT_TYPES, VISIT_TYPE_LABEL, visitsApi, type VisitPhoto, type VisitRecord } from '../api/visits';
 import { useAuth } from '../auth/AuthContext';
 import AddVisitDialog from '../components/AddVisitDialog';
 import VisitTypeChip from '../components/VisitTypeChip';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
-import PhotoLightbox, { PhotoPill } from '../components/PhotoLightbox';
+import PhotoLightbox from '../components/PhotoLightbox';
+import VisitPhotoCell from '../components/VisitPhotoCell';
+import StaffName from '../components/StaffName';
 import TablePager from '../components/TablePager';
 import WrittenReport from '../components/WrittenReport';
 import { useDebounced } from '../hooks/useDebounced';
@@ -24,6 +26,7 @@ import { formatDate } from '../utils/format';
 import { phoneCards } from '../utils/phoneCards';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import { REPORT_TYPES } from '../utils/reportTypes';
+import { photoKey, uniquePhotos } from '../utils/visitPhotos';
 
 // Phase 4 — Visits: one record set for the whole system.
 //
@@ -51,7 +54,34 @@ export default function VisitsPage() {
   const [from, setFrom] = useState(params.get('from') ?? '');
   const [to, setTo] = useState(params.get('to') ?? '');
   const [adding, setAdding] = useState(false);
-  const [viewing, setViewing] = useState<VisitRecord | null>(null);
+  // the row whose photos are open, and at which one (2026-12-12: a thumbnail opens its own photo)
+  const [viewing, setViewing] = useState<{ row: VisitRecord; index: number } | null>(null);
+
+  // Private photos (office visits, a plan's files) are fetched with the token once and kept as blob
+  // urls while the page is open, so paging back and forth does not fetch them again.
+  const thumbs = useRef(new Map<string, Promise<string>>());
+  useEffect(() => () => {
+    const kept = thumbs.current;
+    kept.forEach((p) => { void p.then((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u); }).catch(() => undefined); });
+    kept.clear();
+  }, []);
+  const resolvePhoto = useCallback((visitId: string, photo: VisitPhoto) => {
+    const key = `${visitId}|${photoKey(photo)}`;
+    let got = thumbs.current.get(key);
+    if (!got) {
+      got = visitsApi.photoUrl(visitId, photo);
+      // a failure is not kept: the next look tries again
+      got.catch(() => thumbs.current.delete(key));
+      thumbs.current.set(key, got);
+    }
+    return got;
+  }, []);
+  // A row whose photos were just added: replaced in place, so the page stays where it is.
+  const replaceRow = useCallback((next: VisitRecord) => {
+    const before = rows.find((r) => r.source === next.source && r.id === next.id);
+    if (before && !before.photoCount && next.photoCount) setCounts((c) => ({ ...c, withPhotos: c.withPhotos + 1 }));
+    setRows((all) => all.map((r) => (r.source === next.source && r.id === next.id ? next : r)));
+  }, [rows]);
 
   const [agencies, setAgencies] = useState<Opt[]>([]);
   const [projects, setProjects] = useState<Opt[]>([]);
@@ -210,12 +240,25 @@ export default function VisitsPage() {
                   <TableCell>
                     <VisitTypeChip record={r} />
                   </TableCell>
-                  <TableCell>{r.by ?? '—'}</TableCell>
+                  <TableCell>
+                    {/* the person with their face (2026-12-12); a plan also says who entered it */}
+                    <StaffName name={r.by} userId={r.byUserId} employeeId={r.byEmployeeId} />
+                    {r.plannedBy && (
+                      <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5, display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                        Planned by{' '}
+                        {r.plannedBy.system
+                          ? 'System'
+                          : <StaffName name={r.plannedBy.name} userId={r.plannedBy.userId} inline size={18} variant="caption" />}
+                      </Typography>
+                    )}
+                  </TableCell>
                   <TableCell>{r.agencyName ?? '—'}{r.agentName ? ` · ${r.agentName}` : ''}</TableCell>
                   <TableCell>{r.customerName ?? '—'}</TableCell>
                   <TableCell>{r.projectName ?? '—'}{r.unitNo ? ` · ${r.unitNo}` : ''}</TableCell>
                   <TableCell><WrittenReport text={r.written} query={search} empty="—" /></TableCell>
-                  <TableCell><PhotoPill count={r.photoCount} onClick={() => setViewing(r)} /></TableCell>
+                  <TableCell>
+                    <VisitPhotoCell row={r} resolve={resolvePhoto} onOpen={(index) => setViewing({ row: r, index })} onChanged={replaceRow} />
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -226,10 +269,11 @@ export default function VisitsPage() {
 
       <AddVisitDialog open={adding} onCancel={() => setAdding(false)} onSaved={() => { setAdding(false); void load(); }} />
 
+      {/* opened at the photo that was clicked, full size */}
       <PhotoLightbox
-        open={!!viewing} visitId={viewing?.id ?? ''} photos={viewing?.photos ?? []}
+        open={!!viewing} visitId={viewing?.row.id ?? ''} photos={uniquePhotos(viewing?.row.photos)} startIndex={viewing?.index ?? 0}
         canDownload={canDownload}
-        title={viewing ? `${viewing.visitTypeLabel} · ${viewing.agencyName ?? viewing.customerName ?? ''}` : undefined}
+        title={viewing ? `${viewing.row.visitTypeLabel} · ${viewing.row.agencyName ?? viewing.row.customerName ?? ''}` : undefined}
         onClose={() => setViewing(null)}
       />
     </Box>

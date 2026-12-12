@@ -155,7 +155,7 @@ export class SellerFollowUpService {
           nextRingAt: ringTime(dueAt), ringCount: 0, lastRungAt: null, answeredAt: null, closedAt: null,
         },
       });
-      const plan = await this.placePlan(tx, row, of, choice, day);
+      const plan = await this.placePlan(tx, row, of, choice, day, actorId);
       const taskId = await this.placeTask(tx, row, of, { title, day, time: choice.time, planId: plan?.id ?? null, actorId, now });
       const followUpTaskId = await this.placeFollowUpTask(tx, row, of, { title, day, actorId });
       await tx.sellerFollowUp.update({ where: { id: row.id }, data: { planId: plan?.id ?? null, taskId, followUpTaskId } });
@@ -169,7 +169,7 @@ export class SellerFollowUpService {
     this.changed(placed.planId, of.agencyId);
   }
 
-  private async placePlan(tx: Prisma.TransactionClient, row: SellerFollowUp, of: FollowUpOf, choice: FollowUpChoice, day: Date) {
+  private async placePlan(tx: Prisma.TransactionClient, row: SellerFollowUp, of: FollowUpOf, choice: FollowUpChoice, day: Date, actorId?: string) {
     if (!of.agencyId || !of.employeeId) return null; // an activity needs an agency and a seller
     const shape = followUpPlanShape(choice.type);
     const was = await this.planOf(tx, row.planId);
@@ -186,6 +186,8 @@ export class SellerFollowUpService {
       data: {
         ...fields, agencyId: of.agencyId, purpose: of.purpose ?? [],
         note: `Follow-up: ${nextActionLabel(choice.type)}${next ? `. ${next}` : ''}`,
+        // the person who saved the report set this follow-up (2026-12-12)
+        createdById: actorId ?? null,
       },
       select: { id: true },
     });

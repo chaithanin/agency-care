@@ -313,7 +313,8 @@ export class AssignmentPlanService {
         // ลบ visit plan เก่าที่ auto-gen จาก assignment สำหรับเดือนนี้ (pending)
         await tx.visitPlan.deleteMany({ where: { note: { contains: autoNote }, status: 'pending' } });
         if (visitPlanData.length > 0) {
-          await tx.visitPlan.createMany({ data: visitPlanData });
+          // the person who asked for the month's plans entered them (2026-12-12)
+          await tx.visitPlan.createMany({ data: visitPlanData.map((vp) => ({ ...vp, createdById: user.id })) });
           const taskData = visitPlanData.map((vp) => ({
             id: randomUUID(),
             title: 'Visit Scheduled',
@@ -539,7 +540,8 @@ export class AssignmentPlanService {
       });
       // สร้าง VisitPlan ใหม่จากแผน
       if (visitPlanData.length > 0) {
-        await tx.visitPlan.createMany({ data: visitPlanData });
+        // the publisher entered them (2026-12-12)
+        await tx.visitPlan.createMany({ data: visitPlanData.map((vp) => ({ ...vp, createdById: user.id })) });
       }
 
       // สร้าง Task records สำหรับแต่ละ sales (งานที่ sales จะเห็น)

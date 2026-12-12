@@ -70,6 +70,15 @@ export class VisitRecordsController {
   }
 
   /**
+   * Put a photo stored by `POST photos` onto an office visit — the Visits page's "Add photo"
+   * (2026-12-12). Only someone who may edit the visit, and only a photo: see OfficeVisitService.attachPhoto.
+   */
+  @Post(':visitId/photos/attach')
+  attachPhoto(@CurrentUser() user: RequestUser, @Param('visitId') visitId: string, @Body() body: unknown) {
+    return this.visits.attachPhoto(visitId, user, body);
+  }
+
+  /**
    * Serve one private photo. The path is checked against the visit that claims it, so a path cannot
    * be guessed from another record, and `download` is refused rather than merely hidden.
    */
