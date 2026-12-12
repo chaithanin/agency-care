@@ -160,7 +160,8 @@ function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen
         ? `${plural(r.callsWeMadeBreakdown.callTextActivities, 'Call / Text activity', 'Call / Text activities')} + ${plural(r.callsWeMadeBreakdown.phoneCalls, 'phone call')}`
         : 'Recorded Call / Text activities',
       tip: r.phoneCallsBasis,
-      open: () => onOpen('Activity', ['visit']), openLabel: 'Show visits and Call / Text activities on the timeline',
+      // the phone calls are half of this figure and have their own kind on the timeline (2026-12-12)
+      open: () => onOpen('Activity', ['visit', 'phone_call']), openLabel: 'Show Call / Text activities and phone calls on the timeline',
     },
     // Not listed anywhere on this page (the timeline does not show chat clicks), so it opens nothing.
     { label: 'Chats opened', value: String(r.chatsOpened ?? r.calls), hint: 'LINE and WhatsApp opened from this page' },

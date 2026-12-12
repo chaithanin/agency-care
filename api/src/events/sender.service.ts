@@ -98,7 +98,7 @@ export class EventsSenderService {
     const rows = await this.prisma.$queryRaw<{ guest_id: string; event_id: string }[]>`
       SELECT DISTINCT r.guest_id, r.event_id FROM evt_registrations r JOIN evt_events e ON e.id = r.event_id
       JOIN evt_attendees ra ON ra.registration_id = r.id JOIN evt_attendance a ON a.attendee_id = ra.id AND a.result = 'SUCCESS'
-      WHERE e.status = 'completed' AND e.ends_at > now() - interval '48 hours'`;
+      WHERE e.status = 'completed' AND e.ends_at > now() - interval '48 hours' AND r.status = 'confirmed'`;
     let queued = 0;
     for (const r of rows) {
       const ev = await this.prisma.evtEvent.findUnique({ where: { id: r.event_id } });

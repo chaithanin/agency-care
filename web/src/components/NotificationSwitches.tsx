@@ -6,6 +6,7 @@ import {
 import { Search } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import LoadError from './LoadError';
+import PlanCreatedRecipients from './PlanCreatedRecipients';
 import { toast } from './toast';
 
 // The Notification Center switches (owner's decision, 2026-09-22): four channel masters, then every
@@ -175,6 +176,8 @@ export default function NotificationSwitches({ canControl }: { canControl: boole
                               )}
                             </Stack>
                           )}
+                          {/* the people a new plan is announced to: chosen here, nobody by default (2026-12-12) */}
+                          {n.key === 'plan_created' && <PlanCreatedRecipients canControl={canControl} />}
                           {blockedBy.length > 0 && (n.kind === 'manual' || n.enabled) && (
                             <Typography variant="caption" color="warning.main" sx={{ display: 'block' }}>
                               {allBlocked ? 'Not sent: ' : 'Not sent on '}{blockedBy.join(', ')} — switched off above

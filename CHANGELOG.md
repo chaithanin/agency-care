@@ -12,6 +12,91 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   - The card, its words and its one button are unchanged. On a short window the card's text scrolls and the sign stays visible.
 - `NOTICE_VERSION` is now `data-property-v3-2026-12-12`, as the screen's words changed. Only the version stored with each acceptance changes; nobody is asked again the same day.
 
+## Unreleased — Agencies: each agency's last activity on the list, and every seller activity on its Activity tab
+
+- **Agency list (managers and admins):** a manager asked on 2026-12-12 to see each agency's last visit, last call and the text the seller entered, and to filter by visit, call, text or sold.
+  - Five new columns: **Last visit**, **Last call**, **Last text** (shown as "3 days ago", the date on hover, "—" when never), **Last activity** (a Visit / Call / Text / Sold chip and the day) and **Seller's latest note** (one line; the whole text, who wrote it, when and where on hover). Each sorts like the other columns. On a phone the card shows the last activity and two lines of the note.
+  - A **Last activity** filter: Visit / Call / Text / Sold (the agency's most recent activity is of that kind), or no activity in 30 / 60 / 90 days.
+  - `GET /agencies/master-stats` adds `lastVisit`, `lastCall`, `lastText` and `lastActivity`. They are read by one rule over every worked plan (`last-activity.rules.ts`), so a Matrix C is a call and a Call / Text plan sent as a message is a text. A done Matrix L tick is a text, and a connected outgoing phone call is a call. This takes two more grouped queries; the WE VISITED and CALLS counts are unchanged.
+  - New `GET /agencies/latest-notes` (management only) is one query for every agency. It takes the newest words from visit reports, conversations, notes on the agency, notes on its customers (the lead's agency or a deal's), office visits, phone call summaries, Matrix notes and deal follow-ups.
+- **Agency → Activity tab:**
+  - **Upcoming:** plans, appointments and Matrix ticks that have not happened yet are kept apart. They sit in a collapsed "N upcoming plans" section, soonest first, and the history below shows only what happened, newest first. The past and the future are read separately, so plans ahead no longer take the room of the ones made. The answer has a new `upcoming` list.
+  - **New entries**, each with who did it (face and name), when and what was written:
+    - notes and conversations on the agency's customers, including a customer whose deal is with the agency (the Khun Pallavi case), each listed once;
+    - phone calls;
+    - notes on the agency, which replace their bare "Updated" entry;
+    - deal follow-ups;
+    - Matrix ticks with their own words, and every L / E tick.
+    Each has its own filter chip, and the date, type, Responsible, project and search filters apply to it and to Upcoming.
+  - **Customer sight:** a customer's notes, a call about them and a follow-up on their deal are shown only for customers the viewer may see (`customer-sight.ts`: their own, their team's as its leader, or those of a deal they are on). Managers and admins see all of them. Entries tied only to the agency (its notes, Matrix ticks, calls with no customer) are shown to anyone who can open the agency.
+  - **Customer sight on the older entries** (found while doing the above): the tab showed every customer of the agency to anyone who could open it. Another seller's customer now keeps its entry, as on the agency's Customers brought tab, marked "Another seller's customer", without its details (`timeline-sight.rules.ts`):
+    - a lead: no phone and no link;
+    - office visits: no note, result, photos or link;
+    - appointments: no purpose.
+    The photos kept on another seller's customer are left out. An office visit about the agency itself, and one the viewer is on or recorded, stay whole. Bookings, deposits and Venio deals are unchanged.
+  - The agency list's History dialog and the Reports page's agency dialogs still list the plans ahead, merged newest first as before.
+  - **Plan labels:** each plan is named by what it was ("Call Agency", "Text Agency", "Call" for a Matrix C) instead of "Site visit".
+
+## Unreleased — Visits: real photos, faces, who planned it, and a message when a plan is entered
+
+- **Photos on the Visits page:** the manager asked on 2026-12-12 for the photos to show and for a way to add one.
+  - Planned-visit rows used to say "no photos" whatever the seller took. They now carry the plan's own photos: check-in photos, work photos, image files on the plan, its conversation-log images, and the photo and pre-plan-check photos of the matching Agency Matrix cell (same agency, seller, day and letter). Duplicates are removed, and each source is read once for the whole page.
+  - A plan file goes out by its attachment id only and opens through `GET /attachments/file/:id`, which checks the plan.
+  - The PHOTOS cell shows the first 3 thumbnails and "+N" for the rest. A click opens the lightbox at that photo, full size. "no photos" stays when there are none.
+  - **Add photo** shows on a row the reader may edit. A plan takes a work photo (`POST /visits/plans/:id/work-photos`). An office visit uses the private upload, then the new `POST /visit-records/:visitId/photos/attach`. That endpoint takes only a `visit-photos/` path and an image type, appends in one statement that keeps the 10-photo limit, and is recorded in History.
+- **Visited by** shows the person's face. Office visits use the login, plans the employee.
+- **Planned by:** a plan row says who entered it.
+  - The source is the new nullable column **`visit_plans.created_by_id`** (TEXT, a user id, no foreign key). It is added at startup with `ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "created_by_id" TEXT` and is not backfilled.
+  - It is set by Activity Plan / My Day / Add Visit, bulk plans, a Matrix mark that makes a plan, a seller follow-up, assignment plans (generate and publish) and a reschedule.
+  - For an older plan the page uses its History "create" row. A yearly auto-assign or AI auto-plan plan reads "System". Anything else shows nothing.
+- **New notification "New Plan Entered"** (`plan_created`, Planning & Visits, on by default):
+  - The people chosen under the switch on the Notification Center page get one bell and phone push per save. A bulk or repeating plan is one summary.
+  - The list is stored in `app_settings` (`plan_created_recipients`). Admins, super admins and managers can edit it, and it starts empty, so nobody is told until people are chosen.
+  - It never goes to the person who entered the plan, and never for a plan the system makes.
+  - It is sent after the plan is written and never awaited, so a failed push cannot fail the plan.
+
+## Unreleased — Online Pipeline: every online lead shows, as a "New leads — no deal yet" column
+
+- **Why:** a manager asked on 2026-12-12 that "all incoming leads from online always show on the Online Pipeline". The board lists deals, and no intake makes one (Zoho, Meta Lead Ads, Facebook / Instagram messages, WhatsApp, respond.io, the online-lead rules), so an automatic lead reached the board only after somebody pressed Create Deal. The owner chose to show those leads as cards and **not** to make deals automatically.
+- **The column:** on `/online-sale/pipeline` only, a first column before the first stage lists the online leads with no deal yet: `lead_type='online'`, not legacy, a "Lead" and not a bare "Message contact" (the Online Leads list's rule), no booking that is not deleted, and arrived (`original_created_at`, else `created_at`) on or after the board's start date. Newest first, at most 300 cards; the true count is shown.
+  - Each card: name (opens the customer page), arrival date and time, where it came from (the deal card's source badge: Zoho, Facebook Lead Ads, WhatsApp, respond.io …), the seller or "No seller yet", phone / mobile / e-mail buttons, and **Create Deal**. Create Deal calls `POST /deals/from-lead/:leadId`, reloads the board and opens the new deal on this board.
+  - Sight follows the customer rule (`common/customer-sight.ts`): managers and admins see every lead, everyone else only the customers in their sight.
+  - Filters: salesperson, search, the date range (as the day the lead arrived) and Interested In apply to the cards. Deal Stage, Probability, Missing info, Agency, Tags, Next Action and a deal-only "Show deals by" hide the column and say which filter did.
+  - The header reads "N deals · N units · ฿X · 12 new leads". The deal totals do not count the leads. The table view says how many there are and links to the Kanban. A failed read says so on the column; the deals board still loads.
+- **Start date of online deals:** on the Online Pipeline only, a deal with a customer also passes the start date when the deal itself was made on or after it. A respond.io customer's `created_at` is the day they first wrote, so a deal made today for somebody who first wrote in May was hidden. The Sales board and the unfiltered board keep their rule. The Online Pipeline's report uses the same start date as its board, and a search's "found on the other board" count uses that board's own start date.
+- **Not changed:** the Calendar view and every other reader of `boardRows` (the column is read in `board()` only). No schema change.
+- **Code:** `api/src/deals/new-leads.rules.ts`, `api/src/deals/new-leads.ts`, `boardFloor` in `api/src/deals/pipeline.rules.ts`, `web/src/components/deal/NewLeadsColumn.tsx`, `web/src/components/deal/newLeads.ts`; tests in `api/test/deals/online-pipeline-new-leads.spec.ts`.
+
+## Unreleased — Lead Registration: when a lead arrived, how its seller was given, and the whole customer on one page
+
+Asked by Nina on 2026-12-12; the owner approved the approach. No new tables, columns or indexes; nothing old is rewritten.
+
+- **Lead Registration list** (`GET /customer-leads`):
+  - **Created Date** is when the lead arrived, with the time: Zoho's or Lead Ads' own time when the import kept it (`originalCreatedAt`), else when it was added here. When the two differ, the tooltip shows both ("Arrived in Zoho … · added here …"). Sorting by created date, the Age column and the CSV export use the same time. The date-range filters still use when it was added here.
+  - **Owner** shows how the seller was given, the rule Online Leads already uses (`common/lead-brief.ts` `assignedOf`): **Auto** (Zoho or the online rules), **Manual** (who, and when, on hover) or **Registered** (chosen by whoever registered the customer). Nothing when it is not recorded. Read for the whole page in four questions (`readAssigned`), never one per row. If the read fails, the mark is left out and the list still loads.
+  - **Customer visited the office**: a new row action opens the Office Visit form, prefilled the same way as **Convert to Office Visit** on the customer page (`utils/leadDetails.ts` `officeVisitPrefillOf`, now shared by both). The new-customer form gets a checkbox, **The customer is at the office now**, that opens the same form after the customer is saved.
+- **Customer page** (`GET /customer-leads/:id`; every part is read-only and stands alone, so a part that cannot be read is left out and the page still opens):
+  - **Telephone / Email**: when the customer's own are blank, the ones found elsewhere are shown, each with where it came from. Sources: the Facebook / Instagram lead form answers (found by the customer, and by the Social Lead ID Zoho kept), the linked respond.io contact and the WhatsApp number. A Zoho lead with none anywhere says "Zoho sent no phone or email for this lead".
+  - **Meta Lead Ads**: a lead the Zoho import had already brought in now fills that customer's blank phone and email from the form. A value already there is never overwritten, the same rule as when a lead joins a customer.
+  - **Nationality** can be edited in the customer form, from the deal dialog's list of countries. When it is blank but Zoho or respond.io knows the country, the page shows "— (country: Thailand)" in grey. The country is labelled as a country, not as the nationality.
+  - **Last Contacted** is the newest contact of any kind (call, LINE, WhatsApp, respond.io, report, visit), with its kind and person (`online-sale/last-contact.ts`). If the customer's own stamp is later, that is shown.
+  - **Has anyone contacted this customer?**: a new card on the Home tab, from the same brief Online Leads reads (`readLeadBriefs`). It shows contacted or not, the first and the last time and by whom, how the seller was given, the next step, the deal, and the last five things written about the customer. It works for every lead, not only online ones. The brief now also names who made the first and the last contact, when a record of that moment (within two minutes) names a person.
+- **Tests:** `test/customer-lead/lead-registration-details.spec.ts`, `test/web/lead-registration-details.spec.ts`, and two more cases in `test/integration/meta-leads.spec.ts`.
+
+## Unreleased — Events: a checked-in registration can be cancelled
+
+- The user asked on 2026-12-12 that a registration be cancellable after check-in. Cancel used to refuse with "Cannot cancel after check-in" (`ALREADY_ATTENDED`), so test registrations could not be removed.
+  - Cancel now works whatever the check-in state: the registration becomes `cancelled`, its tickets stop working (a later scan shows Cancelled) and freed seats go to the waitlist, as before.
+  - The gate's attendance rows stay as the record of what happened.
+- **Figures:** a cancelled registration leaves every figure.
+  - The main checked-in numbers already counted confirmed registrations only.
+  - Now the check-in screen's Checked in, Repeat scans (on both screens and in the drill-down) and the check-ins-by-time chart skip it too. The shared filter is `NOT_CANCELLED` in `events.util.ts`.
+- **Thank-you:** the message after the event goes only to guests whose registration is still confirmed.
+- **Registrations tab:**
+  - A "checked in" chip shows next to the status.
+  - Cancel on a checked-in registration asks for a clearer confirmation first.
+- No schema change.
+
 ## Unreleased — Events: English LINE replies with only the registration link, and English staff pages
 
 - **LINE replies:** the user asked on 2026-12-12 that the Events LINE replies be English and carry only the registration link, not a link to the app.

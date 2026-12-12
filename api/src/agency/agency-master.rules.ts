@@ -2,6 +2,8 @@ import type { Prisma } from '@prisma/client';
 import { splitValues, type DealKindFields } from '../deals/deal-kind';
 import { bangkokToday } from '../common/day-range';
 import { callTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
+import { workedWhere } from '../common/activity-progress';
+import { LAST_ACTIVITY_BASIS, MARK_LAST_TYPES, lastActivityOf, type LastActivity, type LastDates } from './last-activity.rules';
 import {
   ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, phoneCallsWeMadeWhere, theyVisitedUsCount,
   type AgencyIdFilter,
@@ -166,6 +168,14 @@ export function masterWhere(agencyId: AgencyIdFilter, period: MasterPeriod | nul
   };
   return {
     visits: within<Prisma.VisitPlanWhereInput>(physicalVisitWhere(), planAgency, dateOnlyIn('planDate', period)),
+    // Every worked plan, whatever its type: the last visit / call / text are read from it by kind
+    // (last-activity.rules), the counts above are not.
+    worked: within<Prisma.VisitPlanWhereInput>(workedWhere(), planAgency, dateOnlyIn('planDate', period)),
+    // The Matrix ticks that are a visit, call or text (an L tick never becomes a plan).
+    marks: within<Prisma.AgencyActivityMarkWhereInput>(
+      { status: 'done', activityType: { in: MARK_LAST_TYPES }, ...(planAgency as Prisma.AgencyActivityMarkWhereInput) },
+      dateOnlyIn('date', period),
+    ),
     callText: within<Prisma.VisitPlanWhereInput>(callTextWhere(), planAgency, dateOnlyIn('planDate', period)),
     phone: within<Prisma.CallHistoryWhereInput>(phoneCallsWeMadeWhere(agencyId), callMadeIn(period)),
     office: within<Prisma.OfficeVisitWhereInput>(officeVisitsOfAgencyWhere(agencyId), instantIn('visitAt', period)),
@@ -187,6 +197,7 @@ export const MASTER_BASIS = {
   customers: 'Leads registered to the agency.',
   visitedUs: 'Office visits of the agency, plus attended appointments that have no office visit of their own.',
   lastContact: 'The latest visit, Call / Text, phone call, visit to us, customer brought or sale.',
+  ...LAST_ACTIVITY_BASIS,
 } as const;
 
 /** The figures whose records can be opened (`AgencyService.masterRecords`). */
@@ -253,6 +264,15 @@ export interface MasterFigures extends WonDealFigures {
   customersBrought: number;
   /** The latest contact of any kind in the period counted (lastContactOf); null when none. */
   lastContact: LastContact | null;
+  /**
+   * The latest day of each kind the list's LAST columns show, by one classification
+   * (last-activity.rules) - not the template-only rule the counts above use. Null when none.
+   */
+  lastVisit: string | null;
+  lastCall: string | null;
+  lastText: string | null;
+  /** The newest of the last visit, call, text and sale (lastActivityOf); null when none. */
+  lastActivity: LastActivity | null;
 }
 
 export interface MasterInputs {
@@ -275,6 +295,8 @@ export interface MasterInputs {
    * deals' own last sale). Optional: a caller that does not ask gets `lastContact` from the sale alone.
    */
   lastContacts?: Map<string, { kind: ContactKind; date: string | null }[]>;
+  /** The latest visit, call and text per agency (last-activity.rules). Optional: none reads as never. */
+  lastDates?: Map<string, LastDates>;
 }
 
 /**
@@ -293,6 +315,7 @@ export function masterFigures(agencyId: string, inp: MasterInputs): MasterFigure
     appointmentIdsWithOfficeVisit: attended.filter((id) => inp.appointmentIdsWithOfficeVisit.has(id)),
   });
   const won = wonDealFigures(inp.wonDeals.get(agencyId) ?? []);
+  const last = inp.lastDates?.get(agencyId) ?? {};
   return {
     ...won,
     visitsWeMade: inp.visitsWeMade.get(agencyId) ?? 0,
@@ -303,12 +326,21 @@ export function masterFigures(agencyId: string, inp: MasterInputs): MasterFigure
     theyVisitedUs: visited.total,
     customersBrought: inp.customersBrought.get(agencyId) ?? 0,
     lastContact: lastContactOf([...(inp.lastContacts?.get(agencyId) ?? []), { kind: 'sale', date: won.lastSale?.date }]),
+    lastVisit: last.visit ?? null,
+    lastCall: last.call ?? null,
+    lastText: last.text ?? null,
+    lastActivity: lastActivityOf({ ...last, sale: won.lastSale?.date }),
   };
 }
 
-/** Did this agency do anything with us that the list shows? Empty rows are left out of the answer. */
+/**
+ * Did this agency do anything with us that the list shows? Empty rows are left out of the answer.
+ * A last activity counts too: a Matrix C or L, or a call_followup, is in none of the counts, and an
+ * agency left out would read as never contacted.
+ */
 export function hasAnyFigure(f: MasterFigures): boolean {
-  return f.dealsWon > 0 || f.visitsWeMade > 0 || f.callsWeMade > 0 || f.theyVisitedUs > 0 || f.customersBrought > 0;
+  return f.dealsWon > 0 || f.visitsWeMade > 0 || f.callsWeMade > 0 || f.theyVisitedUs > 0 || f.customersBrought > 0
+    || !!f.lastActivity;
 }
 
 // ── The agency's own people and what each of them sold with us ─────────────

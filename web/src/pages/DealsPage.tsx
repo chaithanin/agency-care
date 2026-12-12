@@ -39,6 +39,8 @@ import ViewKanbanIcon from '@mui/icons-material/ViewKanban';
 import TableRowsIcon from '@mui/icons-material/TableRows';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import PipelineCalendar from '../components/deal/PipelineCalendar';
+import NewLeadsColumn from '../components/deal/NewLeadsColumn';
+import { newLeadsHeader, newLeadsHiddenText, newLeadsText, type NewLeadsColumnData } from '../components/deal/newLeads';
 import { boardViewOf, type BoardView } from '../components/deal/boardCalendar';
 import ClearIcon from '@mui/icons-material/Clear';
 import AssessmentIcon from '@mui/icons-material/Assessment';
@@ -164,6 +166,8 @@ type Board = {
   elsewhere?: { pipeline: 'sales' | 'online'; count: number };
   /** "Worked on" in the chosen dates named more deals than the server reads: the dates may miss some. */
   dateCut?: boolean;
+  /** Online Pipeline only: online leads with no deal yet, the first column (2026-12-12). Not in `totals`. */
+  newLeads?: NewLeadsColumnData;
 };
 type DealsMeta = {
   owners: { id: string; name: string; role?: string }[];
@@ -470,6 +474,10 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
   };
 
   const totals = board?.totals;
+  // A deal made from a "New leads" card (Online Pipeline): the board again, and the deal opened here,
+  // on this board - not the customer page's jump to /deals?open=.
+  const onDealFromLead = (dealId: string) => { load(); setOpenDealId(dealId); };
+  const newLeads = board?.newLeads;
   const [dealsStart, setDealsStart] = useState('');
   useEffect(() => {
     api.get<{ startDate: string | null }>('/deals/settings')
@@ -534,7 +542,8 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
           </ToggleButtonGroup>
         )}
         {totals && (
-          <Chip size="small" label={`${totals.count} deals · ${totals.units} units · ${money(totals.value)}`} />
+          // the new leads beside the deal totals, never inside them: they are customers with no deal yet
+          <Chip size="small" label={`${totals.count} deals · ${totals.units} units · ${money(totals.value)}${newLeadsHeader(board?.newLeads)}`} />
         )}
         {/* A2 — a lease is never folded into the sales figure, so it gets its own chip. Shown only
             when there is one, so a company with no rentals sees no change at all. */}
@@ -731,11 +740,23 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
               There are {board.orphans.length} deals in a disabled stage — re-enable it or move them out
             </Alert>
           )}
+          {newLeads && !newLeads.shown && (
+            <Typography fontSize={12} color="text.secondary" sx={{ mb: 1 }}>{newLeadsHiddenText(newLeads.hiddenBy)}</Typography>
+          )}
+          {/* The table lists deals; the new leads are the Kanban's first column. */}
+          {view === 'list' && newLeads?.shown && !!newLeads.count && (
+            <Alert severity="info" sx={{ mb: 1.5 }}
+              action={<Button color="inherit" size="small" onClick={() => setView('kanban')}>Show</Button>}>
+              {newLeadsText(newLeads.count)} with no deal yet {newLeads.count === 1 ? 'is' : 'are'} in the first column of the Kanban view.
+            </Alert>
+          )}
           {view === 'list' ? (
             <DealsList board={board} onOpen={setOpenDealId} onChanged={load} filtered={activeFilters > 0} onClearFilters={clearFilters} />
           ) : (
           <DragDropContext onDragEnd={onDragEnd}>
             <Box sx={{ display: 'flex', gap: 1.5, overflowX: 'auto', pb: 1, alignItems: 'flex-start' }}>
+              {/* Online Pipeline: online leads with no deal yet, before the first stage (2026-12-12). Not a drop target. */}
+              {newLeads?.shown && <NewLeadsColumn column={newLeads} onCreated={onDealFromLead} />}
               {board.columns.map((col) => (
                 <Droppable key={col.key} droppableId={col.key}>
                   {(provided, snapshot) => (

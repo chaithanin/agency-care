@@ -6383,5 +6383,15 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "next_visit_time" TEXT`)
       .then(() => this.logger.log('Office visit follow-up time column ready'))
       .catch((e) => this.logger.error(`Office visit follow-up time column: ${(e as Error).message}`));
+
+    /**
+     * Who entered a plan (manager, 2026-12-12: "who inserted the plan"). One nullable column, no
+     * backfill: every existing plan reads as "not recorded" and the Visits page falls back to its
+     * History row. A failure is logged, because without the column no plan can be read at all.
+     * To undo: ALTER TABLE "visit_plans" DROP COLUMN "created_by_id".
+     */
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "created_by_id" TEXT`)
+      .then(() => this.logger.log('Visit plan creator column ready'))
+      .catch((e) => this.logger.error(`Visit plan creator column: ${(e as Error).message}`));
   }
 }

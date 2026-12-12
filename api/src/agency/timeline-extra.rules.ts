@@ -39,6 +39,8 @@ export interface ExtraEvent {
   description: string;
   icon?: string;
   metadata?: Record<string, unknown>;
+  /** Not happened yet: listed under Upcoming, apart from the history (timeline-activity.rules). */
+  upcoming?: boolean;
 }
 
 export interface VenioDealRow {

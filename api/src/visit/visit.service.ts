@@ -31,6 +31,7 @@ import { bangkokToday, businessDay, dayRangeFilter } from '../common/day-range';
 import { NOT_PRIVATE } from '../task/task-private.rules';
 import { CustomerSightService } from '../common/customer-sight';
 import { NOT_ALLOWED_MESSAGE, NOT_YOUR_TEAM_MESSAGE, WorkVisibilityService } from '../common/work-visibility';
+import { PlanCreatedService } from '../plan-created/plan-created.service';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -54,6 +55,8 @@ export class VisitService {
     private realtime: RealtimeGateway,
     // last, so the specs that build this by hand keep working; Nest itself refuses to start without it
     private followUps?: SellerFollowUpService,
+    // "A seller enters a plan" (2026-12-12): after the plan is written, never awaited. Last for the same specs.
+    private planCreated?: PlanCreatedService,
   ) {}
 
   // รัศมี 3 ระดับ: ≤pass ผ่าน, ≤warn แจ้งเตือน, >warn ไม่อนุญาต
@@ -217,6 +220,8 @@ export class VisitService {
       // #PHASE3A — undefined when omitted → Prisma leaves the column untouched (null), same as
       // note/actionType/customerType above; templateFor() keeps inferring exactly as it does today.
       workflowTemplate: dto.workflowTemplate,
+      // who entered it (2026-12-12) - the person, even when the plan is for somebody else
+      createdById: userId,
       // Omitted by an old client → left null, and the plan reads "Call / Text" as it always has.
       ...(callOrText.value ? { plannedCommunicationType: callOrText.value } : {}),
     };
@@ -229,6 +234,7 @@ export class VisitService {
       });
       await this.auditPlan(userId, 'create', plan.id, { after: { agency: agency.name, employee: employee.name, actionType: dto.actionType, planDate: dto.planDate } });
       this.realtime.emitChange('plans', { agencyId: dto.agencyId });
+      void this.planCreated?.planned(user, [{ ...plan, agencyName: agency.name, employeeName: employee.name }], { via: 'activity_plan' });
       return { ...plan, pendingWarning };
     }
 
@@ -248,12 +254,14 @@ export class VisitService {
      * than being told to pick different dates.
      */
     await this.assertNotOnDayOff(dto.employeeId, dates, employee.name);
-    await this.prisma.visitPlan.createMany({
+    const series = await this.prisma.visitPlan.createMany({
       data: dates.map((d) => ({ ...baseData, planDate: d })),
       skipDuplicates: true,
     });
     await this.auditPlan(userId, 'create', dto.agencyId, { after: { agency: agency.name, employee: employee.name, actionType: dto.actionType, recurring: true, count: dates.length } });
     this.realtime.emitChange('plans', { agencyId: dto.agencyId });
+    // one message for the whole series, not one per date
+    void this.planCreated?.planned(user, dates.map((d) => ({ ...baseData, planDate: d, agencyName: agency.name, employeeName: employee.name })), { via: 'activity_plan', total: series?.count });
     return { created: dates.length, pendingWarning };
   }
 
@@ -272,8 +280,8 @@ export class VisitService {
      * left working exactly as it was.
      */
     items?: unknown[];
-  }, userId?: string) {
-    if (dto.items !== undefined) return this.bulkCreateItems({ employeeId: dto.employeeId, items: dto.items, priority: dto.priority, actionType: dto.actionType }, userId);
+  }, userId?: string, actorName?: string) {
+    if (dto.items !== undefined) return this.bulkCreateItems({ employeeId: dto.employeeId, items: dto.items, priority: dto.priority, actionType: dto.actionType }, userId, actorName);
     if (!dto.agencyIds?.length) return { created: 0 };
     if (!dto.employeeId) throw new BadRequestException('Please select a seller');
     const pendingWarning = await this.checkPendingReports(dto.employeeId); // ⭐ เฟส 2 — เตือน report ค้าง (ไม่บล็อก)
@@ -293,11 +301,18 @@ export class VisitService {
         priority: dto.priority ?? 'medium',
         note: dto.note,
         isRecurring: false,
+        createdById: userId ?? null,
       })),
       skipDuplicates: true,
     });
     await this.auditPlan(userId, 'create', dto.employeeId, { after: { employeeId: dto.employeeId, agencyCount: dto.agencyIds.length, planDate: dto.planDate, actionType: dto.actionType ?? 'visit', created: result.count } });
     this.realtime.emitChange('plans', { employeeId: dto.employeeId });
+    // a bulk plan is ONE summary to each chosen person
+    if (userId) {
+      void this.planCreated?.planned({ id: userId, name: actorName }, dto.agencyIds.map((agencyId) => ({
+        agencyId, employeeId: dto.employeeId, planDate, actionType: dto.actionType ?? 'visit', employeeName: who?.name,
+      })), { via: 'bulk', total: result.count });
+    }
     return { created: result.count, pendingWarning };
   }
 
@@ -367,7 +382,7 @@ export class VisitService {
    * is not a real date fails the WHOLE request with the row named, because a plan for eleven
    * agencies that quietly creates ten is worse than one that says what is wrong.
    */
-  private async bulkCreateItems(dto: { employeeId: string; items: unknown[]; priority?: string; actionType?: string }, userId?: string) {
+  private async bulkCreateItems(dto: { employeeId: string; items: unknown[]; priority?: string; actionType?: string }, userId?: string, actorName?: string) {
     if (!dto.employeeId) throw new BadRequestException('Please select a seller');
     const { items, problems } = normalisePlanItems(dto.items);
     if (problems.length) throw new BadRequestException(problems.slice(0, 5).join('; '));
@@ -403,6 +418,7 @@ export class VisitService {
             workflowTemplate: i.workflowTemplate,
             ...(i.plannedCommunicationType ? { plannedCommunicationType: i.plannedCommunicationType } : {}),
             isRecurring: false,
+            createdById: userId ?? null,
           })),
         })
       : { count: 0 };
@@ -413,6 +429,13 @@ export class VisitService {
       },
     });
     this.realtime.emitChange('plans', { employeeId: dto.employeeId });
+    // a bulk plan is ONE summary to each chosen person, counting only what was really made
+    if (userId && fresh.length) {
+      void this.planCreated?.planned({ id: userId, name: actorName }, fresh.map((i) => ({
+        agencyId: i.agencyId, employeeId: dto.employeeId, planDate: i.planDate, actionType: i.actionType ?? dto.actionType ?? 'visit',
+        workflowTemplate: i.workflowTemplate, plannedCommunicationType: i.plannedCommunicationType, employeeName: who?.name,
+      })), { via: 'bulk', total: result.count });
+    }
     return { created: result.count, skippedExisting: items.length - fresh.length, pendingWarning };
   }
 
@@ -1517,6 +1540,8 @@ export class VisitService {
             planDate: new Date(dto.rescheduledTo),
             status: 'pending',
             note: `Rescheduled from ${plan.planDate.toISOString().slice(0, 10)}`,
+            // the person who moved it entered the new date (2026-12-12)
+            createdById: user.id,
           },
         });
         rescheduledPlanId = newPlan.id;

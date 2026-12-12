@@ -193,7 +193,7 @@ describe('the Master Agency list counts what the agency page counts', () => {
   });
 
   it('is counted in a fixed number of queries, however many agencies there are', async () => {
-    const calls = (db: any) => ['booking', 'visitPlan', 'callHistory', 'officeVisit', 'appointment', 'customerLead', 'dealStage', 'agency', 'project']
+    const calls = (db: any) => ['booking', 'visitPlan', 'callHistory', 'officeVisit', 'appointment', 'customerLead', 'dealStage', 'agency', 'project', 'agencyActivityMark']
       .reduce((n, m) => n + Object.values(db[m]).reduce((k: number, fn: any) => k + fn.mock.calls.length, 0), 0);
     const small = world();
     await service(small).masterStats();
@@ -207,7 +207,8 @@ describe('the Master Agency list counts what the agency page counts', () => {
     expect(Object.keys(r.agencies)).toHaveLength(40);
     expect(r.agencies.ag7.projects).toEqual(['Project 7']);
     expect(calls(big)).toBe(calls(small));
-    expect(calls(big)).toBe(10);
+    // ten until 2026-12-12; the last visit / call / text read the worked plans by kind and the Matrix ticks
+    expect(calls(big)).toBe(12);
     expect(big.agency.findUnique.mock.calls).toHaveLength(0);
   });
 });

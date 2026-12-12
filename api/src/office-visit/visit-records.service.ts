@@ -1,5 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { OFFICE_VISIT_ADMINS, mayOpenOfficeVisit } from './office-visit-access';
+import { PlanForPhotos, PlanPhotoRows, dayText, markLettersOfPlan, photosOfPlans, plannedByOf } from './visit-photos.rules';
+import { isVisitManager, planAccess } from '../visit/visit-access';
 import {
   LastVisitCandidate, VISIT_TYPE_LABEL, VisitType, isVisitType, pickLastVisit, visitTypeOf, visitTypeWhere,
 } from './visit-fields.rules';
@@ -109,9 +112,21 @@ export class VisitRecordsService {
         }).catch((e: Error) => { this.logger.warn(`Plans left out of Visits: ${e.message}`); return []; })
       : [];
     const talks = await readPlanConversations(this.db, plans.map((p) => p.id), (why) => this.logger.warn(`Conversation logs not read: ${why}`));
+    // The plans' own photos, who entered each plan, and what the reader may change - each read once
+    // for the whole page (2026-12-12), never once per row.
+    const [photoRows, createdInHistory, viewer] = await Promise.all([
+      this.planPhotoRows(plans),
+      this.planCreatorsInHistory(plans.filter((p) => !p.createdById).map((p) => p.id)),
+      this.viewerOf(user),
+    ]);
+    const planPhotos = photosOfPlans(plans, photoRows);
+    const plannedBy = new Map(plans.map((p) => [p.id, plannedByOf(p, createdInHistory.get(p.id))]));
 
     const agencyIds = [...new Set([...visits.map((v) => v.agencyId), ...plans.map((p) => p.agencyId)].filter(Boolean))] as string[];
-    const userIds = [...new Set(visits.flatMap((v) => [v.saleId, ...(v.saleIds ?? []), v.createdById]).filter(Boolean))] as string[];
+    const userIds = [...new Set([
+      ...visits.flatMap((v) => [v.saleId, ...(v.saleIds ?? []), v.createdById]),
+      ...[...plannedBy.values()].map((b) => (b?.kind === 'user' ? b.userId : null)),
+    ].filter(Boolean))] as string[];
     const employeeIds = [...new Set(plans.map((p) => p.employeeId).filter(Boolean))] as string[];
     const projectIds = [...new Set(visits.map((v) => v.projectId).filter(Boolean))] as string[];
     const staffIds = [...new Set(visits.map((v) => v.agencyStaffId).filter(Boolean))] as string[];
@@ -128,6 +143,11 @@ export class VisitRecordsService {
     const empName = new Map(employees.map((e) => [e.id, e.name]));
     const projectName = new Map(projects.map((p) => [p.id, p.name]));
     const staffName = new Map(staff.map((s) => [s.id, s.name]));
+    // The person a row reads as "Visited by": the first salesperson with a name, else whoever recorded it.
+    // Their id travels with the name so the page can show their face (2026-12-12).
+    const visitedBy = (v: { saleId: string | null; saleIds: string[] | null; createdById: string | null }) =>
+      [v.saleId, ...(v.saleIds ?? [])].find((id) => !!id && userName.has(id))
+      ?? (v.createdById && userName.has(v.createdById) ? v.createdById : null);
 
     const rows = [
       ...visits.map((v) => ({
@@ -138,8 +158,10 @@ export class VisitRecordsService {
         visitType: visitTypeOf(v) ?? v.visitType,
         visitTypeLabel: VISIT_TYPE_LABEL[visitTypeOf(v) as VisitType] ?? v.visitType ?? 'Not set',
         status: v.status,
-        by: [v.saleId, ...(v.saleIds ?? [])].filter(Boolean).map((id) => userName.get(id as string)).filter(Boolean)[0]
-          ?? (v.createdById ? userName.get(v.createdById) ?? null : null),
+        by: (visitedBy(v) && userName.get(visitedBy(v) as string)) || null,
+        byUserId: visitedBy(v) ?? null,
+        byEmployeeId: null as string | null,
+        plannedBy: null as PlannedByOut,
         agencyId: v.agencyId,
         agencyName: v.agencyId ? agencyName.get(v.agencyId) ?? null : null,
         agentName: v.agencyStaffId ? staffName.get(v.agencyStaffId) ?? null : null,
@@ -154,6 +176,8 @@ export class VisitRecordsService {
         discussionTopics: v.discussionTopics ?? [],
         photos: Array.isArray(v.photos) ? v.photos : [],
         photoCount: Array.isArray(v.photos) ? v.photos.length : 0,
+        // the rule that lets them open and edit the visit (office-visit-access.ts)
+        canAddPhoto: mayOpenOfficeVisit({ userId: user.id, role: user.role, position: viewer.position }, v),
         bookingId: v.bookingId,
         written: officeVisitWritten(v),
       })),
@@ -167,6 +191,9 @@ export class VisitRecordsService {
         visitTypeLabel: planTypeLabel(p) ?? 'Planned visit',
         status: this.planStatusLabel(String(p.status)),
         by: empName.get(p.employeeId) ?? null,
+        byUserId: null as string | null,
+        byEmployeeId: p.employeeId,
+        plannedBy: plannedByOut(plannedBy.get(p.id) ?? null, userName),
         agencyId: p.agencyId,
         agencyName: agencyName.get(p.agencyId) ?? null,
         agentName: null,
@@ -179,8 +206,10 @@ export class VisitRecordsService {
         nextAction: null,
         nextVisitDate: null,
         discussionTopics: p.purpose ?? [],
-        photos: [] as unknown[],
-        photoCount: 0,
+        photos: planPhotos.get(p.id) ?? [],
+        photoCount: planPhotos.get(p.id)?.length ?? 0,
+        // the plan's write rule (visit-access.ts) - the work-photo upload asks the same plan
+        canAddPhoto: planAccess({ role: user.role, employeeId: viewer.employeeId }, { employeeId: p.employeeId }).write,
         bookingId: null,
         written: planWritten(p, talks.get(p.id)),
       })),
@@ -203,6 +232,86 @@ export class VisitRecordsService {
         withPhotos: filtered.filter((r) => r.photoCount > 0).length,
       },
     };
+  }
+
+  /**
+   * Every photo of these plans, from the five places a plan keeps them (visit-photos.rules.ts): one
+   * read per place for the whole page. A place that cannot be read is left out with a warning - a
+   * photo is never a reason for the list itself to fail.
+   */
+  private async planPhotoRows(plans: PlanForPhotos[]): Promise<PlanPhotoRows> {
+    const empty: PlanPhotoRows = { checkins: [], work: [], attachments: [], marks: [], conversations: [] };
+    if (!plans.length) return empty;
+    const ids = plans.map((p) => p.id);
+    const letters = [...new Set(plans.flatMap((p) => markLettersOfPlan(p)))];
+    const days = [...new Set(plans.map((p) => dayText(p.planDate)))].map((d) => new Date(`${d}T00:00:00.000Z`));
+    const read = async <T>(what: string, q: () => Promise<T[]>): Promise<T[]> => {
+      try { return await q(); } catch (e) { this.logger.warn(`Visit photos: ${what} not read: ${(e as Error).message}`); return []; }
+    };
+    const [checkins, work, attachments, marks, conversations] = await Promise.all([
+      read('check-in photos', () => this.db.visitCheckin.findMany({
+        where: { visitPlanId: { in: ids } },
+        select: { visitPlanId: true, photos: { select: { url: true, phase: true, takenAt: true }, orderBy: { takenAt: 'asc' } } },
+      })),
+      read('work photos', () => this.db.visitWorkPhoto.findMany({
+        where: { visitPlanId: { in: ids } },
+        select: { visitPlanId: true, url: true, caption: true, takenAt: true },
+        orderBy: { takenAt: 'asc' },
+      })),
+      read('plan files', () => this.db.attachment.findMany({
+        where: { entity: 'visit_plan', entityId: { in: ids } },
+        select: { id: true, entityId: true, name: true, contentType: true, size: true, createdAt: true },
+        orderBy: { createdAt: 'asc' },
+      })),
+      // no key to the plan: the cells of these agencies, sellers and days; photosOfPlans pairs them
+      read('Agency Matrix photos', () => this.db.agencyActivityMark.findMany({
+        where: {
+          agencyId: { in: [...new Set(plans.map((p) => p.agencyId))] },
+          employeeId: { in: [...new Set(plans.map((p) => p.employeeId))] },
+          date: { in: days },
+          activityType: { in: letters },
+        },
+        select: { agencyId: true, employeeId: true, date: true, activityType: true, photoUrl: true, preCheck: true, updatedAt: true },
+        take: 5000,
+      })),
+      read('conversation log files', () => this.db.conversationLog.findMany({
+        where: { visitPlanId: { in: ids } },
+        select: { visitPlanId: true, attachments: true, createdAt: true },
+        orderBy: { createdAt: 'asc' },
+      })),
+    ]);
+    return { checkins, work, attachments, marks, conversations };
+  }
+
+  /**
+   * Who made a plan from before `visit_plans.created_by_id`: the user on its History "create" row,
+   * which `VisitService.createPlan` has written for a single plan since 2026-12-01.
+   */
+  private async planCreatorsInHistory(planIds: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!planIds.length) return out;
+    try {
+      const rows = await this.db.auditLog.findMany({
+        where: { entity: 'visit_plan', action: 'create', entityId: { in: planIds }, userId: { not: null } },
+        select: { entityId: true, userId: true },
+        orderBy: { createdAt: 'asc' },
+      });
+      for (const r of rows) if (r.entityId && r.userId && !out.has(r.entityId)) out.set(r.entityId, r.userId);
+    } catch (e) {
+      this.logger.warn(`Plan creators not read from History: ${(e as Error).message}`);
+    }
+    return out;
+  }
+
+  /** The reader's employee record and position, for the "may add a photo" answers; management needs neither. */
+  private async viewerOf(user: RequestUser): Promise<{ employeeId: string | null; position: string | null }> {
+    if (isVisitManager(user.role) && OFFICE_VISIT_ADMINS.includes(user.role)) return { employeeId: user.employeeId ?? null, position: null };
+    try {
+      const emp = await this.db.employee.findFirst({ where: { userId: user.id }, select: { id: true, position: true } });
+      return { employeeId: emp?.id ?? user.employeeId ?? null, position: emp?.position ? String(emp.position) : null };
+    } catch {
+      return { employeeId: user.employeeId ?? null, position: null };
+    }
   }
 
   /**
@@ -311,4 +420,16 @@ export class VisitRecordsService {
       computed: true,
     };
   }
+}
+
+/** "Planned by" on a plan row: a person with their id (for the face), "System", or nothing. */
+type PlannedByOut = { userId: string | null; name: string; system: boolean } | null;
+
+function plannedByOut(b: ReturnType<typeof plannedByOf>, userName: Map<string, string>): PlannedByOut {
+  if (b?.kind === 'system') return { userId: null, name: 'System', system: true };
+  if (b?.kind === 'user') {
+    const name = userName.get(b.userId);
+    return name ? { userId: b.userId, name, system: false } : null;
+  }
+  return null;
 }

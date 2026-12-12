@@ -134,6 +134,23 @@ describe('taking leads in', () => {
     expect(events[0]).toMatchObject({ outcome: 'already_imported', customerLeadId: 'c2' });
   });
 
+  it('the Zoho customer gets the form\'s phone where it had none, and keeps the email it had (2026-12-12)', async () => {
+    const { svc, customers } = setup();
+    const r = await svc.ingest(lead('9002', { email: 'someone@x.co', phone_number: '+66 81 234 5678' }) as any, { pageId: '101', formName: null }, 'poll', buildIndex(customers));
+    expect(r).toBe('already_imported');
+    // the blank phone is filled; the email Zoho gave is never overwritten
+    expect(customers.find((c) => c.id === 'c2')).toMatchObject({ phone: '+66 81 234 5678', email: 'zann@x.co' });
+  });
+
+  it('a Zoho customer whose phone and email are both there is not touched', async () => {
+    const { svc, customers } = setup();
+    Object.assign(customers.find((c) => c.id === 'c2'), { phone: '0811111111' });
+    const update = jest.spyOn((svc as any).prisma.customerLead, 'update');
+    await svc.ingest(lead('9002', { email: 'someone@x.co', phone_number: '0899999999' }) as any, { pageId: '101', formName: null }, 'poll', buildIndex(customers));
+    expect(update).not.toHaveBeenCalled();
+    expect(customers.find((c) => c.id === 'c2')).toMatchObject({ phone: '0811111111', email: 'zann@x.co' });
+  });
+
   it('a failure is kept as an error and the next read retries it', async () => {
     const { svc, customers, events } = setup();
     const idx = buildIndex(customers);

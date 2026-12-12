@@ -45,9 +45,10 @@ export class EventsController {
 
   @Roles(...MANAGERS) @Get(':id/registrations')
   async registrations(@CurrentUser() u: RequestUser, @Param('id') id: string, @Query('status') status?: string) {
-    const rows = await this.prisma.evtRegistration.findMany({ where: { eventId: id, ...(status ? { status } : {}) }, include: { guest: true, attendees: { where: { active: true } } }, orderBy: { createdAt: 'desc' }, take: 1000 });
+    const rows = await this.prisma.evtRegistration.findMany({ where: { eventId: id, ...(status ? { status } : {}) }, include: { guest: true, attendees: { where: { active: true }, include: { attendance: { where: { result: 'SUCCESS' }, select: { id: true }, take: 1 } } } }, orderBy: { createdAt: 'desc' }, take: 1000 });
     const pii = canSeePii(u);
     return rows.map((r) => ({ id: r.id, status: r.status, channel: r.channel, company: r.company, agency: r.agency, createdAt: r.createdAt, attendees: r.attendees.map((a) => a.name),
+      checkedIn: r.attendees.some((a) => a.attendance.length > 0),
       guest: { id: r.guest.id, fullName: r.guest.fullName, phone: pii ? r.guest.phone : maskPhone(r.guest.phone), email: pii ? r.guest.email : null } }));
   }
   @Roles(...MANAGERS) @Post('registrations/:rid/approve') approve(@Param('rid') rid: string) { return this.reg.approve(rid); }
