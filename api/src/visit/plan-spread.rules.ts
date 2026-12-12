@@ -28,6 +28,7 @@
  */
 
 import { checkCallOrText, CallOrText } from '../common/call-or-text';
+import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 
 /** Past this a single request stops being a plan somebody reviewed and becomes an import. */
 export const MAX_SPREAD_AGENCIES = 300;
@@ -199,4 +200,43 @@ export function normalisePlanItems(value: unknown): { items: PlanItem[]; problem
     });
   });
   return { items, problems };
+}
+
+// ─── What goes with every plan of one request (owner, 2026-12-12) ────────────────────────────
+//
+// "add sapce to add comments to guide the seller to tallk about something when we visit them" and
+// "add another seller or user to here so both of them get this plan" - asked of the Create Visit
+// Plans dialog on the Agencies page.
+
+/** The longest guidance kept, the same limit as a row's own content. */
+export const MAX_GUIDANCE = 4000;
+
+/**
+ * What the seller is asked to talk about, stored as the plan's `requestDetails` - the field the plan
+ * list already shows as "Task Details" - and NOT as its `note`, which is the content the seller
+ * edits while preparing the visit. Guidance kept there would be typed over by the first edit.
+ */
+export function planGuidance(value: unknown): string | undefined {
+  return text(value, MAX_GUIDANCE);
+}
+
+/**
+ * The other people who get these plans, as employee ids.
+ *
+ * They are recorded as ATTENDEES of each plan, not given plans of their own: a visit made by two
+ * people is one visit that appears in both people's lists and reports (visit-attendees.rules.ts),
+ * and two plans for one visit would double every count that adds plans up. The plan's own seller is
+ * dropped from the list, and so are blanks and repeats. Anything that is not a list is a problem,
+ * said as one, rather than an empty list that would quietly create plans for one person only.
+ */
+export function coVisitorIds(value: unknown, ownerEmployeeId: string): { ids: string[]; problem: string | null } {
+  if (value === undefined || value === null) return { ids: [], problem: null };
+  if (!Array.isArray(value)) return { ids: [], problem: 'The people going along were not sent as a list' };
+  const rows = normaliseAttendees(
+    value.filter((v): v is string => typeof v === 'string').map((employeeId) => ({ employeeId })),
+    ownerEmployeeId,
+  );
+  const tooMany = attendeeCountError(rows);
+  if (tooMany) return { ids: [], problem: tooMany };
+  return { ids: rows.map((r) => r.employeeId), problem: null };
 }
