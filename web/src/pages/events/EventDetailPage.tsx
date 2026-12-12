@@ -134,10 +134,12 @@ function Registrations({ id }: { id: string }) {
           <TableBody>{rows.map((r) => (
             <TableRow key={r.id}>
               <TableCell>{r.guest.fullName}</TableCell><TableCell>{r.guest.phone ?? ''}<Typography variant="caption" display="block">{r.guest.email ?? ''}</Typography></TableCell>
-              <TableCell>{r.company ?? ''}</TableCell><TableCell>{r.attendees.length}</TableCell><TableCell><Chip size="small" label={r.status} /></TableCell>
+              <TableCell>{r.company ?? ''}</TableCell><TableCell>{r.attendees.length}</TableCell><TableCell><Chip size="small" label={r.status} />{r.checkedIn && <Chip size="small" color="success" variant="outlined" label="checked in" sx={{ ml: 0.5 }} />}</TableCell>
               <TableCell>
                 {r.status === 'pending' && <Button size="small" onClick={() => act(() => ev.approve(r.id))}>Approve</Button>}
-                {r.status !== 'cancelled' && <Button size="small" color="error" onClick={() => window.confirm('Cancel this registration?') && act(() => ev.cancel(r.id))}>Cancel</Button>}
+                {r.status !== 'cancelled' && <Button size="small" color="error" onClick={() => window.confirm(r.checkedIn
+                  ? 'This guest has already checked in. Cancel the registration anyway? Their tickets stop working and they leave every figure.'
+                  : 'Cancel this registration?') && act(() => ev.cancel(r.id))}>Cancel</Button>}
               </TableCell>
             </TableRow>))}
             {!rows.length && <TableRow><TableCell colSpan={6} align="center">No data</TableCell></TableRow>}
