@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from '../notification/line.service';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { EventsNotifyService } from './notify.service';
 import { reminderMessage, thankYouMessage, ticketsUrl } from './messages';
 import { newId, randomToken, sha256 } from './events.util';
@@ -18,7 +19,7 @@ type Claimed = {
 @Injectable()
 export class EventsSenderService {
   private log = new Logger('EventsSender');
-  constructor(private prisma: PrismaService, private line: LineService, private notify: EventsNotifyService) {}
+  constructor(private prisma: PrismaService, private line: LineService, private notify: EventsNotifyService, @Optional() private gate?: NotificationGate) {}
 
   private dailyBudget() { return Number(process.env.EVENTS_LINE_DAILY_BUDGET ?? 500); }
 
@@ -31,6 +32,8 @@ export class EventsSenderService {
   /** One delivery pass. Returns counts; `deferred = -1` means the daily budget is spent (nothing is sent until tomorrow). */
   async runOnce(batch = 20): Promise<{ sent: number; failed: number; deferred: number }> {
     const out = { sent: 0, failed: 0, deferred: 0 };
+    // Notification Center switch (admin-controlled, default OFF): while off, nothing is claimed or sent — rows stay queued.
+    if (this.gate && !(await this.gate.isOn('events_line'))) { out.deferred = -2; return out; }
     const budget = this.dailyBudget() - (await this.sentToday());
     if (budget <= 0) { out.deferred = -1; return out; }
     const limit = Math.min(batch, budget);

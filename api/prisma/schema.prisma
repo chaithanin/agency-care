@@ -6947,7 +6947,8 @@ model DataNoticeAcceptance {
   @@unique([userId, noticeDate])
   @@index([noticeDate])
   @@map("data_notice_acceptances")
-=======
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // Events module (CEMS) — ตาราง evt_* ทั้งหมด เพิ่มอย่างเดียว ไม่แตะตารางเดิม
 // - อ้าง User/Employee ด้วย id แบบ String ธรรมดา (ไม่มี FK/relation) เพื่อไม่แก้ model เดิม

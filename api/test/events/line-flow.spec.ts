@@ -122,3 +122,22 @@ describe('dashboard drill-down', () => {
     const s = await d('attendees', 'sales'); expect(s.every((x) => !x.phone || /\*{4}/.test(x.phone))).toBe(true);
   });
 });
+
+describe('Notification Center switch', () => {
+  it('while the events_line switch is off nothing is claimed or sent; on, the queue flows', async () => {
+    const { EventsSenderService } = await import('../../src/events/sender.service');
+    const { EventsNotifyService } = await import('../../src/events/notify.service');
+    const pushed: string[] = [];
+    const line = { enabled: true, pushText: async (_u: string, t: string) => { pushed.push(t); return true; }, pushFlex: async () => { pushed.push('flex'); return true; } };
+    let on = false;
+    const sender = new EventsSenderService(prisma as any, line as any, new EventsNotifyService(prisma as any), { isOn: async (k: string) => k === 'events_line' && on } as any);
+    const before = await prisma.evtNotification.count({ where: { status: 'pending' } });
+    expect(before).toBeGreaterThan(0);
+    const off = await sender.runOnce();
+    expect(off.deferred).toBe(-2); expect(pushed).toHaveLength(0);
+    expect(await prisma.evtNotification.count({ where: { status: 'pending' } })).toBe(before);
+    on = true;
+    const res = await sender.runOnce();
+    expect(res.sent).toBeGreaterThan(0); expect(pushed.length).toBeGreaterThan(0);
+  });
+});
