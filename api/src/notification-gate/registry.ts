@@ -56,6 +56,11 @@ export interface NotificationDef {
   defaultOn: boolean;
   description: string;
   sample?: string;
+  /**
+   * A daily notification whose time a manager can change on the page: its time until changed, "HH:mm"
+   * (kept in notification_settings.cron_time; notify-time.ts).
+   */
+  defaultTime?: string;
 }
 
 const auto = (d: Omit<NotificationDef, 'kind' | 'defaultOn'> & { defaultOn?: boolean }): NotificationDef => ({ kind: 'auto', defaultOn: true, ...d });
@@ -112,6 +117,8 @@ export const NOTIFICATIONS: NotificationDef[] = [
 
   // ── Deals & Payments ────────────────────────────────────────────────────────
   auto({ key: 'deal_digest', section: 'Deals & Payments', label: 'Deals to Follow Up', when: '08:05', to: 'Deal owner', channels: ['In-app'], description: 'Overdue & stale deals per owner' }),
+  // Owner, 2026-12-09 (53.jpg): "the seller gets a daily reminder". deals/follow-up-daily.rules.ts
+  auto({ key: 'follow_up_daily', section: 'Deals & Payments', label: 'Daily Follow-up List', when: 'Every morning, at the time set here', to: "The deal's salesperson", channels: ['In-app'], defaultTime: '08:10', description: 'One message a day: the follow-ups due today, the overdue ones, and online customers still in their 3-day follow-up. A seller with nothing due gets nothing', sample: '📋 Your follow-ups today (4)\nToday: 1 — Anna Petrova\nOverdue: 1 — Mr. Lee\nOnline 3-day follow-up: Khun Dao (day 2 of 3), Mark Chen (day 1 of 3)' }),
   auto({ key: 'deal_call_task', section: 'Deals & Payments', label: 'New Deal — Call the Customer', when: 'When a deal is created', to: 'Deal owner', channels: ['In-app'], description: 'A task to call the customer' }),
   auto({ key: 'deal_info_incomplete', section: 'Deals & Payments', label: 'Deal Information Incomplete', when: '09:10 daily', to: "The deal's salesperson", channels: ['In-app'], description: 'An open deal still has blank fields — one message per person, not per deal', sample: '📝 3 deals still incomplete\nSukhumvit 2BR — still missing: Selling price, Quota / ownership type, Next follow-up date' }),
   // The gap its sibling cannot cover: the hourly nudge messages the SELLER, so a deal with no
@@ -232,6 +239,9 @@ export const NOTIFICATIONS: NotificationDef[] = [
   // ── Help Requests ───────────────────────────────────────────────────────────
   auto({ key: 'help_request_updates', section: 'Help Requests', label: 'Help Request Updates', when: 'Created · status changed · new comment', to: 'Handlers or requester', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Help request progress' }),
   auto({ key: 'help_request_sla', section: 'Help Requests', label: 'Help Request Overdue (SLA)', when: 'Every 15 min', to: 'Handlers · Managers', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'A help request is past its SLA' }),
+
+  // ── Events (CEMS module) ──────────────────────────────────────────────
+  auto({ key: 'events_line', section: 'Announcements & Broadcasts', label: 'Events: Registration, QR Ticket & Check-in Messages', when: 'On registration / approval / reminder / check-in', to: 'Registered event guests (LINE)', channels: ['LINE'], defaultOn: false, description: 'The Events module messages guests who linked LINE: invitation, QR ticket, reminder, welcome at check-in. OFF until an administrator turns it on; the LINE channel master and the daily Events budget (EVENTS_LINE_DAILY_BUDGET) also apply.' }),
 
   // ── Regulations ─────────────────────────────────────────────────────────────
   manual({ key: 'regulation_published', section: 'Regulations', label: 'Regulation Published', when: 'When someone publishes a version', to: 'Regulation audience', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Sent when a person publishes' }),

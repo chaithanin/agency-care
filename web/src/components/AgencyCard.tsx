@@ -65,10 +65,11 @@ function Field({ label, value }: { label: string; value?: any }) {
   );
 }
 
-export default function AgencyCard({ agencyId, onClose, onSaved }: {
-  agencyId: string | null; onClose: () => void; onSaved?: () => void;
+/** `initialTab`: the tab it opens on — 1 is the agency's history (the Agency Matrix's history search opens it there). */
+export default function AgencyCard({ agencyId, onClose, onSaved, initialTab = 0 }: {
+  agencyId: string | null; onClose: () => void; onSaved?: () => void; initialTab?: number;
 }) {
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState(initialTab);
   const [data, setData] = useState<any>(null);
   const [noteOpen, setNoteOpen] = useState(false);
   const [err, setErr] = useState('');
@@ -89,8 +90,9 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
   }, [agencyId]);
 
   useEffect(() => {
-    if (!agencyId) { setData(null); setEditing(false); setTab(0); return; }
+    if (!agencyId) { setData(null); setEditing(false); setTab(initialTab); return; }
     load();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agencyId, load]);
 
   const startEdit = () => {

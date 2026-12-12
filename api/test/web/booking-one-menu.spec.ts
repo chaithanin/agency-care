@@ -19,13 +19,15 @@ const HUB = WEB('pages', 'BookingHubPage.tsx');
 const entryLines = LAYOUT.split('\n').filter((l) => /\{\s*to:\s*'/.test(l));
 
 describe('one menu entry, named Booking', () => {
-  it('is in both menus, once each, and not hidden', () => {
+  it('is in the management menu only, once, not hidden (owner, 2026-12-09: "restriction sales team cannot enter this page only managment")', () => {
     const lines = entryLines.filter((l) => l.includes("to: '/bookings'"));
-    expect(lines).toHaveLength(2);
-    for (const l of lines) {
-      expect(l).toContain("label: 'Booking'");
-      expect(l).not.toContain('hidden');
-    }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("label: 'Booking'");
+    expect(lines[0]).toContain('adminOnly: true');
+    expect(lines[0]).not.toContain('hidden');
+    // and not in the flat sales menu
+    const salesNav = LAYOUT.slice(LAYOUT.indexOf('const salesNav'));
+    expect(salesNav.slice(0, salesNav.indexOf('];'))).not.toContain("to: '/bookings'");
   });
 
   it('the two pages it absorbed have no entry of their own', () => {
@@ -50,11 +52,18 @@ describe('the tab is the path', () => {
   });
 
   it('every tab path is routed to the Booking page, outside the manager-only tree', () => {
-    // Sales reach it too: the server already scopes holdings and sold deals to the caller.
+    // Outside it because a closer is in that tree and is not management here: the page guards
+    // itself with ManagementOnly, so anybody else who follows a link is told why.
     const shared = APP.slice(APP.indexOf('<Route path="/modern-dashboard"'));
     for (const t of BOOKING_TABS) {
       expect(shared).toContain(`<Route path="${pathForBookingTab(t)}" element={<BookingHubPage />} />`);
     }
+  });
+
+  it('the page lets management in and tells anybody else why not', () => {
+    expect(HUB).toContain('<ManagementOnly page="Booking"');
+    const guard = WEB('auth', 'managementAccess.tsx');
+    expect(guard).toContain('if (can(user, ADMIN_ROLES)) return <>{children}</>;');
   });
 
   it('each tab renders the page it always was, embedded under the one title', () => {
@@ -68,8 +77,9 @@ describe('the tab is the path', () => {
 describe('old addresses keep working', () => {
   it('/holdings and /closed-deals hand over to their tab, with the old page behind ?legacy=1', () => {
     // Notifications already sent link to /holdings; a bookmark may hold either.
-    expect(APP).toContain('<Route path="/holdings" element={<FoldedRoute to="/bookings/holding" legacy={<HoldingUnitsPage />} />} />');
-    expect(APP).toContain('<Route path="/closed-deals" element={<FoldedRoute to="/bookings/sold" legacy={<ClosedDealsPage />} />} />');
+    // The old pages behind ?legacy=1 are management's too.
+    expect(APP).toContain('<Route path="/holdings" element={<FoldedRoute to="/bookings/holding" legacy={<ManagementOnly page="Booking"><HoldingUnitsPage /></ManagementOnly>} />} />');
+    expect(APP).toContain('<Route path="/closed-deals" element={<FoldedRoute to="/bookings/sold" legacy={<ManagementOnly page="Booking"><ClosedDealsPage /></ManagementOnly>} />} />');
   });
 
   it('/holdings is no longer a manager-only route that the Sales menu could not reach', () => {
@@ -77,8 +87,10 @@ describe('old addresses keep working', () => {
     expect(managerTree).not.toContain('path="/holdings"');
   });
 
-  it('the deal board sends a converted deal to the Sold Deals tab directly', () => {
-    expect(WEB('pages', 'DealsPage.tsx')).toContain("navigate('/bookings/sold')");
+  it('the deal board sends a converted deal to the Sold tab directly — when management converted it', () => {
+    const deals = WEB('pages', 'DealsPage.tsx');
+    expect(deals).toContain("navigate('/bookings/sold')");
+    expect(deals).toContain("onViewSoldDeal={canSendBooking ? () => { setConvertOpen(false); navigate('/bookings/sold'); } : undefined}");
   });
 });
 

@@ -29,6 +29,7 @@ import { ConversationLogModule } from './conversation-log/conversation-log.modul
 import { ActivityConversationModule } from './activity-conversation/activity-conversation.module';
 import { HelpRequestModule } from './help-request/help-request.module';
 import { AnnouncementModule } from './announcement/announcement.module';
+import { EventsModule } from './events/events.module';
 import { IntegrationModule } from './integration/integration.module';
 import { PromotionModule } from './promotion/promotion.module';
 import { RegulationModule } from './regulation/regulation.module';
@@ -88,6 +89,7 @@ import { AgencyRequestsModule } from './agency-requests/agency-requests.module';
 import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
 import { DealsModule } from './deals/deals.module';
+import { OnlineFollowUpModule } from './deals/online-follow-up.module';
 import { UnitHoldModule } from './deals/unit-hold.module';
 import { Crm360Module } from './crm360/crm360.module';
 import { ManagerReportModule } from './manager-report/manager-report.module';
@@ -191,6 +193,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     ActivityConversationModule,
     HelpRequestModule,
     AnnouncementModule,
+    EventsModule,
     PromotionModule,
     RegulationModule,
     AnalyticsModule,
@@ -248,6 +251,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     BookingModule,
     UnitHoldModule,
     DealsModule,
+    OnlineFollowUpModule,
     Crm360Module,
     ManagerReportModule,
     WorkLedgerModule,

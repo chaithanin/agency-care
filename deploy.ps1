@@ -70,6 +70,9 @@ $REQUIRED_SECRETS = [ordered]@{
   # respond.io sync and every LINE send.
   "RESPONDIO_API_TOKEN"       = "respondio-api-token"
   "LINE_CHANNEL_ACCESS_TOKEN" = "agency-line-token"
+  # Events (CEMS) QR tickets are encrypted with this key; with EVENTS_ENABLED=1 the module refuses to
+  # make a ticket without it in production (api/src/events/events.util.ts). Its own key, never a JWT one.
+  "EVENTS_TICKET_ENC_KEY"     = "agency-events-ticket-key"
 }
 
 # ===== Optional secrets: attached if they exist, skipped if not =====
@@ -275,6 +278,19 @@ $ENV_VARS += ",ASSISTANT_ENABLED=true"
 # Gemini directly, which is right on a developer machine in Thailand and in any future deployment
 # in a supported region. See api/src/assistant/gemini-call.ts.
 $ENV_VARS += ",GEMINI_RELAY_URL=https://gemini-relay-1027220843311.asia-southeast1.run.app"
+
+# Events (CEMS) inside Agency Care (2026-12-12). These were set by hand on the Events canary
+# (agency-care-01570-woq); they live HERE now because --set-env-vars replaces the whole set, and a
+# deploy without them turned the module off and dropped the ticket key. See docs/EVENTS_MODULE.md.
+#   EVENTS_ENABLED=1            the module on: evt_* tables made at startup (idempotent), /api/events,
+#                               the public pages, the delivery/reminder jobs and the LINE branch.
+#   EVENTS_PUBLIC_URL           the address put in links and QR codes sent to guests. The run.app address
+#                               until event.chaithanin.com is mapped (the code's default once it is).
+#   EVENTS_LINE_DAILY_BUDGET    the most Events LINE messages sent in a day. Events LINE messages also
+#                               obey the Notification Center switch events_line, which is OFF by default.
+$ENV_VARS += ",EVENTS_ENABLED=1"
+$ENV_VARS += ",EVENTS_PUBLIC_URL=https://agency-care-oohrdxzlwq-df.a.run.app"
+$ENV_VARS += ",EVENTS_LINE_DAILY_BUDGET=1000"
 
 # ---------------------------------------------------------------------------------------------
 # Marketing Report - live figures from Meta (owner, 2026-10-30). OFF until the two lines below

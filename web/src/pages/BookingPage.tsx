@@ -12,6 +12,8 @@ import { api, errMsg } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import TruncatedNotice from '../components/TruncatedNotice';
+import { RowNoCell, RowNoHead, RowNoText } from '../components/RowNo';
 import StaffName from '../components/StaffName';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import Attachments from '../components/Attachments';
@@ -62,6 +64,8 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const [cardFor, setCardFor] = useState<string | null>(null);
   const isMobile = useMediaQuery('(max-width:600px)');
   const [rows, setRows] = useState<Booking[]>([]);
+  // The list reads at most `cap` deals, newest entered; it used to stop at 500 without a word.
+  const [capped, setCapped] = useState<{ truncated: boolean; cap: number }>({ truncated: false, cap: 500 });
   const [editId, setEditId] = useState<string | null>(null);
   const [summary, setSummary] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState('');
@@ -131,10 +135,15 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
 
   const load = useCallback(() => {
     setLoading(true); setError(''); setLoadErr(null);
+    // The chips count the same deals as the list, in the same dates — only the stage is left open.
+    const dates = { ...(bkFrom ? { from: bkFrom } : {}), ...(bkTo ? { to: bkTo } : {}) };
     Promise.all([
-      api.get<Booking[]>('/bookings', { params: { ...(filter ? { status: filter } : {}), ...(bkFrom ? { from: bkFrom } : {}), ...(bkTo ? { to: bkTo } : {}) } }),
-      api.get<Record<string, number>>('/bookings/summary'),
-    ]).then(([r, s]) => { setRows(r.data); setSummary(s.data); })
+      api.get<{ items: Booking[]; truncated?: boolean; cap?: number }>('/bookings', { params: { ...(filter ? { status: filter } : {}), ...dates } }),
+      api.get<Record<string, number>>('/bookings/summary', { params: dates }),
+    ]).then(([r, s]) => {
+      setRows(r.data.items ?? []); setSummary(s.data);
+      setCapped({ truncated: !!r.data.truncated, cap: r.data.cap ?? 500 });
+    })
       .catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
   }, [filter, bkFrom, bkTo]);
   useEffect(() => { load(); }, [load]);
@@ -277,7 +286,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           {!embedded && <Typography variant="h5" fontWeight={800}>Booking</Typography>}
           {/* The stage chips below are the real flow (the deal stages); the old fixed line
               "Available → Reserve → … → Completed" described stages no booking moves through. */}
-          <Typography variant="body2" color="text.secondary">Bookings by deal stage. Advance or move back one stage at a time.</Typography>
+          <Typography variant="body2" color="text.secondary">Deals by stage. Advance or move back one stage at a time.</Typography>
         </Box>
         <Stack direction="row" spacing={1}>
           <Tooltip title="Refresh"><span><IconButton aria-label="Refresh" onClick={load} disabled={loading}><Refresh /></IconButton></span></Tooltip>
@@ -309,6 +318,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         )}
       </Stack>
 
+      {capped.truncated && <TruncatedNotice cap={capped.cap} what="deals" />}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {notice && <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
 
@@ -325,7 +335,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           <ToggleButton value="calendar" aria-label="Expiry calendar"><CalendarMonthIcon fontSize="small" /></ToggleButton>
         </ToggleButtonGroup>
         <Typography variant="caption" color="text.secondary">
-          {bkView === 'calendar' ? 'When each reservation expires' : `${rows.length} bookings`}
+          {bkView === 'calendar' ? 'When each reservation expires' : `${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'deal' : 'deals'} · newest booking first`}
         </Typography>
       </Stack>
 
@@ -351,24 +361,28 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
 
       <Paper variant="outlined" sx={{ overflowX: 'auto', borderRadius: 2 }}>
         {loading && !rows.length ? (isMobile ? <ListSkeleton rows={5} /> : (
-          <Table size="small"><TableBody><TableSkeleton cols={12} /></TableBody></Table>
+          <Table size="small"><TableBody><TableSkeleton cols={14} /></TableBody></Table>
         )) : loadErr ? (
           <Box sx={{ px: 1.5 }}><LoadError what="bookings" error={loadErr} onRetry={load} /></Box>
         ) : isMobile ? (
           <Stack spacing={1} sx={{ p: 1.5 }}>
             {rows.length === 0 ? (
               emptyState
-            ) : rows.map((b) => {
+            ) : rows.map((b, i) => {
               const idx = STAGES.indexOf(b.status as never);
               const canAdvance = idx >= 0 && idx < STAGES.length - 1;
               const unitStr = [b.building, b.floor, b.unit, b.roomType].filter(Boolean).join(' / ') || '-';
               return (
                 <Paper key={b.id} variant="outlined" sx={{ p: 1.5 }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                    <Typography variant="subtitle2" fontWeight={800}>{b.bookingNo}</Typography>
+                    <Stack direction="row" spacing={0.75} alignItems="baseline">
+                      <RowNoText n={i + 1} />
+                      <Typography variant="subtitle2" fontWeight={800}>{b.bookingNo}</Typography>
+                    </Stack>
                     <Chip size="small" label={STAGE_LABEL[b.status] ?? b.status} sx={{ bgcolor: STAGE_COLOR[b.status] ?? '#999', color: '#fff', fontWeight: 700 }} />
                   </Stack>
                   <Stack spacing={0.3} sx={{ mt: 0.75 }}>
+                    <Typography variant="caption" color="text.secondary">Booked: <Box component="span" color="text.primary">{b.bookingDate ? formatDate(b.bookingDate) : 'Not booked yet'}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Project: <Box component="span" color="text.primary">{b.projectDisplay ?? '-'}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Agency: <Box component="span" color="text.primary">{b.agencyName ?? '-'}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Unit: <Box component="span" color="text.primary">{unitStr}</Box></Typography>
@@ -404,18 +418,23 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                {['Booking No.', 'Project', 'Agency', 'Agent', 'Unit', 'Customer', 'Sales', 'Price', 'Deposit', 'Status', 'Expire', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}
+                <RowNoHead />
+                {['Booking No.', 'Booked', 'Project', 'Agency', 'Agent', 'Unit', 'Customer', 'Sales', 'Price', 'Deposit', 'Status', 'Expire', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}
               </TableRow>
             </TableHead>
             <TableBody>
               {rows.length === 0 ? (
-                <TableRow><TableCell colSpan={12} sx={{ p: 0 }}>{emptyState}</TableCell></TableRow>
-              ) : rows.map((b) => {
+                <TableRow><TableCell colSpan={14} sx={{ p: 0 }}>{emptyState}</TableCell></TableRow>
+              ) : rows.map((b, i) => {
                 const idx = STAGES.indexOf(b.status as never);
                 const canAdvance = idx >= 0 && idx < STAGES.length - 1;
                 return (
                   <TableRow key={b.id} hover>
+                    <RowNoCell n={i + 1} />
                     <TableCell sx={{ fontWeight: 700 }}>{b.bookingNo}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      {b.bookingDate ? formatDate(b.bookingDate) : <Typography variant="caption" color="text.disabled">Not booked yet</Typography>}
+                    </TableCell>
                     <TableCell>{b.projectDisplay ?? '-'}</TableCell>
                     <TableCell sx={{ maxWidth: 160 }}>
                       {b.agencyName && (b as any).agencyId ? (

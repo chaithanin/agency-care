@@ -1,3 +1,4 @@
+import { applyEventsMigrations } from '../events/events.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { MATERIALS_REQUISITION_ENV, MATERIALS_REQUISITION_UP, materialsMigrationEnabled } from './materials-requisition.migration';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
@@ -1149,6 +1150,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   private async applyPendingMigrations() {
+    // Events module (CEMS): additive-only, and ONLY when explicitly enabled — production is untouched until then.
+    if (process.env.EVENTS_ENABLED === '1') await applyEventsMigrations(this);
+
     // Idempotent: creates broadcast tables if they don't exist yet.
     // Uses the shared connection pool (POOL_SIZE connections).
 
@@ -1502,6 +1506,18 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     )`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_staff_agency_idx" ON "agency_staff"("agency_id")`).catch(() => {});
     this.logger.log('AgencyStaff table ready');
+    // AgencyNote — notes on an agency's page (additive; shown in red)
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "agency_notes" (
+      "id" TEXT NOT NULL,
+      "agency_id" TEXT NOT NULL,
+      "body" TEXT NOT NULL,
+      "created_by_id" TEXT,
+      "created_by_name" TEXT,
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "agency_notes_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "agency_notes_agency_fk" FOREIGN KEY ("agency_id") REFERENCES "agencies"("id") ON DELETE CASCADE
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_notes_agency_idx" ON "agency_notes"("agency_id","created_at")`).catch(() => {});
     // ApprovalRequest — คำขออนุมัติ custom + tag ผู้อนุมัติ
     await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "approval_requests" (
       "id" TEXT NOT NULL,
@@ -2818,6 +2834,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ['visit_escalate', 'Escalate No Plan', '0 10 * * *', false],
       ['visit_sla', 'Pending Reports (SLA)', '0 14 * * *', false],
       ['deal_digest', 'Deals to Follow Up', '5 8 * * *', false],
+      // its time can be changed on the Notification Center page (deals/follow-up-daily.service.ts)
+      ['follow_up_daily', 'Daily Follow-up List', '10 8 * * *', false],
       ['dpc_l1', 'Daily Planning · L1 Notify Sales', '30 7 * * *', true],
       ['dpc_l2', 'Daily Planning · L2 Notify Manager', '45 7 * * *', true],
       ['dpc_l3', 'Daily Planning · L3 Re-alert', '0 8 * * *', true],
@@ -3251,6 +3269,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Commission · PR 2 — the rate a deal was pre-filled with ──
     await this.ensureDealRatePrefill();
+
+    // ── Deal journey (owner, 2026-12-10) — the one step only a person can say ──
+    await this.ensureDealJourney();
 
     // ── Commission · PR 3 — the Cash Bonus line ──
     await this.$executeRawUnsafe(
@@ -4312,6 +4333,20 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * To undo: roll the container back — or
    *   ALTER TABLE "bookings" DROP COLUMN "commission_pct_prefill", DROP COLUMN "commission_pct_prefill_source";
    */
+  /**
+   * Where the customer stands that no record can show: still deciding, or planning to buy and
+   * waiting (owner, 2026-12-10). One nullable column; every existing deal reads NULL ("nobody has
+   * said"), and nothing is backfilled. See deals/journey.rules.ts.
+   *
+   * To undo: roll the container back - nothing else reads it. Or:
+   *   ALTER TABLE "bookings" DROP COLUMN "journey_status";
+   */
+  private async ensureDealJourney() {
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "journey_status" TEXT`)
+      .catch((e) => this.logger.warn(`bookings.journey_status: ${(e as Error).message}`));
+    this.logger.log('Deal journey column ready');
+  }
+
   private async ensureDealRatePrefill() {
     const stmts = [
       `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "commission_pct_prefill" DOUBLE PRECISION`,
@@ -6275,6 +6310,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_target_id" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_call_status" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_campaign_target_id_idx" ON "call_history"("campaign_target_id")`).catch(() => {});
+    /**
+     * How many people are coming (owner, 2026-12-10: "how many people will attened under each
+     * agency"). One nullable column on the attempt that recorded the answer; every existing call reads
+     * as "headcount not given". A failure is logged: without the column every read of a call fails.
+     * To undo: ALTER TABLE "call_history" DROP COLUMN "campaign_guest_count".
+     */
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_guest_count" INTEGER`)
+      .catch((e) => this.logger.error(`Call guest count column: ${(e as Error).message}`));
     this.logger.log('Call campaign tables ready');
 
     /**
