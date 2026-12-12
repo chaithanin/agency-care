@@ -32,6 +32,8 @@ export class EventsLineHandler {
     if (e.type === 'postback') {
       const d = new URLSearchParams(e.postback!.data);
       if (d.get('action') === 'cems_rsvp') return this.rsvp(lineUserId, d.get('inv') ?? '', d.get('r') ?? '');
+      // the "Event registration" band on the OA's default rich menu - the same answer as #event
+      if (d.get('action') === 'cems_events') return this.listEvents(lineUserId);
       return '';
     }
     return this.listEvents(lineUserId);

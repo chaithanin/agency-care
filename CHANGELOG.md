@@ -5,6 +5,16 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — LINE: an "Event registration" band on the Get started menu
+
+- **What:** the OA's default rich menu ("Get started", which anyone not linked as staff or agency sees) gets a band across the top: **Event registration**, "Register for an event and get your QR ticket in LINE". The user asked for it on 2026-12-12 ("เพิ่มแถบข้างบน สำหรับ register เข้างาน").
+- **What a tap does:** it posts `action=cems_events`. The Events module answers it exactly as it answers `#event`: with the open events, each link signed for that LINE user. The registration is therefore tied to the LINE account, and the QR ticket can be sent there once the Notification Center switch `events_line` is on. When no event is open, the answer says so.
+- **The menu:** it grows from 2500×843 to 2500×1250. The two link tiles keep their old 1250×843 size below the 407 px band.
+  - `rich-menu.definitions.ts` gets `topBand`: the band is `actions[0]` and the grid fills the rest. `validateDefinition` now also checks LINE's image limits (800–2500 px wide, at least 250 px tall, width/height at least 1.45).
+  - The staff and agency menus are unchanged.
+  - `build.mjs` draws the band and can rebuild one image (`... default`), so the other images keep their bytes and stay up to date.
+- **Goes live only on Republish:** after the deploy, the Rich Menu page shows "Everyone else" as out of date until an admin presses **Republish**.
+
 ## Unreleased — Events (CEMS) on the production line
 
 - **What:** the Events module (Central Event Management) joins the production line. It was built on `main` (#562, #565, #567, #569, #570) and moved onto the production line as `feat/events-on-prod-line`. This merges that branch into the trunk:
