@@ -5,6 +5,22 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Lead Registration: when a lead arrived, how its seller was given, and the whole customer on one page
+
+Asked by Nina on 2026-12-12; the owner approved the approach. No new tables, columns or indexes; nothing old is rewritten.
+
+- **Lead Registration list** (`GET /customer-leads`):
+  - **Created Date** is when the lead arrived, with the time: Zoho's or Lead Ads' own time when the import kept it (`originalCreatedAt`), else when it was added here. When the two differ, the tooltip shows both ("Arrived in Zoho … · added here …"). Sorting by created date, the Age column and the CSV export use the same time. The date-range filters still use when it was added here.
+  - **Owner** shows how the seller was given, the rule Online Leads already uses (`common/lead-brief.ts` `assignedOf`): **Auto** (Zoho or the online rules), **Manual** (who, and when, on hover) or **Registered** (chosen by whoever registered the customer). Nothing when it is not recorded. Read for the whole page in four questions (`readAssigned`), never one per row. If the read fails, the mark is left out and the list still loads.
+  - **Customer visited the office**: a new row action opens the Office Visit form, prefilled the same way as **Convert to Office Visit** on the customer page (`utils/leadDetails.ts` `officeVisitPrefillOf`, now shared by both). The new-customer form gets a checkbox, **The customer is at the office now**, that opens the same form after the customer is saved.
+- **Customer page** (`GET /customer-leads/:id`; every part is read-only and stands alone, so a part that cannot be read is left out and the page still opens):
+  - **Telephone / Email**: when the customer's own are blank, the ones found elsewhere are shown, each with where it came from. Sources: the Facebook / Instagram lead form answers (found by the customer, and by the Social Lead ID Zoho kept), the linked respond.io contact and the WhatsApp number. A Zoho lead with none anywhere says "Zoho sent no phone or email for this lead".
+  - **Meta Lead Ads**: a lead the Zoho import had already brought in now fills that customer's blank phone and email from the form. A value already there is never overwritten, the same rule as when a lead joins a customer.
+  - **Nationality** can be edited in the customer form, from the deal dialog's list of countries. When it is blank but Zoho or respond.io knows the country, the page shows "— (country: Thailand)" in grey. The country is labelled as a country, not as the nationality.
+  - **Last Contacted** is the newest contact of any kind (call, LINE, WhatsApp, respond.io, report, visit), with its kind and person (`online-sale/last-contact.ts`). If the customer's own stamp is later, that is shown.
+  - **Has anyone contacted this customer?**: a new card on the Home tab, from the same brief Online Leads reads (`readLeadBriefs`). It shows contacted or not, the first and the last time and by whom, how the seller was given, the next step, the deal, and the last five things written about the customer. It works for every lead, not only online ones. The brief now also names who made the first and the last contact, when a record of that moment (within two minutes) names a person.
+- **Tests:** `test/customer-lead/lead-registration-details.spec.ts`, `test/web/lead-registration-details.spec.ts`, and two more cases in `test/integration/meta-leads.spec.ts`.
+
 ## Unreleased — Events: English LINE replies with only the registration link, and English staff pages
 
 - **LINE replies:** the user asked on 2026-12-12 that the Events LINE replies be English and carry only the registration link, not a link to the app.
