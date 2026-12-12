@@ -40,6 +40,8 @@ interface Visit {
   checkedIn: boolean;
   checkedOut: boolean;
   workflowTemplate?: string | null;
+  activityKind?: string | null;
+  activityKindLabel?: string | null;
 }
 interface OfficeVisitTask {
   id: string;
@@ -181,7 +183,7 @@ export default function MyDayPage() {
                 <ListItemButton key={v.visitPlanId} divider onClick={() => nav(`/visits/${v.visitPlanId}`)}>
                   <ListItemText
                     primary={<span><b>{v.planDate ? formatDate(v.planDate) : ''}</b> &nbsp; {v.agencyName}</span>}
-                    secondary={[v.zone, v.phone].filter(Boolean).join(' · ') || undefined}
+                    secondary={[v.activityKindLabel, v.zone, v.phone].filter(Boolean).join(' · ') || undefined}
                   />
                   <Chip size="small" color={st.c} label={st.l} sx={{ mr: 1 }} />
                   <ChevronRightIcon color="action" />

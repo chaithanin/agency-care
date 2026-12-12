@@ -28,7 +28,7 @@ interface Overview {
   range: { from: string; to: string };
   newLeads: { total: number; byType: { walk_in: number; online: number; agency: number; unspecified: number }; platforms: { key: string; label: string; count: number }[] };
   holdings: number;
-  activity: { visitAgency: number; callText: number; officeVisit: number; total: number };
+  activity: { byKind?: { key: string; label: string; count: number }[]; visitAgency: number; callText: number; officeVisit: number; total: number };
   weekPlan: { planned: number; visitedSuccessfully: number; unableToComplete: number; completionPct: number };
   totals: { activeAgencies: number; assignedAgencies: number; activeAssignments: number; sellers: number };
   attendance: { working: { name: string; code: string }[]; off: { name: string; code: string; reason: string | null }[] };
@@ -578,6 +578,17 @@ export default function DashboardPage() {
                   <Typography variant="h6" fontWeight={800} sx={{ color: '#16a34a' }}>{n}</Typography>
                 </Stack>
               ))}
+              {!!ov.activity.byKind?.length && (
+                <Box sx={{ pt: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary" fontWeight={700}>Completed today by activity type</Typography>
+                  {ov.activity.byKind.map((k) => (
+                    <Stack key={k.key} direction="row" justifyContent="space-between" sx={{ py: 0.25 }}>
+                      <Typography variant="body2">{k.label}</Typography>
+                      <Typography variant="body2" fontWeight={700}>{k.count}</Typography>
+                    </Stack>
+                  ))}
+                </Box>
+              )}
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ pt: 0.75 }}>
                 <Typography variant="body2" fontWeight={800}>Total activities</Typography>
                 <Typography variant="h5" fontWeight={800} sx={{ color: '#16a34a' }}>{ov.activity.total}</Typography>

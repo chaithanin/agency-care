@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
+import { ACTIVITY_KIND_DEFS, kindOf, type ActivityKind } from '../visit/activity-kinds';
 
 // Outcomes where the rep went/attempted but the visit did NOT succeed (kept out of "Visited Successfully").
 const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'];
@@ -191,7 +192,16 @@ export class DashboardService {
     const newLeads = { total: leadRows.length, byType, platforms };
 
     // Total Salespeople Activity Today — sum of activities logged today (check-ins + calls + office visits), scoped
+    // #activity-overhaul — the same activity names as the Action Plan: completed plans of the day by kind
+    const doneToday = await this.prisma.visitPlan.findMany({
+      where: { planDate: { gte: d0, lte: dayEnd }, status: 'done', ...(filtered ? { employeeId: scopeEmp } : {}) },
+      select: { activityKind: true, workflowTemplate: true, communicationType: true, actionType: true },
+    }).catch(() => [] as { activityKind: string | null; workflowTemplate: string | null; communicationType: string | null; actionType: string | null }[]);
+    const kindCount = new Map<ActivityKind, number>();
+    for (const p of doneToday) { const k = kindOf(p); if (k) kindCount.set(k, (kindCount.get(k) ?? 0) + 1); }
+    const byKind = [...kindCount.entries()].map(([key, count]) => ({ key, label: ACTIVITY_KIND_DEFS[key].label, count })).sort((a, b) => b.count - a.count);
     const activity = {
+      byKind,
       visitAgency: checkins.length,
       callText: callsToday.length,
       officeVisit: officeVisitsToday.length,
