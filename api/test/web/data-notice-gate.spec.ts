@@ -150,6 +150,13 @@ describe('the screen', () => {
     expect(gate).toMatch(/className="notranslate"/);
   });
 
+  it('shows a large ATTENTION sign above the card, outside it (owner, 2026-12-12)', () => {
+    expect(gate).toContain("const ATTENTION = 'ATTENTION';");
+    expect(gate).toMatch(/PaperComponent=\{AttentionPaper\}/);
+    // the sign comes before the card in the wrapper, and the card keeps MUI's props (role="dialog", aria-*)
+    expect(gate.indexOf('{ATTENTION}')).toBeLessThan(gate.indexOf('<Paper ref={ref} {...props} />'));
+  });
+
   it('has one button and cannot be closed any other way', () => {
     expect(gate.match(/<Button\b/g)).toHaveLength(1);
     expect(gate).toMatch(/disableEscapeKeyDown/);

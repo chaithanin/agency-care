@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Typography,
+  Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Paper, Typography,
+  type PaperProps,
 } from '@mui/material';
+import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { businessToday } from '../utils/today';
@@ -43,6 +45,8 @@ const BODY = 'ข้อมูลทั้งหมดในระบบนี้
 const TITLE_EN = 'Warning: All data is company property';
 const BODY_EN = 'All data in this system is the property of the company. Copying, downloading, exporting, publishing or passing it on to any outside party without permission is prohibited. Any breach of this policy will result in disciplinary action and legal proceedings to the fullest extent of the law.';
 const ACCEPT = 'รับทราบและยอมรับ (Acknowledge & Accept)';
+/** The large word above the card, on the dimmed screen (owner, 2026-12-12: "add message here in big Attention"). */
+const ATTENTION = 'ATTENTION';
 
 /** How soon to try again after the server could not be reached. */
 const RETRY_MS = 5 * 60_000;
@@ -57,6 +61,45 @@ function isNoticeAnswer(v: unknown): v is NoticeStatus {
   return !!s && typeof s.date === 'string' && typeof s.accepted === 'boolean' && typeof s.msUntilNextDay === 'number';
 }
 
+/**
+ * The dialog's card with the large ATTENTION sign above it.
+ *
+ * MUI gives this component the card's own class names and props (role="dialog", aria-*), and they
+ * go to the inner Paper unchanged, so the card looks and behaves as before. The sign sits outside
+ * the card, on the dimmed screen. When the window is short, the card shrinks and its text scrolls,
+ * as before; the sign stays visible.
+ */
+const AttentionPaper = forwardRef<HTMLDivElement, PaperProps>(function AttentionPaper(props, ref) {
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', maxHeight: '100%', pt: { xs: 1.5, sm: 2 } }}>
+      <Box
+        lang="en"
+        sx={{
+          flexShrink: 0,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: { xs: 1, sm: 1.5 },
+          px: { xs: 2.5, sm: 4 },
+          py: { xs: 0.75, sm: 1 },
+          borderRadius: 999,
+          bgcolor: '#DC2626',
+          color: '#FFFFFF',
+          fontWeight: 800,
+          fontSize: { xs: 30, sm: 46 },
+          lineHeight: 1.15,
+          letterSpacing: '0.14em',
+          boxShadow: '0 10px 30px rgba(220, 38, 38, 0.45)',
+          userSelect: 'none',
+        }}
+      >
+        <WarningAmberRoundedIcon aria-hidden sx={{ fontSize: '1em' }} />
+        {ATTENTION}
+      </Box>
+      <Paper ref={ref} {...props} />
+    </Box>
+  );
+});
+
 function DataNoticeDialog({ open, busy, onAccept }: { open: boolean; busy: boolean; onAccept: () => void }) {
   return (
     <Dialog
@@ -67,6 +110,7 @@ function DataNoticeDialog({ open, busy, onAccept }: { open: boolean; busy: boole
       maxWidth="sm"
       fullWidth
       scroll="paper"
+      PaperComponent={AttentionPaper}
       aria-labelledby="data-notice-title"
       aria-describedby="data-notice-body"
       translate="no"
