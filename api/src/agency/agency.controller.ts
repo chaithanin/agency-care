@@ -249,6 +249,17 @@ export class AgencyController {
   }
 
   /**
+   * What a seller last wrote about each agency, for the list's SELLER'S LATEST NOTE column (manager,
+   * 2026-12-12). One query for every agency; management only, like `master-stats` beside it.
+   * Declared above `:id` for the same reason.
+   */
+  @Roles('manager', 'super_admin', 'admin')
+  @Get('latest-notes')
+  latestNotes() {
+    return this.service.latestNotes();
+  }
+
+  /**
    * The agency approval queue - the /agency-approvals page.
    *
    * MUST stay above `@Get(':id')`, like `options`, `picker` and `performance`. It was declared

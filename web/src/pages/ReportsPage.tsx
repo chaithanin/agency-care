@@ -48,7 +48,7 @@ import {
   ErrorOutline,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
-import { eventLabel, type TimelineEvent } from '../utils/timelineEvents';
+import { eventLabel, withUpcoming, type TimelineEvent } from '../utils/timelineEvents';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { exportTableToPdf } from '../utils/exportPdf';
@@ -637,7 +637,8 @@ function AgencyDetailDialog({ agency, onClose }: { agency: AgActivityRow | null;
     if (!agency) return;
     setLoading(true); setEvents([]); setLoadErr('');
     api.get(`/agencies/${agency.id}/timeline`)
-      .then((r) => setEvents(r.data?.events ?? []))
+      // the history and the plans ahead (`upcoming`, apart since 2026-12-12) in one list, as before
+      .then((r) => setEvents(withUpcoming(r.data)))
       .catch((e) => { setEvents([]); setLoadErr(errMsg(e)); })
       .finally(() => setLoading(false));
   }, [agency, retry]);
@@ -752,7 +753,7 @@ function AgencyMiniDialog({ agencyId, name, onClose }: { agencyId: string | null
     Promise.all([
       api.get(`/agencies/${agencyId}`).then((r) => setInfo(r.data)).catch((e) => setLoadErr(errMsg(e))),
       // timeline is secondary — the profile still shows if it fails
-      api.get(`/agencies/${agencyId}/timeline`).then((r) => setEvents(r.data?.events ?? [])).catch(() => {}),
+      api.get(`/agencies/${agencyId}/timeline`).then((r) => setEvents(withUpcoming(r.data))).catch(() => {}),
     ]).finally(() => setLoading(false));
   }, [agencyId, retry]);
 

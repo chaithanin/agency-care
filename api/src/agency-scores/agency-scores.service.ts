@@ -18,7 +18,7 @@ import { SELLER_BASIS, sellerPerformance, smartFindings, type ScoredAgency } fro
 const NONE: MasterFigures = {
   unitsSold: 0, dealsWon: 0, salesValue: 0, rentalValue: 0, rentalDeals: 0, projects: [], lastSale: null, undatedWon: 0,
   visitsWeMade: 0, lastVisitWeMade: null, callsWeMade: 0, callTextActivities: 0, phoneCalls: 0, theyVisitedUs: 0,
-  customersBrought: 0, lastContact: null,
+  customersBrought: 0, lastContact: null, lastVisit: null, lastCall: null, lastText: null, lastActivity: null,
 };
 
 const activityOf = (f: MasterFigures): PeriodActivity => ({
