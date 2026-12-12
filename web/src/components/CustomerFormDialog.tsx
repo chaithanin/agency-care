@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Stack, TextField,
   Select, MenuItem, FormControl, InputLabel, Chip, Box, Autocomplete, Divider, Typography,
-  Alert, AlertTitle, IconButton, Checkbox, ListItemText,
+  Alert, AlertTitle, IconButton, Checkbox, ListItemText, FormControlLabel,
 } from '@mui/material';
 import Block from '@mui/icons-material/Block';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
@@ -24,6 +24,9 @@ import { channelOptions, ONLINE_CHANNEL_KEYS } from '../constants/channels';
 import { effectiveRole } from '../auth/roleAccess';
 import TagChip from './TagChip';
 import { useTagVocabulary } from '../hooks/useTags';
+import { COUNTRIES } from '../utils/countries';
+import OfficeVisitDialog from './OfficeVisitDialog';
+import { officeVisitPrefillOf, type VisitPrefill } from '../utils/leadDetails';
 
 interface Emp { id: string; name: string; code: string }
 interface DupMatch {
@@ -47,7 +50,7 @@ interface CustomerForm {
   leadType: string; agencyId: string; agencyName: string; agencyCode: string;
   onlineChannel: string; onlineChannelOther: string;
   classification: string; group: string; tags: string[];
-  telephone: string; mobile: string; email: string; nationalId: string;
+  telephone: string; mobile: string; email: string; nationalId: string; nationality: string;
   languageTag: string; ownerIds: string[]; closerIds: string[]; note: string; reportStatus: string;
   qualBudget: string; qualProject: string; qualUnitType: string; qualTimeline: string; qualPurpose: string;
   interestedProjects: string[];
@@ -85,7 +88,7 @@ const TITLE_OPTS = ['', 'Mr.', 'Mrs.', 'Miss', 'Mx.'];
 const empty: CustomerForm = {
   title: '', firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
   leadType: '', agencyId: '', agencyName: '', agencyCode: '', onlineChannel: '', onlineChannelOther: '',
-  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', languageTag: '', ownerIds: [], closerIds: [], note: '', reportStatus: '',
+  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', nationality: '', languageTag: '', ownerIds: [], closerIds: [], note: '', reportStatus: '',
   qualBudget: '', qualProject: '', qualUnitType: '', qualTimeline: '', qualPurpose: '',
   interestedProjects: [],
 };
@@ -117,6 +120,9 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
   const { tags: tagOptions, tagColor } = useTagVocabulary('lead');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // "The customer is at the office now" (new lead only): after Create, the Office Visit form opens for them
+  const [atOffice, setAtOffice] = useState(false);
+  const [visitFor, setVisitFor] = useState<VisitPrefill | null>(null);
   // Photo Evidence — files staged on the form, uploaded to private storage on save
   const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
   const guard = useUnsavedGuard(JSON.stringify(form) !== JSON.stringify(baseForm) || photos.length > 0);
@@ -170,7 +176,7 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
           onlineChannel: d.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(d.onlineChannel) ? d.onlineChannel : 'other') : '',
           onlineChannelOther: d.onlineChannel && !ONLINE_CHANNEL_KEYS.has(d.onlineChannel) ? d.onlineChannel : '',
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
-          telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '',
+          telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '', nationality: d.nationality ?? '',
           languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], closerIds: d.closerIds ?? [], note: '', reportStatus: d.reportStatus ?? '',
           qualBudget: d.qualBudget ?? '', qualProject: d.qualProject ?? '', qualUnitType: d.qualUnitType ?? '', qualTimeline: d.qualTimeline ?? '', qualPurpose: d.qualPurpose ?? '',
           interestedProjects: Array.isArray(d.interestedProjects) ? d.interestedProjects : [],
@@ -247,6 +253,8 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
       group: form.group || undefined, tags: form.tags,
       phone: form.telephone || undefined, mobile: form.mobile || undefined, email: form.email || undefined,
       nationalId: form.nationalId.trim() || undefined,
+      // the customer's nationality (2026-12-12): the deal dialog edited it, the customer form did not
+      nationality: (form.nationality ?? '').trim() || null,
       reportStatus: form.reportStatus || null,
       qualBudget: form.qualBudget.trim() || null, qualProject: form.qualProject.trim() || null,
       qualUnitType: form.qualUnitType || null, qualTimeline: form.qualTimeline || null, qualPurpose: form.qualPurpose || null,
@@ -257,7 +265,7 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
     try {
       let leadId = id;
       if (editing) await api.patch(`/customer-leads/${id}`, payload);
-      else { const { data } = await api.post<{ id: string }>('/customer-leads', payload); leadId = data?.id; draft.clear(); }
+      else { const { data } = await api.post<{ id: string }>('/customer-leads', payload); leadId = data?.id; draft.clear(); setBaseForm(form); }
       // General Note → first entry of the shared per-lead "General Note" thread (kind 'conversation')
       const generalNote = form.note.trim();
       if (generalNote && leadId) {
@@ -269,6 +277,18 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
           try { const up = await uploadLeadPhoto(p.file); await createLeadPhotoRecord(leadId, { ...up, uploadedByName: user?.name }); }
           catch { /* best-effort — a failed photo shouldn't block the lead save */ }
         }
+      }
+      // "The customer is at the office now" (Nina, 2026-12-12): the new customer is saved, and the
+      // Office Visit form opens for them, prefilled as the customer page's Convert to Office Visit does.
+      if (!editing && atOffice && leadId) {
+        onSaved();
+        const lead = await api.get(`/customer-leads/${leadId}`).then((r) => r.data).catch(() => null);
+        setVisitFor(officeVisitPrefillOf(lead ?? {
+          id: leadId, name: payload.name, phone: payload.phone, mobile: payload.mobile,
+          agencyId: payload.agencyId, agencyName: payload.agencyName, interestedProjects: payload.interestedProjects,
+          leadType: payload.leadType, onlineChannel: payload.onlineChannel,
+        }));
+        return;
       }
       onSaved(); onClose();
     } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
@@ -316,13 +336,14 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
   const removePhoto = (url: string) => setPhotos((p) => { URL.revokeObjectURL(url); return p.filter((x) => x.url !== url); });
 
   return (
-    <Dialog open onClose={guard(onClose)} fullWidth maxWidth={false} PaperProps={{ sx: { width: '100%', maxWidth: 780 } }}>
+    <>
+    <Dialog open={!visitFor} onClose={guard(onClose)} fullWidth maxWidth={false} PaperProps={{ sx: { width: '100%', maxWidth: 780 } }}>
       <DialogTitle>{editing ? 'Edit Contact' : 'New Lead Registration'}</DialogTitle>
       <DialogContent>
         {showRestore && (
           <Alert severity="info" sx={{ mb: 1.5 }}
             action={<>
-              <Button color="inherit" size="small" onClick={() => { if (draft.saved) setForm(draft.saved); setDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { if (draft.saved) setForm({ ...empty, ...draft.saved }); setDraftHandled(true); }}>Restore</Button>
               <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
             </>}>
             You have an unsaved draft from before.
@@ -521,7 +542,15 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
             <TextField label="Telephone" value={form.telephone} onChange={(e) => upd('telephone', e.target.value)} size="small" fullWidth />
             <TextField label="Mobile" value={form.mobile} onChange={(e) => upd('mobile', e.target.value)} size="small" fullWidth />
           </Stack>
-          <TextField label="Email" value={form.email} onChange={(e) => upd('email', e.target.value)} size="small" fullWidth />
+          <Stack direction="row" spacing={1}>
+            <TextField label="Email" value={form.email} onChange={(e) => upd('email', e.target.value)} size="small" fullWidth />
+            {/* the deal dialog's list of countries; a value saved before that is not on it stays selectable */}
+            <Autocomplete size="small" fullWidth
+              options={form.nationality && !COUNTRIES.includes(form.nationality) ? [form.nationality, ...COUNTRIES] : COUNTRIES}
+              value={form.nationality || null}
+              onChange={(_, v) => upd('nationality', v ?? '')}
+              renderInput={(p) => <TextField {...p} label="Nationality" />} />
+          </Stack>
           <TextField label="National ID / Tax ID" value={form.nationalId} onChange={(e) => upd('nationalId', e.target.value)}
             size="small" fullWidth error={!!dup?.nationalIdTaken}
             helperText={dup?.nationalIdTaken ? 'Already registered — must be unique' : 'ID card / Tax ID — must not duplicate an existing record'} />
@@ -686,6 +715,11 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
         </Stack>
       </DialogContent>
       <DialogActions>
+        {!editing && (
+          <FormControlLabel sx={{ mr: 'auto', ml: 1 }}
+            control={<Checkbox size="small" checked={atOffice} onChange={(e) => setAtOffice(e.target.checked)} />}
+            label={<Typography variant="body2">The customer is at the office now</Typography>} />
+        )}
         <Button onClick={guard(onClose)}>Cancel</Button>
         <Button variant="contained" onClick={save}
           disabled={busy || (!form.firstName.trim() && !form.companyName.trim())
@@ -694,5 +728,8 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
         </Button>
       </DialogActions>
     </Dialog>
+    {/* the customer is saved; closing the visit form without saving it leaves them as they are */}
+    <OfficeVisitDialog open={!!visitFor} prefill={visitFor} onClose={onClose} onSaved={onSaved} />
+    </>
   );
 }

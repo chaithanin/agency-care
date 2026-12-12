@@ -12,7 +12,8 @@ export interface LeadBrief {
   assigned: { how: 'nobody' | 'automatic' | 'by_person' | 'registration' | 'not_recorded'; by: string | null; at: string | null; rule?: string };
   /** The reader may not open this customer: contact, talks, next step and deal are kept back, not empty. */
   restricted: boolean;
-  contact: { contacted: boolean; firstAt: string | null; lastAt: string | null } | null;
+  /** `firstBy` / `lastBy`: the person on the record of that moment (2026-12-12); absent or null when only a stamp says it. */
+  contact: { contacted: boolean; firstAt: string | null; lastAt: string | null; firstBy?: string | null; lastBy?: string | null } | null;
   /** Newest first; `discussedTotal` is how many there are. */
   discussed: { at: string; how: string; by: string | null; text: string }[];
   discussedTotal: number;
@@ -37,11 +38,29 @@ export function assignedText(a: LeadBrief['assigned']): string {
   }
 }
 
-/** "First 2 Dec 2026, 10:05" and "Last 7 Dec 2026, 16:40"; one line when there was one contact. */
+/** "First 2 Dec 2026, 10:05 · Osman" and "Last 7 Dec 2026, 16:40"; one line when there was one contact. */
 export function contactLines(c: LeadBrief['contact']): string[] {
   if (!c?.contacted) return [];
-  if (!c.firstAt || c.firstAt === c.lastAt) return [formatDateTime(c.lastAt)];
-  return [`First ${formatDateTime(c.firstAt)}`, `Last ${formatDateTime(c.lastAt)}`];
+  const by = (who?: string | null) => (who ? ` · ${who}` : '');
+  if (!c.firstAt || c.firstAt === c.lastAt) return [`${formatDateTime(c.lastAt)}${by(c.lastBy ?? c.firstBy)}`];
+  return [`First ${formatDateTime(c.firstAt)}${by(c.firstBy)}`, `Last ${formatDateTime(c.lastAt)}${by(c.lastBy)}`];
+}
+
+/**
+ * The small mark beside the seller in the Lead Registration list (Nina, 2026-12-12: "auto or manual
+ * assignment"): Auto, Manual or Registered, and the whole sentence for its tooltip. Nothing when there
+ * is no seller or nothing says how they were given.
+ */
+export function assignedChip(a: Pick<LeadBrief['assigned'], 'how' | 'by' | 'at' | 'rule'> | null | undefined): { label: string; hint: string } | null {
+  if (!a) return null;
+  const when = a.at ? ` · ${formatDateTime(a.at)}` : '';
+  const hint = `${assignedText({ how: a.how, by: a.by, at: a.at, rule: a.rule })}${a.rule ? ` (${a.rule})` : ''}${when}`;
+  switch (a.how) {
+    case 'automatic': return { label: 'Auto', hint };
+    case 'by_person': return { label: 'Manual', hint };
+    case 'registration': return { label: 'Registered', hint };
+    default: return null;
+  }
 }
 
 /** The talks as one text, newest first, each with its day, kind and writer. */

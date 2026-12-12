@@ -363,6 +363,12 @@ export class MetaLeadsService {
           where: { kind: 'attribution', data: { path: ['socialLeadId'], equals: lead.id } }, select: { customerLeadId: true },
         }))?.customerLeadId;
       if (known) {
+        // Zoho fills phone and email from fixed fields only, so its customer often has neither while the
+        // form has both (Nina, 2026-12-12). The BLANK ones are filled from the form, as a joined
+        // customer's are below; a value already there is never overwritten.
+        const existing = await this.prisma.customerLead.findUnique({ where: { id: known }, select: { email: true, phone: true } });
+        const fill = existing ? blanksFromLead(existing, contact) : {};
+        if (Object.keys(fill).length) await this.prisma.customerLead.update({ where: { id: known }, data: fill });
         await this.finish(lead.id, base, 'already_imported', known, []);
         return 'already_imported';
       }
