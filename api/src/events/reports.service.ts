@@ -4,7 +4,7 @@ import ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { ownerScope } from './events.scope';
-import { maskEmail, maskPhone, notFound } from './events.util';
+import { NOT_CANCELLED, maskEmail, maskPhone, notFound } from './events.util';
 
 type Row = Record<string, unknown>;
 export type Col = { key: string; header: string };
@@ -44,9 +44,9 @@ export class EventsReportsService {
       FROM evt_registrations r JOIN evt_attendees ra ON ra.registration_id = r.id AND ra.active LEFT JOIN users u ON u.id = r.sales_owner_id
       WHERE r.event_id = ${eventId} ${reg} GROUP BY u.id, u.name ORDER BY registered DESC`);
     const byTime = await this.prisma.$queryRaw<Row[]>`SELECT to_char(date_bin('15 minutes', scanned_at, timestamp '2000-01-01') + interval '7 hours', 'HH24:MI') slot, count(*)::int n
-      FROM evt_attendance WHERE event_id = ${eventId} AND result = 'SUCCESS' GROUP BY 1 ORDER BY 1`;
+      FROM evt_attendance l WHERE l.event_id = ${eventId} AND l.result = 'SUCCESS' AND ${NOT_CANCELLED} GROUP BY 1 ORDER BY 1`;
     const line = await one(Prisma.sql`SELECT count(*) FILTER (WHERE outcome = 'delivered')::int delivered, count(*) FILTER (WHERE outcome = 'failed')::int failed, count(*) FILTER (WHERE outcome = 'mock')::int mock FROM evt_notification_logs WHERE event_id = ${eventId}`);
-    const attempts = await one(Prisma.sql`SELECT count(*) FILTER (WHERE result = 'ALREADY_CHECKED_IN')::int duplicates, count(*) FILTER (WHERE result NOT IN ('SUCCESS','ALREADY_CHECKED_IN'))::int rejected FROM evt_attendance WHERE event_id = ${eventId}`);
+    const attempts = await one(Prisma.sql`SELECT count(*) FILTER (WHERE l.result = 'ALREADY_CHECKED_IN' AND ${NOT_CANCELLED})::int duplicates, count(*) FILTER (WHERE l.result NOT IN ('SUCCESS','ALREADY_CHECKED_IN'))::int rejected FROM evt_attendance l WHERE l.event_id = ${eventId}`);
     const lineAttempted = Number(line.delivered) + Number(line.failed);
     return {
       event: { id: ev.id, code: ev.code, nameEn: ev.name_en, nameTh: ev.name_th, status: ev.status, capacity: ev.capacity, startsAt: ev.starts_at, endsAt: ev.ends_at },
@@ -121,7 +121,7 @@ export class EventsReportsService {
       return rows.map(hide);
     }
     if (kind === 'duplicate' || kind === 'rejected') {
-      const f = kind === 'duplicate' ? Prisma.sql`l.result = 'ALREADY_CHECKED_IN'` : Prisma.sql`l.result NOT IN ('SUCCESS','ALREADY_CHECKED_IN')`;
+      const f = kind === 'duplicate' ? Prisma.sql`l.result = 'ALREADY_CHECKED_IN' AND ${NOT_CANCELLED}` : Prisma.sql`l.result NOT IN ('SUCCESS','ALREADY_CHECKED_IN')`;
       const rows = await this.prisma.$queryRaw<Row[]>(Prisma.sql`
         SELECT coalesce(ra.name, '(unknown ticket)') AS name, g.phone, g.email, r.company, coalesce(u.name,'') AS owner, l.result AS status, l.scanned_at AS at,
                coalesce(d.name, '') AS note
