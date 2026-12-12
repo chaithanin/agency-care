@@ -9,7 +9,8 @@ const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancel
 
 // Phase 1: Holding is the merged stage plus its sub status. Old rows that were never
 // remapped still answer to status 'holding', so both are matched.
-const HOLDING_WHERE = { OR: [{ status: MERGED_STAGE, subStatus: 'holding' }, { status: 'holding' }] };
+const BKK_OFFSET_MS = 7 * 3600 * 1000;
+const HOLDING_WHERE = { deletedAt: null, OR: [{ status: MERGED_STAGE, subStatus: 'holding' }, { status: 'holding' }] };
 
 @Injectable()
 export class DashboardService {
@@ -122,19 +123,31 @@ export class DashboardService {
     return { emps, empIds: emps.map((e) => e.id), userIds: emps.map((e) => e.userId).filter(Boolean) as string[], filtered: !!(seller || team) };
   }
 
-  private bkkDay() {
-    const now = new Date();
-    const d0 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  /**
+   * "Today" in Bangkok time (UTC+7). d0/dayEnd are the calendar day as UTC-midnight DATE values (for @db.Date
+   * columns). tsStart/tsEnd are the REAL instants that bound that Bangkok day, for timestamp columns
+   * (check-ins, calls, office visits, lead created_at). Before this, timestamps were bounded by the UTC day,
+   * which is 07:00→07:00 Bangkok, and between 00:00–07:00 Bangkok "today" was still yesterday.
+   */
+  private bkkDay(at: Date = new Date()) {
+    const b = new Date(at.getTime() + BKK_OFFSET_MS);
+    const d0 = new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate()));
     const dayEnd = new Date(d0); dayEnd.setUTCHours(23, 59, 59, 999);
-    return { d0, dayEnd };
+    return { d0, dayEnd, ...this.tsBounds(d0, dayEnd) };
+  }
+
+  /** Bangkok-day instants for a [from, to] pair of UTC-midnight date values. */
+  private tsBounds(from: Date, to: Date) {
+    return { tsStart: new Date(from.getTime() - BKK_OFFSET_MS), tsEnd: new Date(to.getTime() - BKK_OFFSET_MS) };
   }
 
   // ── Interactive overview — New Lead (date-range) + live snapshots (Holding / Active / Plan vs Actual) ──
   async overview(fromStr?: string, toStr?: string, team?: string, seller?: string) {
-    const { d0, dayEnd } = this.bkkDay();
+    const { d0, dayEnd, tsStart, tsEnd } = this.bkkDay();
     const todayStr = d0.toISOString().slice(0, 10);
     const from = fromStr ? new Date(fromStr) : d0;
     const to = toStr ? new Date(new Date(toStr).setUTCHours(23, 59, 59, 999)) : dayEnd;
+    const { tsStart: fromTs, tsEnd: toTs } = this.tsBounds(from, to);
     const weekStart = new Date(d0); weekStart.setUTCDate(d0.getUTCDate() - d0.getUTCDay()); // Sunday
 
     const { emps, empIds, userIds, filtered } = await this.scope(team, seller);
@@ -147,14 +160,14 @@ export class DashboardService {
       holsToday, leavesToday, todayAppts,
     ] = await Promise.all([
       this.prisma.customerLead.findMany({
-        where: { createdAt: { gte: from, lte: to }, dataScope: { not: 'legacy' }, ...(filtered ? { ownerIds: { hasSome: empIds } } : {}) },
+        where: { createdAt: { gte: fromTs, lte: toTs }, dataScope: { not: 'legacy' }, ...(filtered ? { ownerIds: { hasSome: empIds } } : {}) },
         select: { leadType: true, onlineChannel: true },
       }),
       // after the merge a Holding deal is the merged stage + sub status 'holding'
       this.prisma.booking.count({ where: { ...HOLDING_WHERE, ...(filtered ? { saleId: scopeUser } : {}) } }),
-      this.prisma.visitCheckin.findMany({ where: { checkinAt: { gte: d0, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
-      this.prisma.callHistory.findMany({ where: { createdAt: { gte: d0, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
-      this.prisma.officeVisit.findMany({ where: { visitAt: { gte: d0, lte: dayEnd }, deletedAt: null, ...(filtered ? { OR: [{ saleId: scopeUser }, { saleIds: { hasSome: userIds } }] } : {}) }, select: { id: true } }),
+      this.prisma.visitCheckin.findMany({ where: { checkinAt: { gte: tsStart, lte: tsEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
+      this.prisma.callHistory.findMany({ where: { createdAt: { gte: tsStart, lte: tsEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
+      this.prisma.officeVisit.findMany({ where: { visitAt: { gte: tsStart, lte: tsEnd }, deletedAt: null, ...(filtered ? { OR: [{ saleId: scopeUser }, { saleIds: { hasSome: userIds } }] } : {}) }, select: { id: true } }),
       this.prisma.visitPlan.findMany({ where: { planDate: { gte: weekStart, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, planDate: true, status: true, outcome: true } }),
       this.prisma.agency.count({ where: { status: 'active' } }), // Total Active Agencies (global, status='active')
       this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, _count: { _all: true } }),
@@ -314,6 +327,50 @@ export class DashboardService {
     });
   }
 
+  /**
+   * Data-source freshness + data-quality counters for the dashboard footer. READ-ONLY: never calls Mango or the
+   * Booking system, never returns secrets (only whether the env is configured).
+   */
+  async syncStatus() {
+    const [evGroups, lastEvent, lastProcessed, unitMax, projMax, leadMax, bkMax, holdAll, holdDeleted, holdNoSeller, holdNoDeadline, stages, mangoBookings] = await Promise.all([
+      this.prisma.bookingEvent.groupBy({ by: ['status'], _count: { _all: true } }),
+      this.prisma.bookingEvent.findFirst({ orderBy: { receivedAt: 'desc' }, select: { receivedAt: true, occurredAt: true } }),
+      this.prisma.bookingEvent.findFirst({ where: { processedAt: { not: null } }, orderBy: { processedAt: 'desc' }, select: { processedAt: true } }),
+      this.prisma.unit.aggregate({ where: { source: 'mango' }, _max: { updatedAt: true }, _count: { _all: true } }),
+      this.prisma.project.aggregate({ where: { source: 'mango' }, _max: { updatedAt: true }, _count: { _all: true } }),
+      this.prisma.customerLead.aggregate({ where: { source: 'mango' }, _max: { updatedAt: true }, _count: { _all: true } }),
+      this.prisma.booking.aggregate({ where: { source: 'mango' }, _max: { updatedAt: true }, _count: { _all: true } }),
+      this.prisma.booking.count({ where: { OR: [{ status: MERGED_STAGE, subStatus: 'holding' }, { status: 'holding' }] } }),
+      this.prisma.booking.count({ where: { deletedAt: { not: null }, OR: [{ status: MERGED_STAGE, subStatus: 'holding' }, { status: 'holding' }] } }),
+      this.prisma.booking.count({ where: { ...HOLDING_WHERE, saleId: null } }),
+      this.prisma.booking.count({ where: { ...HOLDING_WHERE, paymentDeadlineAt: null, expireDate: null } }),
+      this.prisma.dealStage.findMany({ select: { key: true } }),
+      this.prisma.booking.findMany({ where: { source: 'mango', deletedAt: null }, select: { status: true } }),
+    ]);
+    const counts: Record<string, number> = {};
+    for (const g of evGroups) counts[g.status] = g._count._all;
+    const stageKeys = new Set(stages.map((s) => s.key));
+    const iso = (d?: Date | null) => (d ? d.toISOString() : null);
+    const mangoConfigured = !!(process.env.MANGO_API_TOKEN && (process.env.MANGO_BASE_URL || process.env.MANGO_RE_BASE_URL));
+    return {
+      serverTime: new Date().toISOString(),
+      bookingSystem: {
+        mode: 'webhook (push) — only Booked/sale changes affect Agency Care; other status changes are stored as "ignored"',
+        lastReceivedAt: iso(lastEvent?.receivedAt), lastEventOccurredAt: iso(lastEvent?.occurredAt), lastProcessedAt: iso(lastProcessed?.processedAt),
+        eventCounts: counts, needsAttention: (counts.unmatched ?? 0) + (counts.failed ?? 0),
+      },
+      mango: {
+        mode: 'manual pull / push only — no scheduled job; last sync is inferred from the newest Mango-sourced row',
+        outboundConfigured: mangoConfigured, inboundConfigured: !!process.env.MANGO_SYNC_TOKEN,
+        units: { rows: unitMax._count._all, lastSyncedAt: iso(unitMax._max.updatedAt) },
+        projects: { rows: projMax._count._all, lastSyncedAt: iso(projMax._max.updatedAt) },
+        customers: { rows: leadMax._count._all, lastSyncedAt: iso(leadMax._max.updatedAt) },
+        bookings: { rows: bkMax._count._all, lastSyncedAt: iso(bkMax._max.updatedAt), unknownStatus: mangoBookings.filter((b) => !stageKeys.has(b.status) && b.status !== 'holding').length },
+      },
+      quality: { holdingsCounted: holdAll - holdDeleted, holdingsDeletedExcluded: holdDeleted, holdingsWithoutSeller: holdNoSeller, holdingsWithoutDeadline: holdNoDeadline },
+    };
+  }
+
   // ── shared helpers for the two drill dialogs ──
   /** Roles that may see customer phone/email (everyone who can open the dashboard; others get masked values). */
   private canSeePii(user?: RequestUser) {
@@ -382,9 +439,10 @@ export class DashboardService {
     const { d0, dayEnd } = this.bkkDay();
     const from = fromStr ? new Date(fromStr) : d0;
     const to = toStr ? new Date(new Date(toStr).setUTCHours(23, 59, 59, 999)) : dayEnd;
+    const { tsStart: fromTs, tsEnd: toTs } = this.tsBounds(from, to);
     const { empIds, filtered } = await this.scope(team, seller);
     const rows = await this.prisma.customerLead.findMany({
-      where: { createdAt: { gte: from, lte: to }, dataScope: { not: 'legacy' }, ...(filtered ? { ownerIds: { hasSome: empIds } } : {}) },
+      where: { createdAt: { gte: fromTs, lte: toTs }, dataScope: { not: 'legacy' }, ...(filtered ? { ownerIds: { hasSome: empIds } } : {}) },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true, name: true, leadType: true, onlineChannel: true, phone: true, mobile: true, email: true, nationality: true,
@@ -445,7 +503,7 @@ export class DashboardService {
       ? { bookingDate: { ...(fromStr ? { gte: new Date(fromStr) } : {}), ...(toStr ? { lte: new Date(toStr) } : {}) } }
       : {};
     const rows = await this.prisma.booking.findMany({
-      where: { ...HOLDING_WHERE, deletedAt: null, ...dateWhere, ...(filtered ? { saleId: scopeUser } : {}) },
+      where: { ...HOLDING_WHERE, ...dateWhere, ...(filtered ? { saleId: scopeUser } : {}) },
       orderBy: { bookingDate: 'desc' },
       select: {
         id: true, bookingNo: true, dealName: true, customerName: true, customerPhone: true,

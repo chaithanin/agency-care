@@ -38,3 +38,13 @@ describe('DashboardService.holdingList', () => {
     expect(m.email).toBe('x***@e.com');
   });
 });
+
+describe('DashboardService.bkkDay (Bangkok day boundaries)', () => {
+  const svc = new DashboardService({} as never) as unknown as { bkkDay(at: Date): { d0: Date; tsStart: Date; tsEnd: Date } };
+  it('treats 02:00 Bangkok as the new Bangkok day, not yesterday', () => {
+    const r = svc.bkkDay(new Date('2026-12-09T19:00:00Z')); // = 10 Dec 02:00 Bangkok
+    expect(r.d0.toISOString()).toBe('2026-12-10T00:00:00.000Z');
+    expect(r.tsStart.toISOString()).toBe('2026-12-09T17:00:00.000Z'); // 10 Dec 00:00 Bangkok
+    expect(r.tsEnd.toISOString()).toBe('2026-12-10T16:59:59.999Z'); // 10 Dec 23:59:59 Bangkok
+  });
+});

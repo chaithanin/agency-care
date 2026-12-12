@@ -28,6 +28,12 @@ export class DashboardController {
     return this.service.overview(from, to, team, seller);
   }
 
+  // Last-synced per data source + data-quality counters (read-only)
+  @Get('sync-status')
+  syncStatus() {
+    return this.service.syncStatus();
+  }
+
   @Get('filters')
   filters() {
     return this.service.filters();

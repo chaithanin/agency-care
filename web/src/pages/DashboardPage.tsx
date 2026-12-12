@@ -17,6 +17,7 @@ import { toast } from '../components/toast';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
 import { HoldingDialog, NewLeadsDialog } from './dashboard/DrillDialogs';
+import { DataSyncStrip, ScopeNotice } from './dashboard/DataStatus';
 
 interface OvSeller {
   id: string; name: string; code: string; position: string;
@@ -168,6 +169,8 @@ export default function DashboardPage() {
           {sellerOpts.map((s) => <MenuItem key={s.id} value={s.id}>{s.name} ({s.code})</MenuItem>)}
         </TextField>
       </Stack>
+
+      <ScopeNotice team={opts.teams.find((x) => x.id === team)?.name} seller={opts.sellers.find((x) => x.id === seller)?.name} onClear={() => { setTeam(''); setSeller(''); }} />
 
       {error && !loading && <LoadError what="the dashboard overview" error={error} onRetry={() => setReloadKey((k) => k + 1)} />}
       {loading && !ov && !error && <CardSkeleton count={3} />}
@@ -455,6 +458,8 @@ export default function DashboardPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      {ov && <DataSyncStrip reloadKey={reloadKey} />}
 
       <NewLeadsDialog open={nlOpen} onClose={() => setNlOpen(false)} initialFrom={from} initialTo={to} query={{ team, seller }} />
       <HoldingDialog open={holdOpen} onClose={() => setHoldOpen(false)} query={{ team, seller }} titleExtra={<LivePill />} />
