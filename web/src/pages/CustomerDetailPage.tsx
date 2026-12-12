@@ -41,6 +41,9 @@ import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
+import { countryHintText, fallbacksFor, fromCaption, lastContactedOf, lastContactedText, officeVisitPrefillOf, zohoSentNothing, type ContactFallback } from '../utils/leadDetails';
+import { assignedText, type LeadBrief } from '../utils/leadBrief';
+import { LeadContacted, LeadDiscussed, LeadNext, LeadPipeline } from '../components/LeadBriefView';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
@@ -221,19 +224,24 @@ export default function CustomerDetailPage() {
                   <Grid item xs={6}><InfoRow label="Interested In" value={(Array.isArray(c.interestedProjects) && c.interestedProjects.length) ? c.interestedProjects.join(', ') : c.interestedIn} /></Grid>
                   <Grid item xs={6}><InfoRow label="Sales" value={c.ownerName} /></Grid>
                   <Grid item xs={6}><InfoRow label="Closer" value={c.closerName} /></Grid>
-                  <Grid item xs={6}><InfoRow label="Nationality" value={c.nationality} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Nationality" value={c.nationality || (c.countryHint
+                    // no nationality recorded: the country Zoho or respond.io knows, labelled as a country (2026-12-12)
+                    ? <Tooltip title={`Country from ${c.countryHint.from}. The nationality is not recorded.`}><Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>{countryHintText(c.countryHint)}</Box></Tooltip>
+                    : null)} /></Grid>
                   <Grid item xs={6}><InfoRow label="Agency" value={c.agency?.id
                     ? <Box component="span" onClick={() => navigate(`/agencies/${c.agency.id}`)}
                         sx={{ color: 'primary.main', cursor: 'pointer', textDecoration: 'underline' }}>{c.agency.name}</Box>
                     : c.agencyName} /></Grid>
                   <Grid item xs={6}><InfoRow label="Next Follow-up" value={c.nextFollowUpAt ? formatDate(c.nextFollowUpAt) : '—'} /></Grid>
-                  <Grid item xs={6}><InfoRow label="Last Contacted" value={c.lastContactedAt ? formatDate(c.lastContactedAt) : '—'} /></Grid>
+                  {/* the newest contact of any kind, with its kind - not only the customer's own stamp (2026-12-12) */}
+                  <Grid item xs={6}><InfoRow label="Last Contacted" value={lastContactedText(lastContactedOf(c))} /></Grid>
                   <Grid item xs={12}>
                     <Button size="small" variant="outlined" onClick={() => setContactOpen(true)}>Contacted…</Button>
                     <ContactLogList customerId={c.id} reloadKey={contactSaved} />
                   </Grid>
                   <Grid item xs={12}><MarketingConsentRow lead={c} onChanged={load} /></Grid>
                 </Grid>
+                {c.brief !== undefined && <WhoContacted brief={c.brief} />}
                 {(c.qualBudget || c.qualProject || c.qualUnitType || c.qualTimeline || c.qualPurpose) && (
                   <>
                     <Divider sx={{ my: 1.5 }} />
@@ -345,9 +353,13 @@ export default function CustomerDetailPage() {
               <Tooltip title={c.mobile || 'no mobile'}><span><IconButton size="small" aria-label={c.mobile ? `Send SMS to ${c.mobile}` : 'No mobile number'} disabled={!c.mobile} onClick={() => c.mobile && (window.location.href = `sms:${c.mobile}`)}><SmartphoneIcon fontSize="small" color={c.mobile ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
               <Tooltip title={c.email || 'no email'}><span><IconButton size="small" aria-label={c.email ? `Email ${c.email}` : 'No email address'} disabled={!c.email} onClick={() => c.email && (window.location.href = `mailto:${c.email}`)}><EmailIcon fontSize="small" color={c.email ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
             </Stack>
-            <InfoRow label="Telephone" value={c.phone} />
+            {/* blank here, known elsewhere (the Facebook lead form, respond.io, WhatsApp): shown with where from (2026-12-12) */}
+            <InfoRow label="Telephone" value={c.phone || foundElsewhere(fallbacksFor(c, 'phone'))} />
+            {zohoSentNothing(c) && (
+              <Typography variant="caption" color="text.disabled" sx={{ display: 'block', textAlign: 'right', mt: -0.25 }}>Zoho sent no phone or email for this lead</Typography>
+            )}
             <InfoRow label="Mobile" value={c.mobile} />
-            <InfoRow label="Email" value={c.email} />
+            <InfoRow label="Email" value={c.email || foundElsewhere(fallbacksFor(c, 'email'))} />
             <InfoRow label="Source Of Customer" value={c.source} />
             {/* from Zoho (owner, 2026-12-08): shown only when Zoho has them */}
             {c.zohoPlace?.city && <InfoRow label="City" value={c.zohoPlace.city} />}
@@ -366,15 +378,7 @@ export default function CustomerDetailPage() {
 
       {editOpen && <CustomerFormDialog id={c.id} onClose={() => setEditOpen(false)} onSaved={load} />}
       <OfficeVisitDialog open={convertOpen} onClose={() => setConvertOpen(false)} onSaved={() => { setConvertOpen(false); load(); }}
-        prefill={{
-          leadId: c.id, customerName: c.name, customerPhone: c.phone || c.mobile,
-          agencyId: c.agency?.id ?? c.agencyId, agencyName: c.agency?.name ?? c.agencyName, agencyCode: c.agency?.code,
-          interestedProjects: c.interestedProjects,
-          // Carry the lead's assigned Sales (owners resolved to User ids) into the visit
-          sales: (c.owners ?? []).map((o: { userId: string; name: string | null }) => ({ id: o.userId, name: o.name ?? '' })),
-          // Online lead → prefill the visit as Online and carry the contact platform
-          leadType: c.leadType, onlineChannel: c.onlineChannel,
-        }} />
+        prefill={officeVisitPrefillOf(c)} />
       {repeatOpen && (
         <CustomerRepeatDialog leadId={c.id}
           customer={{ name: c.name, agencyName: c.agency?.name ?? c.agencyName, phone: c.phone, mobile: c.mobile, interestedProjects: c.interestedProjects }}
@@ -384,5 +388,50 @@ export default function CustomerDetailPage() {
       )}
       <ContactLogDialog open={contactOpen} leadId={c.id} leadName={c.name} onClose={() => setContactOpen(false)} onSaved={() => { load(); setContactSaved((n) => n + 1); }} />
     </Box>
+  );
+}
+
+/** Values found elsewhere for a blank field, each with where it came from. Nothing found: null, so the row shows the usual "—". */
+function foundElsewhere(found: ContactFallback[]) {
+  if (!found.length) return null;
+  return (
+    <Box component="span" sx={{ display: 'block' }}>
+      {found.map((f) => (
+        <Box component="span" key={`${f.kind}-${f.value}`} sx={{ display: 'block' }}>
+          {f.value}
+          <Box component="span" sx={{ display: 'block', fontWeight: 400, color: 'text.secondary', fontSize: 11 }}>{fromCaption(f.from)}</Box>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+/**
+ * "Has anyone contacted this customer?" (Nina, 2026-12-12), from the same brief the Dashboard and
+ * Online Leads read (api/src/common/lead-brief.ts): contacted or not, first and last and by whom, how
+ * the seller was given, the next step, the deal, and the last five things written about the customer.
+ */
+function WhoContacted({ brief: b }: { brief: LeadBrief | null }) {
+  const part = (label: string, value: React.ReactNode, wide = false) => (
+    <Box sx={wide ? { gridColumn: '1 / -1' } : undefined}>
+      <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ display: 'block' }}>{label}</Typography>
+      {typeof value === 'string' ? <Typography variant="body2">{value}</Typography> : value}
+    </Box>
+  );
+  return (
+    <Paper variant="outlined" sx={{ p: 1.5, mt: 1.5 }}>
+      <Typography variant="subtitle2" fontWeight={700} gutterBottom>Has anyone contacted this customer?</Typography>
+      {!b ? (
+        <Typography variant="body2" color="text.secondary">The contacts and reports could not be read just now. Reload the page to try again.</Typography>
+      ) : (
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
+          {part('Contacted', <LeadContacted brief={b} />)}
+          {part('Seller assigned', assignedText(b.assigned) + (b.assigned.rule ? ` (${b.assigned.rule})` : '') + (b.assigned.at ? ` · ${formatDate(b.assigned.at)}` : ''))}
+          {part('Next step', <LeadNext brief={b} />)}
+          {part('Deal', <LeadPipeline brief={b} />)}
+          {part(`What was discussed${b.discussed.length ? ` (last ${b.discussed.length})` : ''}`, <LeadDiscussed brief={b} lines={12} />, true)}
+        </Box>
+      )}
+    </Paper>
   );
 }

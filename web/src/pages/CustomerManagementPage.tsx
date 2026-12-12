@@ -15,7 +15,9 @@ import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import AddIcon from '@mui/icons-material/Add';
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
+import EventAvailableIcon from '@mui/icons-material/EventAvailableRounded';
 import CustomerFormDialog from '../components/CustomerFormDialog';
+import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import TagChip from '../components/TagChip';
 import TruncatedNotice from '../components/TruncatedNotice';
 import { useTagVocabulary } from '../hooks/useTags';
@@ -40,10 +42,12 @@ import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { usePref } from '../hooks/usePref';
 import { statusColor, statusLabel } from '../utils/status';
-import { formatDate, formatDateTime } from '../utils/format';
+import { formatDateTime } from '../utils/format';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import StaffName from '../components/StaffName';
-import { ORIGINS, ORIGIN_LABEL } from '../utils/origin';
+import { ORIGINS, ORIGIN_LABEL, arrivalOf } from '../utils/origin';
+import { assignedChip, type LeadBrief } from '../utils/leadBrief';
+import { officeVisitPrefillOf, type VisitPrefill } from '../utils/leadDetails';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface Row {
@@ -56,6 +60,10 @@ interface Row {
   quotationStatus: string; salesOrderStatus: string; dealValue?: number; agencyName?: string; agencyId?: string;
   /** Photo Evidence on this customer — shown so Sales can see at a glance whether photos were uploaded */
   photoCount?: number;
+  /** When the source (Zoho, Lead Ads, WhatsApp) says the lead arrived; the Created Date shows it (2026-12-12). */
+  originalCreatedAt?: string | null; dataSource?: string | null; onlineChannel?: string | null;
+  /** How the seller was given (lead-brief.ts assignedOf); absent when it could not be read. */
+  assignedHow?: LeadBrief['assigned']['how']; assignedByName?: string | null; assignedAt?: string | null; assignedRule?: string | null;
 }
 interface ListResp {
   total: number; page: number; limit: number; counts: Record<string, number>; items: Row[];
@@ -161,6 +169,27 @@ export default function CustomerManagementPage() {
     if (!canRegisterLead) return;
     setNewLeadType(n === 'lead' ? 'online' : undefined); setFormOpen(true);
   }, [sp, setSp, canRegisterLead]);
+  // "Customer visited the office" from the row (Nina, 2026-12-12): the customer page's Convert to
+  // Office Visit form, prefilled from the customer the same way, without opening the customer first.
+  const [visitFor, setVisitFor] = useState<VisitPrefill | null>(null);
+  const [visitLoading, setVisitLoading] = useState<string | null>(null);
+  const openVisit = async (r: Row) => {
+    if (visitLoading) return;
+    setVisitLoading(r.id);
+    try { const { data } = await api.get(`/customer-leads/${r.id}`); setVisitFor(officeVisitPrefillOf(data)); }
+    catch (e) { toast.error(errMsg(e)); }
+    finally { setVisitLoading(null); }
+  };
+  const visitButton = (r: Row, size: number) => (
+    <Tooltip title="Customer visited the office">
+      <span>
+        <IconButton size="small" aria-label={`Customer ${r.name} visited the office`} sx={{ p: 0.2 }} disabled={!!visitLoading}
+          onClick={(e) => { e.stopPropagation(); void openVisit(r); }}>
+          {visitLoading === r.id ? <CircularProgress size={size - 2} /> : <EventAvailableIcon sx={{ fontSize: size }} color="primary" />}
+        </IconButton>
+      </span>
+    </Tooltip>
+  );
   // #5 Close Lead with a reason
   const [closeFor, setCloseFor] = useState<{ id: string; name: string } | null>(null);
   const [closeReason, setCloseReason] = useState('');
@@ -276,7 +305,7 @@ export default function CustomerManagementPage() {
       const head = ['Name', 'Phone', 'Mobile', 'Email', 'Lead Type', 'Source', 'Owner', 'National ID', 'Type', 'Status', 'Agency', 'Photos', 'Created Date', 'Last Updated'];
       const lines = rowsOut.map((l) => [
         l.name, l.phone, l.mobile, l.email, l.leadType, l.source, l.ownerName, l.nationalId,
-        l.primaryType, l.status, l.agencyName, l.photoCount ?? 0, d(l.createdAt), d(l.updatedAt),
+        l.primaryType, l.status, l.agencyName, l.photoCount ?? 0, d(arrivalOf(l).at), d(l.updatedAt),
       ].map(esc).join(','));
       const csv = '﻿' + [head.join(','), ...lines].join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
@@ -529,6 +558,7 @@ export default function CustomerManagementPage() {
                     </Box>
                     <Stack direction="row" spacing={0.5} alignItems="center" flexShrink={0}>
                       <Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status)} sx={{ height: 18, fontSize: 10 }} />
+                      {!isAgencyRow(r) && visitButton(r, 16)}
                       {r.status === 'active' && !isAgencyRow(r) && (
                         <Tooltip title="Close / Lost (reason required)">
                           <IconButton size="small" aria-label={`Close lead ${r.name}`} sx={{ p: 0.2 }} onClick={() => { setCloseReason(''); setCloseErr(''); setCloseFor({ id: r.id, name: r.name }); }}>
@@ -642,6 +672,18 @@ export default function CustomerManagementPage() {
                       {r.ownerName
                         ? <OwnerNames names={r.ownerName} ids={r.ownerIds} />
                         : <Chip size="small" label="Unassigned" color="warning" variant="outlined" sx={{ height: 20, fontSize: 10 }} />}
+                      {/* Auto / Manual / Registered: how the seller was given (Nina, 2026-12-12) */}
+                      {(() => {
+                        const mark = r.ownerName && r.assignedHow
+                          ? assignedChip({ how: r.assignedHow, by: r.assignedByName ?? null, at: r.assignedAt ?? null, rule: r.assignedRule ?? undefined })
+                          : null;
+                        return mark && (
+                          <Tooltip title={mark.hint}>
+                            <Chip size="small" variant="outlined" label={mark.label} color={mark.label === 'Auto' ? 'info' : 'default'}
+                              sx={{ mt: 0.4, height: 18, fontSize: 10 }} />
+                          </Tooltip>
+                        );
+                      })()}
                     </TableCell>}
                     {show('ongoing') && <TableCell align="center"><Typography variant="caption">{r.ongoingAppointments > 0 ? `📅${r.ongoingAppointments}` : ''} {r.ongoingDealsClosed > 0 ? `🤝${r.ongoingDealsClosed}` : (r.ongoingAppointments === 0 ? '-' : '')}</Typography></TableCell>}
                     {show('thisYear') && <TableCell align="center"><Typography variant="caption">💬{r.conversationsThisYear} 📅{r.appointmentsThisYear}</Typography></TableCell>}
@@ -654,12 +696,18 @@ export default function CustomerManagementPage() {
                       ) : '-'}
                     </TableCell>}
                     {show('satisfaction') && <TableCell align="center"><Typography variant="caption">{r.satisfactionScore != null ? `⭐${r.satisfactionScore}` : '-'}</Typography></TableCell>}
-                    {show('age') && <TableCell><Typography variant="caption" noWrap>{ageStr(r.createdAt)}</Typography></TableCell>}
-                    {show('created') && <TableCell><Typography variant="caption" noWrap>{formatDate(r.createdAt)}</Typography></TableCell>}
+                    {show('age') && <TableCell><Typography variant="caption" noWrap>{ageStr(arrivalOf(r).at)}</Typography></TableCell>}
+                    {/* when the lead ARRIVED, with the time (Nina, 2026-12-12): the source's own time when an import kept it */}
+                    {show('created') && <TableCell>{(() => {
+                      const a = arrivalOf(r);
+                      const shown = <Typography variant="caption" noWrap>{formatDateTime(a.at)}</Typography>;
+                      return a.note ? <Tooltip title={a.note}>{shown}</Tooltip> : shown;
+                    })()}</TableCell>}
                     {show('lastUpdated') && <TableCell><Typography variant="caption" noWrap>{relTime(r.updatedAt).text}</Typography></TableCell>}
                     {show('status') && <TableCell onClick={(e) => e.stopPropagation()}>
                       <Stack direction="row" spacing={0.5} alignItems="center">
                         <Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status)} sx={{ height: 18, fontSize: 10 }} />
+                        {!isAgencyRow(r) && visitButton(r, 15)}
                         {r.status === 'active' && !isAgencyRow(r) && (
                           <Tooltip title="Close / Lost (reason required)">
                             <IconButton size="small" aria-label={`Close lead ${r.name}`} sx={{ p: 0.2 }} onClick={() => { setCloseReason(''); setCloseErr(''); setCloseFor({ id: r.id, name: r.name }); }}>
@@ -728,6 +776,7 @@ export default function CustomerManagementPage() {
         </Tooltip>
       )}
       {canRegisterLead && formOpen && <CustomerFormDialog presetLeadType={newLeadType} onClose={() => { setFormOpen(false); setNewLeadType(undefined); }} onSaved={load} />}
+      <OfficeVisitDialog open={!!visitFor} prefill={visitFor} onClose={() => setVisitFor(null)} onSaved={load} />
 
       {/* #5 Close Lead with a required reason */}
       <Dialog open={!!closeFor} onClose={() => setCloseFor(null)} fullWidth maxWidth="xs">
