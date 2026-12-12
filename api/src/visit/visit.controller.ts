@@ -126,8 +126,9 @@ export class VisitController {
 
   @Roles('admin', 'closer')
   @Post('plans/bulk')
-  bulkCreatePlans(@CurrentUser('id') userId: string, @Body() dto: { agencyIds: string[]; employeeId: string; planDate: string; actionType?: string; requestDetails?: string; priority?: string; note?: string; items?: unknown[] }) {
-    return this.service.bulkCreate(dto, userId);
+  bulkCreatePlans(@CurrentUser() user: RequestUser, @Body() dto: { agencyIds: string[]; employeeId: string; planDate: string; actionType?: string; requestDetails?: string; priority?: string; note?: string; items?: unknown[] }) {
+    // the name is for the one summary the chosen people are sent (2026-12-12)
+    return this.service.bulkCreate(dto, user.id, user.name);
   }
 
   @Get('plans')

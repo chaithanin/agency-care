@@ -1,3 +1,5 @@
+import { formatDateTime } from './format';
+
 /**
  * Where a customer came FROM — the system that brought it in (owner, 2026-11-27). The same keys
  * and rules as the server's api/src/customer-lead/origin.rules.ts, which the list filters with.
@@ -31,4 +33,22 @@ export function originOf(dataSource: string | null | undefined, onlineChannel: s
     case 'mango_sales_report': return 'mango';
     default: return 'created';
   }
+}
+
+/**
+ * When a lead arrived, for the list's Created Date (Nina, 2026-12-12: "the time the lead came in"): the
+ * source's own time when an import kept it (Zoho, Lead Ads, WhatsApp), else when it was added here.
+ * `note` says both when they differ to the minute, e.g. "Arrived in Zoho 12 Dec 2026, 09:14 · added
+ * here 12 Dec 2026, 09:35"; null when there is only one time to tell.
+ */
+export function arrivalOf(r: {
+  createdAt: string; originalCreatedAt?: string | null; dataSource?: string | null; onlineChannel?: string | null;
+}): { at: string; note: string | null } {
+  const at = r.originalCreatedAt || r.createdAt;
+  if (!r.originalCreatedAt) return { at, note: null };
+  const arrived = formatDateTime(r.originalCreatedAt);
+  const added = formatDateTime(r.createdAt);
+  if (arrived === added) return { at, note: null };
+  const origin = originOf(r.dataSource, r.onlineChannel);
+  return { at, note: `${origin === 'created' ? 'Arrived' : `Arrived in ${ORIGIN_LABEL[origin]}`} ${arrived} · added here ${added}` };
 }

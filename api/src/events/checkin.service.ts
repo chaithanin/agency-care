@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EventsNotifyService } from './notify.service';
 import { welcomeMessage } from './messages';
 import { RegistrationService } from './registration.service';
-import { TOKEN_PREFIX, bad, newId, sha256 } from './events.util';
+import { NOT_CANCELLED, TOKEN_PREFIX, bad, newId, sha256 } from './events.util';
 
 export type CheckinResult = 'SUCCESS' | 'ALREADY_CHECKED_IN' | 'INVALID_TICKET' | 'CANCELLED' | 'REVOKED' | 'WRONG_EVENT' | 'EXPIRED' | 'PENDING_VERIFICATION';
 export const RESULT_COLOR: Record<CheckinResult, 'green' | 'red' | 'yellow'> = {
@@ -115,8 +115,8 @@ export class CheckinService {
   async stats(eventId: string) {
     const [r] = await this.prisma.$queryRaw<{ expected: number; checked_in: number; dup: number }[]>`
       SELECT count(*) FILTER (WHERE r.status = 'confirmed')::int AS expected,
-             count(*) FILTER (WHERE EXISTS (SELECT 1 FROM evt_attendance l WHERE l.attendee_id = ra.id AND l.result = 'SUCCESS'))::int AS checked_in,
-             (SELECT count(*)::int FROM evt_attendance WHERE event_id = ${eventId} AND result = 'ALREADY_CHECKED_IN') AS dup
+             count(*) FILTER (WHERE r.status = 'confirmed' AND EXISTS (SELECT 1 FROM evt_attendance l WHERE l.attendee_id = ra.id AND l.result = 'SUCCESS'))::int AS checked_in,
+             (SELECT count(*)::int FROM evt_attendance l WHERE l.event_id = ${eventId} AND l.result = 'ALREADY_CHECKED_IN' AND ${NOT_CANCELLED}) AS dup
       FROM evt_attendees ra JOIN evt_registrations r ON r.id = ra.registration_id WHERE ra.event_id = ${eventId} AND ra.active`;
     return { expected: r.expected, checkedIn: r.checked_in, duplicateAttempts: r.dup };
   }

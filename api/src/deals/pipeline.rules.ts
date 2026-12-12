@@ -64,3 +64,20 @@ export function pipelineWhere(p: Pipeline, onlineLeadIds: string[]): Record<stri
   }
   return null;
 }
+
+/**
+ * The start-date floor on one board (2026-12-12).
+ *
+ * `base` is the floor every board has (deals.service.ts `startDateWhere`): a deal with a customer
+ * passes when the CUSTOMER was created on or after the start date. On the Online Pipeline a deal also
+ * passes when it was itself made on or after that date. A customer made from respond.io carries the
+ * day they first wrote as their creation date (respondio customerFromContact), so a deal made today for
+ * somebody who first wrote in May was hidden from the board it had just been made on. The Sales board
+ * and the unfiltered board keep `base` as it is.
+ */
+export function boardFloor<T extends { OR?: unknown }>(
+  base: T | undefined, p: Pipeline, floor: { gte: Date } | undefined,
+): Record<string, unknown> | undefined {
+  if (!base || !floor || p !== 'online' || !Array.isArray(base.OR)) return base;
+  return { ...base, OR: [...base.OR, { createdAt: floor }] };
+}

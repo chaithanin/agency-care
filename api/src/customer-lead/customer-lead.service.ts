@@ -27,6 +27,11 @@ import type { CreateTaskDto } from '../task/dto/task.dto';
 import { TaskService } from '../task/task.service';
 import { WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
 import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight, leadSightWhere, type Sight } from '../common/customer-sight';
+import { READS_EVERYTHING, readAssigned, readLeadBriefs, type LeadAssigned } from '../common/lead-brief';
+import { respondIoHidden } from '../common/feature-flags';
+import { readLastContacts } from '../online-sale/last-contact';
+import { seenBy } from '../task/task-private.rules';
+import { contactFallbacksOf, countryHintOf, formPlatformOf, leadAdIdsOf, waIdsOf, type ContactFallback } from './lead-details.rules';
 import { sightIds } from '../common/sight-ids';
 import { WorkVisibilityService } from '../common/work-visibility';
 
@@ -70,8 +75,15 @@ const LEAD_SCAN_SELECT = {
   id: true, name: true, ownerIds: true, ownerName: true, status: true, dealStages: true,
   nextFollowUpAt: true, lastContactedAt: true, ongoingAppointments: true, ongoingDealsClosed: true,
   quotationStatus: true, salesOrderStatus: true, createdAt: true, updatedAt: true, agencyId: true,
+  // the created date the list shows and sorts on is when the lead ARRIVED (2026-12-12): the source's own time when an import kept it
+  originalCreatedAt: true,
 } as const;
 const LEAD_SORTS = new Set(['updatedAt', 'createdAt', 'name', 'nextFollowUpAt', 'lastContactedAt']);
+/**
+ * The value a row is sorted on. "Created date" is when the lead arrived (2026-12-12): Zoho's or Meta's
+ * own time when the import kept it, else when it was added here - the time the list shows.
+ */
+export const sortValue = (r: Record<string, any>, sort: string) => (sort === 'createdAt' ? r.originalCreatedAt ?? r.createdAt : r[sort]);
 
 export type Segment =
   | 'all' | 'unassigned' | 'open_deals' | 'upcoming_followup' | 'pending_update'
@@ -337,7 +349,7 @@ export class CustomerLeadService {
     // only fields the light scan carries can be sorted on; anything else falls back to last update
     const sort = params.sort && LEAD_SORTS.has(params.sort) ? params.sort : 'updatedAt';
     filtered.sort((a: any, b: any) => {
-      let av: any = a[sort]; let bv: any = b[sort];
+      let av: any = sortValue(a, sort); let bv: any = sortValue(b, sort);
       if (sort === 'nextFollowUpAt' || sort === 'updatedAt' || sort === 'createdAt' || sort === 'lastContactedAt') {
         av = av ? new Date(av).getTime() : 0; bv = bv ? new Date(bv).getTime() : 0;
       } else if (sort === 'name') {
@@ -372,7 +384,20 @@ export class CustomerLeadService {
       }).catch(() => [] as { customerLeadId: string; _count: { _all: number } }[]);
       for (const g of grouped) photoCounts.set(g.customerLeadId, g._count._all);
     }
-    const withPhotos = items.map((r: { id: string }) => ({ ...r, photoCount: photoCounts.get(r.id) ?? 0 }));
+    // How the seller was given (Nina, 2026-12-12: "auto or manual assignment"), the rule Online Leads
+    // uses (common/lead-brief.ts assignedOf), read for this page in four questions. Left out when it
+    // cannot be read: the Owner column then shows the seller with no Auto / Manual mark, never a wrong one.
+    const assigned = await readAssigned(this.prisma, full).catch((e) => {
+      this.logger?.warn(`How the sellers were given not read: ${describeError(e)}`);
+      return new Map<string, LeadAssigned>();
+    });
+    const withPhotos = items.map((r: { id: string }) => {
+      const a = assigned.get(r.id);
+      return {
+        ...r, photoCount: photoCounts.get(r.id) ?? 0,
+        ...(a ? { assignedHow: a.how, assignedByName: a.by, assignedAt: a.at, assignedRule: a.rule ?? null } : {}),
+      };
+    });
 
     // `truncated` means there is at least one more lead than `total` counts — never how many.
     return { total, page, limit, counts, items: withPhotos, truncated: read.truncated, cap: LIST_CAP.leads };
@@ -411,7 +436,74 @@ export class CustomerLeadService {
       }))
       .then(placeShown)
       .catch(() => null);
-    return { ...lead, ownerName, closerName, owners, agency, agencyName: agency?.name ?? lead.agencyName ?? null, hasWonDeal, zohoPlace };
+    const more = await this.detailsBeyondTheRow(lead, zohoPlace?.country ?? null, user?.id);
+    return { ...lead, ownerName, closerName, owners, agency, agencyName: agency?.name ?? lead.agencyName ?? null, hasWonDeal, zohoPlace, ...more };
+  }
+
+  /**
+   * What the customer page shows beyond the customer's own fields (Nina, 2026-12-12: "all lead
+   * information: telephone, email, nationality, whether someone already contacted this customer, and
+   * the reports from this customer"). Read-only, and each part stands alone: one that cannot be read
+   * is `null` and the page shows the customer's own field, as it did before.
+   *
+   *   contactFallbacks  phone / email found elsewhere when the customer's own are blank (lead-details.rules.ts)
+   *   countryHint       the country Zoho or respond.io knows, when no nationality is recorded
+   *   lastContact       the newest contact of every kind, or the customer's own stamp if that is later
+   *   brief             contacted or not, first and last and by whom, what was discussed, the next
+   *                     step, how the seller was given (common/lead-brief.ts). The caller has passed
+   *                     `assertCustomerRecordAccess`, which opens this customer's notes and reports, so
+   *                     nothing in the brief is kept back from them.
+   */
+  private async detailsBeyondTheRow(
+    lead: { id: string; phone: string | null; mobile: string | null; email: string | null; nationality: string | null; lastContactedAt: Date | null; firstContactedAt: Date | null },
+    zohoCountry: string | null,
+    userId?: string,
+  ) {
+    const showRespondIo = !respondIoHidden();
+    const soft = <T>(what: string, p: Promise<T>) => p.catch((e) => { this.logger?.warn(`Customer ${lead.id}: ${what} not read: ${describeError(e)}`); return null; });
+    const need = { phone: !lead.phone?.trim() && !lead.mobile?.trim(), email: !lead.email?.trim() };
+    // the respond.io contact: a phone / email when the customer's are blank, its country when no nationality is
+    const respondIo = showRespondIo && (need.phone || need.email || !lead.nationality?.trim())
+      ? Promise.resolve().then(() => this.prisma.respondIoContactLink.findMany({
+        where: { customerLeadId: lead.id }, select: { contact: { select: { phone: true, email: true, countryCode: true } } },
+      })).then((rows) => rows.map((r) => r.contact)).catch(() => [] as { phone: string | null; email: string | null; countryCode: string | null }[])
+      : Promise.resolve([] as { phone: string | null; email: string | null; countryCode: string | null }[]);
+    const [contactFallbacks, countryHint, lastContact, brief] = await Promise.all([
+      soft('the phone and email found elsewhere', (async () => {
+        if (!need.phone && !need.email) return [] as ContactFallback[];
+        const records = await this.prisma.customerRecord.findMany({
+          where: { customerLeadId: lead.id, kind: { in: ['attribution', 'meta_lead'] } }, select: { kind: true, data: true },
+        });
+        const adIds = leadAdIdsOf(records);
+        const [events, wa, linked] = await Promise.all([
+          this.prisma.metaLeadEvent.findMany({
+            where: { OR: [{ customerLeadId: lead.id }, ...(adIds.length ? [{ leadgenId: { in: adIds } }] : [])] },
+            orderBy: { createdAt: 'desc' }, take: 20, select: { answers: true, platform: true },
+          }),
+          this.prisma.waMessage.findFirst({ where: { customerLeadId: lead.id }, orderBy: { sentAt: 'desc' }, select: { waId: true } }),
+          respondIo,
+        ]);
+        const platform = formPlatformOf(records);
+        return contactFallbacksOf({
+          need,
+          forms: [
+            ...events.map((e) => ({ answers: e.answers, platform: e.platform })),
+            ...records.filter((r) => r.kind === 'meta_lead').map((r) => ({ answers: (r.data as Record<string, unknown> | null)?.answers, platform })),
+          ],
+          respondIo: linked,
+          waIds: [...waIdsOf(records), ...(wa?.waId ? [wa.waId] : [])],
+        });
+      })()),
+      soft('the country', respondIo.then((linked) => countryHintOf({
+        nationality: lead.nationality, zohoCountry, respondIoCountryCodes: linked.map((c) => c.countryCode),
+      }))),
+      soft('the last contact', readLastContacts(this.prisma, [lead], [], new Date(), showRespondIo)
+        .then((m) => m.get(lead.id)?.contact ?? null)),
+      soft('whether the customer was contacted', (async () => (await readLeadBriefs(this.prisma, [lead.id], {
+        seenTasks: await seenBy(this.prisma, userId), reader: READS_EVERYTHING,
+      })).get(lead.id) ?? null)()),
+    ]);
+    return { contactFallbacks, countryHint, lastContact, brief };
   }
 
   /**

@@ -627,6 +627,12 @@ model VisitPlan {
   stuckRemindedAt      DateTime?          @map("stuck_reminded_at")
   workflowTemplate     String?            @map("workflow_template") // onboarding|routine_visit|call_followup|bring_customer|training
   workflowSteps        Json               @default("{}") @map("workflow_steps") // manual step completion {stepKey:true}
+  // Who entered the plan (manager, 2026-12-12: "who inserted the plan"): a users.id, set on every path
+  // where a person makes one (Activity Plan, My Day, Add Visit, bulk, Agency Matrix, a report's
+  // follow-up, an assignment plan's publish, a call-confirm reschedule). Null for the plans the system
+  // makes (auto-assign, scheduling) and for every plan made before this column existed. No relation,
+  // like agency_activity_marks.created_by_id: a user who leaves must not take plans with them.
+  createdById          String?            @map("created_by_id")
   createdAt            DateTime           @default(now()) @map("created_at")
   updatedAt            DateTime           @updatedAt @map("updated_at")
 

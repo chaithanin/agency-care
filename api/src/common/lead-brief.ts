@@ -31,7 +31,11 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
 // ─── contacted or not, and when ───────────────────────────────────────────────────────────────
 
-export interface LeadContact { contacted: boolean; firstAt: string | null; lastAt: string | null }
+export interface LeadContact {
+  contacted: boolean; firstAt: string | null; lastAt: string | null;
+  /** Who it was, when a record of that moment names them (2026-12-12); null when only a stamp says it. */
+  firstBy?: string | null; lastBy?: string | null;
+}
 
 /**
  * The first and the last time somebody reached the customer: the two stamps the customer page and
@@ -42,6 +46,25 @@ export function contactOf(times: Array<Date | null | undefined>): LeadContact {
   const at = times.filter((d): d is Date => !!d && !Number.isNaN(d.getTime())).map((d) => d.getTime());
   if (!at.length) return { contacted: false, firstAt: null, lastAt: null };
   return { contacted: true, firstAt: new Date(Math.min(...at)).toISOString(), lastAt: new Date(Math.max(...at)).toISOString() };
+}
+
+/** A stamp and the record written with it are a moment apart (online-sale/last-contact.ts uses the same 2 minutes). */
+const SAME_MOMENT_MS = 120_000;
+
+/**
+ * Who reached the customer at `at` (2026-12-12, "contacted ... and by whom"): the person on the record
+ * of that moment, the nearest within two minutes. A stamp alone names nobody, so neither does this.
+ */
+export function contactBy(entries: Array<{ at: Date | null | undefined; by: string | null | undefined }>, at: string | null): string | null {
+  if (!at) return null;
+  const t = new Date(at).getTime();
+  let best: { by: string; gap: number } | null = null;
+  for (const e of entries) {
+    if (!e.at || !e.by || Number.isNaN(e.at.getTime())) continue;
+    const gap = Math.abs(e.at.getTime() - t);
+    if (gap <= SAME_MOMENT_MS && (!best || gap < best.gap)) best = { by: e.by, gap };
+  }
+  return best?.by ?? null;
 }
 
 /** A call that was answered. One that rang out, or failed, reached nobody. */
@@ -177,6 +200,27 @@ export function assignedOf(x: {
   if (x.dataSource === RESPONDIO_SOURCE) return { how: 'automatic', by: respondIoHidden() ? null : 'respond.io', at: null };
   const made = x.log.find((l) => l.action === 'create' && l.by);
   return made ? { how: 'registration', by: made.by, at: iso(made.at) } : unknown;
+}
+
+/** An audit entry as `assignedOfLead` reads it. */
+interface AssignAudit { action: string; userId: string | null; metadata: unknown; createdAt: Date }
+
+/** `assignedOf` from the rows read for one lead: the brief and the customer list read it the same way. */
+function assignedOfLead(
+  l: { ownerIds: string[]; ownerName: string | null; dataSource: string | null },
+  employee: Map<string, { name: string; code: string | null }>,
+  zohoOwner: unknown,
+  audit: AssignAudit[],
+  who: (id?: string | null) => string | null,
+): LeadAssigned {
+  return assignedOf({
+    owners: l.ownerIds.map((id) => employee.get(id)).filter((e): e is NonNullable<typeof e> => !!e),
+    ownerName: l.ownerName, dataSource: l.dataSource, zohoOwner: clean(zohoOwner),
+    log: audit.map((a) => ({
+      action: a.action, at: a.createdAt, by: who(a.userId),
+      sales: clean((a.metadata as Record<string, unknown> | null)?.sales), rule: clean((a.metadata as Record<string, unknown> | null)?.rule),
+    })),
+  });
 }
 
 // ─── why the customer came ────────────────────────────────────────────────────────────────────
@@ -322,7 +366,7 @@ async function readChunk(
     // what we answered; the customer writing to us is not us contacting them
     db.waMessage.findMany({
       where: { customerLeadId: inLeads, direction: 'out', OR: [{ status: null }, { status: { not: 'failed' } }] },
-      select: { customerLeadId: true, sentAt: true },
+      select: { customerLeadId: true, sentAt: true, sentById: true },
     }),
     db.appointment.findMany({
       where: { leadId: inLeads, deletedAt: null },
@@ -363,7 +407,7 @@ async function readChunk(
   const employeeIds = [...new Set([...leads.flatMap((l) => l.ownerIds), ...calls.map((c) => c.employeeId)].filter(Boolean))] as string[];
   const userIds = [...new Set([
     ...records.map((r) => r.createdById), ...logs.map((l) => l.authorId), ...visits.map((v) => v.saleId ?? v.createdById),
-    ...appts.map((a) => a.report?.createdById), ...followUps.map((f) => f.byId), ...audit.map((a) => a.userId),
+    ...appts.map((a) => a.report?.createdById), ...followUps.map((f) => f.byId), ...audit.map((a) => a.userId), ...replies.map((w) => w.sentById),
     ...deals.flatMap((d) => [d.holdNoteById, d.saleId]),
   ].filter(Boolean))] as string[];
   const [employees, users] = await Promise.all([
@@ -398,26 +442,26 @@ async function readChunk(
         tokens: [...of('visits').flatMap((v) => String(v.purpose ?? '').split(',')), ...of('appts').flatMap((a) => a.purposes)],
         buyOrRent: clean(data('zoho_interest')[0]?.d.buyOrRent),
       }),
-      assigned: assignedOf({
-        owners: l.ownerIds.map((id) => employee.get(id)).filter((e): e is NonNullable<typeof e> => !!e),
-        ownerName: l.ownerName, dataSource: l.dataSource, zohoOwner: clean(data('zoho_owner')[0]?.d.name),
-        log: of('audit').map((a) => ({
-          action: a.action, at: a.createdAt, by: who(a.userId),
-          sales: clean((a.metadata as Record<string, unknown> | null)?.sales), rule: clean((a.metadata as Record<string, unknown> | null)?.rule),
-        })),
-      }),
+      assigned: assignedOfLead(l, employee, data('zoho_owner')[0]?.d.name, of('audit'), who),
       restricted: true, contact: null, discussed: [], discussedTotal: 0, next: null, deal: null,
     };
     out.set(l.id, brief);
     if (!mayReadLead(reader, l, of('deals'))) continue;
 
     brief.restricted = false;
-    brief.contact = contactOf([
-      l.firstContactedAt, l.lastContactedAt,
-      ...contactLog.filter((c) => c.d.method !== 'note').map((c) => c.r.createdAt),
-      ...of('logs').map((c) => c.createdAt), ...of('visits').map((v) => v.visitAt).filter((at) => at.getTime() <= Date.now()), // one booked for later reached nobody yet
-      ...reached.map((c) => c.startedAt ?? c.createdAt), ...of('replies').map((w) => w.sentAt), ...of('appts').map((a) => a.checkInAt),
-    ]);
+    // every record that says somebody reached the customer, with the person when it names one
+    const reaches: Array<{ at: Date | null; by: string | null }> = [
+      ...contactLog.filter((c) => c.d.method !== 'note').map((c) => ({ at: c.r.createdAt, by: who(c.r.createdById) })),
+      ...of('logs').map((c) => ({ at: c.createdAt, by: who(c.authorId) })),
+      ...of('visits').filter((v) => v.visitAt.getTime() <= Date.now()).map((v) => ({ at: v.visitAt, by: who(v.saleId ?? v.createdById) })), // one booked for later reached nobody yet
+      ...reached.map((c) => ({ at: c.startedAt ?? c.createdAt, by: employee.get(c.employeeId ?? '')?.name ?? null })),
+      ...of('replies').map((w) => ({ at: w.sentAt, by: who(w.sentById) })),
+      ...of('appts').map((a) => ({ at: a.checkInAt, by: a.sale?.name ?? null })),
+    ];
+    const contact = contactOf([l.firstContactedAt, l.lastContactedAt, ...reaches.map((r) => r.at)]);
+    brief.contact = contact.contacted
+      ? { ...contact, firstBy: contactBy(reaches, contact.firstAt), lastBy: contactBy(reaches, contact.lastAt) }
+      : contact;
     const talks = talksOf([
       ...contactLog.map((c) => ({ at: iso(c.r.createdAt)!, how: CONTACT_LABEL[c.d.method as ContactMethod] ?? 'Contact', by: who(c.r.createdById), text: clean(c.d.note) })),
       ...[...data('conversation'), ...data('note')].map((c) => ({ at: iso(c.r.createdAt)!, how: clean(c.d.conversationType) || 'Note', by: who(c.r.createdById), text: noteText(c.d) })),
@@ -458,6 +502,51 @@ async function readChunk(
         .map((d) => followUp('deal_follow_up', d.id, d.nextFollowUpAt!, 'Follow up the deal', who(d.saleId))),
       ...(l.nextFollowUpAt && !isClosedLeadStatus(l.status) ? [followUp('follow_up', null, l.nextFollowUpAt, 'Follow up the customer', seller)] : []),
     ], today);
+  }
+  return out;
+}
+
+// ─── how each seller was given, for a list ────────────────────────────────────────────────────
+
+export type LeadAssignedDb = Pick<PrismaClient, 'customerRecord' | 'auditLog' | 'employee' | 'user'>;
+
+/**
+ * How the seller of each lead was given, for one page of the customer list (2026-12-12, Lead
+ * Registration: "auto or manual assignment"). The same rule as the brief's `assigned`, read in four
+ * questions for the whole page, never one per row. A failed read THROWS, as `readLeadBriefs` does: the
+ * caller leaves the answers out rather than print a wrong one.
+ */
+export async function readAssigned(
+  db: LeadAssignedDb,
+  leads: Array<{ id: string; ownerIds?: string[] | null; ownerName?: string | null; dataSource?: string | null }>,
+): Promise<Map<string, LeadAssigned>> {
+  const out = new Map<string, LeadAssigned>();
+  if (!leads.length) return out;
+  const ids = [...new Set(leads.map((l) => l.id))];
+  const employeeIds = [...new Set(leads.flatMap((l) => l.ownerIds ?? []))];
+  const [audit, zohoOwners, employees] = await Promise.all([
+    db.auditLog.findMany({
+      where: { entity: 'customer_lead', entityId: { in: ids }, action: { in: ['create', 'assign'] } },
+      orderBy: { createdAt: 'asc' },
+      select: { entityId: true, action: true, userId: true, metadata: true, createdAt: true },
+    }),
+    db.customerRecord.findMany({ where: { customerLeadId: { in: ids }, kind: 'zoho_owner' }, select: { customerLeadId: true, data: true } }),
+    employeeIds.length ? db.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, name: true, code: true } }) : [],
+  ]);
+  const userIds = [...new Set(audit.map((a) => a.userId).filter(Boolean))] as string[];
+  const user = names(userIds.length ? await db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : []);
+  const who = (id?: string | null) => (id ? user.get(id) ?? null : null);
+  const employee = new Map(employees.map((e) => [e.id, e]));
+  const auditOf = group(audit, (a) => a.entityId);
+  const zohoOwnerOf = new Map<string, unknown>();
+  for (const r of zohoOwners) {
+    if (!zohoOwnerOf.has(r.customerLeadId)) zohoOwnerOf.set(r.customerLeadId, ((r.data ?? {}) as Record<string, unknown>).name);
+  }
+  for (const l of leads) {
+    out.set(l.id, assignedOfLead(
+      { ownerIds: l.ownerIds ?? [], ownerName: l.ownerName ?? null, dataSource: l.dataSource ?? null },
+      employee, zohoOwnerOf.get(l.id), auditOf.get(l.id) ?? [], who,
+    ));
   }
   return out;
 }

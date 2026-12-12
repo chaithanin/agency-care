@@ -13,11 +13,26 @@ import { photoCountLabel, photoStrip, STRIP_LIMIT } from '../utils/photoStrip';
  * render — so a plain <img> is enough and no token is involved. A photo that fails to
  * load leaves a marked tile instead of a silent gap, because a missing photo is a fact
  * worth seeing.
+ *
+ * A page whose photos are not all public (the Visits page: private office-visit photos and a
+ * plan's files, 2026-12-12) passes `resolve`, which turns each entry into something an <img> can
+ * show, and `onOpen`, so a click opens its own viewer — the one that fetches the full photo —
+ * instead of this strip's.
  */
 
-function Tile({ src, alt, size, onClick }: { src: string; alt: string; size: number; onClick: () => void }) {
+function Tile({ src, alt, size, onClick, resolve }: {
+  src: string; alt: string; size: number; onClick: () => void; resolve?: (photo: string) => Promise<string>;
+}) {
   const [broken, setBroken] = useState(false);
-  useEffect(() => { setBroken(false); }, [src]);
+  const [shown, setShown] = useState(resolve ? '' : src);
+  useEffect(() => {
+    setBroken(false);
+    if (!resolve) { setShown(src); return; }
+    // a tile is keyed by its photo, so `src` never changes under it: no blank flash on a re-render
+    let alive = true;
+    resolve(src).then((u) => { if (alive) { if (u) setShown(u); else setBroken(true); } }).catch(() => { if (alive) setBroken(true); });
+    return () => { alive = false; };
+  }, [src, resolve]);
   return (
     <Box
       onClick={(e) => { e.stopPropagation(); onClick(); }}
@@ -28,13 +43,15 @@ function Tile({ src, alt, size, onClick }: { src: string; alt: string; size: num
       }}>
       {broken
         ? <BrokenImageOutlinedIcon fontSize="small" sx={{ color: 'text.disabled' }} />
-        : <Box component="img" src={src} alt={alt} loading="lazy" onError={() => setBroken(true)}
-          sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
+        : !shown
+          ? <Box aria-label="Loading photo" sx={{ width: '100%', height: '100%', bgcolor: 'action.selected' }} />
+          : <Box component="img" src={shown} alt={alt} loading="lazy" onError={() => setBroken(true)}
+            sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
     </Box>
   );
 }
 
-export default function PhotoStrip({ photos, size = 56, limit = STRIP_LIMIT, label, wrap = false }: {
+export default function PhotoStrip({ photos, size = 56, limit = STRIP_LIMIT, label, wrap = false, onOpen, resolve }: {
   photos?: unknown;
   size?: number;
   limit?: number;
@@ -42,13 +59,18 @@ export default function PhotoStrip({ photos, size = 56, limit = STRIP_LIMIT, lab
   label?: string;
   /** Let large tiles go onto a second line instead of pushing a phone screen sideways. */
   wrap?: boolean;
+  /** Open the page's own viewer at this photo (its index among the strip's photos) instead of the strip's. */
+  onOpen?: (index: number) => void;
+  /** For entries that are not public urls: the url an <img> can show, e.g. a blob fetched with the session's token. */
+  resolve?: (photo: string) => Promise<string>;
 }) {
   const { shown, more, total } = photoStrip(photos, limit);
   const all = photoStrip(photos, Number.MAX_SAFE_INTEGER).shown;
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpenOwn] = useState<number | null>(null);
+  const setOpen = (i: number | null) => { if (i != null && onOpen) onOpen(i); else setOpenOwn(i); };
 
   const move = useCallback((by: number) => {
-    setOpen((i) => (i == null || !all.length ? i : (i + by + all.length) % all.length));
+    setOpenOwn((i) => (i == null || !all.length ? i : (i + by + all.length) % all.length));
   }, [all.length]);
 
   useEffect(() => {
@@ -67,7 +89,7 @@ export default function PhotoStrip({ photos, size = 56, limit = STRIP_LIMIT, lab
     <>
       <Stack direction="row" spacing={0.6} sx={{ mt: 0.75 }} flexWrap={wrap ? 'wrap' : 'nowrap'} useFlexGap={wrap}>
         {shown.map((url, i) => (
-          <Tile key={url} src={url} size={size}
+          <Tile key={url} src={url} size={size} resolve={resolve}
             alt={`${label ? `${label} — ` : ''}photo ${i + 1} of ${total}`}
             onClick={() => setOpen(i)} />
         ))}
@@ -84,7 +106,7 @@ export default function PhotoStrip({ photos, size = 56, limit = STRIP_LIMIT, lab
         )}
       </Stack>
 
-      <Dialog open={open != null} onClose={() => setOpen(null)} maxWidth="lg"
+      <Dialog open={open != null && !onOpen} onClose={() => setOpen(null)} maxWidth="lg"
         onClick={(e) => e.stopPropagation()}>
         <Box sx={{ position: 'relative', bgcolor: 'common.black' }}>
           {open != null && (

@@ -17,6 +17,7 @@ import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
 import { APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE, apptTypeToMatrix } from './matrix-letters.rules';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import { PlanCreatedService } from '../plan-created/plan-created.service';
 import {
   HISTORY_CAP, HISTORY_DEFAULT_DAYS, HISTORY_MAX_DAYS, MatrixScope, PlanEvidence, RecordedActivity, TAG_WORDS,
   historyMatches, historyWords, inMatrixScope, matrixTarget, unplannedActivityIds,
@@ -103,6 +104,8 @@ export class AgencyMatrixService {
     @Optional() private audit?: AuditService,
     // The seller's onboardings on their matrix (owner, 2026-12-10). Optional, like the audit above.
     @Optional() private onboarding?: AgencyOnboardingService,
+    // A mark that makes a plan tells the people chosen in the Notification Center (2026-12-12). Optional, like the two above.
+    @Optional() private planCreated?: PlanCreatedService,
   ) {}
 
   /**
@@ -834,6 +837,8 @@ export class AgencyMatrixService {
       note: body.note, customerName: body.customerName, reason: body.reason, purpose: purposeList,
       workflowTemplate: body.workflowTemplate,
       plannedCommunicationType: callOrText.value,
+      // the person saving the mark enters the plan it makes (2026-12-12)
+      createdBy: { id: user.id, name: user.name },
     }).catch(() => null);
 
     // Rule 4 — 1 วัน/1 agency เป็นได้อย่างเดียว: Visit Agency หรือ Visit Us → ล้างอีกฝั่งอัตโนมัติ
@@ -1028,7 +1033,11 @@ export class AgencyMatrixService {
   /** sync มาร์ค → VisitPlan (find-or-create) เพื่อให้ทุกหน้าเห็นข้อมูลเดียวกัน */
   private async syncVisitPlan(
     agencyId: string, employeeId: string, date: Date, type: string, markStatus: string,
-    extra?: { note?: string | null; customerName?: string | null; reason?: string | null; purpose?: string[]; workflowTemplate?: string | null; plannedCommunicationType?: string | null },
+    extra?: {
+      note?: string | null; customerName?: string | null; reason?: string | null; purpose?: string[]; workflowTemplate?: string | null; plannedCommunicationType?: string | null;
+      /** Who saved the mark: recorded on a plan it makes, and the chosen people are told. Never set by a job. */
+      createdBy?: { id: string; name?: string | null } | null;
+    },
   ): Promise<string | null> {
     let actionType = this.matrixToVisitAction(type);
     if (!actionType) return null;
@@ -1105,8 +1114,16 @@ export class AgencyMatrixService {
       if (reported) return reported.id;
     }
     const created = await this.prisma.visitPlan.create({
-      data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note: markNote ?? null, requestDetails, callNote, purpose: purpose ?? [], workflowTemplate: workflowTemplate ?? null, plannedCommunicationType: plannedCommunicationType ?? null },
+      data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note: markNote ?? null, requestDetails, callNote, purpose: purpose ?? [], workflowTemplate: workflowTemplate ?? null, plannedCommunicationType: plannedCommunicationType ?? null, createdById: extra?.createdBy?.id ?? null },
     });
+    // A plan entered in the Matrix is a plan entered (owner's choice, 2026-12-12), P included. Only a
+    // NEW plan is announced - a mark that updates the day's plan is not a new plan. Never awaited.
+    if (extra?.createdBy?.id) {
+      void this.planCreated?.planned(extra.createdBy, [{
+        id: created.id, agencyId, employeeId, planDate: date, actionType,
+        workflowTemplate: workflowTemplate ?? null, plannedCommunicationType: plannedCommunicationType ?? null,
+      }], { via: 'matrix' });
+    }
     return created.id;
   }
 
