@@ -5,6 +5,8 @@ import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { MessagingService } from '../notification/messaging.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { ensureNextPlan } from './next-plan';
+import { ACTIVITY_KINDS, ACTIVITY_KIND_DEFS, kindOf } from './activity-kinds';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -145,7 +147,10 @@ export class VisitWorkflowService {
     const p = await this.planWithWorkflow(id);
     if (!p) throw new NotFoundException('Visit plan not found');
     const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: id } }).catch(() => 0);
-    return this.computeProgress(p, convCount > 0);
+    const out = this.computeProgress(p, convCount > 0);
+    // #activity-overhaul — the follow-up plan this one scheduled (and the one that scheduled this)
+    const next = await Promise.resolve().then(() => this.prisma.visitPlan.findFirst({ where: { previousPlanId: id, status: { not: 'cancelled' as never } }, select: { id: true, planDate: true } })).catch(() => null);
+    return { ...out, nextPlanId: next?.id ?? null, nextPlanDate: next?.planDate ?? null, previousPlanId: (p as { previousPlanId?: string | null }).previousPlanId ?? null };
   }
 
   private computeProgress(p: any, hasConversation: boolean) {
@@ -203,6 +208,10 @@ export class VisitWorkflowService {
       template: tplKey,
       templateLabel: tpl.label,
       templates: Object.entries(WORKFLOW_TEMPLATES).map(([k, v]) => ({ key: k, label: v.label })),
+      // #activity-overhaul — the activity's own kind + the full list the "Plan to …" / "Type" selector offers
+      activityKind: kindOf(p),
+      activityKindLabel: kindOf(p) ? ACTIVITY_KIND_DEFS[kindOf(p)!].label : null,
+      activityKinds: ACTIVITY_KINDS.map((k) => ({ key: k, label: ACTIVITY_KIND_DEFS[k].label, labelTh: ACTIVITY_KIND_DEFS[k].labelTh, template: ACTIVITY_KIND_DEFS[k].template })),
       steps,
       // checklist only matters for templates that include it
       hasChecklist: tpl.steps.includes('checklist'),
@@ -331,6 +340,9 @@ export class VisitWorkflowService {
     if (cancelling) {
       await this.setMatrixMark(user, p, 'visit', 'cancelled', skipReason ?? undefined);
     }
+
+    // #activity-overhaul — the chosen date schedules the next activity and links it back to this plan
+    await ensureNextPlan(this.prisma, p, type, when).catch(() => null);
 
     // สร้าง Task ให้อัตโนมัติตามที่เลือก
     const title = `${type.replace(/_/g, ' ')} — ${p.agency?.name ?? ''}`.trim();

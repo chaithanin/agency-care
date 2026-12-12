@@ -21,6 +21,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
 import { OFFICE_PURPOSES } from '../constants/purposes';
+import { ACTIVITY_KIND_LIST } from '../constants/activityKinds';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatDateTime } from '../utils/format';
 
@@ -657,6 +658,7 @@ function CellDialog({
   const [templates, setTemplates] = useState<{ key: string; label: string }[]>([]);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [selectedTemplate, setSelectedTemplate] = useState('');
+  const [selectedKind, setSelectedKind] = useState('');
   const loadTemplates = useCallback(() => {
     if (!isNewPlan) return;
     setTemplatesError(null);
@@ -776,6 +778,7 @@ function CellDialog({
       fd.append('activityType', 'plan');
       fd.append('status', 'planned');
       fd.append('workflowTemplate', selectedTemplate);
+      if (selectedKind) fd.append('activityKind', selectedKind);
       const { data } = await api.post<{ visitPlanId?: string | null }>('/agency-matrix/mark', fd);
       onSaved();
       if (data?.visitPlanId) nav(`/visits/${data.visitPlanId}`);
@@ -882,11 +885,21 @@ function CellDialog({
                           borderColor: selectedTemplate === tpl.key ? 'primary.main' : undefined,
                           borderWidth: selectedTemplate === tpl.key && tpl.active ? 2 : 1,
                           bgcolor: selectedTemplate === tpl.key && tpl.active ? 'action.selected' : undefined }}
-                        onClick={tpl.active ? () => setSelectedTemplate(tpl.key) : undefined}>
+                        onClick={tpl.active ? () => { setSelectedTemplate(tpl.key); setSelectedKind(''); } : undefined}>
                         <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
                           <Typography variant="subtitle2" fontWeight={700}>{tpl.label}</Typography>
                           {!tpl.active && <Chip size="small" variant="outlined" label={COMING_SOON_LABEL} />}
                         </Stack>
+                        {/* #activity-overhaul — name the exact activity (Call Agency, Agency Called Us, New Agency, …) */}
+                        {selectedTemplate === tpl.key && tpl.active && ACTIVITY_KIND_LIST.some((k) => k.template === tpl.key) && (
+                          <Stack direction="row" gap={0.5} flexWrap="wrap" mt={1} onClick={(e) => e.stopPropagation()}>
+                            {ACTIVITY_KIND_LIST.filter((k) => k.template === tpl.key).map((k) => (
+                              <Chip key={k.key} size="small" label={`${k.emoji} ${k.label}`} clickable
+                                color={selectedKind === k.key ? 'primary' : 'default'} variant={selectedKind === k.key ? 'filled' : 'outlined'}
+                                onClick={() => setSelectedKind(selectedKind === k.key ? '' : k.key)} />
+                            ))}
+                          </Stack>
+                        )}
                       </Paper>
                     </Fragment>
                   );

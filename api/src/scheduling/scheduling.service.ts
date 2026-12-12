@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
+import { ACTIVITY_KIND_DEFS, kindOf } from '../visit/activity-kinds';
 
 // กฎธุรกิจ (ปรับได้ผ่าน env)
 const RULES = {
@@ -280,6 +281,9 @@ export class SchedulingService {
       checkedIn: !!p.checkin,
       checkedOut: !!p.checkin?.checkOutAt,
       workflowTemplate: p.workflowTemplate ?? null,
+      // #activity-overhaul — same activity name as the Action Plan
+      activityKind: kindOf(p),
+      activityKindLabel: kindOf(p) ? ACTIVITY_KIND_DEFS[kindOf(p)!].label : null,
     }));
     return {
       employee: { id: emp.id, name: emp.name, code: emp.code, position: emp.position },

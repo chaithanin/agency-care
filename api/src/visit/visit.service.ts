@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PhotoPhase, Prisma } from '@prisma/client';
@@ -13,6 +14,12 @@ import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
 import { templateFor, NEXT_ACTIONS, platformsFor } from './visit-workflow.service';
+import { isActivityKind, planFieldsFor, kindOf, ACTIVITY_KIND_DEFS } from './activity-kinds';
+import { recurringDates } from './recurrence';
+import { ensureNextPlan } from './next-plan';
+import { randomUUID } from 'crypto';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import { HelpRequestService } from '../help-request/help-request.service';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -33,6 +40,9 @@ export class VisitService {
     private config: ConfigService,
     private storage: StorageService,
     private realtime: RealtimeGateway,
+    // #activity-overhaul — optional so unit tests that build the service by hand keep working
+    @Optional() private onboarding?: AgencyOnboardingService,
+    @Optional() private help?: HelpRequestService,
   ) {}
 
   // รัศมี 3 ระดับ: ≤pass ผ่าน, ≤warn แจ้งเตือน, >warn ไม่อนุญาต
@@ -96,6 +106,18 @@ export class VisitService {
       dto.employeeId = emp.id;
     }
     const userId = user.id;
+    // #activity-overhaul — a New Agency plan may name an agency the system does not know yet: create /
+    // match it, start its onboarding and reuse that onboarding plan, then continue as a normal plan.
+    let onboardingResult: { agencyId: string; planId: string | null; agencyCreated: boolean } | null = null;
+    if (!dto.agencyId && dto.activityKind === 'new_agency' && dto.newAgencyName?.trim() && this.onboarding) {
+      const actor = await this.onboarding.actorOf({ id: user.id, role: user.role, employeeId: (user as { employeeId?: string }).employeeId });
+      onboardingResult = await this.onboarding.ensureNewAgency(actor, {
+        name: dto.newAgencyName, phone: dto.newAgencyPhone, sellerEmployeeId: dto.employeeId,
+        followUpAt: new Date(dto.planDate), note: dto.note,
+      });
+      dto.agencyId = onboardingResult.agencyId;
+    }
+    if (!dto.agencyId) throw new BadRequestException('Please choose an agency');
     const [agency, employee] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: dto.agencyId } }),
       this.prisma.employee.findUnique({ where: { id: dto.employeeId } }),
@@ -104,6 +126,7 @@ export class VisitService {
     if (!employee) throw new NotFoundException('Employee not found');
     const pendingWarning = await this.checkPendingReports(dto.employeeId); // ⭐ เฟส 2 — เตือน report ค้าง (ไม่บล็อก)
 
+    const kind = isActivityKind(dto.activityKind) ? dto.activityKind : null;
     const baseData = {
       agencyId: dto.agencyId,
       employeeId: dto.employeeId,
@@ -119,7 +142,35 @@ export class VisitService {
       // #PHASE3A — undefined when omitted → Prisma leaves the column untouched (null), same as
       // note/actionType/customerType above; templateFor() keeps inferring exactly as it does today.
       workflowTemplate: dto.workflowTemplate,
+      // #activity-overhaul — the activity's own kind decides the template (and call/text channel) when
+      // the caller did not name a template explicitly.
+      ...(kind ? {
+        activityKind: kind,
+        workflowTemplate: dto.workflowTemplate ?? planFieldsFor(kind).workflowTemplate,
+      } : {}),
+      participantEmployeeIds: (dto.participantEmployeeIds ?? []).filter((x) => x && x !== dto.employeeId),
+      coUserIds: dto.coUserIds ?? [],
+      startTime: dto.startTime && /^\d{2}:\d{2}$/.test(dto.startTime) ? dto.startTime : undefined,
+      closerEmployeeId: dto.closerEmployeeId || undefined,
+      customerLeadId: dto.customerLeadId || undefined,
+      customerName: dto.customerName?.trim() || undefined,
+      attachments: (Array.isArray(dto.attachments) ? dto.attachments.slice(0, 10) : []) as never,
+      previousPlanId: dto.previousPlanId,
+      recurrenceIntervalDays: dto.recurringFreq === 'custom' ? dto.recurrenceIntervalDays ?? 7 : undefined,
     };
+
+    // the onboarding automation already created THE open new_agency plan — return it instead of a duplicate
+    if (onboardingResult?.planId) {
+      const existing = await this.prisma.visitPlan.findUnique({ where: { id: onboardingResult.planId } });
+      if (existing) {
+        const merged = await this.prisma.visitPlan.update({
+          where: { id: existing.id },
+          data: { employeeId: dto.employeeId, planDate: new Date(dto.planDate), note: dto.note ?? existing.note, participantEmployeeIds: baseData.participantEmployeeIds, coUserIds: baseData.coUserIds, startTime: baseData.startTime },
+        });
+        this.realtime.emitChange('plans', { agencyId: dto.agencyId });
+        return { ...merged, agencyCreated: onboardingResult.agencyCreated, pendingWarning };
+      }
+    }
 
     if (!dto.isRecurring || !dto.recurringFreq || !dto.recurringUntil) {
       const plan = await this.prisma.visitPlan.create({
@@ -130,23 +181,17 @@ export class VisitService {
       return { ...plan, pendingWarning };
     }
 
-    // Build recurring dates
-    const dates: Date[] = [];
-    const until = new Date(dto.recurringUntil);
-    let cur = new Date(dto.planDate);
-    while (cur <= until) {
-      dates.push(new Date(cur));
-      if (dto.recurringFreq === 'weekly') cur.setDate(cur.getDate() + 7);
-      else cur.setMonth(cur.getMonth() + 1); // monthly
-    }
-
+    // Build recurring dates (daily / weekly / monthly / every-N-days) — every generated plan is a real
+    // visit_plans row, so it appears in the Action Plan list, the Calendar and My Day like any other.
+    const dates = recurringDates(dto.planDate, dto.recurringUntil, dto.recurringFreq, dto.recurrenceIntervalDays);
+    const recurrenceGroupId = randomUUID();
     await this.prisma.visitPlan.createMany({
-      data: dates.map((d) => ({ ...baseData, planDate: d })),
+      data: dates.map((d) => ({ ...baseData, planDate: d, recurrenceGroupId })),
       skipDuplicates: true,
     });
     await this.auditPlan(userId, 'create', dto.agencyId, { after: { agency: agency.name, employee: employee.name, actionType: dto.actionType, recurring: true, count: dates.length } });
     this.realtime.emitChange('plans', { agencyId: dto.agencyId });
-    return { created: dates.length, pendingWarning };
+    return { created: dates.length, recurrenceGroupId, pendingWarning };
   }
 
   // Bulk create — หลาย agency วันเดียวกัน
@@ -215,7 +260,7 @@ export class VisitService {
       orderBy: [{ planDate: 'asc' }, { createdAt: 'asc' }],
       include: {
         agency: { select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, zone: true } },
-        employee: { select: { id: true, code: true, name: true } },
+        employee: { select: { id: true, code: true, name: true, user: { select: { photoUrl: true } } } },
         checkin: { select: { id: true, checkinAt: true, withinRadius: true, distanceMeters: true } },
         report: { select: { id: true, summary: true } },
       },
@@ -329,10 +374,71 @@ export class VisitService {
       if (!dto.communicationPlatformOther?.trim()) throw new BadRequestException('Please specify the platform for "Others"');
       platformOther = dto.communicationPlatformOther.trim();
     }
+    // #activity-overhaul — keep an inbound kind the seller already chose (Agency Called Us / Texted Us);
+    // otherwise recording a call/text on a plan means WE made it (Call Agency / Text Agency).
+    const current = kindOf(plan);
+    // a plan already typed "Agency Called Us" can only record a call (not a text), and so on
+    if (current && ACTIVITY_KIND_DEFS[current].channel && ACTIVITY_KIND_DEFS[current].channel !== type) {
+      throw new BadRequestException(`This plan is "${ACTIVITY_KIND_DEFS[current].label}" — change its type first to record a ${type}`);
+    }
+    const keepKind = current && ACTIVITY_KIND_DEFS[current].template === 'call_appointment' && ACTIVITY_KIND_DEFS[current].channel === type;
     const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
-      data: { communicationType: type, communicationPlatform: platform, communicationPlatformOther: platformOther },
+      data: {
+        communicationType: type, communicationPlatform: platform, communicationPlatformOther: platformOther,
+        activityKind: keepKind ? current : (type === 'call' ? 'call_agency' : 'text_agency'),
+      },
     });
+    this.realtime.emitChange('visits', { planId: plan.id });
+    return updated;
+  }
+
+  /**
+   * #activity-overhaul — change the activity's kind from the plan page ("Type of report" / "Plan to …").
+   * Inside the same workflow family it is a relabel. Across families (e.g. Call Agency → Orientation)
+   * it is allowed only while nothing has been recorded yet, so no check-in / call / report is orphaned.
+   */
+  async setActivityKind(user: RequestUser, id: string, kind: string) {
+    if (!isActivityKind(kind)) throw new BadRequestException('Unknown activity type');
+    const plan = await this.getPlan(user, id);
+    if (plan.status === 'cancelled' || plan.status === 'done') throw new BadRequestException('This plan is already finalized');
+    const def = ACTIVITY_KIND_DEFS[kind];
+    const sameFamily = templateFor(plan) === def.template;
+    const started = !!plan.checkin || !!plan.report || !!(plan as { communicationType?: string | null }).communicationType;
+    if (!sameFamily && started) throw new BadRequestException('This activity has already started — its type can no longer change family');
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: {
+        activityKind: kind,
+        ...(sameFamily ? {} : { workflowTemplate: def.template }),
+      },
+    });
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['activityKind'], before: { activityKind: kindOf(plan) }, after: { activityKind: kind } });
+    this.realtime.emitChange('visits', { planId: plan.id });
+    return updated;
+  }
+
+  /** #activity-overhaul — participants / co-user / projects shown / time, editable from the plan page. */
+  async setPlanExtras(user: RequestUser, id: string, dto: {
+    participantEmployeeIds?: string[]; coUserIds?: string[];
+    projectsShownMode?: 'none' | 'one' | 'several'; projectsShownIds?: string[]; startTime?: string | null;
+  }) {
+    const plan = await this.getPlan(user, id);
+    const data: Prisma.VisitPlanUpdateInput = {};
+    if (dto.participantEmployeeIds) data.participantEmployeeIds = [...new Set(dto.participantEmployeeIds)].filter((x) => x && x !== plan.employeeId);
+    if (dto.coUserIds) data.coUserIds = [...new Set(dto.coUserIds)];
+    if (dto.projectsShownMode) {
+      const ids = dto.projectsShownMode === 'none' ? [] : [...new Set(dto.projectsShownIds ?? [])];
+      if (dto.projectsShownMode === 'one' && ids.length !== 1) throw new BadRequestException('Pick exactly one project, or choose "several"');
+      if (dto.projectsShownMode === 'several' && ids.length < 2) throw new BadRequestException('Pick at least two projects, or choose "one"');
+      data.projectsShownMode = dto.projectsShownMode;
+      data.projectsShownIds = ids;
+    }
+    if (dto.startTime !== undefined) {
+      if (dto.startTime && !/^\d{2}:\d{2}$/.test(dto.startTime)) throw new BadRequestException('Time must be HH:mm');
+      data.startTime = dto.startTime || null;
+    }
+    const updated = await this.prisma.visitPlan.update({ where: { id: plan.id }, data });
     this.realtime.emitChange('visits', { planId: plan.id });
     return updated;
   }
@@ -370,6 +476,8 @@ export class VisitService {
       where: { id: plan.id },
       data: { nextActionType: type, nextActionAt: when, status: (unable ? 'cancelled' : 'done') as never },
     });
+    // #activity-overhaul — the chosen date also SCHEDULES the next activity, linked back to this one
+    const nextPlan = await Promise.resolve().then(() => ensureNextPlan(this.prisma, plan, type, when)).catch(() => null); // a failed follow-up must not block completion
     // one canonical follow-up task (same mechanism as the shared workflow — no second task system)
     await this.prisma.followUpTask.create({
       data: { agencyId: plan.agencyId, visitPlanId: plan.id, assigneeId: plan.employeeId, createdById: user.id, title: `${type.replace(/_/g, ' ')} — ${plan.agency?.name ?? ''}`.trim(), dueDate: when, status: 'open' },
@@ -380,7 +488,8 @@ export class VisitService {
     // status='done'); no explicit mark needed.
     if (unable) await this.setMatrixMark(user, plan, 'call', 'cancelled', plan.checkinSkippedReason ?? undefined);
     this.realtime.emitChange('visits', { planId: plan.id, status: updated.status });
-    return updated;
+    if (nextPlan) this.realtime.emitChange('plans', { agencyId: plan.agencyId });
+    return { ...updated, nextPlanId: nextPlan?.id ?? null };
   }
 
   async updateStatus(user: RequestUser, id: string, dto: UpdatePlanStatusDto) {
@@ -1041,11 +1150,30 @@ export class VisitService {
       nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : undefined,
       recipientName: dto.recipientName, // #call-text-redesign
     };
-    return this.prisma.visitReport.upsert({
+    const before = await Promise.resolve().then(() => this.prisma.visitReport.findUnique({ where: { visitPlanId: plan.id }, select: { problems: true } })).catch(() => null);
+    const report = await this.prisma.visitReport.upsert({
       where: { visitPlanId: plan.id },
       create: { visitPlanId: plan.id, ...data },
       update: data,
     });
+
+    // #activity-overhaul — "Problem / help needed" → managers are notified and get a pending task.
+    // Only when the text is new or changed; a failure here must never lose the report itself.
+    const problem = dto.problems?.trim();
+    let helpRequestId: string | null = null;
+    if (problem && problem !== (before?.problems ?? '').trim() && this.help) {
+      try {
+        const out = await this.help.raiseFromReport(user, {
+          planId: plan.id, agencyId: plan.agencyId, agencyName: plan.agency?.name ?? 'Agency',
+          kindLabel: ACTIVITY_KIND_DEFS[kindOf(plan) ?? 'visit_agency_office'].label, problem,
+        });
+        helpRequestId = out?.helpRequestId ?? null;
+      } catch (e) {
+        // eslint-disable-next-line no-console
+        console.error(`help request from report failed: ${(e as Error).message}`);
+      }
+    }
+    return { ...report, helpRequestId };
   }
 
   // ---- Site Visit Report Dashboard ----

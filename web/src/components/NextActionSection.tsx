@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Divider, Typography, Stack, Chip, TextField, MenuItem, Button, Alert } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import type { WorkflowProgress } from './VisitWorkflowPanel';
+import { Link as RouterLink } from 'react-router-dom';
 import { formatDate } from '../utils/format';
 
 // #routine-visit-redesign — the Next Action options (auto-creates a follow-up task on save).
@@ -66,14 +67,21 @@ export default function NextActionSection({
       <Divider sx={{ my: 1.5 }}><Typography variant="caption" color="text.secondary">Next Action</Typography></Divider>
       {err && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setErr('')}>{err}</Alert>}
       {wf.nextActionType ? (
-        <Chip size="small" color="success"
-          label={`${NEXT_ACTIONS.find((n) => n.key === wf.nextActionType)?.label ?? wf.nextActionType}${wf.nextActionAt ? ` · ${formatDate(wf.nextActionAt)}` : ''} — task created`} />
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Chip size="small" color="success"
+            label={`${NEXT_ACTIONS.find((n) => n.key === wf.nextActionType)?.label ?? wf.nextActionType}${wf.nextActionAt ? ` · ${formatDate(wf.nextActionAt)}` : ''} — task created${wf.nextPlanId ? ' · next plan scheduled' : ''}`} />
+          {wf.nextPlanId && (
+            <Button size="small" component={RouterLink} to={`/visits/${wf.nextPlanId}`}>
+              Open next plan{wf.nextPlanDate ? ` (${formatDate(wf.nextPlanDate)})` : ''}
+            </Button>
+          )}
+        </Stack>
       ) : isSales ? (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
           <TextField select size="small" label="Next action" value={nextType} onChange={(e) => setNextType(e.target.value)} sx={{ minWidth: 180 }}>
             {NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}
           </TextField>
-          <TextField size="small" type="date" label={wf.template === 'routine_visit' ? 'Due date' : 'When'} required={wf.template === 'routine_visit'} value={nextAt} onChange={(e) => setNextAt(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <TextField size="small" type="date" label="Next plan date" helperText="Picking a date schedules the next activity automatically" required={wf.template === 'routine_visit'} value={nextAt} onChange={(e) => setNextAt(e.target.value)} InputLabelProps={{ shrink: true }} />
           {/* #routine-visit-redesign — Task + Due Date are both required for this template; other templates keep the date optional. */}
           <Button size="small" variant="contained" onClick={saveNext} disabled={saving || !nextType || (wf.template === 'routine_visit' && !nextAt)}>Save</Button>
         </Stack>

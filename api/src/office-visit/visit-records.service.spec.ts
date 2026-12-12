@@ -70,7 +70,7 @@ describe('the combined visit list', () => {
       { saleId: 'u1' }, { saleIds: { has: 'u1' } }, { createdById: 'u1' },
     ]);
     // their planned visits are their own too
-    expect(db.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ employeeId: 'e1' });
+    expect(db.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ OR: [{ employeeId: 'e1' }, { participantEmployeeIds: { has: 'e1' } }] });
 
     const db2 = prismaMock();
     await new VisitRecordsService(db2).list(MANAGER, {});

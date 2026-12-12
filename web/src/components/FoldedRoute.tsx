@@ -13,7 +13,7 @@ import { api } from '../api/client';
 // The whole phase reverts by reverting the routes: nothing was removed to revert *to*.
 
 export interface FoldedRouteProps {
-  /** Where this page now lives, e.g. "/visits". */
+  /** Where this page now lives, e.g. "/action-plan". */
   to: string;
   /** Query the new view needs to show the same thing, e.g. { visitType: 'site_visit' }. */
   preset?: Record<string, string>;

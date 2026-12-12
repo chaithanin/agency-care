@@ -4,6 +4,9 @@ import {
   IsDateString,
   IsEnum,
   IsIn,
+  IsInt,
+  Min,
+  Max,
   IsLatitude,
   IsLongitude,
   IsNotEmpty,
@@ -13,6 +16,7 @@ import {
 } from 'class-validator';
 import { CallConfirmResult, VisitStatus } from '@prisma/client';
 import { WORKFLOW_TEMPLATES } from '../visit-workflow.service';
+import { ACTIVITY_KINDS } from '../activity-kinds';
 
 export class CallConfirmDto {
   @IsEnum(CallConfirmResult)
@@ -28,8 +32,19 @@ export class CallConfirmDto {
 }
 
 export class CreatePlanDto {
+  // #activity-overhaul — optional ONLY for activityKind=new_agency, which names the agency instead
+  // (the service refuses a plan with neither).
+  @IsOptional()
   @IsString()
   agencyId!: string;
+
+  @IsOptional()
+  @IsString()
+  newAgencyName?: string;
+
+  @IsOptional()
+  @IsString()
+  newAgencyPhone?: string;
 
   @IsString()
   employeeId!: string;
@@ -68,12 +83,59 @@ export class CreatePlanDto {
   isRecurring?: boolean;
 
   @IsOptional()
-  @IsIn(['weekly', 'monthly'])
+  @IsIn(['daily', 'weekly', 'monthly', 'custom'])
   recurringFreq?: string;
 
   @IsOptional()
   @IsDateString()
   recurringUntil?: string;
+
+  // #activity-overhaul — "custom" = every N days.
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  recurrenceIntervalDays?: number;
+
+  // #activity-overhaul — the activity's own type; implies the workflow template (+ call/text channel).
+  @IsOptional()
+  @IsIn([...ACTIVITY_KINDS])
+  activityKind?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  participantEmployeeIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  coUserIds?: string[];
+
+  @IsOptional()
+  @IsString()
+  startTime?: string; // "HH:mm"
+
+  @IsOptional()
+  @IsString()
+  closerEmployeeId?: string;
+
+  @IsOptional()
+  @IsString()
+  customerLeadId?: string;
+
+  @IsOptional()
+  @IsString()
+  customerName?: string;
+
+  /** private photo/file refs returned by POST /visit-records/photos */
+  @IsOptional()
+  @IsArray()
+  attachments?: Record<string, unknown>[];
+
+  @IsOptional()
+  @IsString()
+  previousPlanId?: string;
 
   // #PHASE3A — optional at creation; omitted/null preserves templateFor()'s existing inference.
   @IsOptional()
@@ -249,4 +311,27 @@ export class ReportDto {
   @IsOptional()
   @IsString()
   recipientName?: string;
+}
+
+// #activity-overhaul
+export class SetActivityKindDto {
+  @IsIn([...ACTIVITY_KINDS])
+  activityKind!: string;
+}
+
+export class PlanExtrasDto {
+  @IsOptional() @IsArray() @IsString({ each: true })
+  participantEmployeeIds?: string[];
+
+  @IsOptional() @IsArray() @IsString({ each: true })
+  coUserIds?: string[];
+
+  @IsOptional() @IsIn(['none', 'one', 'several'])
+  projectsShownMode?: 'none' | 'one' | 'several';
+
+  @IsOptional() @IsArray() @IsString({ each: true })
+  projectsShownIds?: string[];
+
+  @IsOptional() @IsString()
+  startTime?: string | null;
 }

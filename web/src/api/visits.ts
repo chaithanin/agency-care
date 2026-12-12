@@ -88,6 +88,26 @@ export interface VisitRecord {
   photos: VisitPhoto[];
   photoCount: number;
   bookingId?: string | null;
+  // #activity-overhaul
+  activityKind?: string | null;
+  activityKindLabel?: string;
+  pipeline: Pipeline;
+  startTime?: string | null;
+  participants?: string[];
+  projectsShownMode?: string | null;
+  projectsShown?: string[];
+  planId?: string | null;
+  previousPlanId?: string | null;
+  hasReport?: boolean;
+  report?: { summary: string | null; result: string | null; problems: string | null; recipient: string | null };
+}
+
+/** planned = future · pending = due & unfinished · completed · cancelled = cancelled / postponed / moved */
+export type Pipeline = 'planned' | 'pending' | 'completed' | 'cancelled';
+
+export interface VisitCounts {
+  total: number; logged: number; planned: number; withPhotos: number;
+  pipeline: Record<Pipeline, number>;
 }
 
 export interface LastVisit {
@@ -103,11 +123,11 @@ export interface LastVisit {
 
 export const visitsApi = {
   list: (params: {
-    search?: string; visitType?: string; saleId?: string; agencyId?: string;
+    search?: string; visitType?: string; activityKind?: string; saleId?: string; agencyId?: string;
     projectId?: string; from?: string; to?: string; includePlanned?: string; limit?: number;
   } = {}) =>
     api
-      .get<{ rows: VisitRecord[]; counts: { total: number; logged: number; planned: number; withPhotos: number } }>(
+      .get<{ rows: VisitRecord[]; counts: VisitCounts; truncated?: { officeVisits: boolean; plans: boolean; limit: number } }>(
         '/visit-records', { params },
       )
       .then((r) => r.data),

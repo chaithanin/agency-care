@@ -7,5 +7,6 @@ import { NotificationModule } from '../notification/notification.module';
   imports: [NotificationModule], // NotificationService / MessagingService / LineService
   controllers: [HelpRequestController],
   providers: [HelpRequestService],
+  exports: [HelpRequestService], // the activity report raises a help request through it
 })
 export class HelpRequestModule {}

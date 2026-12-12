@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Box,
+  Button,
   Typography,
   Paper,
   Stack,
@@ -25,6 +26,7 @@ import { toast } from '../components/toast';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
+import AddVisitDialog from '../components/AddVisitDialog';
 import { officeVisitsApi, OfficeVisit, purposeLabel } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 
@@ -40,6 +42,8 @@ interface Visit {
   checkedIn: boolean;
   checkedOut: boolean;
   workflowTemplate?: string | null;
+  activityKind?: string | null;
+  activityKindLabel?: string | null;
 }
 interface OfficeVisitTask {
   id: string;
@@ -85,6 +89,7 @@ export default function MyDayPage() {
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
   const [data, setData] = useState<MyDay | null>(null);
   const [editVisit, setEditVisit] = useState<OfficeVisit | null>(null);
+  const [addingActivity, setAddingActivity] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const nav = useNavigate();
 
@@ -149,6 +154,7 @@ export default function MyDayPage() {
               renderInput={(p) => <TextField {...p} size="small" label="View salesperson" placeholder="Me" />}
             />
           )}
+          <Button size="small" variant="contained" onClick={() => setAddingActivity(true)}>+ Add activity</Button>
           <TextField type="date" size="small" label="From" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField type="date" size="small" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
         </Stack>
@@ -181,7 +187,7 @@ export default function MyDayPage() {
                 <ListItemButton key={v.visitPlanId} divider onClick={() => nav(`/visits/${v.visitPlanId}`)}>
                   <ListItemText
                     primary={<span><b>{v.planDate ? formatDate(v.planDate) : ''}</b> &nbsp; {v.agencyName}</span>}
-                    secondary={[v.zone, v.phone].filter(Boolean).join(' · ') || undefined}
+                    secondary={[v.activityKindLabel, v.zone, v.phone].filter(Boolean).join(' · ') || undefined}
                   />
                   <Chip size="small" color={st.c} label={st.l} sx={{ mr: 1 }} />
                   <ChevronRightIcon color="action" />
@@ -217,6 +223,8 @@ export default function MyDayPage() {
           </List>
         )}
       </Paper>
+
+      <AddVisitDialog open={addingActivity} onCancel={() => setAddingActivity(false)} onSaved={() => { setAddingActivity(false); load(); }} />
 
       {editVisit && (
         <OfficeVisitDialog

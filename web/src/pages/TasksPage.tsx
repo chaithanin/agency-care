@@ -42,6 +42,7 @@ interface Task {
   status: 'pending' | 'in_progress' | 'done' | 'overdue' | 'cancelled';
   type: 'manual' | 'auto' | 'ai';
   tag?: string | null;
+  helpRequestId?: string | null; // #activity-overhaul — task raised from a report's "Problem / help needed"
   reason?: string | null;
   carryCount?: number;
   customerName?: string | null;
@@ -376,6 +377,9 @@ export default function TasksPage() {
                       <Chip size="small" label={t(`tk.${tk.status}`)} color={statusColor(tk.status)} variant="outlined" />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
                       {tk.tag && <Chip size="small" label={tk.tag} variant="outlined" color="info" />}
+                      {tk.helpRequestId && (
+                        <Chip size="small" color="warning" clickable component="a" href={`/help-requests?id=${tk.helpRequestId}`} label="🆘 Open help thread" />
+                      )}
                       {!!tk.carryCount && tk.carryCount > 0 && tk.status !== 'done' && tk.status !== 'cancelled' && (
                         <Chip size="small" label={`${tk.carryCount} days overdue`} sx={{ bgcolor: agingColor(tk.carryCount), color: '#fff', fontWeight: 700 }} />
                       )}

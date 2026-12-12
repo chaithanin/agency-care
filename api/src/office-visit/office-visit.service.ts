@@ -6,6 +6,8 @@ import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../automation/automation.service';
 import { NotificationService } from '../notification/notification.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import { ACTIVITY_KIND_DEFS, isActivityKind, type ActivityKind } from '../visit/activity-kinds';
 import { applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
@@ -23,6 +25,7 @@ export class OfficeVisitService {
     private readonly audit: AuditService,
     private readonly wf: WorkflowService,
     private readonly notify: NotificationService,
+    private readonly onboarding: AgencyOnboardingService,
   ) {}
 
   /** When a visit sets the lead's Follow-up/Report Status, move its Kanban card to the matching bucket. */
@@ -137,9 +140,13 @@ export class OfficeVisitService {
     // Phase 4 — the fields follow the type: what this type hides is CLEARED, not just hidden by the
     // form, and what it needs is asked for by name. A visit with no type is still accepted (every
     // visit written before this phase has none) and simply keeps every field.
+    // #activity-overhaul — the activity kind implies the visit type when the caller names only the kind
+    const kind: ActivityKind | null = isActivityKind(dto.activityKind) ? dto.activityKind : null;
+    if (kind && !isVisitType(dto.visitType)) dto.visitType = ACTIVITY_KIND_DEFS[kind].visitType;
     const visitType: VisitType | null = isVisitType(dto.visitType) ? dto.visitType : null;
     let typed: ReturnType<typeof applyTypeRules> | null = null;
-    if (visitType) {
+    // New Agency has no agency row yet (the automation below creates it), so the Agency-required rule can't apply to it
+    if (visitType && kind !== 'new_agency') {
       typed = applyTypeRules(visitType, dto);
       const problem = missingFieldsError(visitType, typed.missing);
       if (problem) throw new BadRequestException(problem);
@@ -186,8 +193,33 @@ export class OfficeVisitService {
         feedback: dto.feedback ? String(dto.feedback) : null,
         bookingId: dto.bookingId ? String(dto.bookingId) : null,
         photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,
-      },
+        // #activity-overhaul — additive columns
+        activityKind: kind,
+        projectsShownMode: ['none', 'one', 'several'].includes(dto.projectsShownMode) ? dto.projectsShownMode : null,
+        projectsShownIds: dto.projectsShownMode === 'none' ? [] : Array.isArray(dto.projectsShownIds) ? [...new Set(dto.projectsShownIds.map(String))] : [],
+        coUserIds: Array.isArray(dto.coUserIds) ? [...new Set(dto.coUserIds.map(String))] : [],
+      } as never,
     });
+
+    // #activity-overhaul — New Agency automation: the agency is created (or matched), put on the
+    // Onboarding list and given an onboarding plan; the visit itself carries on unchanged and is linked to it.
+    const isNewAgencyVisit = kind === 'new_agency' || String(created.purpose ?? '').split(',')[0]?.trim() === 'new_agency';
+    if (isNewAgencyVisit && created.newAgencyName) {
+      try {
+        const emp = await this.db.employee.findFirst({ where: { userId: created.saleId ?? userId }, select: { id: true } });
+        const actor = await this.onboarding.actorOf({ id: userId, employeeId: emp?.id });
+        const out = await this.onboarding.ensureNewAgency({ ...actor, employeeId: emp?.id ?? actor.employeeId }, {
+          name: created.newAgencyName, phone: created.customerPhone, contactName: created.customerName,
+          heardChannels: created.heardChannels, sellerEmployeeId: emp?.id ?? null,
+          followUpAt: created.nextVisitDate,
+        });
+        await this.db.officeVisit.update({ where: { id: created.id }, data: { linkedAgencyId: out.agencyId, agencyId: created.agencyId ?? out.agencyId } as never });
+        (created as { linkedAgencyId?: string | null }).linkedAgencyId = out.agencyId;
+      } catch (e) {
+        // never lose the visit because the follow-on automation failed — say so, the seller can retry from Onboarding
+        this.logger.error(`New Agency automation failed for visit ${created.id}: ${(e as Error).message}`);
+      }
+    }
 
     // Office Visit Type "Old Customer" → auto create/update a Lead in Lead Status, assigned to the Sales owner.
     const entryType = String(created.purpose ?? '').split(',')[0]?.trim();

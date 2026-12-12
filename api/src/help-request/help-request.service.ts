@@ -39,6 +39,26 @@ function sanitizeAttachments(list?: { path: string; name: string; type?: string;
     .map((a) => ({ path: a.path, name: String(a.name ?? 'file').slice(0, 200), type: a.type ?? null, size: typeof a.size === 'number' ? a.size : null }));
 }
 
+/**
+ * #activity-overhaul — who was @tagged in a comment. `provided` are the ids the picker sent; `@Name`
+ * written by hand is matched against the user list too (longest name first, case-insensitive, and only
+ * at a word boundary so "@Ann" never tags "Annabel"). Pure, so it can be tested without a database.
+ */
+export function resolveMentions(message: string, users: { id: string; name: string }[], provided: string[] = []): string[] {
+  const ids = new Set(provided.filter((id) => users.some((u) => u.id === id)));
+  const text = String(message ?? '');
+  for (const u of [...users].sort((a, b) => b.name.length - a.name.length)) {
+    if (!u.name?.trim()) continue;
+    const esc = u.name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`@${esc}(?![\\p{L}\\p{N}])`, 'iu').test(text)) ids.add(u.id);
+  }
+  return [...ids];
+}
+
+/** the subject prefix that marks a help request raised from an activity report */
+export const PLAN_MESSAGE_PREFIX = 'Plan message';
+export const REPORT_PROBLEM_PREFIX = 'Problem in report';
+
 @Injectable()
 export class HelpRequestService {
   private readonly logger = new Logger(HelpRequestService.name);
@@ -170,6 +190,168 @@ export class HelpRequestService {
     return req;
   }
 
+  private async wasMentioned(requestId: string, userId: string) {
+    const hit = await this.prisma.helpRequestEvent.findFirst({ where: { requestId, mentionedUserIds: { has: userId } }, select: { id: true } }).catch(() => null);
+    return !!hit;
+  }
+
+  /** The manager has answered (accepted / replied / completed / rejected): the waiting task is done. */
+  private async answerTasks(helpRequestId: string, byUserId: string) {
+    const res = await this.prisma.task.updateMany({
+      where: { helpRequestId, status: { in: ['pending', 'in_progress', 'waiting', 'overdue'] as never } },
+      data: { status: 'done' as never, doneAt: new Date() },
+    }).catch(() => null);
+    if (res?.count) this.realtime.emitChange('tasks', { helpRequestId, by: byUserId });
+  }
+
+  /**
+   * #activity-overhaul — "Problem / help needed" written in an activity report. Raises ONE help request
+   * to the managers (they are notified in-app with the usual alert sound, and on LINE like any help
+   * request) and ONE pending Task for them that stays pending until a manager answers in the thread.
+   * Re-saving the report with changed text updates that same request; it never stacks a second one.
+   */
+  async raiseFromReport(user: RequestUser, p: { planId: string; agencyId: string | null; agencyName: string; kindLabel: string; problem: string }) {
+    const problem = p.problem.trim();
+    if (!problem) return null;
+    const subject = `${REPORT_PROBLEM_PREFIX}: ${p.kindLabel} — ${p.agencyName}`.slice(0, 180);
+    const open = await this.prisma.helpRequest.findFirst({
+      where: { visitPlanId: p.planId, subject: { startsWith: REPORT_PROBLEM_PREFIX }, status: { notIn: ['completed', 'cancelled', 'rejected'] } },
+    });
+    if (open) {
+      if ((open.description ?? '') !== problem) {
+        await this.prisma.helpRequest.update({ where: { id: open.id }, data: { description: problem } });
+        await this.addEvent(open.id, user.id, 'comment', `${user.name} updated the report: ${problem}`);
+        const recipients = await this.resolveRecipients({ recipientType: 'role', recipientRole: 'manager' });
+        await this.notifyUsers(recipients, '🆘 Help request updated', `${p.agencyName}: ${problem}`, `/help-requests?id=${open.id}`);
+      }
+      return { helpRequestId: open.id, created: false };
+    }
+
+    const req = await this.create(user, {
+      category: 'other', priority: 'high', recipientType: 'role', recipientRole: 'manager',
+      subject, description: problem, agencyId: p.agencyId ?? undefined, visitPlanId: p.planId,
+    });
+
+    // the manager's task — pending until someone answers
+    const managerUserIds = await this.resolveRecipients({ recipientType: 'role', recipientRole: 'manager' });
+    const managerEmps = managerUserIds.length
+      ? await this.prisma.employee.findMany({ where: { userId: { in: managerUserIds }, isActive: true }, select: { id: true } })
+      : [];
+    const requesterEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    if (managerEmps.length) {
+      await this.prisma.task.create({
+        data: {
+          title: `🆘 Help needed — ${p.agencyName}`.slice(0, 180),
+          description: `${p.kindLabel}\n${problem}\n\nReply in the thread: ${APP_URL}/help-requests?id=${req.id}`,
+          priority: 'high', status: 'pending', tag: 'help_request',
+          assignedToId: managerEmps[0].id, assigneeIds: managerEmps.map((e) => e.id),
+          agencyId: p.agencyId ?? undefined, visitPlanId: p.planId, helpRequestId: req.id,
+          createdById: requesterEmp?.id, dueDate: new Date(new Date().toISOString().slice(0, 10)),
+        } as never,
+      }).catch((e) => this.logger.error(`help task failed: ${(e as Error).message}`));
+      this.realtime.emitChange('tasks', { helpRequestId: req.id });
+    }
+    return { helpRequestId: req.id, created: true };
+  }
+
+  // ── #activity-overhaul — manager ↔ seller thread on one plan (same thread / task / bell as help requests) ──
+  /** One pending task for the seller; stays pending until the seller answers in the thread. */
+  private async openPlanTask(req: { id: string; recipientUserId: string | null; agencyId: string | null; visitPlanId: string | null; requesterId: string }, text: string) {
+    if (!req.recipientUserId) return;
+    const emp = await this.prisma.employee.findFirst({ where: { userId: req.recipientUserId }, select: { id: true } });
+    if (!emp) return;
+    const open = await this.prisma.task.findFirst({ where: { helpRequestId: req.id, status: { in: ['pending', 'in_progress', 'waiting', 'overdue'] as never } }, select: { id: true } });
+    if (open) return;
+    const creator = await this.prisma.employee.findFirst({ where: { userId: req.requesterId }, select: { id: true } });
+    await this.prisma.task.create({
+      data: {
+        title: `💬 Answer needed — plan message`.slice(0, 180),
+        description: `${text}\n\nReply in the thread: ${APP_URL}/help-requests?id=${req.id}`,
+        priority: 'high', status: 'pending', tag: 'plan_message',
+        assignedToId: emp.id, assigneeIds: [emp.id],
+        agencyId: req.agencyId ?? undefined, visitPlanId: req.visitPlanId ?? undefined, helpRequestId: req.id,
+        createdById: creator?.id, dueDate: new Date(new Date().toISOString().slice(0, 10)),
+      } as never,
+    }).catch((e) => this.logger.error(`plan task failed: ${(e as Error).message}`));
+    this.realtime.emitChange('tasks', { helpRequestId: req.id });
+  }
+
+  /** Manager writes to the seller of a plan. Reuses the plan's open thread, otherwise starts one. */
+  async sendPlanMessage(user: RequestUser, planId: string, message: string, mentionedIds: string[] = []) {
+    if (!this.isHandler(user)) throw new ForbiddenException('Only a manager or closer can send a plan message');
+    if (!message?.trim()) throw new BadRequestException('A message is required');
+    const plan = await this.prisma.visitPlan.findUnique({
+      where: { id: planId }, select: { id: true, agencyId: true, agency: { select: { name: true } }, employee: { select: { userId: true } } },
+    });
+    if (!plan) throw new NotFoundException('Plan not found');
+    const sellerUserId = plan.employee?.userId;
+    if (!sellerUserId) throw new BadRequestException('This plan has no seller user to message');
+    let req = await this.prisma.helpRequest.findFirst({
+      where: { visitPlanId: planId, subject: { startsWith: PLAN_MESSAGE_PREFIX }, status: { notIn: ['cancelled', 'rejected'] } }, orderBy: { createdAt: 'desc' },
+    });
+    if (!req) {
+      req = await this.prisma.helpRequest.create({
+        data: {
+          requestNo: await this.nextNo(), requesterId: user.id, category: 'other', priority: 'high',
+          recipientType: 'user', recipientUserId: sellerUserId,
+          subject: `${PLAN_MESSAGE_PREFIX}: ${plan.agency?.name ?? ''}`.slice(0, 180), description: message.trim(),
+          agencyId: plan.agencyId, visitPlanId: planId, slaDueAt: new Date(Date.now() + SLA_MINUTES.high * 60000),
+        },
+      });
+      await this.addEvent(req.id, user.id, 'created', `${user.name}: ${message.trim()}`);
+      const everyone = await this.prisma.user.findMany({ where: { isActive: true }, select: { id: true, name: true } }).catch(() => []);
+      const tagged = resolveMentions(message, everyone, mentionedIds).filter((x) => x !== user.id);
+      if (tagged.length) await this.prisma.helpRequestEvent.updateMany({ where: { requestId: req.id, type: 'created' }, data: { mentionedUserIds: tagged } }).catch(() => null);
+      await this.notifyUsers([sellerUserId], '💬 Message from your manager — answer needed', `${plan.agency?.name ?? ''}: ${message.trim()}`, `/help-requests?id=${req.id}`);
+      if (tagged.length) await this.notifyUsers(tagged.filter((t) => t !== sellerUserId), `🏷️ ${user.name} tagged you`, `${req.subject}: ${message.trim()}`, `/help-requests?id=${req.id}`);
+      await this.openPlanTask(req, message.trim());
+      this.realtime.emitChange('help_requests', { id: req.id });
+    } else {
+      await this.comment(user, req.id, message, mentionedIds);
+      await this.notifyUsers([sellerUserId], '💬 Message from your manager — answer needed', `${plan.agency?.name ?? ''}: ${message.trim()}`, `/help-requests?id=${req.id}`);
+    }
+    return { helpRequestId: req.id };
+  }
+
+  /** planId → { id, state } for the Action Plan list badge (pending until the seller answers). */
+  async planThreads(user: RequestUser, planIds: string[]) {
+    const ids = planIds.filter(Boolean).slice(0, 500);
+    if (!ids.length) return {};
+    const rows = await this.prisma.helpRequest.findMany({
+      where: { visitPlanId: { in: ids }, subject: { startsWith: PLAN_MESSAGE_PREFIX }, ...(this.isHandler(user) ? {} : { recipientUserId: user.id }) },
+      select: { id: true, visitPlanId: true, status: true, createdAt: true }, orderBy: { createdAt: 'asc' },
+    });
+    const pendingTasks = rows.length
+      ? await this.prisma.task.findMany({ where: { helpRequestId: { in: rows.map((r) => r.id) }, status: { in: ['pending', 'in_progress', 'waiting', 'overdue'] as never } }, select: { helpRequestId: true } })
+      : [];
+    const waiting = new Set(pendingTasks.map((t) => t.helpRequestId));
+    const out: Record<string, { id: string; state: 'pending' | 'answered' }> = {};
+    for (const r of rows) if (r.visitPlanId) out[r.visitPlanId] = { id: r.id, state: waiting.has(r.id) ? 'pending' : 'answered' };
+    return out;
+  }
+
+  /** Keeps ringing the seller until the plan message is answered (every hour, at most 3 days). */
+  @Cron('*/30 * * * *')
+  async planMessageReminders() {
+    const now = new Date();
+    const hourAgo = new Date(now.getTime() - 60 * 60000);
+    const limit = new Date(now.getTime() - 3 * 24 * 3600 * 1000);
+    const open = await this.prisma.task.findMany({
+      where: { tag: 'plan_message', status: { in: ['pending', 'in_progress', 'waiting', 'overdue'] as never }, helpRequestId: { not: null }, createdAt: { gt: limit } },
+      select: { helpRequestId: true }, take: 200,
+    }).catch(() => []);
+    let n = 0;
+    for (const t of open) {
+      const req = await this.prisma.helpRequest.findUnique({ where: { id: t.helpRequestId! } });
+      if (!req || !req.recipientUserId) continue;
+      if (req.remindedAt && req.remindedAt > hourAgo) continue;
+      await this.notifyUsers([req.recipientUserId], '⏰ Reminder — your manager is waiting for an answer', req.subject, `/help-requests?id=${req.id}`);
+      await this.prisma.helpRequest.update({ where: { id: req.id }, data: { remindedAt: now } }).catch(() => null);
+      n++;
+    }
+    return { reminded: n };
+  }
+
   private label(c: string) { return c.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()); }
   private slaText(p: string) { const m = SLA_MINUTES[p]; return m >= 60 ? `${m / 60} hour(s)` : `${m} minutes`; }
 
@@ -184,7 +366,7 @@ export class HelpRequestService {
     if (q.agencyId) where.agencyId = q.agencyId;
 
     // Sales see only their own; handlers/managers see all
-    if (!this.isHandler(user)) where.requesterId = user.id;
+    if (!this.isHandler(user)) where.OR = [{ requesterId: user.id }, { recipientType: 'user', recipientUserId: user.id }];
     else if (q.mine === 'true') {
       const empTeam = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { teamId: true } }).catch(() => null);
       where.OR = [
@@ -223,7 +405,7 @@ export class HelpRequestService {
   async get(user: RequestUser, id: string) {
     const req = await this.prisma.helpRequest.findUnique({ where: { id } });
     if (!req) throw new NotFoundException('Request not found');
-    if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('You can only view your own requests');
+    if (!this.isHandler(user) && req.requesterId !== user.id && req.recipientUserId !== user.id && !(await this.wasMentioned(id, user.id))) throw new ForbiddenException('You can only view your own requests');
     const [decorated] = await this.decorate([req]);
     const events = await this.prisma.helpRequestEvent.findMany({ where: { requestId: id }, orderBy: { createdAt: 'asc' } });
     const actorIds = [...new Set(events.map((e) => e.actorId).filter(Boolean) as string[])];
@@ -257,6 +439,7 @@ export class HelpRequestService {
     });
     await this.addEvent(id, user.id, 'accepted', `${user.name} accepted the request`);
     void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status: 'accepted' });
+    await this.answerTasks(id, user.id);
     await this.notifyRequester(updated, '✅ Help Request Accepted', `${user.name} accepted your request: ${req.subject}`);
     this.realtime.emitChange('help_requests', { id });
     return updated;
@@ -289,6 +472,7 @@ export class HelpRequestService {
       data: { status, ...(status === 'completed' ? { completedAt: new Date() } : {}) },
     });
     await this.addEvent(id, user.id, status === 'completed' ? 'completed' : 'status', `${user.name} → ${status}`);
+    if (this.isHandler(user) && ['accepted', 'in_progress', 'completed', 'rejected'].includes(status)) await this.answerTasks(id, user.id);
     void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status });
     if (req.requesterId !== user.id) {
       await this.notifyRequester(updated, status === 'completed' ? '🎉 Help Request Completed' : `🔄 Status: ${status}`, `${req.subject} → ${status}`);
@@ -297,19 +481,35 @@ export class HelpRequestService {
     return updated;
   }
 
-  async comment(user: RequestUser, id: string, message: string) {
+  async comment(user: RequestUser, id: string, message: string, mentionedIds: string[] = []) {
     if (!message?.trim()) throw new BadRequestException('A message is required');
     const req = await this.prisma.helpRequest.findUnique({ where: { id } });
     if (!req) throw new NotFoundException('Request not found');
-    if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('You do not have permission');
-    await this.addEvent(id, user.id, 'comment', message.trim());
+    if (!this.isHandler(user) && req.requesterId !== user.id && req.recipientUserId !== user.id && !(await this.wasMentioned(id, user.id))) throw new ForbiddenException('You do not have permission');
+    // #activity-overhaul — @tagging: who is tagged is stored on the event and each of them is notified
+    const everyone = await this.prisma.user.findMany({ where: { isActive: true }, select: { id: true, name: true } }).catch(() => []);
+    const mentioned = resolveMentions(message, everyone, mentionedIds).filter((x) => x !== user.id);
+    await this.prisma.helpRequestEvent.create({ data: { requestId: id, actorId: user.id, type: 'comment', message: message.trim(), mentionedUserIds: mentioned } }).catch(() => null);
     // notify the other side
     const targets = req.requesterId === user.id
       ? (req.acceptedById ? [req.acceptedById] : await this.resolveRecipients(req))
       : [req.requesterId];
-    await this.notifyUsers(targets, '💬 Help Request Comment', `${user.name}: ${message.trim()}`, `/help-requests?id=${id}`);
+    await this.notifyUsers(targets.filter((t) => !mentioned.includes(t) && t !== user.id), '💬 Help Request Comment', `${user.name}: ${message.trim()}`, `/help-requests?id=${id}`);
+    if (mentioned.length) await this.notifyUsers(mentioned, `🏷️ ${user.name} tagged you`, `${req.subject}: ${message.trim()}`, `/help-requests?id=${id}`);
+    // a manager's reply is the "answer" the task was waiting for
+    if (req.requesterId !== user.id && this.isHandler(user)) await this.answerTasks(id, user.id);
+    // a plan message: the seller's reply answers it; a new manager message re-opens the seller's pending task
+    if (req.subject.startsWith(PLAN_MESSAGE_PREFIX) && req.recipientUserId) {
+      if (user.id === req.recipientUserId) {
+        await this.answerTasks(id, user.id);
+        if (req.status === 'pending') await this.prisma.helpRequest.update({ where: { id }, data: { status: 'accepted', acceptedById: user.id, acceptedAt: new Date() } }).catch(() => null);
+      } else if (user.id === req.requesterId) {
+        await this.openPlanTask(req, message.trim());
+        await this.prisma.helpRequest.update({ where: { id }, data: { status: 'pending', remindedAt: null } }).catch(() => null);
+      }
+    }
     this.realtime.emitChange('help_requests', { id });
-    return { ok: true };
+    return { ok: true, mentioned };
   }
 
   // ── dashboard widget ──────────────────────────────────────────────────────

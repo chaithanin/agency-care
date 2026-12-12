@@ -5,6 +5,7 @@ import { StorageService } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
+import { ACTIVITY_KIND_DEFS, isActivityKind, type ActivityKind } from '../visit/activity-kinds';
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -417,6 +418,7 @@ export class AgencyMatrixService {
       substituteForId?: string;
       preCheck?: string;
       workflowTemplate?: string; // #visit-agency-redesign — chosen at the Matrix template selector
+      activityKind?: string; // #activity-overhaul — the named activity type chosen with the template
     },
     file?: { buffer: Buffer; originalname: string; mimetype: string },
     preCheckFiles?: Record<string, { buffer: Buffer; originalname: string; mimetype: string } | undefined>,
@@ -546,7 +548,7 @@ export class AgencyMatrixService {
     // flow can navigate the user straight into the workflow's Plan stage (/visits/:id).
     const visitPlanId = await this.syncVisitPlan(body.agencyId, employeeId, date, body.activityType, (data.status as string) || 'done', {
       note: body.note, customerName: body.customerName, reason: body.reason, purpose: purposeList,
-      workflowTemplate: body.workflowTemplate,
+      workflowTemplate: body.workflowTemplate, activityKind: body.activityKind,
     }).catch(() => null);
 
     // Rule 4 — 1 วัน/1 agency เป็นได้อย่างเดียว: Visit Agency หรือ Visit Us → ล้างอีกฝั่งอัตโนมัติ
@@ -738,7 +740,7 @@ export class AgencyMatrixService {
   /** sync มาร์ค → VisitPlan (find-or-create) เพื่อให้ทุกหน้าเห็นข้อมูลเดียวกัน */
   private async syncVisitPlan(
     agencyId: string, employeeId: string, date: Date, type: string, markStatus: string,
-    extra?: { note?: string | null; customerName?: string | null; reason?: string | null; purpose?: string[]; workflowTemplate?: string | null },
+    extra?: { note?: string | null; customerName?: string | null; reason?: string | null; purpose?: string[]; workflowTemplate?: string | null; activityKind?: string | null },
   ): Promise<string | null> {
     let actionType = this.matrixToVisitAction(type);
     if (!actionType) return null;
@@ -759,6 +761,8 @@ export class AgencyMatrixService {
     const purpose = extra?.purpose?.length ? extra.purpose : undefined;
     // #visit-agency-redesign — the template chosen at the Matrix selector (only set on create).
     const workflowTemplate = extra?.workflowTemplate?.trim() || undefined;
+    // only a kind that belongs to the chosen template is stored (otherwise the plan keeps deriving it)
+    const activityKind = isActivityKind(extra?.activityKind) && (!workflowTemplate || ACTIVITY_KIND_DEFS[extra!.activityKind as ActivityKind].template === workflowTemplate) ? (extra!.activityKind as ActivityKind) : undefined;
 
     const existing = await this.prisma.visitPlan.findFirst({
       where: {
@@ -791,12 +795,13 @@ export class AgencyMatrixService {
           ...(purpose ? { purpose } : {}),
           // only set the template on a plan that doesn't already have one (never overwrite)
           ...(workflowTemplate && !(existing as { workflowTemplate?: string | null }).workflowTemplate ? { workflowTemplate } : {}),
+          ...(activityKind && !(existing as { activityKind?: string | null }).activityKind ? { activityKind } : {}),
         },
       });
       return existing.id;
     }
     const created = await this.prisma.visitPlan.create({
-      data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note: markNote ?? null, requestDetails, callNote, purpose: purpose ?? [], workflowTemplate: workflowTemplate ?? null },
+      data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note: markNote ?? null, requestDetails, callNote, purpose: purpose ?? [], workflowTemplate: workflowTemplate ?? null, ...(activityKind ? { activityKind } : {}) },
     });
     return created.id;
   }

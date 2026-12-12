@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
+import { agencyDisplayName } from '../utils/agencyName';
+import { PersonSelect, PeopleMultiSelect, type Person } from '../components/PeoplePicker';
+import { visitsApi, type VisitPhoto } from '../api/visits';
+import { ACTIVITY_KIND_LIST } from '../constants/activityKinds';
 import { toast } from '../components/toast';
 import {
-  Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
+  Alert, Avatar, Badge, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, FormControl, FormControlLabel, InputLabel, LinearProgress,
   MenuItem, Paper, Select, Stack, Switch, Table, TableBody, TableCell, TableHead,
   TableRow, TextField, Tooltip, Typography, Autocomplete, IconButton, useMediaQuery,
 } from '@mui/material';
 import { Download, Phone, SwapHoriz, DeleteOutline } from '@mui/icons-material';
 import AddIcon from '@mui/icons-material/Add';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import { Link } from 'react-router-dom';
 import SearchIcon from '@mui/icons-material/Search';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
@@ -35,10 +40,28 @@ import { useDraft } from '../hooks/useDraft';
 const blankPlanForm = () => ({
   agencyId: '', employeeId: '', date: todayStr(), note: '',
   actionType: '', customerType: '', requestDetails: '', priority: 'medium',
-  isRecurring: false, recurringFreq: 'monthly', recurringUntil: '',
+  isRecurring: false, recurringFreq: 'monthly', recurringUntil: '', recurringEveryDays: '7',
+  activityKind: '', startTime: '', participantIds: [] as string[], closerId: '',
+  customerLeadId: '', customerName: '', customerKind: '',
+  attachments: [] as VisitPhoto[],
 });
 
-interface Opt { id: string; code: string; name: string; }
+// Purposes the user typed themselves — kept per browser and offered again next time
+const CUSTOM_PURPOSE_KEY = 'ac.customPurposes';
+const loadCustomPurposes = (): string[] => { try { return JSON.parse(localStorage.getItem(CUSTOM_PURPOSE_KEY) || '[]'); } catch { return []; } };
+const saveCustomPurpose = (v: string) => {
+  const t = v.trim(); if (!t) return;
+  const all = loadCustomPurposes(); if (all.includes(t)) return;
+  try { localStorage.setItem(CUSTOM_PURPOSE_KEY, JSON.stringify([t, ...all].slice(0, 50))); } catch { /* ignore */ }
+};
+// Customer kinds -> Type of Customer + the lead's type
+const CUSTOMER_KINDS = [
+  { value: 'new', label: 'New customer', customerType: 'Online Customer', primaryType: 'prospect' },
+  { value: 'old', label: 'Old customer', customerType: 'Old Customer', primaryType: 'customer' },
+  { value: 'potential', label: 'Potential customer (came to see us, not bought yet)', customerType: 'Walk-in Customer', primaryType: 'lead' },
+];
+
+interface Opt { id: string; code: string; name: string; position?: string | null; userId?: string | null; }
 
 interface Plan {
   id: string;
@@ -51,7 +74,7 @@ interface Plan {
   callConfirmResult?: string | null;
   callConfirmAt?: string | null;
   agency: { id: string; code: string; name: string; phone?: string | null };
-  employee: { id: string; name: string; code: string };
+  employee: { id: string; name: string; code: string; user?: { photoUrl?: string | null } | null };
   checkin?: { withinRadius: boolean; distanceMeters: number } | null;
   report?: { id: string; summary?: string | null } | null;
 }
@@ -162,6 +185,63 @@ export default function PlansPage() {
   // เฟส 2 — report ค้าง บล็อกสร้างแผนใหม่
   const [pendingBlock, setPendingBlock] = useState<{ message: string; pending: { planId: string; agency: string; missing: string[] }[] } | null>(null);
   const [createLoading, setCreateLoading] = useState(false);
+  const [attachBusy, setAttachBusy] = useState(false);
+  // manager ↔ seller thread per plan (one shared mechanism with the help-request flow)
+  const [threads, setThreads] = useState<Record<string, { id: string; state: 'pending' | 'answered' }>>({});
+  const [msgPlan, setMsgPlan] = useState<Plan | null>(null);
+  const [msgText, setMsgText] = useState('');
+  const [msgTags, setMsgTags] = useState<string[]>([]);
+  const [msgBusy, setMsgBusy] = useState(false);
+  const loadThreads = (list: Plan[]) => {
+    if (!list.length) { setThreads({}); return; }
+    api.get('/help-requests/plan-threads', { params: { planIds: list.slice(0, 300).map((x) => x.id).join(',') } })
+      .then((r) => setThreads(r.data ?? {})).catch(() => {});
+  };
+  const sendMsg = async () => {
+    if (!msgPlan || !msgText.trim()) return;
+    setMsgBusy(true);
+    try {
+      await api.post('/help-requests/plan-message', { planId: msgPlan.id, message: msgText.trim(), mentionedUserIds: msgTags.map((id) => employees.find((e) => e.id === id)?.userId).filter(Boolean) });
+      toast.success('Message sent — the seller is notified and must answer');
+      setMsgPlan(null); setMsgTags([]); loadThreads(plans);
+    } catch (e) { toast.error(errMsg(e) || 'Could not send'); } finally { setMsgBusy(false); }
+  };
+  const [customPurposes, setCustomPurposes] = useState<string[]>(loadCustomPurposes);
+  // customer search (own leads) + quick-add
+  interface CustomerOpt { id: string; name: string; phone?: string | null; agencyId?: string | null }
+  const [custOptions, setCustOptions] = useState<CustomerOpt[]>([]);
+  const [custLoading, setCustLoading] = useState(false);
+  const custTimer = useRef<number | undefined>(undefined);
+  const searchCustomers = (q: string) => {
+    window.clearTimeout(custTimer.current);
+    if (q.trim().length < 2) { setCustOptions([]); return; }
+    custTimer.current = window.setTimeout(async () => {
+      setCustLoading(true);
+      try {
+        const r = await api.get('/customer-leads', { params: { search: q.trim(), limit: 20, pageSize: 20 } });
+        const rows = Array.isArray(r.data) ? r.data : (r.data?.items ?? r.data?.rows ?? []);
+        setCustOptions(rows.map((c: any) => ({ id: c.id, name: c.name, phone: c.phone ?? c.mobile, agencyId: c.agencyId })));
+      } catch { setCustOptions([]); } finally { setCustLoading(false); }
+    }, 250);
+  };
+  const [newCustOpen, setNewCustOpen] = useState(false);
+  const [newCust, setNewCust] = useState({ name: '', phone: '', kind: 'new' });
+  const [newCustBusy, setNewCustBusy] = useState(false);
+  const saveNewCustomer = async () => {
+    if (!newCust.name.trim()) return;
+    setNewCustBusy(true);
+    try {
+      const kind = CUSTOMER_KINDS.find((k) => k.value === newCust.kind)!;
+      const r = await api.post('/customer-leads', {
+        name: newCust.name.trim(), phone: newCust.phone.trim() || undefined, primaryType: kind.primaryType,
+        ownerIds: form.employeeId ? [form.employeeId] : [], agencyId: form.agencyId || undefined, source: 'Action Plan',
+      });
+      const c = r.data;
+      setCustOptions((o) => [{ id: c.id, name: c.name, phone: c.phone, agencyId: c.agencyId }, ...o]);
+      setForm((f) => ({ ...f, customerLeadId: c.id, customerName: c.name, customerKind: kind.value, customerType: kind.customerType }));
+      setNewCustOpen(false); setNewCust({ name: '', phone: '', kind: 'new' });
+    } catch (e) { setError(errMsg(e) || 'Could not add the customer'); } finally { setNewCustBusy(false); }
+  };
 
   // ─── Call Confirm ─────────────────────────────────────────────────────────
   const [callFor, setCallFor] = useState<Plan | null>(null);
@@ -221,7 +301,7 @@ export default function PlansPage() {
     if (filterAction) params.actionType = filterAction;
     if (filterStatus) params.status = filterStatus;
     api.get('/visits/plans', { params })
-      .then((r) => setPlans(r.data))
+      .then((r) => { setPlans(r.data); loadThreads(r.data); })
       .catch((e) => setLoadError(errMsg(e)))
       .finally(() => setLoading(false));
   };
@@ -266,7 +346,17 @@ export default function PlansPage() {
         isRecurring: form.isRecurring,
         recurringFreq: form.isRecurring ? form.recurringFreq : undefined,
         recurringUntil: form.isRecurring ? form.recurringUntil : undefined,
+        recurrenceIntervalDays: form.isRecurring && form.recurringFreq === 'custom' ? Number(form.recurringEveryDays) || 7 : undefined,
+        activityKind: form.activityKind || undefined,
+        startTime: form.startTime || undefined,
+        participantEmployeeIds: form.participantIds.length ? form.participantIds : undefined,
+        closerEmployeeId: form.closerId || undefined,
+        customerLeadId: form.customerLeadId || undefined,
+        customerName: form.customerName || undefined,
+        attachments: form.attachments.length ? form.attachments : undefined,
       });
+      saveCustomPurpose(form.actionType);
+      setCustomPurposes(loadCustomPurposes());
       setOpenAdd(false);
       setForm(blankPlanForm());
       planDraft.clear();
@@ -435,13 +525,9 @@ export default function PlansPage() {
           <TextField size="small" type="date" label={t('pl.dateTo')} value={dateTo}
             onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} />
           {isManager && (
-            <FormControl size="small" sx={{ minWidth: 160 }}>
-              <InputLabel>{t('c.seller')}</InputLabel>
-              <Select value={filterEmployee} label={t('c.seller')} onChange={(e) => setFilterEmployee(e.target.value)}>
-                <MenuItem value="">{t('pl.allSellers')}</MenuItem>
-                {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
-              </Select>
-            </FormControl>
+            <Box sx={{ minWidth: 220 }}>
+              <PersonSelect label={t('c.seller')} allLabel={t('pl.allSellers')} options={employees as Person[]} value={filterEmployee} onChange={setFilterEmployee} />
+            </Box>
           )}
           <FormControl size="small" sx={{ minWidth: 170 }}>
             <InputLabel>{t('pl.actionType')}</InputLabel>
@@ -480,7 +566,7 @@ export default function PlansPage() {
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                   <Typography component={Link} to={`/visits/${p.id}`} variant="body2" fontWeight={700}
                     sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
-                    {p.agency.code} — {p.agency.name}
+                    <span title={p.agency.code}>{agencyDisplayName(p.agency.name)}</span>
                   </Typography>
                   <Tooltip title="Open agency card">
                     <IconButton size="small" aria-label="Open agency card" onClick={() => setCardFor(p.agency.id)} sx={{ p: 0.2 }}>
@@ -558,11 +644,12 @@ export default function PlansPage() {
               <TableCell>Call</TableCell>
               <TableCell>Check-in</TableCell>
               <TableCell>Report</TableCell>
+              <TableCell>Message</TableCell>
               <TableCell align="right">Actions</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading && plans.length === 0 && <TableSkeleton cols={isManager ? 13 : 12} />}
+            {loading && plans.length === 0 && <TableSkeleton cols={isManager ? 14 : 13} />}
             {filteredPlans.length === 0 && !loading && !loadError && (
               <TableRow>
                 <TableCell colSpan={isManager ? 13 : 12}>
@@ -578,7 +665,7 @@ export default function PlansPage() {
                 <TableCell>
                   <Typography component={Link} to={`/visits/${p.id}`} variant="body2"
                     sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
-                    {p.agency.code} — {p.agency.name}
+                    <span title={p.agency.code}>{agencyDisplayName(p.agency.name)}</span>
                   </Typography>
                   <Tooltip title="Open agency card">
                     <IconButton size="small" aria-label="Open agency card" onClick={() => setCardFor(p.agency.id)} sx={{ p: 0.2 }}>
@@ -591,7 +678,12 @@ export default function PlansPage() {
                     <Typography variant="caption" color="text.secondary">{p.agency.phone}</Typography>
                   ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                 </TableCell>
-                {isManager && <TableCell>{p.employee.name}</TableCell>}
+                {isManager && <TableCell>
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Avatar src={p.employee.user?.photoUrl || undefined} alt={p.employee.name} sx={{ width: 40, height: 40 }}>{p.employee.name.slice(0, 1)}</Avatar>
+                    <Typography variant="body2">{p.employee.name}</Typography>
+                  </Stack>
+                </TableCell>}
                 <TableCell sx={{ maxWidth: 220 }}>
                   {p.actionType ? (
                     <Chip size="small" label={actionLabel(p.actionType)} variant="outlined" sx={{ height: 'auto', '& .MuiChip-label': { whiteSpace: 'normal', py: 0.3 } }} />
@@ -637,6 +729,19 @@ export default function PlansPage() {
                       <Chip size="small" label="✓" color="success" />
                     </Tooltip>
                   ) : '—'}
+                </TableCell>
+                <TableCell>
+                  <Tooltip title={threads[p.id] ? (threads[p.id].state === 'pending' ? 'Waiting for the seller to answer' : 'Answered') : (isManager ? 'Send a message / task to the seller' : 'No message')}>
+                    <span>
+                      <IconButton size="small" aria-label="Plan message" disabled={!isManager && !threads[p.id]}
+                        onClick={() => { setMsgPlan(p); setMsgText(''); }}>
+                        <Badge variant="dot" invisible={!threads[p.id]} color={threads[p.id]?.state === 'pending' ? 'warning' : 'success'}>
+                          <ChatBubbleOutlineIcon fontSize="small" />
+                        </Badge>
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                  {threads[p.id] && <Chip size="small" sx={{ ml: 0.5 }} label={threads[p.id].state === 'pending' ? 'Pending' : 'Answered'} color={threads[p.id].state === 'pending' ? 'warning' : 'success'} variant="outlined" />}
                 </TableCell>
                 <TableCell align="right">
                   <Stack direction="row" spacing={0.5} justifyContent="flex-end">
@@ -758,7 +863,7 @@ export default function PlansPage() {
             {!planDraftHandled && !!planDraft.saved && (
               <Alert severity="info"
                 action={<>
-                  <Button color="inherit" size="small" onClick={() => { if (planDraft.saved) { const d = planDraft.saved; const ag = agencies.find((a) => a.id === d.agencyId); setForm(d); setAgencySearch(ag ? `${ag.code} — ${ag.name}` : ''); } setPlanDraftHandled(true); }}>Restore</Button>
+                  <Button color="inherit" size="small" onClick={() => { if (planDraft.saved) { const d = planDraft.saved; const ag = agencies.find((a) => a.id === d.agencyId); setForm({ ...blankPlanForm(), ...d }); setAgencySearch(ag ? agencyDisplayName(ag.name) : ''); } setPlanDraftHandled(true); }}>Restore</Button>
                   <Button color="inherit" size="small" onClick={() => { planDraft.clear(); setPlanDraftHandled(true); }}>Discard</Button>
                 </>}>
                 You have an unsaved visit plan draft from before.
@@ -771,7 +876,8 @@ export default function PlansPage() {
                 size="small"
                 sx={{ flex: 1 }}
                 options={agencies}
-                getOptionLabel={(option) => `${option.code} — ${option.name}`}
+                getOptionLabel={(option) => agencyDisplayName(option.name)}
+                filterOptions={(opts, { inputValue }) => { const q = inputValue.trim().toLowerCase(); return q ? opts.filter((o) => `${o.code} ${o.name}`.toLowerCase().includes(q)) : opts; }}
                 value={agencies.find(a => a.id === form.agencyId) || null}
                 onChange={(_event, value) => setForm({ ...form, agencyId: value?.id || '' })}
                 inputValue={agencySearch}
@@ -788,26 +894,44 @@ export default function PlansPage() {
                 </span>
               </Tooltip>
             </Stack>
-            <TextField select required label={t('c.seller')} value={form.employeeId}
-              onChange={(e) => setForm({ ...form, employeeId: e.target.value })} size="small" fullWidth>
-              {employees.map((e) => (
-                <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>
-              ))}
+            <PersonSelect required label={t('c.seller')} options={employees as Person[]} value={form.employeeId}
+              onChange={(id) => setForm({ ...form, employeeId: id })} />
+            <PeopleMultiSelect label="Other sales / participants" options={(employees as Person[]).filter((e) => e.id !== form.employeeId)}
+              value={form.participantIds} onChange={(ids) => setForm({ ...form, participantIds: ids })} />
+            <PersonSelect label="Closer" options={employees as Person[]} value={form.closerId}
+              onChange={(id) => setForm({ ...form, closerId: id })} />
+            <TextField select label="Type of activity" value={form.activityKind}
+              onChange={(e) => setForm({ ...form, activityKind: e.target.value })} size="small" fullWidth>
+              <MenuItem value=""><em>— Visit Agency (default) —</em></MenuItem>
+              {ACTIVITY_KIND_LIST.map((k) => <MenuItem key={k.key} value={k.key}>{k.label}</MenuItem>)}
             </TextField>
+            {/* Existing customer: find (own leads) or add a new one — the plan is attached to that customer */}
+            <Autocomplete size="small" fullWidth options={custOptions} loading={custLoading}
+              filterOptions={(o) => o}
+              getOptionLabel={(o) => `${o.name}${o.phone ? ` · ${o.phone}` : ''}`}
+              value={custOptions.find((c) => c.id === form.customerLeadId) ?? (form.customerLeadId ? { id: form.customerLeadId, name: form.customerName } as CustomerOpt : null)}
+              onInputChange={(_e, v, reason) => { if (reason === 'input') searchCustomers(v); }}
+              onChange={(_e, v) => {
+                setForm({ ...form, customerLeadId: v?.id ?? '', customerName: v?.name ?? '', agencyId: form.agencyId || v?.agencyId || '' });
+              }}
+              renderInput={(params) => <TextField {...params} label="Customer (find existing)" placeholder="Type a customer name or phone…" />} />
+            <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setNewCustOpen(true)}>+ Add new customer</Button>
             <Stack direction="row" spacing={2}>
               <TextField type="date" required label={t('pl2.date')} value={form.date}
                 onChange={(e) => setForm({ ...form, date: e.target.value })}
+                InputLabelProps={{ shrink: true }} size="small" fullWidth />
+              <TextField type="time" label="Time" value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })}
                 InputLabelProps={{ shrink: true }} size="small" fullWidth />
               <TextField select label={t('pl.priority')} value={form.priority}
                 onChange={(e) => setForm({ ...form, priority: e.target.value })} size="small" fullWidth>
                 {PRIORITIES.map((p) => <MenuItem key={p.value} value={p.value}>{p.label}</MenuItem>)}
               </TextField>
             </Stack>
-            <TextField select label="Purpose of Visit" value={form.actionType}
-              onChange={(e) => setForm({ ...form, actionType: e.target.value })} size="small" fullWidth>
-              <MenuItem value=""><em>— Select purpose —</em></MenuItem>
-              {ACTION_TYPES.map((a) => <MenuItem key={a.value} value={a.value}>{a.label}</MenuItem>)}
-            </TextField>
+            <Autocomplete freeSolo size="small" fullWidth
+              options={[...customPurposes, ...ACTION_TYPES.map((a) => a.value)]}
+              value={form.actionType} inputValue={form.actionType}
+              onInputChange={(_e, v) => setForm((f) => ({ ...f, actionType: v }))}
+              renderInput={(params) => <TextField {...params} label="Purpose of Visit" placeholder="Search, or type your own purpose…" helperText="A purpose you type is saved for next time" />} />
             <TextField select label="Type of Customer" value={form.customerType}
               onChange={(e) => setForm({ ...form, customerType: e.target.value })} size="small" fullWidth>
               <MenuItem value=""><em>— Not set —</em></MenuItem>
@@ -819,6 +943,25 @@ export default function PlansPage() {
             <TextField label={t('pl2.noteLabel')} value={form.note}
               onChange={(e) => setForm({ ...form, note: e.target.value })}
               multiline minRows={1} size="small" fullWidth />
+            <Box>
+              <Button component="label" size="small" variant="outlined" disabled={attachBusy || form.attachments.length >= 10}>
+                {attachBusy ? 'Uploading…' : 'Attach photos / files'}
+                <input hidden type="file" multiple accept="image/*,.pdf" onChange={async (e) => {
+                  const files = Array.from(e.target.files ?? []).slice(0, 10 - form.attachments.length); e.target.value = '';
+                  if (!files.length) return;
+                  setAttachBusy(true);
+                  try {
+                    const added: VisitPhoto[] = [];
+                    for (const f of files) added.push(await visitsApi.uploadPhoto(f));
+                    setForm((fm) => ({ ...fm, attachments: [...fm.attachments, ...added] }));
+                  } catch (err) { setError(errMsg(err) || 'Upload failed'); } finally { setAttachBusy(false); }
+                }} />
+              </Button>
+              <Stack direction="row" gap={0.5} flexWrap="wrap" mt={0.5}>
+                {form.attachments.map((a, i) => <Chip key={i} size="small" label={a.name ?? `File ${i + 1}`}
+                  onDelete={() => setForm((fm) => ({ ...fm, attachments: fm.attachments.filter((_, j) => j !== i) }))} />)}
+              </Stack>
+            </Box>
 
             <Divider />
             <FormControlLabel
@@ -829,9 +972,15 @@ export default function PlansPage() {
               <Stack direction="row" spacing={2}>
                 <TextField select label={t('pl.recurringFreq')} value={form.recurringFreq}
                   onChange={(e) => setForm({ ...form, recurringFreq: e.target.value })} size="small" fullWidth>
+                  <MenuItem value="daily">Daily</MenuItem>
                   <MenuItem value="weekly">{t('pl.recurringWeekly')}</MenuItem>
                   <MenuItem value="monthly">{t('pl.recurringMonthly')}</MenuItem>
+                  <MenuItem value="custom">Custom (every N days)</MenuItem>
                 </TextField>
+                {form.recurringFreq === 'custom' && (
+                  <TextField type="number" label="Every N days" value={form.recurringEveryDays} size="small" fullWidth
+                    onChange={(e) => setForm({ ...form, recurringEveryDays: e.target.value })} inputProps={{ min: 1, max: 365 }} />
+                )}
                 <TextField type="date" label={t('pl.recurringUntil')} value={form.recurringUntil}
                   onChange={(e) => setForm({ ...form, recurringUntil: e.target.value })}
                   InputLabelProps={{ shrink: true }} size="small" fullWidth />
@@ -849,10 +998,52 @@ export default function PlansPage() {
       </Dialog>
 
       {/* ─── Call Confirm Dialog ─── */}
+      <Dialog open={!!msgPlan} onClose={() => setMsgPlan(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Plan message — {agencyDisplayName(msgPlan?.agency.name)}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} mt={1}>
+            <Typography variant="body2" color="text.secondary">
+              To: {msgPlan?.employee.name}. The seller gets a ringing notification and a task that stays pending until they answer; they are reminded every hour.
+            </Typography>
+            {msgPlan && threads[msgPlan.id] && (
+              <Alert severity={threads[msgPlan.id].state === 'pending' ? 'warning' : 'success'}
+                action={<Button color="inherit" size="small" component={Link} to={`/help-requests?id=${threads[msgPlan.id].id}`}>Open thread</Button>}>
+                {threads[msgPlan.id].state === 'pending' ? 'Waiting for the seller to answer.' : 'The seller has answered.'}
+              </Alert>
+            )}
+            {isManager && (<>
+              <TextField label="Message" multiline minRows={3} value={msgText} onChange={(e) => setMsgText(e.target.value)} fullWidth />
+              <PeopleMultiSelect label="@ Tag people" options={employees as Person[]} value={msgTags} onChange={setMsgTags} />
+            </>)}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setMsgPlan(null)}>Close</Button>
+          {isManager && <Button variant="contained" disabled={msgBusy || !msgText.trim()} onClick={sendMsg}>Send to seller</Button>}
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={newCustOpen} onClose={() => setNewCustOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Add new customer</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} mt={1}>
+            <TextField label="Name" required size="small" value={newCust.name} onChange={(e) => setNewCust({ ...newCust, name: e.target.value })} />
+            <TextField label="Phone" size="small" value={newCust.phone} onChange={(e) => setNewCust({ ...newCust, phone: e.target.value })} />
+            <TextField select label="Customer kind" size="small" value={newCust.kind} onChange={(e) => setNewCust({ ...newCust, kind: e.target.value })}>
+              {CUSTOMER_KINDS.map((k) => <MenuItem key={k.value} value={k.value}>{k.label}</MenuItem>)}
+            </TextField>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setNewCustOpen(false)}>Cancel</Button>
+          <Button variant="contained" disabled={newCustBusy || !newCust.name.trim()} onClick={saveNewCustomer}>Save customer</Button>
+        </DialogActions>
+      </Dialog>
+
       <Dialog open={!!callFor} onClose={() => setCallFor(null)} maxWidth="xs" fullWidth>
         <DialogTitle>
           <Phone sx={{ mr: 1, verticalAlign: 'middle' }} fontSize="small" />
-          {t('pl2.callDialogTitle')} — {callFor?.agency.name}
+          {t('pl2.callDialogTitle')} — {agencyDisplayName(callFor?.agency.name)}
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
@@ -886,7 +1077,7 @@ export default function PlansPage() {
       <Dialog open={!!suggestFor} onClose={() => setSuggestFor(null)} maxWidth="sm" fullWidth>
         <DialogTitle>
           <SwapHoriz sx={{ mr: 1, verticalAlign: 'middle' }} fontSize="small" />
-          {t('pl2.replaceDialogTitle')} — {suggestFor?.agency.name}
+          {t('pl2.replaceDialogTitle')} — {agencyDisplayName(suggestFor?.agency.name)}
         </DialogTitle>
         <DialogContent dividers>
           <Typography variant="body2" color="text.secondary" mb={1}>

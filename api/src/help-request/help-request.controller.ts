@@ -68,6 +68,17 @@ export class HelpRequestController {
     return this.svc.list(user, { status, mine, agencyId, limit });
   }
 
+  // #activity-overhaul — manager ↔ seller thread on a plan (declared before ':id' routes)
+  @Get('plan-threads')
+  planThreads(@CurrentUser() user: RequestUser, @Query('planIds') planIds?: string) {
+    return this.svc.planThreads(user, (planIds ?? '').split(',').filter(Boolean));
+  }
+
+  @Post('plan-message')
+  planMessage(@CurrentUser() user: RequestUser, @Body() body: { planId: string; message: string; mentionedUserIds?: string[] }) {
+    return this.svc.sendPlanMessage(user, String(body?.planId ?? ''), body?.message, Array.isArray(body?.mentionedUserIds) ? body.mentionedUserIds.map(String) : []);
+  }
+
   @Get(':id')
   get(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.svc.get(user, id);
@@ -94,7 +105,7 @@ export class HelpRequestController {
   }
 
   @Post(':id/comments')
-  comment(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { message: string }) {
-    return this.svc.comment(user, id, body?.message);
+  comment(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { message: string; mentionedUserIds?: string[] }) {
+    return this.svc.comment(user, id, body?.message, Array.isArray(body?.mentionedUserIds) ? body.mentionedUserIds.map(String) : []);
   }
 }

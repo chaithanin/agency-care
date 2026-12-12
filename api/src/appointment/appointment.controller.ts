@@ -8,6 +8,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
 import { AgencyMatrixService } from '../agency-matrix/agency-matrix.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { ACTIVITY_KIND_DEFS, kindOf } from '../visit/activity-kinds';
 
 // สี event ของ task ตาม priority (ตรงกับ PRIORITY_OPTIONS ฝั่ง web)
 function taskPriorityColor(priority?: string): string {
@@ -121,6 +123,10 @@ export class AppointmentController {
     @Query('search') search?: string,
     @Query('saleId') saleId?: string,
     @Query('meetingType') meetingType?: string,
+    // #activity-overhaul — plans=1 feeds the activity plans (with their kind, time and report) and office
+    // visits back into the calendar; without it the calendar stays appointments-only (#acal1).
+    @Query('plans') plans?: string,
+    @CurrentUser() reader?: RequestUser,
   ) {
     try {
       const fromDate = from ? new Date(from) : new Date(new Date().getFullYear(), new Date().getMonth(), 1);
@@ -140,8 +146,33 @@ export class AppointmentController {
           },
           orderBy: { startTime: 'asc' },
         }),
-        Promise.resolve([] as any[]),
-        Promise.resolve([] as any[]),
+        plans === '1'
+          ? this.db.visitPlan.findMany({
+              where: {
+                planDate: { gte: fromDate, lte: toDateEnd },
+                // a seller sees their own plans (and the ones they were added to); managers see everyone's
+                ...(reader && reader.activeRole === 'sales' && reader.employeeId
+                  ? { OR: [{ employeeId: reader.employeeId }, { participantEmployeeIds: { has: reader.employeeId } }] }
+                  : {}),
+              },
+              include: {
+                agency: { select: { id: true, name: true } },
+                employee: { select: { id: true, userId: true, user: { select: { name: true } } } },
+                report: { select: { summary: true, conversation: true, problems: true, recipientName: true } },
+              },
+              orderBy: { planDate: 'asc' },
+              take: 1500,
+            }).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
+        plans === '1'
+          ? this.db.officeVisit.findMany({
+              where: {
+                visitAt: { gte: fromDate, lte: toDateEnd }, deletedAt: null,
+                ...(reader && reader.activeRole === 'sales' ? { OR: [{ saleId: reader.id }, { saleIds: { has: reader.id } }, { createdById: reader.id }] } : {}),
+              },
+              orderBy: { visitAt: 'asc' }, take: 1500,
+            }).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
         Promise.resolve([] as any[]),
       ]);
 
@@ -216,9 +247,17 @@ export class AppointmentController {
           .map(v => ({
             id: v.id,
             sourceType: 'site_visit',
-            title: v.agency.name,
+            // #activity-overhaul — the same activity names as everywhere else, plus time / plan / report
+            title: `${kindOf(v) ? ACTIVITY_KIND_DEFS[kindOf(v)!].label : 'Activity'} · ${v.agency.name}`,
+            activityKind: kindOf(v),
+            activityKindLabel: kindOf(v) ? ACTIVITY_KIND_DEFS[kindOf(v)!].label : 'Activity',
+            hasReport: !!v.report?.summary,
+            reportSummary: v.report?.summary ?? undefined,
+            reportResult: v.report?.conversation ?? undefined,
+            reportProblem: v.report?.problems ?? undefined,
+            planNote: v.note ?? undefined,
             date: toBKKDate(v.planDate),
-            startTime: undefined,
+            startTime: v.startTime ?? undefined,
             endTime: undefined,
             status: v.status,
             apptType: 'site_visit',
