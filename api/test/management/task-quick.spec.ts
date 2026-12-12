@@ -36,12 +36,12 @@ describe('what each kind of task offers', () => {
   });
 
   it('a Management-assigned task is finished by its report: Done opens the report, and only once started', () => {
-    const general = (status: string) => t({ tag: 'general', status });
+    const general = (status: string) => t({ tag: 'verify_payment', status });
     expect(['pending', 'in_progress', 'waiting', 'done'].map((s) => quickMoves(general(s), ANN))).toEqual([['start'], ['report'], ['start', 'report'], []]);
   });
 
   it('waiting for approval: Approve, for a manager, and nothing to the person who handed it in', () => {
-    expect([quickMoves(t({ tag: 'general', status: 'submitted' }), MANAGER), quickMoves(t({ tag: 'general', status: 'submitted' }), ANN)]).toEqual([['approve'], []]);
+    expect([quickMoves(t({ tag: 'verify_payment', status: 'submitted' }), MANAGER), quickMoves(t({ tag: 'verify_payment', status: 'submitted' }), ANN)]).toEqual([['approve'], []]);
   });
 
   it("a request's task is decided on the request: started from the list, never closed from it", () => {

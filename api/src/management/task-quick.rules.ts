@@ -60,6 +60,8 @@ export function quickMoves(task: QuickTask, viewer: QuickViewer): QuickMove[] {
   if (NOT_STARTED.includes(task.status)) moves.push('start');
   if (owner === 'management') {
     if (task.status === 'in_progress' || task.status === 'waiting') moves.push('report');
+    // Management may close it straight away: that is the approval (allowedStatuses, manager)
+    if (viewer.manager && allowedStatuses(task, { manager: true }).includes('done')) moves.push('done');
   } else if (!DECIDED_ON_THE_RECORD.includes(owner ?? '') && closesHere(task) && allowedStatuses(task).includes('done')) {
     moves.push('done');
   }
