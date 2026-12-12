@@ -5,6 +5,18 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Online Pipeline: every online lead shows, as a "New leads — no deal yet" column
+
+- **Why:** a manager asked on 2026-12-12 that "all incoming leads from online always show on the Online Pipeline". The board lists deals, and no intake makes one (Zoho, Meta Lead Ads, Facebook / Instagram messages, WhatsApp, respond.io, the online-lead rules), so an automatic lead reached the board only after somebody pressed Create Deal. The owner chose to show those leads as cards and **not** to make deals automatically.
+- **The column:** on `/online-sale/pipeline` only, a first column before the first stage lists the online leads with no deal yet: `lead_type='online'`, not legacy, a "Lead" and not a bare "Message contact" (the Online Leads list's rule), no booking that is not deleted, and arrived (`original_created_at`, else `created_at`) on or after the board's start date. Newest first, at most 300 cards; the true count is shown.
+  - Each card: name (opens the customer page), arrival date and time, where it came from (the deal card's source badge: Zoho, Facebook Lead Ads, WhatsApp, respond.io …), the seller or "No seller yet", phone / mobile / e-mail buttons, and **Create Deal**. Create Deal calls `POST /deals/from-lead/:leadId`, reloads the board and opens the new deal on this board.
+  - Sight follows the customer rule (`common/customer-sight.ts`): managers and admins see every lead, everyone else only the customers in their sight.
+  - Filters: salesperson, search, the date range (as the day the lead arrived) and Interested In apply to the cards. Deal Stage, Probability, Missing info, Agency, Tags, Next Action and a deal-only "Show deals by" hide the column and say which filter did.
+  - The header reads "N deals · N units · ฿X · 12 new leads". The deal totals do not count the leads. The table view says how many there are and links to the Kanban. A failed read says so on the column; the deals board still loads.
+- **Start date of online deals:** on the Online Pipeline only, a deal with a customer also passes the start date when the deal itself was made on or after it. A respond.io customer's `created_at` is the day they first wrote, so a deal made today for somebody who first wrote in May was hidden. The Sales board and the unfiltered board keep their rule. The Online Pipeline's report uses the same start date as its board, and a search's "found on the other board" count uses that board's own start date.
+- **Not changed:** the Calendar view and every other reader of `boardRows` (the column is read in `board()` only). No schema change.
+- **Code:** `api/src/deals/new-leads.rules.ts`, `api/src/deals/new-leads.ts`, `boardFloor` in `api/src/deals/pipeline.rules.ts`, `web/src/components/deal/NewLeadsColumn.tsx`, `web/src/components/deal/newLeads.ts`; tests in `api/test/deals/online-pipeline-new-leads.spec.ts`.
+
 ## Unreleased — Lead Registration: when a lead arrived, how its seller was given, and the whole customer on one page
 
 Asked by Nina on 2026-12-12; the owner approved the approach. No new tables, columns or indexes; nothing old is rewritten.

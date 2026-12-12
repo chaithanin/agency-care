@@ -1,6 +1,9 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { followUpTaskMoment, followUpTaskWhen } from './follow-up-task-when.rules';
-import { NOT_LEGACY, parsePipeline, pipelineWhere } from './pipeline.rules';
+import { NOT_LEGACY, boardFloor, parsePipeline, pipelineWhere, type Pipeline } from './pipeline.rules';
+import { NEW_LEADS_CAP, hiddenColumn, newLeadsHiddenBy, unavailableColumn, type NewLeadsColumn } from './new-leads.rules';
+import { readNewLeads } from './new-leads';
+import { importPileIds } from '../online-sale/contact-kind';
 import { dateCondition, needsActivity, needsLeadsCreated, parseDateOption } from './board-dates.rules';
 import { dealRowTerms, dealSearchSql, dealSearchWords } from './deal-search.rules';
 import { lastActivities, workedBetween } from './last-activity';
@@ -323,11 +326,12 @@ export class DealsService {
     (where.AND = where.AND ?? []).push(NOT_LEGACY);
     // the board's search, word for word (customer, phone, project, agency, seller, deal no., tags)
     if (f.q?.trim()) where.AND.push(...(await this.searchTerms(f.q)));
-    const reportFloor = await this.startDateWhere();
-    if (reportFloor) (where.AND = where.AND ?? []).push(reportFloor);
     // The board it sits under, when it is one of the two (owner, 2026-11-30): the Online Pipeline's
-    // report counted the Sales board's deals too.
+    // report counted the Sales board's deals too. Its start date is that board's own (boardFloor).
     const reportPipeline = parsePipeline(f.pipeline);
+    const baseFloor = await this.startDateWhere();
+    const reportFloor = boardFloor(baseFloor, reportPipeline, baseFloor ? await this.startDateFilter() : undefined);
+    if (reportFloor) (where.AND = where.AND ?? []).push(reportFloor);
     if (reportPipeline !== 'all') {
       const onlineLeadIds = (await this.prisma.customerLead.findMany({ where: { leadType: 'online' }, select: { id: true } })).map((l) => l.id);
       where.AND.push(pipelineWhere(reportPipeline, onlineLeadIds)!);
@@ -1404,12 +1408,14 @@ export class DealsService {
     const dated = await this.applyDateFilter(where, f);
 
     (where.AND = where.AND ?? []).push(NOT_LEGACY);
-    // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้)
-    const startFloor = await this.startDateWhere();
-    if (startFloor) (where.AND = where.AND ?? []).push(startFloor);
     // Sales or Online pipeline (owner, 2026-11-30). In the query, before the cap, so each board's
     // totals are its own.
     const pipeline = parsePipeline(f.pipeline);
+    // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้) - each board its own
+    // floor: the Online Pipeline also keeps a deal made after the start date (pipeline.rules.ts boardFloor).
+    const startFloor = await this.startDateWhere();
+    const floorDay = startFloor ? await this.startDateFilter() : undefined;
+    const floorOf = (p: Pipeline) => boardFloor(startFloor, p, floorDay);
     let elsewhere: { pipeline: 'sales' | 'online'; count: number } | undefined;
     if (pipeline !== 'all') {
       const onlineLeadIds = (await this.prisma.customerLead.findMany({ where: { leadType: 'online' }, select: { id: true } })).map((l) => l.id);
@@ -1420,11 +1426,14 @@ export class DealsService {
       // the one filter applied after the query, where a count would overstate.
       if (f.q?.trim() && !f.missing && opts.elsewhere !== false) {
         const other = pipeline === 'sales' ? 'online' : 'sales';
-        const count = await this.prisma.booking.count({ where: { AND: [{ ...where, AND: [...(where.AND ?? [])] }, pipelineWhere(other, onlineLeadIds)!] } });
+        const otherFloor = floorOf(other);
+        const count = await this.prisma.booking.count({ where: { AND: [{ ...where, AND: [...(where.AND ?? []), ...(otherFloor ? [otherFloor] : [])] }, pipelineWhere(other, onlineLeadIds)!] } });
         elsewhere = { pipeline: other, count };
       }
       (where.AND = where.AND ?? []).push(pipelineWhere(pipeline, onlineLeadIds));
     }
+    const floor = floorOf(pipeline);
+    if (floor) (where.AND = where.AND ?? []).push(floor);
     // Capped, and it says so: the totals below are summed from these rows, so a silent cut
     // would understate the pipeline on screen with nothing to hint at it.
     const read = applyCap(
@@ -1695,11 +1704,15 @@ export class DealsService {
 
     // A2 — `value` remains the sales total; a lease is counted beside it, not inside it
     const boardSplit = splitValues(kept);
+    // The Online Pipeline's first column: online leads with no deal yet (2026-12-12). Customers, not
+    // deals - nothing below counts them. Here, not in boardRows: the calendar never shows them.
+    const newLeads = pipeline === 'online' ? await this.newLeadsColumn(user, f) : undefined;
 
     return {
       pipeline,
       columns,
       orphans,
+      ...(newLeads ? { newLeads } : {}),
       ...(elsewhere ? { elsewhere } : {}),
       // "Worked on" in this range named more deals or customers than are read (last-activity.ts):
       // the page says the date filter may be missing some, rather than present a short board as whole.
@@ -1716,6 +1729,48 @@ export class DealsService {
         rentalDeals: boardSplit.rentalDeals,
       },
     };
+  }
+
+  /**
+   * "New leads - no deal yet" on the Online Pipeline (new-leads.rules.ts says which customers). The
+   * viewer's sight is the customer rule (common/customer-sight.ts): a manager every customer, anyone
+   * else the customers in their sight - the same ones Create Deal lets them make a deal for. A filter
+   * only a deal can answer hides the column; a failed read is said on the column, and the deals board
+   * still stands.
+   */
+  private async newLeadsColumn(user: RequestUser, f: BoardFilters): Promise<NewLeadsColumn> {
+    const hiddenBy = newLeadsHiddenBy(f);
+    if (hiddenBy.length) return hiddenColumn(hiddenBy);
+    try {
+      const sightWhere = leadSightWhere(await this.sight.sightFor(user));
+      const inSight = sightWhere
+        ? (await this.prisma.customerLead.findMany({ where: { AND: [sightWhere, { leadType: 'online' }] }, select: { id: true } })).map((l) => l.id)
+        : null;
+      // the board's own ids for a person: a User id, matched on the customer by employee id and user id (ownerOr)
+      const person = async (userId?: string) => {
+        if (!userId) return undefined;
+        const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+        return emp ? [emp.id, userId] : [userId];
+      };
+      // only "Any date" and "Customer came in" reach here (newLeadsHiddenBy): the day the customer came in
+      const arrived = businessInstants(dayRangeFilter(f.dateFrom, f.dateTo));
+      return await readNewLeads(this.prisma, {
+        pileIds: await importPileIds(this.prisma),
+        floor: (await this.startDateFilter())?.gte,
+        arrived,
+        inSight,
+        owner: await person(f.owner),
+        sale: await person(f.saleId),
+        closer: await person(f.closerId),
+        project: f.project?.trim() || undefined,
+        words: f.q?.trim() ? dealSearchWords(f.q) : [],
+        showRespondIo: !respondIoHidden(),
+        cap: NEW_LEADS_CAP,
+      });
+    } catch (e) {
+      this.logger.warn(`Online Pipeline: new leads unavailable — ${(e as Error).message}`);
+      return unavailableColumn();
+    }
   }
 
   // #10 — Closed Deals module: ดีลที่ปิดแล้ว (won) แยกออกจาก Kanban + search/filter/stats
