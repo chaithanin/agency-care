@@ -5,6 +5,18 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Events (CEMS) on the production line
+
+- **What:** the Events module (Central Event Management) joins the production line. It was built on `main` (#562, #565, #567, #569, #570) and moved onto the production line as `feat/events-on-prod-line`. This merges that branch into the trunk:
+  - event admin (`/event-admin`) and staff check-in (`/event-checkin`);
+  - the public registration page (`/events/<slug>`) with a cover image;
+  - companions, QR tickets, the LINE journey and the dashboard drill-down.
+- **Off unless switched on:** every route answers 404 unless `EVENTS_ENABLED=1`. Its tables are all `evt_*`, are made at startup (idempotent) only when it is on, and have no foreign keys into existing tables.
+- **LINE messages to guests** also obey the Notification Center switch `events_line`, which is **off** by default.
+- **deploy.ps1** now carries `EVENTS_ENABLED=1`, `EVENTS_PUBLIC_URL` and `EVENTS_LINE_DAILY_BUDGET=1000`, and the required secret `EVENTS_TICKET_ENC_KEY` (`agency-events-ticket-key`). These were set by hand on the Events canary; `--set-env-vars` replaces the whole set, so a deploy without them turned the module off and dropped the ticket key.
+- **New packages:** `qrcode` (API), `jsqr` (web), and `@electric-sql/pglite` (tests only).
+- **Code:** `api/src/events/`, `web/src/pages/events/`, `docs/EVENTS_MODULE.md`.
+
 ## Unreleased — Assignments: the Closer role reads only its own agencies
 
 The owner's rule of 2026-12-10 says the Closer role alone no longer sees the whole company. Four assignment reads
