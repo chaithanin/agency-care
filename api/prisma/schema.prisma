@@ -564,6 +564,10 @@ model VisitPlan {
   recurrenceGroupId     String?    @map("recurrence_group_id")
   recurrenceIntervalDays Int?      @map("recurrence_interval_days")
   startTime             String?    @map("start_time") // "HH:mm" — shown on the Calendar
+  closerEmployeeId      String?    @map("closer_employee_id")
+  customerLeadId        String?    @map("customer_lead_id") // plan made under an existing customer/lead
+  customerName          String?    @map("customer_name")
+  attachments           Json       @default("[]") // private photo/file refs (same shape as office-visit photos)
   // Plan-adherence escalation (L1 reminder → L2 manager escalation → L3 notify sales)
   reminderSentAt       DateTime?          @map("reminder_sent_at")
   escalatedAt          DateTime?          @map("escalated_at")

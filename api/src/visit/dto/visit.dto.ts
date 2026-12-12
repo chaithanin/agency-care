@@ -118,6 +118,23 @@ export class CreatePlanDto {
 
   @IsOptional()
   @IsString()
+  closerEmployeeId?: string;
+
+  @IsOptional()
+  @IsString()
+  customerLeadId?: string;
+
+  @IsOptional()
+  @IsString()
+  customerName?: string;
+
+  /** private photo/file refs returned by POST /visit-records/photos */
+  @IsOptional()
+  @IsArray()
+  attachments?: Record<string, unknown>[];
+
+  @IsOptional()
+  @IsString()
   previousPlanId?: string;
 
   // #PHASE3A — optional at creation; omitted/null preserves templateFor()'s existing inference.

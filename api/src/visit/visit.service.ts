@@ -151,6 +151,10 @@ export class VisitService {
       participantEmployeeIds: (dto.participantEmployeeIds ?? []).filter((x) => x && x !== dto.employeeId),
       coUserIds: dto.coUserIds ?? [],
       startTime: dto.startTime && /^\d{2}:\d{2}$/.test(dto.startTime) ? dto.startTime : undefined,
+      closerEmployeeId: dto.closerEmployeeId || undefined,
+      customerLeadId: dto.customerLeadId || undefined,
+      customerName: dto.customerName?.trim() || undefined,
+      attachments: (Array.isArray(dto.attachments) ? dto.attachments.slice(0, 10) : []) as never,
       previousPlanId: dto.previousPlanId,
       recurrenceIntervalDays: dto.recurringFreq === 'custom' ? dto.recurrenceIntervalDays ?? 7 : undefined,
     };
@@ -256,7 +260,7 @@ export class VisitService {
       orderBy: [{ planDate: 'asc' }, { createdAt: 'asc' }],
       include: {
         agency: { select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, zone: true } },
-        employee: { select: { id: true, code: true, name: true } },
+        employee: { select: { id: true, code: true, name: true, user: { select: { photoUrl: true } } } },
         checkin: { select: { id: true, checkinAt: true, withinRadius: true, distanceMeters: true } },
         report: { select: { id: true, summary: true } },
       },
