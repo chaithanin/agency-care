@@ -94,7 +94,7 @@ export class HelpRequestController {
   }
 
   @Post(':id/comments')
-  comment(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { message: string }) {
-    return this.svc.comment(user, id, body?.message);
+  comment(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { message: string; mentionedUserIds?: string[] }) {
+    return this.svc.comment(user, id, body?.message, Array.isArray(body?.mentionedUserIds) ? body.mentionedUserIds.map(String) : []);
   }
 }

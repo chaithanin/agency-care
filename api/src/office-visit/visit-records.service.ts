@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LastVisitCandidate, VISIT_TYPE_LABEL, VisitType, pickLastVisit } from './visit-fields.rules';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertInternal, seesEveryDeal } from '../common/deal-visibility';
+import { ACTIVITY_KIND_DEFS, ActivityKind, isActivityKind, kindOf } from '../visit/activity-kinds';
 
 /**
  * Phase 4 · Visit — one record set for the whole system, READ ONLY.
@@ -13,6 +14,34 @@ import { assertInternal, seesEveryDeal } from '../common/deal-visibility';
  * produce today. The work order is explicit that the combined list must be compared against those
  * pages before it replaces anything — so this adds a view, and takes nothing away.
  */
+export type Pipeline = 'planned' | 'pending' | 'completed' | 'cancelled';
+
+/**
+ * Where a row sits on the Action Plan board:
+ *   planned   — scheduled for a day that has not arrived
+ *   pending   — due today or earlier and not finished (waiting for the call / visit / report)
+ *   completed — done
+ *   cancelled — cancelled, postponed or moved to another date
+ */
+export function pipelineOf(source: 'office_visit' | 'visit_plan', status: string, at: Date, today: Date = new Date()): Pipeline {
+  const s = String(status ?? '').toLowerCase();
+  if (source === 'office_visit') return s === 'completed' ? 'completed' : 'pending';
+  if (s === 'done' || s === 'completed') return 'completed';
+  if (['cancelled', 'postponed', 'rescheduled'].includes(s)) return 'cancelled';
+  const day = (d: Date) => new Date(d).toISOString().slice(0, 10);
+  return day(at) > day(today) ? 'planned' : 'pending';
+}
+
+/** An office visit's kind: the stored one, else the entry type it was filed under (purpose token). */
+export function officeKindOf(v: { activityKind?: string | null; purpose?: string | null }): ActivityKind | null {
+  if (isActivityKind(v.activityKind)) return v.activityKind;
+  const first = String(v.purpose ?? '').split(',')[0]?.trim();
+  if (first === 'old_customer' || first === 'walk_in' || first === 'repeat_customer') return 'walk_in_customer';
+  if (first === 'new_agency') return 'new_agency';
+  if (first === 'agency_appointment' || first === 'agency_no_appointment' || first === 'agency_brings' || first === 'agency') return 'agency_visits_us';
+  return null;
+}
+
 @Injectable()
 export class VisitRecordsService {
   private readonly logger = new Logger(VisitRecordsService.name);
@@ -27,6 +56,7 @@ export class VisitRecordsService {
   async list(user: RequestUser, q: {
     search?: string;
     visitType?: string;
+    activityKind?: string;
     saleId?: string;
     agencyId?: string;
     projectId?: string;
@@ -35,7 +65,8 @@ export class VisitRecordsService {
     includePlanned?: string;
     limit?: string;
   } = {}) {
-    const take = Math.min(Math.max(Number(q.limit) || 300, 1), 1000);
+    // default raised from 300: the old cap meant the tiles read "600 / 300 / 300" whatever the real totals were
+    const take = Math.min(Math.max(Number(q.limit) || 1000, 1), 2000);
     const from = q.from ? new Date(q.from) : null;
     const to = q.to ? new Date(`${q.to}T23:59:59.999Z`) : null;
     if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime()))) {
@@ -65,20 +96,28 @@ export class VisitRecordsService {
       ? await this.db.visitPlan.findMany({
           where: {
             ...(q.agencyId ? { agencyId: q.agencyId } : {}),
-            // a planned visit belongs to the employee it was assigned to
-            ...(mine && user.employeeId ? { employeeId: user.employeeId } : {}),
+            // a planned visit belongs to the employee it was assigned to (or lists them as a participant)
+            ...(mine && user.employeeId ? { OR: [{ employeeId: user.employeeId }, { participantEmployeeIds: { has: user.employeeId } }] } : {}),
             ...(mine && !user.employeeId ? { id: '__none__' } : {}),
+            // the manager's Sales filter is a User id; a plan carries an Employee, so go through the link
+            ...(q.saleId && !mine ? { employee: { userId: q.saleId } } : {}),
             ...(from || to ? { planDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
           },
           orderBy: { planDate: 'desc' },
           take,
+          include: { report: { select: { summary: true, conversation: true, problems: true, recipientName: true, nextVisitDate: true } } },
         }).catch(() => [])
       : [];
 
     const agencyIds = [...new Set([...visits.map((v) => v.agencyId), ...plans.map((p) => p.agencyId)].filter(Boolean))] as string[];
-    const userIds = [...new Set(visits.flatMap((v) => [v.saleId, ...(v.saleIds ?? []), v.createdById]).filter(Boolean))] as string[];
-    const employeeIds = [...new Set(plans.map((p) => p.employeeId).filter(Boolean))] as string[];
-    const projectIds = [...new Set(visits.map((v) => v.projectId).filter(Boolean))] as string[];
+    const userIds = [...new Set([
+      ...visits.flatMap((v) => [v.saleId, ...(v.saleIds ?? []), v.createdById]),
+    ].filter(Boolean))] as string[];
+    const employeeIds = [...new Set(plans.flatMap((p) => [p.employeeId, ...((p as { participantEmployeeIds?: string[] }).participantEmployeeIds ?? [])]).filter(Boolean))] as string[];
+    const projectIds = [...new Set([
+      ...visits.map((v) => v.projectId), ...visits.flatMap((v) => (v as { projectsShownIds?: string[] }).projectsShownIds ?? []),
+      ...plans.flatMap((p) => (p as { projectsShownIds?: string[] }).projectsShownIds ?? []),
+    ].filter(Boolean))] as string[];
     const staffIds = [...new Set(visits.map((v) => v.agencyStaffId).filter(Boolean))] as string[];
 
     const [agencies, users, employees, projects, staff] = await Promise.all([
@@ -93,24 +132,35 @@ export class VisitRecordsService {
     const empName = new Map(employees.map((e) => [e.id, e.name]));
     const projectName = new Map(projects.map((p) => [p.id, p.name]));
     const staffName = new Map(staff.map((s) => [s.id, s.name]));
+    const names = (ids: (string | null | undefined)[], m: Map<string, string>) =>
+      [...new Set(ids.filter(Boolean) as string[])].map((id) => m.get(id)).filter(Boolean) as string[];
+    const kindLabel = (k: ActivityKind | null) => (k ? ACTIVITY_KIND_DEFS[k].label : null);
 
-    const rows = [
-      ...visits.map((v) => ({
+    const officeRows = visits.map((v) => {
+      const vv = v as typeof v & { activityKind?: string | null; projectsShownMode?: string | null; projectsShownIds?: string[]; result?: string | null; purpose?: string | null };
+      const kind = officeKindOf(vv);
+      return {
         id: v.id,
         source: 'office_visit' as const,
         at: v.visitAt,
         visitNo: v.visitNo,
         visitType: v.visitType,
         visitTypeLabel: v.visitType ? VISIT_TYPE_LABEL[v.visitType as VisitType] ?? v.visitType : 'Not set',
+        activityKind: kind,
+        activityKindLabel: kindLabel(kind) ?? (v.visitType ? VISIT_TYPE_LABEL[v.visitType as VisitType] ?? v.visitType : 'Visit'),
         status: v.status,
+        pipeline: pipelineOf('office_visit', v.status, v.visitAt),
         by: [v.saleId, ...(v.saleIds ?? [])].filter(Boolean).map((id) => userName.get(id as string)).filter(Boolean)[0]
           ?? (v.createdById ? userName.get(v.createdById) ?? null : null),
+        participants: names([v.saleId, ...(v.saleIds ?? [])], userName),
         agencyId: v.agencyId,
         agencyName: v.agencyId ? agencyName.get(v.agencyId) ?? null : null,
         agentName: v.agencyStaffId ? staffName.get(v.agencyStaffId) ?? null : null,
         customerName: v.customerName,
         projectId: v.projectId,
         projectName: v.projectId ? projectName.get(v.projectId) ?? null : null,
+        projectsShownMode: vv.projectsShownMode ?? null,
+        projectsShown: names(vv.projectsShownIds ?? [], projectName),
         unitNo: v.unitNo,
         note: v.note,
         feedback: v.feedback,
@@ -120,50 +170,91 @@ export class VisitRecordsService {
         photos: Array.isArray(v.photos) ? v.photos : [],
         photoCount: Array.isArray(v.photos) ? v.photos.length : 0,
         bookingId: v.bookingId,
-      })),
-      ...plans.map((p) => ({
+        planId: null as string | null,
+        hasReport: !!(v.note || vv.result || v.feedback),
+        report: { summary: v.note ?? null, result: vv.result ?? null, problems: null as string | null, recipient: null as string | null },
+      };
+    });
+
+    const planRows = plans.map((p) => {
+      const pp = p as typeof p & {
+        activityKind?: string | null; workflowTemplate?: string | null; communicationType?: string | null;
+        participantEmployeeIds?: string[]; projectsShownMode?: string | null; projectsShownIds?: string[];
+        startTime?: string | null; previousPlanId?: string | null; nextActionType?: string | null; nextActionAt?: Date | null;
+        report?: { summary?: string | null; conversation?: string | null; problems?: string | null; recipientName?: string | null } | null;
+      };
+      const kind = kindOf(pp);
+      const label = kindLabel(kind) ?? 'Call / Text (not chosen yet)';
+      return {
         id: p.id,
         source: 'visit_plan' as const,
         at: p.planDate,
         visitNo: null,
         visitType: null,
-        visitTypeLabel: 'Planned visit',
+        visitTypeLabel: label,
+        activityKind: kind,
+        activityKindLabel: label,
+        startTime: pp.startTime ?? null,
         status: this.planStatusLabel(String(p.status)),
+        pipeline: pipelineOf('visit_plan', String(p.status), p.planDate),
         by: empName.get(p.employeeId) ?? null,
+        participants: names([p.employeeId, ...(pp.participantEmployeeIds ?? [])], empName),
         agencyId: p.agencyId,
         agencyName: agencyName.get(p.agencyId) ?? null,
         agentName: null,
         customerName: null,
         projectId: null,
         projectName: null,
+        projectsShownMode: pp.projectsShownMode ?? null,
+        projectsShown: names(pp.projectsShownIds ?? [], projectName),
         unitNo: null,
         note: p.note,
         feedback: null,
-        nextAction: null,
-        nextVisitDate: null,
+        nextAction: pp.nextActionType ?? null,
+        nextVisitDate: pp.nextActionAt ?? null,
         discussionTopics: p.purpose ?? [],
         photos: [] as unknown[],
         photoCount: 0,
         bookingId: null,
-      })),
-    ].sort((a, b) => new Date(b.at as Date).getTime() - new Date(a.at as Date).getTime());
+        planId: p.id as string | null,
+        previousPlanId: pp.previousPlanId ?? null,
+        hasReport: !!pp.report?.summary,
+        report: {
+          summary: pp.report?.summary ?? null, result: pp.report?.conversation ?? null,
+          problems: pp.report?.problems ?? null, recipient: pp.report?.recipientName ?? null,
+        },
+      };
+    });
+
+    const rows = [...officeRows, ...planRows]
+      .sort((a, b) => new Date(b.at as Date).getTime() - new Date(a.at as Date).getTime());
 
     const search = String(q.search ?? '').trim().toLowerCase();
-    const filtered = search
+    const bySearch = search
       ? rows.filter((r) =>
-          `${r.agencyName ?? ''} ${r.customerName ?? ''} ${r.projectName ?? ''} ${r.by ?? ''} ${r.visitNo ?? ''}`
+          `${r.agencyName ?? ''} ${r.customerName ?? ''} ${r.projectName ?? ''} ${r.by ?? ''} ${r.visitNo ?? ''} ${r.activityKindLabel ?? ''} ${r.participants.join(' ')}`
             .toLowerCase()
             .includes(search))
       : rows;
+    const filtered = isActivityKind(q.activityKind) ? bySearch.filter((r) => r.activityKind === q.activityKind) : bySearch;
 
+    const count = (f: (r: (typeof filtered)[number]) => boolean) => filtered.filter(f).length;
     return {
       rows: filtered,
       counts: {
         total: filtered.length,
-        logged: filtered.filter((r) => r.source === 'office_visit').length,
-        planned: filtered.filter((r) => r.source === 'visit_plan').length,
-        withPhotos: filtered.filter((r) => r.photoCount > 0).length,
+        logged: count((r) => r.source === 'office_visit'),
+        planned: count((r) => r.source === 'visit_plan'),
+        withPhotos: count((r) => r.photoCount > 0),
+        pipeline: {
+          planned: count((r) => r.pipeline === 'planned'),
+          pending: count((r) => r.pipeline === 'pending'),
+          completed: count((r) => r.pipeline === 'completed'),
+          cancelled: count((r) => r.pipeline === 'cancelled'),
+        },
       },
+      // true when a source hit the row cap: the tiles then describe the newest rows, not everything
+      truncated: { officeVisits: visits.length >= take, plans: plans.length >= take, limit: take },
     };
   }
 

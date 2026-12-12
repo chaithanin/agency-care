@@ -31,6 +31,7 @@ export class VisitRecordsController {
     @CurrentUser() user: RequestUser,
     @Query('search') search?: string,
     @Query('visitType') visitType?: string,
+    @Query('activityKind') activityKind?: string,
     @Query('saleId') saleId?: string,
     @Query('agencyId') agencyId?: string,
     @Query('projectId') projectId?: string,
@@ -39,7 +40,7 @@ export class VisitRecordsController {
     @Query('includePlanned') includePlanned?: string,
     @Query('limit') limit?: string,
   ) {
-    return this.records.list(user, { search, visitType, saleId, agencyId, projectId, from, to, includePlanned, limit });
+    return this.records.list(user, { search, visitType, activityKind, saleId, agencyId, projectId, from, to, includePlanned, limit });
   }
 
   /** MAX(office_visits.visit_at, visit_checkins.checkin_at) — computed, never typed in. */

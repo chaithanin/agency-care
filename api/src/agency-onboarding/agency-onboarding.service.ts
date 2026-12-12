@@ -343,6 +343,91 @@ export class AgencyOnboardingService {
     return { id: row.id, agencyId };
   }
 
+  /**
+   * #activity-overhaul — "New Agency" automation. A seller who records a New Agency visit / plan has,
+   * in the same breath, found an agency the system does not know yet. This makes the rest follow:
+   *   1. match an EXISTING agency by phone (last 8 digits) or name — never create a duplicate;
+   *   2. otherwise create the Agency from what was typed (name, phone, contact, how they heard of us);
+   *   3. put it on the Onboarding list (idempotent — `agency_onboarding_phases` is unique per agency);
+   *   4. assign the seller as account manager when nobody is yet;
+   *   5. create ONE open onboarding plan (a `new_agency` visit plan) for the follow-up date.
+   * Calling it again with the same name/phone changes nothing (that is the idempotency guarantee).
+   * It deliberately does not go through AgencyService.create(): that enforces the full agency profile
+   * (items 3-6), which a brand-new prospect cannot satisfy yet — the Onboarding checklist collects it.
+   */
+  async ensureNewAgency(
+    actor: OnboardingActor,
+    input: {
+      name: string; phone?: string | null; contactName?: string | null; heardChannels?: string[];
+      sellerEmployeeId?: string | null; followUpAt?: Date | null; note?: string | null;
+    },
+  ) {
+    const name = String(input.name ?? '').replace(/\s+/g, ' ').trim();
+    if (!name) throw new BadRequestException('Please enter the new agency name');
+    const digits = String(input.phone ?? '').replace(/\D/g, '');
+    const tail = digits.length >= 6 ? digits.slice(-8) : null;
+
+    // 1 — match (phone first: a name can be spelled many ways, a phone number cannot)
+    let agency = tail
+      ? await this.prisma.agency.findFirst({ where: { phone: { contains: tail } }, select: { id: true, name: true, phone: true } })
+      : null;
+    if (!agency) {
+      agency = await this.prisma.agency.findFirst({ where: { name: { equals: name, mode: 'insensitive' } }, select: { id: true, name: true, phone: true } });
+    }
+
+    // 2 — create when nothing matches
+    let created = false;
+    if (!agency) {
+      const code = `AG${Date.now().toString().slice(-8)}${Math.floor(Math.random() * 90 + 10)}`;
+      const row = await this.prisma.agency.create({
+        data: {
+          code, name, phone: str(input.phone), ownerName: str(input.contactName),
+          isNewAgency: true, pipelineStage: 'onboarding', source: 'New Agency visit',
+          tags: input.heardChannels?.length ? `Heard via: ${input.heardChannels.join(', ')}` : undefined,
+          addedById: actor.userId,
+        } as never,
+        select: { id: true, name: true, phone: true },
+      });
+      agency = row; created = true;
+      await this.prisma.auditLog.create({
+        data: { userId: actor.userId, action: 'create', entity: 'agency', entityId: row.id, metadata: { after: { name: row.name, code }, via: 'new_agency_visit' } },
+      }).catch(() => null);
+    } else if (!agency.phone && str(input.phone)) {
+      await this.prisma.agency.update({ where: { id: agency.id }, data: { phone: str(input.phone) } }).catch(() => null); // fill a blank, never overwrite
+    }
+
+    // 3 + 4 — onboarding row (idempotent) and account manager
+    const before = await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId: agency.id }, select: { id: true, employeeId: true } });
+    const row = await this.ensureRow(agency.id, actor);
+    if (input.sellerEmployeeId && !(before?.employeeId ?? row.employeeId)) {
+      await this.prisma.agencyOnboardingPhase.update({ where: { agencyId: agency.id }, data: { employeeId: input.sellerEmployeeId } }).catch(() => null);
+    }
+
+    // 5 — one open onboarding plan
+    let planId: string | null = null;
+    const employeeId = input.sellerEmployeeId ?? before?.employeeId ?? actor.employeeId ?? null;
+    if (employeeId) {
+      const open = await this.prisma.visitPlan.findFirst({
+        where: { agencyId: agency.id, activityKind: 'new_agency', status: { notIn: ['done', 'cancelled'] as never } },
+        select: { id: true },
+      });
+      if (open) planId = open.id;
+      else {
+        const when = input.followUpAt ?? new Date(Date.now() + 24 * 3600 * 1000);
+        const plan = await this.prisma.visitPlan.create({
+          data: {
+            agencyId: agency.id, employeeId, planDate: new Date(when.toISOString().slice(0, 10)),
+            actionType: 'New Agency Onboarding', activityKind: 'new_agency', workflowTemplate: 'routine_visit',
+            purpose: ['new_project'], note: input.note ?? 'Onboard the new agency — collect profile, documents and agreement',
+          } as never,
+          select: { id: true },
+        });
+        planId = plan.id;
+      }
+    }
+    return { agencyId: agency.id, agencyName: agency.name, agencyCreated: created, onboardingStarted: !before, planId };
+  }
+
   async assignSeller(actor: OnboardingActor, agencyId: string, employeeId: string | null) {
     assertCan(actor, 'reassign', 'assign the account manager');
     const row = await this.ensureRow(agencyId, actor);
