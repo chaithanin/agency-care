@@ -18,6 +18,8 @@ Everyone logged in sees the Event menu, event list and totals. Admin/manager: cr
 (audited). Staff-level roles (staff, sales, closer, hr, marketing): check-in, walk-ins, invitations. Sales/closers only see their own
 (closer: team's) invitations. `read_only` cannot write.
 
+A registration can be cancelled even after check-in (2026-12-12). Its tickets stop working and it leaves every figure; the attendance rows stay as the gate's record.
+
 ## Existing production files touched (everything else is new)
 - `prisma/schema.prisma` — appended `Evt*` models.
 - `src/prisma/prisma.service.ts` — one flag-gated line in `applyPendingMigrations()`.

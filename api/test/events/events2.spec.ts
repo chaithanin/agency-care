@@ -240,6 +240,39 @@ describe('reports', () => {
     expect(perf).toEqual(expect.arrayContaining([['Sales One', 1, 1], ['Sales Two', 1, 0]]));
   });
 
+  it('a checked-in registration can be cancelled: its tickets stop working and it leaves every figure (user, 2026-12-12)', async () => {
+    const ev = await mkEvent({ maxCompanions: 1 });
+    const ra = await reg.register({ eventId: ev.id, fullName: 'Test guest', phone: phone(), pdpaAccepted: true, channel: 'web', companions: ['Test guest +1'] });
+    const rb = await reg.register({ eventId: ev.id, fullName: 'Real guest', phone: phone(), pdpaAccepted: true, channel: 'web' });
+    await linkLine(ra.guestId, `U-cancel-a-${PORT}`); await linkLine(rb.guestId, `U-cancel-b-${PORT}`);
+    const t = ra.attendees[0].ticketToken!;
+    expect((await checkin.perform({ eventId: ev.id, token: t, method: 'qr' })).result).toBe('SUCCESS');
+    expect((await checkin.perform({ eventId: ev.id, token: t, method: 'qr' })).result).toBe('ALREADY_CHECKED_IN');
+    await checkin.perform({ eventId: ev.id, token: rb.attendees[0].ticketToken!, method: 'qr' });
+    const before: any = await reports.metrics(ev.id, null);
+    expect([before.totalAttendees, before.checkedIn, before.duplicateScanAttempts]).toEqual([3, 2, 1]);
+
+    await expect(reg.cancel(ra.registrationId)).resolves.toBe(ev.id); // used to throw ALREADY_ATTENDED
+    expect((await prisma.evtRegistration.findUnique({ where: { id: ra.registrationId } }))!.status).toBe('cancelled');
+    expect(await prisma.evtTicket.count({ where: { attendeeId: { in: ra.attendees.map((a) => a.id) }, status: 'active' } })).toBe(0);
+    expect((await checkin.perform({ eventId: ev.id, token: t, method: 'qr' })).result).toBe('CANCELLED');
+    expect(await prisma.evtAttendance.count({ where: { attendeeId: ra.attendees[0].id, result: 'SUCCESS' } })).toBe(1); // the gate's record stays
+
+    const m: any = await reports.metrics(ev.id, null);
+    expect([m.totalAttendees, m.checkedIn, m.notCheckedIn, m.duplicateScanAttempts, m.attendanceRate]).toEqual([1, 1, 0, 0, 100]);
+    expect(m.attendanceByTime.reduce((sum: number, x: any) => sum + Number(x.n), 0)).toBe(1);
+    expect(m.salesPerformance.map((x: any) => [x.registered, x.checked_in])).toEqual([[1, 1]]);
+    expect(await checkin.stats(ev.id)).toEqual({ expected: 1, checkedIn: 1, duplicateAttempts: 0 });
+    expect((await reports.drill(admin, ev.id, 'checked_in')).map((r: any) => r.name)).toEqual(['Real guest']);
+    expect(await reports.drill(admin, ev.id, 'duplicate')).toEqual([]);
+
+    // the thank-you after the event goes only to the guest whose registration still stands
+    await prisma.evtEvent.update({ where: { id: ev.id }, data: { status: 'completed', endsAt: new Date(Date.now() - 3_600_000) } });
+    await sender.scheduleThankYous();
+    const thanks = await prisma.$queryRaw<{ guest_id: string }[]>`SELECT guest_id FROM evt_notifications WHERE event_id = ${ev.id} AND kind = 'thankyou'`;
+    expect(thanks.map((x) => x.guest_id)).toEqual([rb.guestId]);
+  });
+
   it('attendance report: PII is masked for non-managers and sales only get their own rows', async () => {
     const ev = await mkEvent();
     const ph = '0899998888';
