@@ -1656,6 +1656,7 @@ export class DealsService {
     set('unitCount', dto.unitCount === undefined ? undefined : Math.max(1, Number(dto.unitCount) || 1));
     if (dto.labels !== undefined) set('labels', Array.isArray(dto.labels) ? dto.labels.map(String) : []);
     if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);
+    if (dto.paymentDeadlineAt !== undefined) set('paymentDeadlineAt', dto.paymentDeadlineAt ? new Date(dto.paymentDeadlineAt as string) : null);
     if (dto.nextFollowUpAt !== undefined) set('nextFollowUpAt', dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null);
     // โอน/เปลี่ยนผู้รับผิดชอบ (เซลส์) และย้าย agency — เฉพาะ manager+ (เป็นการโอนกรรมสิทธิ์ดีล)
     if (this.isManager(user)) {
