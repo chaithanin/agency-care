@@ -1,5 +1,5 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
-import { DashboardService } from './dashboard.service';
+import { ActivityMetric, DashboardService } from './dashboard.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
@@ -26,6 +26,19 @@ export class DashboardController {
     @Query('seller') seller?: string,
   ) {
     return this.service.overview(from, to, team, seller);
+  }
+
+  // One normalised activity list behind every activity-style number (see DashboardService.activities)
+  @Get('activities')
+  activities(
+    @Query('metric') metric: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+    @Query('employeeId') employeeId?: string,
+  ) {
+    return this.service.activities({ metric: metric as ActivityMetric, from, to, team, seller, employeeId });
   }
 
   // Last-synced per data source + data-quality counters (read-only)

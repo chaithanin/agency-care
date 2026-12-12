@@ -1,4 +1,4 @@
-import { DashboardService } from './dashboard.service';
+import { DashboardService, stripAgencyCode } from './dashboard.service';
 
 // Minimal Prisma fake — only what holdingList / newLeadsList touch.
 const makePrisma = () => ({
@@ -46,5 +46,14 @@ describe('DashboardService.bkkDay (Bangkok day boundaries)', () => {
     expect(r.d0.toISOString()).toBe('2026-12-10T00:00:00.000Z');
     expect(r.tsStart.toISOString()).toBe('2026-12-09T17:00:00.000Z'); // 10 Dec 00:00 Bangkok
     expect(r.tsEnd.toISOString()).toBe('2026-12-10T16:59:59.999Z'); // 10 Dec 23:59:59 Bangkok
+  });
+});
+
+describe('stripAgencyCode', () => {
+  it('removes the leading C/L code number only', () => {
+    expect(stripAgencyCode('C001408 World Wide Properties')).toBe('World Wide Properties');
+    expect(stripAgencyCode('L000126 Real Estate Phangan Iceland Co.,Ltd.(Open Space)')).toBe('Real Estate Phangan Iceland Co.,Ltd.(Open Space)');
+    expect(stripAgencyCode('Prime Properties')).toBe('Prime Properties');
+    expect(stripAgencyCode(null)).toBe('');
   });
 });

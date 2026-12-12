@@ -119,7 +119,7 @@ export class DailyComplianceService {
       belowTarget: below.length,
       target: DAILY_TARGET, minSales: s.minSales, minCloser: s.minCloser, enabled: s.enabled,
       // per-user lists for the three click dialogs (name + today's plan count + status)
-      rows: rows.map((r) => ({ name: r.name, position: r.position, planned: r.planned, met: r.status === 'Compliant' })),
+      rows: rows.map((r) => ({ id: r.employeeId, name: r.name, position: r.position, planned: r.planned, met: r.status === 'Compliant' })),
     };
   }
 

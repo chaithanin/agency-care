@@ -10,6 +10,11 @@ const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancel
 // Phase 1: Holding is the merged stage plus its sub status. Old rows that were never
 // remapped still answer to status 'holding', so both are matched.
 const BKK_OFFSET_MS = 7 * 3600 * 1000;
+/** "C001408 World Wide Properties" → "World Wide Properties" (agency codes are shown separately, never as a prefix). */
+export const stripAgencyCode = (n?: string | null) => (n ?? '').replace(/^\s*[A-Za-z]\d{3,}\s+/, '').trim();
+type SellerCard = { id: string; name: string; photoUrl: string | null };
+export type ActivityMetric = 'checkin' | 'call' | 'office' | 'plan_all' | 'plan_visited' | 'plan_unable' | 'plan_visit' | 'plan_call' | 'plan_today';
+const NON_SUCCESS = NON_SUCCESS_OUTCOMES;
 const HOLDING_WHERE = { deletedAt: null, OR: [{ status: MERGED_STAGE, subStatus: 'holding' }, { status: 'holding' }] };
 
 @Injectable()
@@ -103,11 +108,11 @@ export class DashboardService {
       this.prisma.team.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } }),
       this.prisma.employee.findMany({
         where: { isActive: true, userId: { not: null }, position: { in: ['sales', 'closer'] as never } },
-        select: { id: true, name: true, code: true, teamId: true, position: true },
+        select: { id: true, name: true, code: true, teamId: true, position: true, photoUrl: true, user: { select: { photoUrl: true } } },
         orderBy: { name: 'asc' },
       }),
     ]);
-    return { teams, sellers };
+    return { teams, sellers: sellers.map(({ user, photoUrl, ...e }) => ({ ...e, photoUrl: photoUrl || user?.photoUrl || null })) };
   }
 
   // Filter scope: seller = Employee id; team = Team id. filtered=false → everyone.
@@ -371,6 +376,151 @@ export class DashboardService {
     };
   }
 
+  /**
+   * ONE list behind every activity-style Dashboard number (activity tiles, planning target, Plan vs Actual,
+   * Seller Performance cells). Rows are normalised so a single web component can render them.
+   * Plan origin (who made it) comes from the audit log when the plan was created through an audited path;
+   * otherwise it is reported as 'unknown' rather than guessed.
+   */
+  async activities(p: { metric: ActivityMetric; from?: string; to?: string; team?: string; seller?: string; employeeId?: string }) {
+    const { d0, dayEnd } = this.bkkDay();
+    const weekStart = new Date(d0); weekStart.setUTCDate(d0.getUTCDate() - d0.getUTCDay());
+    const planMetric = p.metric.startsWith('plan_');
+    const live = p.metric === 'plan_today' || !planMetric ? d0 : weekStart;
+    const from = p.from ? new Date(p.from) : live;
+    const to = p.to ? new Date(new Date(p.to).setUTCHours(23, 59, 59, 999)) : dayEnd;
+    const { tsStart, tsEnd } = this.tsBounds(from, to);
+    const { empIds, userIds, filtered } = await this.scope(p.team, p.seller);
+    const emp = p.employeeId ? { in: [p.employeeId] } : filtered ? { in: empIds } : undefined;
+    const LIMIT = 500;
+    type Row = {
+      key: string; source: 'plan' | 'checkin' | 'call' | 'office'; id: string; link: string; typeLabel: string; when: string;
+      seller: SellerCard | null; agency: { id: string | null; name: string; code: string } | null; customer: string; planText: string;
+      reportText: string; status: string; completed: boolean; origin: { kind: 'self' | 'other' | 'auto' | 'unknown'; by: string };
+    };
+    const rows: Row[] = [];
+    const agencyOf = async (ids: string[]) => {
+      const m = new Map<string, { id: string; name: string; code: string }>();
+      if (ids.length) for (const a of await this.prisma.agency.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, code: true } })) m.set(a.id, { id: a.id, name: stripAgencyCode(a.name), code: a.code ?? '' });
+      return m;
+    };
+    const planType = (pl: { workflowTemplate: string | null; communicationType: string | null; actionType: string | null }) => {
+      if (pl.workflowTemplate === 'call_appointment') return pl.communicationType === 'text' ? 'Text' : pl.communicationType === 'call' ? 'Call' : 'Call / Text';
+      if (pl.workflowTemplate === 'bring_customer') return 'Agency brings customer';
+      if (pl.workflowTemplate === 'training') return 'Training';
+      return pl.actionType || 'Visit agency';
+    };
+
+    if (planMetric) {
+      const plans = await this.prisma.visitPlan.findMany({
+        where: { planDate: { gte: p.metric === 'plan_today' ? d0 : from, lte: p.metric === 'plan_today' ? d0 : to }, ...(emp ? { employeeId: emp } : {}) },
+        orderBy: { planDate: 'desc' }, take: LIMIT * 2,
+        select: {
+          id: true, planDate: true, status: true, outcome: true, note: true, requestDetails: true, purpose: true, actionType: true, workflowTemplate: true,
+          communicationType: true, employeeId: true, agencyId: true, report: { select: { summary: true, conversation: true, problems: true, actionPlan: true, recipientName: true } },
+        },
+      });
+      const keep = plans.filter((pl) => {
+        const nonSuccess = !!pl.outcome && NON_SUCCESS.includes(pl.outcome);
+        const isCall = pl.workflowTemplate === 'call_appointment';
+        switch (p.metric) {
+          case 'plan_visited': return pl.status === 'done' && !nonSuccess;
+          case 'plan_unable': return pl.status === 'cancelled' || (pl.status === 'done' && nonSuccess);
+          case 'plan_call': return isCall && !['cancelled', 'rescheduled', 'postponed'].includes(pl.status);
+          case 'plan_visit': return !isCall && !['cancelled', 'rescheduled', 'postponed'].includes(pl.status);
+          default: return true;
+        }
+      }).slice(0, LIMIT);
+      const [cards, ags, audits] = await Promise.all([
+        this.sellerCards([...new Set(keep.map((k) => k.employeeId))], 'employee'),
+        agencyOf([...new Set(keep.map((k) => k.agencyId))]),
+        this.prisma.auditLog.findMany({ where: { entity: 'visit_plan', action: 'create' as never, entityId: { in: keep.map((k) => k.id) } }, select: { entityId: true, userId: true } }),
+      ]);
+      const creators = new Map(audits.map((a) => [a.entityId as string, a.userId]));
+      const creatorIds = [...new Set([...creators.values()].filter(Boolean) as string[])];
+      const [users, empUsers] = await Promise.all([
+        creatorIds.length ? this.prisma.user.findMany({ where: { id: { in: creatorIds } }, select: { id: true, name: true } }) : [],
+        this.prisma.employee.findMany({ where: { id: { in: [...new Set(keep.map((k) => k.employeeId))] } }, select: { id: true, userId: true } }),
+      ]);
+      const uName = new Map(users.map((u) => [u.id, u.name]));
+      const ownerUser = new Map(empUsers.map((e) => [e.id, e.userId]));
+      for (const pl of keep) {
+        const cid = creators.get(pl.id);
+        const origin = !creators.has(pl.id) ? { kind: 'unknown' as const, by: '' }
+          : !cid ? { kind: 'auto' as const, by: 'System' }
+          : cid === ownerUser.get(pl.employeeId) ? { kind: 'self' as const, by: uName.get(cid) ?? '' }
+          : { kind: 'other' as const, by: uName.get(cid) ?? '' };
+        const r = pl.report;
+        rows.push({
+          key: `plan-${pl.id}`, source: 'plan', id: pl.id, link: `/visits/${pl.id}`, typeLabel: planType(pl), when: pl.planDate.toISOString(),
+          seller: cards.get(pl.employeeId) ?? null, agency: ags.get(pl.agencyId) ?? null, customer: r?.recipientName ?? '',
+          planText: [pl.purpose?.join(', '), pl.requestDetails, pl.note].filter(Boolean).join(' · '),
+          reportText: r ? [r.summary, r.conversation, r.problems && `Problems: ${r.problems}`, r.actionPlan && `Next: ${r.actionPlan}`].filter(Boolean).join('\n') : '',
+          status: pl.status === 'done' && pl.outcome ? `done · ${pl.outcome}` : pl.status, completed: pl.status === 'done', origin,
+        });
+      }
+    } else if (p.metric === 'checkin') {
+      const cks = await this.prisma.visitCheckin.findMany({
+        where: { checkinAt: { gte: tsStart, lte: tsEnd }, ...(emp ? { employeeId: emp } : {}) }, orderBy: { checkinAt: 'desc' }, take: LIMIT,
+        select: { id: true, checkinAt: true, employeeId: true, contactName: true, visitPlan: { select: { id: true, agencyId: true, status: true, actionType: true, purpose: true, requestDetails: true, note: true, report: { select: { summary: true, conversation: true } } } } },
+      });
+      const [cards, ags] = await Promise.all([this.sellerCards([...new Set(cks.map((c) => c.employeeId))], 'employee'), agencyOf([...new Set(cks.map((c) => c.visitPlan.agencyId))])]);
+      for (const c of cks) {
+        const vp = c.visitPlan;
+        rows.push({
+          key: `ck-${c.id}`, source: 'checkin', id: c.id, link: `/visits/${vp.id}`, typeLabel: 'Visit agency (check-in)', when: c.checkinAt.toISOString(),
+          seller: cards.get(c.employeeId) ?? null, agency: ags.get(vp.agencyId) ?? null, customer: c.contactName ?? '',
+          planText: [vp.purpose?.join(', '), vp.actionType, vp.requestDetails, vp.note].filter(Boolean).join(' · '),
+          reportText: [vp.report?.summary, vp.report?.conversation].filter(Boolean).join('\n'), status: vp.status, completed: vp.status === 'done',
+          origin: { kind: 'self', by: '' },
+        });
+      }
+    } else if (p.metric === 'call') {
+      const calls = await this.prisma.callHistory.findMany({
+        where: { createdAt: { gte: tsStart, lte: tsEnd }, ...(emp ? { employeeId: emp } : {}) }, orderBy: { createdAt: 'desc' }, take: LIMIT,
+        select: { id: true, createdAt: true, employeeId: true, agencyId: true, contactName: true, toNumber: true, direction: true, status: true, durationSec: true, summary: true, followUp: true, provider: true, createdById: true },
+      });
+      const [cards, ags] = await Promise.all([
+        this.sellerCards([...new Set(calls.map((c) => c.employeeId).filter(Boolean) as string[])], 'employee'),
+        agencyOf([...new Set(calls.map((c) => c.agencyId).filter(Boolean) as string[])]),
+      ]);
+      for (const c of calls) {
+        rows.push({
+          key: `call-${c.id}`, source: 'call', id: c.id, link: '/calls', typeLabel: `Call (${c.direction})`, when: c.createdAt.toISOString(),
+          seller: c.employeeId ? cards.get(c.employeeId) ?? null : null, agency: c.agencyId ? ags.get(c.agencyId) ?? null : null,
+          customer: c.contactName || c.toNumber || '', planText: c.followUp ?? '', reportText: c.summary ?? '',
+          status: `${c.status}${c.durationSec ? ` · ${Math.round(c.durationSec / 60)} min` : ''}`, completed: c.status === 'completed',
+          origin: c.provider === 'manual' ? { kind: 'self', by: '' } : { kind: 'auto', by: c.provider || 'Device call log' },
+        });
+      }
+    } else if (p.metric === 'office') {
+      const uids = p.employeeId
+        ? [(await this.prisma.employee.findUnique({ where: { id: p.employeeId }, select: { userId: true } }))?.userId].filter(Boolean) as string[]
+        : userIds;
+      const ovs = await this.prisma.officeVisit.findMany({
+        where: { visitAt: { gte: tsStart, lte: tsEnd }, deletedAt: null, ...(p.employeeId || filtered ? { OR: [{ saleId: { in: uids } }, { saleIds: { hasSome: uids } }] } : {}) },
+        orderBy: { visitAt: 'desc' }, take: LIMIT,
+        select: { id: true, visitAt: true, customerName: true, agencyId: true, saleId: true, createdById: true, purpose: true, note: true, result: true, nextAction: true, status: true },
+      });
+      const [cards, ags, creators] = await Promise.all([
+        this.sellerCards([...new Set(ovs.map((o) => o.saleId).filter(Boolean) as string[])], 'user'),
+        agencyOf([...new Set(ovs.map((o) => o.agencyId).filter(Boolean) as string[])]),
+        this.prisma.user.findMany({ where: { id: { in: [...new Set(ovs.map((o) => o.createdById))] } }, select: { id: true, name: true } }),
+      ]);
+      const cName = new Map(creators.map((c) => [c.id, c.name]));
+      for (const o of ovs) {
+        rows.push({
+          key: `ov-${o.id}`, source: 'office', id: o.id, link: `/office-visits?from=${o.visitAt.toISOString().slice(0, 10)}&to=${o.visitAt.toISOString().slice(0, 10)}`,
+          typeLabel: `Office visit · ${o.purpose}`, when: o.visitAt.toISOString(), seller: o.saleId ? cards.get(o.saleId) ?? null : null,
+          agency: o.agencyId ? ags.get(o.agencyId) ?? null : null, customer: o.customerName, planText: [o.note, o.nextAction].filter(Boolean).join(' · '),
+          reportText: o.result ?? '', status: o.status, completed: o.status === 'completed',
+          origin: o.createdById === o.saleId ? { kind: 'self', by: cName.get(o.createdById) ?? '' } : { kind: 'other', by: cName.get(o.createdById) ?? '' },
+        });
+      }
+    }
+    return rows;
+  }
+
   // ── shared helpers for the two drill dialogs ──
   /** Roles that may see customer phone/email (everyone who can open the dashboard; others get masked values). */
   private canSeePii(user?: RequestUser) {
@@ -481,7 +631,7 @@ export class DashboardService {
         id: r.id, name: r.name, type: typeLabel(r.leadType, r.onlineChannel),
         phone: pii ? phone : maskPhone(phone), email: pii ? email : maskEmail(email),
         nationality: r.nationality || '',
-        agency: ag ? `${ag.code ? ag.code + ' ' : ''}${ag.name}`.trim() : (r.agencyName || ''), agencyId: r.agencyId || null,
+        agency: ag ? stripAgencyCode(ag.name) : stripAgencyCode(r.agencyName), agencyCode: ag?.code ?? '', agencyId: r.agencyId || null,
         sales: sellers.map((s) => s.name).join(', ') || r.ownerName || '—',
         sellers,
         status: r.reportStatus || r.status || '',
@@ -550,7 +700,7 @@ export class DashboardService {
         phone: pii ? phone : maskPhone(phone), email: pii ? email : maskEmail(email),
         nationality: lead?.nationality || '',
         leadId: r.leadId || null,
-        agency: ag ? `${ag.code ? ag.code + ' ' : ''}${ag.name}`.trim() : '', agencyId: ag?.id ?? null,
+        agency: ag ? stripAgencyCode(ag.name) : '', agencyCode: ag?.code ?? '', agencyId: ag?.id ?? null,
         project: r.projectName || '', unit: unitStr(r),
         value: r.sellingPrice ?? null, bookingFee: r.bookingFee ?? null,
         quota: r.quotaCategory || '', bookingDate: r.bookingDate ? r.bookingDate.toISOString().slice(0, 10) : '',
