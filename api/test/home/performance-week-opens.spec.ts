@@ -31,6 +31,8 @@ function fakeDb(over: Record<string, unknown> = {}) {
       findMany: jest.fn(async () => [{ id: 'emp1', name: 'Anna' }]),
     },
     user: { findMany: jest.fn(async () => [{ id: 'u1', name: 'Anna' }]) },
+    // the deal sight's own read (common/customer-sight.ts): no team led
+    team: { findMany: jest.fn(async () => []) },
     customerRecord: table('customerRecord', [{ id: 'r1', customerLeadId: 'l1', data: { note: ' Wants a sea view ' }, createdById: 'u1', createdAt: at }], 53),
     customerLead: table('customerLead', [{
       id: 'l1', name: 'Test Customer', leadType: 'walk_in', onlineChannel: null, agencyName: null,
@@ -93,6 +95,7 @@ describe('whose records', () => {
       expect(asked.customerRecord.count).not.toHaveProperty('createdById');
       expect(asked.customerLead.count).not.toHaveProperty('OR');
       expect(asked.booking.count).not.toHaveProperty('OR');
+      expect(asked.booking.count).not.toHaveProperty('AND');
     }
   });
 
@@ -101,7 +104,11 @@ describe('whose records', () => {
     await svc.counts({ id: 'u1', role, activeRole: role } as never);
     expect(asked.customerRecord.count.createdById).toBe('u1');
     expect(asked.customerLead.count.OR).toEqual([{ ownerIds: { has: 'emp1' } }, { closerIds: { has: 'emp1' } }]);
-    expect(asked.booking.count.OR).toEqual(expect.arrayContaining([{ saleId: 'u1' }, { closerId: 'u1' }, { createdById: 'u1' }]));
+    // the deals board's rule since 2026-12-10 (deals/deal-sight.ts): the deals they are on, and those of
+    // the customers in their sight - in an AND, so nothing beside it can widen it
+    expect(asked.booking.count.AND[0].OR).toEqual(expect.arrayContaining([
+      { saleId: { in: ['u1'] } }, { closerId: { in: ['u1'] } }, { createdById: { in: ['u1'] } },
+    ]));
   });
 
   it('a login with no employee record gets no customers, tasks or reports rather than all of them', async () => {

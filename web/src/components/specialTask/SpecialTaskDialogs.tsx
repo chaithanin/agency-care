@@ -6,7 +6,7 @@ import {
 import { api, errMsg } from '../../api/client';
 import { toast } from '../toast';
 import { CALL_STATUSES, CAMPAIGN_RESPONSES, parsePastedRows } from '../../utils/callCampaigns';
-import { empLabel, type EmpOption, type TaskCall, type TaskCustomer } from './types';
+import { GUEST_COUNT_MAX, empLabel, takesGuestCount, type EmpOption, type TaskCall, type TaskCustomer } from './types';
 
 /**
  * The dialogs of a special task (owner's spec 2026-12-06, "Special Task - Grand Opening LOVE IT
@@ -37,6 +37,14 @@ export function AttemptDialog({ campaignId, customer, call, employees, mayPickEm
   const editing = !!call;
   const [callStatus, setCallStatus] = useState(call?.callStatus ?? '');
   const [result, setResult] = useState(call?.result ?? '');
+  // How many people are coming. A new attempt starts from the number already known for the customer,
+  // so a reminder call that confirms again does not have to be told it twice.
+  const knownGuests = call ? call.guestCount : customer?.guests ?? null;
+  const [guests, setGuests] = useState(knownGuests != null ? String(knownGuests) : '');
+  const askGuests = takesGuestCount(result);
+  const guestsNum = Number(guests);
+  const badGuests = askGuests && guests.trim() !== '' && (!/^\d+$/.test(guests.trim()) || guestsNum < 1 || guestsNum > GUEST_COUNT_MAX);
+  const guestCount = askGuests && guests.trim() ? guestsNum : null;
   const [remark, setRemark] = useState(call?.remark ?? '');
   const [when, setWhen] = useState(localInput(call ? new Date(call.at) : new Date()));
   const [employeeId, setEmployeeId] = useState(customer?.assignedEmployeeId ?? '');
@@ -51,14 +59,17 @@ export function AttemptDialog({ campaignId, customer, call, employees, mayPickEm
     setSaving(true); setErr('');
     try {
       if (call) {
+        // A result that takes no headcount sends none: the server drops the number the attempt had.
         await api.patch(`/calls/campaigns/${campaignId}/attempts/${call.id}`, {
           callStatus, result: result || null, remark,
+          ...(askGuests ? { guestCount } : {}),
           ...(timeLocked ? {} : { calledAt: whenDate.toISOString() }),
         });
         toast.success('Call attempt corrected');
       } else if (customer?.targetId) {
         await api.post(`/calls/campaigns/${campaignId}/targets/${customer.targetId}/attempts`, {
           callStatus, result: result || null, remark, calledAt: whenDate.toISOString(),
+          ...(askGuests ? { guestCount } : {}),
           ...(mayPickEmployee && employeeId ? { employeeId } : {}),
         });
         toast.success(`Call to ${customer.name} recorded`);
@@ -95,6 +106,16 @@ export function AttemptDialog({ campaignId, customer, call, employees, mayPickEm
             <MenuItem value="">No result yet</MenuItem>
             {CAMPAIGN_RESPONSES.map((r) => <MenuItem key={r.key} value={r.key}>{r.label}</MenuItem>)}
           </TextField>
+          {askGuests && (
+            <TextField size="small" label="People coming" type="number" value={guests} onChange={(e) => setGuests(e.target.value)}
+              inputProps={{ min: 1, max: GUEST_COUNT_MAX, step: 1, inputMode: 'numeric' }}
+              error={badGuests}
+              helperText={badGuests
+                ? `A whole number from 1 to ${GUEST_COUNT_MAX}`
+                : result === 'confirmed'
+                  ? 'Everyone coming, the customer included. Leave empty if they have not said.'
+                  : 'If they come - shown as possible guests, not counted as coming'} />
+          )}
           <TextField size="small" label="Remark" multiline minRows={2} value={remark} onChange={(e) => setRemark(e.target.value)}
             inputProps={{ maxLength: 2000 }} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
@@ -113,7 +134,7 @@ export function AttemptDialog({ campaignId, customer, call, employees, mayPickEm
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={saving}>Cancel</Button>
-        <Button variant="contained" onClick={save} disabled={saving || !callStatus || (!timeLocked && badWhen)}>
+        <Button variant="contained" onClick={save} disabled={saving || !callStatus || (!timeLocked && badWhen) || badGuests}>
           {saving ? 'Saving…' : editing ? 'Save' : 'Record the call'}
         </Button>
       </DialogActions>

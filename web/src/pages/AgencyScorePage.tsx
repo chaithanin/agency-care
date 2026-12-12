@@ -1,289 +1,1002 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Box, Typography, Paper, Grid, Card, CardContent, Chip, Table, TableHead,
-  TableRow, TableCell, TableBody, Button, TextField, Select, MenuItem,
-  FormControl, InputLabel, Alert, IconButton, LinearProgress,
-  Tooltip, InputAdornment,
+  Alert, Box, Button, Chip, Collapse, Dialog, DialogContent, DialogTitle, FormControlLabel, IconButton, LinearProgress, Link, MenuItem,
+  Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup,
+  Tooltip, Typography, useTheme,
 } from '@mui/material';
-import { Refresh, Stars, TrendingUp, Search, Groups } from '@mui/icons-material';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
+import StarsRoundedIcon from '@mui/icons-material/StarsRounded';
+import StarIcon from '@mui/icons-material/Star';
+import StarBorderIcon from '@mui/icons-material/StarBorder';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import CalculateRoundedIcon from '@mui/icons-material/CalculateRounded';
+import TipsAndUpdatesRoundedIcon from '@mui/icons-material/TipsAndUpdatesRounded';
+import FilterAltOffRoundedIcon from '@mui/icons-material/FilterAltOffRounded';
+import { Bar, BarChart, CartesianGrid, Cell, Legend, ResponsiveContainer, Tooltip as ReTip, XAxis, YAxis } from 'recharts';
 import { api, errMsg } from '../api/client';
-import AgencyCard from '../components/AgencyCard';
+import HubTabs from '../components/HubTabs';
+import DateRangeFilter from '../components/DateRangeFilter';
+import { presetRange } from '../components/dateRangePresets';
 import { RowNoCell, RowNoHead } from '../components/RowNo';
+import SearchField, { NoMatchRow } from '../components/SearchField';
 import EmptyState from '../components/EmptyState';
-import { ExportPdfButton } from '../components/ExportPdfButton';
 import LoadError from '../components/LoadError';
-import { TableSkeleton } from '../components/Skeletons';
+import { CardSkeleton } from '../components/Skeletons';
+import TablePager from '../components/TablePager';
+import StaffName, { StaffNames } from '../components/StaffName';
+import DeltaChip from '../components/DeltaChip';
+import { ExportPdfButton } from '../components/ExportPdfButton';
+import { CellNumber, Empty, Fig, Grid, RowsTable, Section, num } from '../components/reportBlocks';
+import { motionProps } from '../components/ui/chartMotion';
+import { toast } from '../components/toast';
 import { useRegisterExport } from '../context/ExportContext';
-import { formatDate, formatMoney } from '../utils/format';
+import { usePagination } from '../hooks/usePagination';
+import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
+import { businessToday } from '../utils/today';
+import {
+  CONTACT_WORDS, GRADES, MEASURE_LABELS, RANKING_BY, RECORD_LABELS, REPORT_TOP_BY, TAB_ORDER,
+  agencyTypeLabel, daysAgo, filterRows, fmtNum, measureOf, periodFromSearch, periodParams, periodSearch, rangeIsValid, rankBy,
+  recordLink, scoreSheet, toggleYear,
+  type ActivityPart, type ActivityTag, type Finding, type Grade, type Measure, type Overview, type PeriodChoice, type RecordKind,
+  type RecordsAnswer, type ScoreRow, type SellerPerformance,
+} from '../utils/agencyScores';
 
-const GRADE_COLOR: Record<string, string> = { A: '#16A34A', B: '#2563EB', C: '#D97706', D: '#DC2626' };
+/**
+ * Agencies → Scores (owner, 2026-12-10, screenshots 87-89): the Agency Report, the Score Ranking and
+ * the Score List, management only ("its confidential").
+ *
+ * One answer for all three tabs, `GET /agency-scores/overview`, for the period in the address: all
+ * years, one year, several years, or a From–To range. Its figures are the Master Agency figures (the
+ * agency's page and the All Agencies list give the same numbers for the same period), and its score
+ * is plain arithmetic on them - no AI - with each part shown beside the figure it came from, so a
+ * manager can check it by hand (the score sheet writes the sum out).
+ *
+ * Every number opens the records behind it (`GET /agency-scores/records`), with who did each and
+ * their face; every agency opens its own page.
+ *
+ * It replaced a page that read `/agency-scores/report`, `/leaderboard` and the stored monthly scores
+ * of the old calculate button, which counted visit plans only - so SALES, GROWTH and RISK were "—"
+ * and nearly every agency was a C. Saving a month's scores for AI Health and AI Risk stays in AI
+ * Center, with the same rule as this page.
+ */
 
-interface Score {
-  id: string; month: number; year: number; grade?: string;
-  visitScore?: number; salesScore?: number; growthScore?: number; riskScore?: number; overallScore?: number;
-  notes?: string; agency: { id: string; name: string; code: string; level?: string }; createdBy: { name: string };
+const GRADE_COLOR: Record<Grade, string> = { A: '#16A34A', B: '#2563EB', C: '#D97706', D: '#DC2626' };
+
+const TAG_COLOR: Record<ActivityTag, 'primary' | 'info' | 'secondary' | 'default' | 'success' | 'warning'> = {
+  visit: 'primary', call: 'info', message: 'secondary', plan: 'default', brought_customer: 'success', sold: 'warning', visited_us: 'info',
+};
+
+/** What a tab needs from the page: the answer, the rows (with any focus star just set), and the two dialogs. */
+interface Ctx {
+  data: Overview;
+  rows: ScoreRow[];
+  periodText: string;
+  openRecords: (row: ScoreRow, kind: RecordKind) => void;
+  openSheet: (row: ScoreRow) => void;
+  toggleFocus: (row: ScoreRow) => void;
 }
-interface AgencyReport {
-  id: string; code: string; name: string; nationality: string;
-  level?: string; tier?: string; province: string; zone: string;
-  assignedSellers: string[]; agencyManager: string; owner: string;
-  phone: string; email: string; website: string;
-  weVisited: number; agencyVisitedUs: number; customersBrought: number;
-  projectsSold: string[]; paidAds: boolean; sellsOurProjects: boolean; advertisesOurProjects: boolean;
-  commissionTotal: number; dealValue: number; dealCount: number; tags: string; lastReport: string; lastReportDate: string | null;
-}
+
+const money = (n: number) => (n ? formatMoney(n) : '—');
 
 export default function AgencyScorePage() {
-  const [cardFor, setCardFor] = useState<string | null>(null);
-  const [report, setReport] = useState<AgencyReport[]>([]);
-  const [scores, setScores] = useState<Score[]>([]);
-  const [leaderboard, setLeaderboard] = useState<Score[]>([]);
+  const [sp, setSp] = useSearchParams();
+  const thisYear = Number(businessToday().slice(0, 4));
+  const period = useMemo(() => periodFromSearch((k) => sp.get(k), thisYear), [sp, thisYear]);
+  const valid = period.kind !== 'range' || rangeIsValid(period.from, period.to);
+  const paramsKey = JSON.stringify(periodParams(period));
+
+  const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [calcLoading, setCalcLoading] = useState(false);
   const [error, setError] = useState('');
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [success, setSuccess] = useState('');
-  const [month, setMonth] = useState(new Date().getMonth() + 1);
-  const [year, setYear] = useState(new Date().getFullYear());
-  const [tab, setTab] = useState<'report' | 'leaderboard' | 'list'>('report');
-  const [search, setSearch] = useState('');
+  const [records, setRecords] = useState<{ row: ScoreRow; kind: RecordKind } | null>(null);
+  const [sheetFor, setSheetFor] = useState<ScoreRow | null>(null);
+  /** Focus stars set on this page since the last load. */
+  const [focus, setFocus] = useState<Record<string, boolean>>({});
 
-  const load = async () => {
-    setLoading(true); setLoadError(null);
-    try {
-      const [rpRes, lbRes, scRes] = await Promise.all([
-        api.get<AgencyReport[]>('/agency-scores/report'),
-        api.get<Score[]>(`/agency-scores/leaderboard?year=${year}&month=${month}`),
-        api.get<Score[]>(`/agency-scores?year=${year}&month=${month}`),
-      ]);
-      setReport(rpRes.data ?? []);
-      setLeaderboard(lbRes.data ?? []);
-      setScores(scRes.data ?? []);
-    } catch (e) { setLoadError(errMsg(e)); }
-    setLoading(false);
+  const load = useCallback(() => {
+    if (!valid) { setLoading(false); return () => {}; }
+    let alive = true;
+    setLoading(true); setError('');
+    api.get<Overview>('/agency-scores/overview', { params: JSON.parse(paramsKey) })
+      .then((r) => { if (alive) { setData(r.data); setFocus({}); } })
+      .catch((e) => { if (alive) setError(errMsg(e)); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [paramsKey, valid]);
+  useEffect(() => load(), [load]);
+
+  // A period is a filter: it replaces the address rather than adding a step to Back.
+  const setPeriod = (p: PeriodChoice) => {
+    setSheetFor(null);
+    setSp(periodSearch(p, sp), { replace: true });
   };
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [month, year]);
+  const rows = useMemo(
+    () => (data?.agencies ?? []).map((r) => (r.id in focus ? { ...r, isFocus: focus[r.id] } : r)),
+    [data, focus],
+  );
 
-  const calcBulk = async () => {
-    setCalcLoading(true); setError('');
-    try {
-      const res = await api.post<{ calculated: number }>('/agency-scores/bulk-calculate', { month, year });
-      setSuccess(`Calculation complete — ${res.data.calculated} Agencies`);
-      load();
-    } catch (e) { setError(errMsg(e)); }
-    setCalcLoading(false);
-    setTimeout(() => setSuccess(''), 4000);
+  const toggleFocus = (r: ScoreRow) => {
+    const next = !r.isFocus;
+    setFocus((f) => ({ ...f, [r.id]: next }));
+    api.patch(`/agencies/${r.id}/focus`, { isFocus: next })
+      .then(() => toast.success(next ? `${r.name} added to the Focus List` : `${r.name} removed from the Focus List`))
+      .catch((e) => { toast.error(errMsg(e)); setFocus((f) => ({ ...f, [r.id]: !next })); });
   };
 
-  // ── Multi-word search (every word must match in the row = AND) ──
-  const filtered = useMemo(() => {
-    const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length) return report;
-    return report.filter((r) => {
-      const hay = [
-        r.code, r.name, r.nationality, r.province, r.zone, r.agencyManager, r.owner,
-        r.level, r.tier, r.tags, r.lastReport, r.phone, r.email,
-        ...r.assignedSellers, ...(r.projectsSold ?? []),
-        r.paidAds ? 'paid ads' : '', r.sellsOurProjects ? 'sold' : '',
-        r.advertisesOurProjects ? 'advertises' : '',
-      ].join(' ').toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
-  }, [report, search]);
+  const periodText = data?.period?.label ?? (period.kind === 'all' ? 'All years' : '');
+  const ctx: Ctx | null = data ? {
+    data, rows, periodText: periodText || 'All years',
+    openRecords: (row, kind) => setRecords({ row, kind }),
+    openSheet: setSheetFor,
+    toggleFocus,
+  } : null;
 
-  useRegisterExport({
-    title: 'Agency Report',
-    columns: ['Code', 'Agency', 'Nationality', 'Seller (Assigned)', 'Agency Manager', 'We Visited', 'Agency Visited Us', 'Customers Brought', 'Projects', 'Paid Ads', 'Commission', 'Venio Deal Value', 'Venio Deal Count', 'Last Report'],
-    rows: filtered.map((r) => [
-      r.code, r.name, r.nationality, r.assignedSellers.join(', '), r.agencyManager,
-      r.weVisited, r.agencyVisitedUs, r.customersBrought, (r.projectsSold ?? []).join('; '),
-      r.paidAds ? 'Yes' : 'No', r.commissionTotal, r.dealValue, r.dealCount, r.lastReport,
-    ]),
-  }, [filtered]);
-
-  const byGrade = (g: string) => leaderboard.filter((s) => s.grade === g).length;
-  const money = (n: number) => n ? formatMoney(n) : '—';
+  const years = useMemo(() => {
+    const offered = data?.years?.length ? data.years : [thisYear];
+    const picked = period.kind === 'years' ? period.years : [];
+    return [...new Set([...offered, ...picked])].sort((a, b) => a - b);
+  }, [data, period, thisYear]);
 
   return (
-    <Box p={3}>
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
+    <Box p={{ xs: 1.5, md: 3 }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1} mb={2}>
         <Box>
-          <Box display="flex" alignItems="center" gap={1}><Stars sx={{ color: '#D97706' }} /><Typography variant="h5" fontWeight={700}>Agency Report & Score</Typography></Box>
-          <Typography variant="body2" color="text.secondary">Visits · Customers brought · Assigned seller · Nationality · Projects · Paid ads · Commission</Typography>
+          <Stack direction="row" alignItems="center" gap={1}>
+            <StarsRoundedIcon sx={{ color: 'warning.main' }} />
+            <Typography variant="h5" fontWeight={700}>Agency Report &amp; Score</Typography>
+          </Stack>
+          <Typography variant="body2" color="text.secondary">
+            For management only. Every figure is counted for the period below, and every score is plain arithmetic on the figures beside it - no AI.
+          </Typography>
         </Box>
-        <Box display="flex" gap={1} alignItems="center" flexWrap="wrap">
-          {tab !== 'report' && (
-            <>
-              <FormControl size="small" sx={{ minWidth: 80 }}>
-                <InputLabel>Month</InputLabel>
-                <Select value={month} label="Month" onChange={e => setMonth(Number(e.target.value))}>
-                  {Array.from({ length: 12 }, (_, i) => <MenuItem key={i + 1} value={i + 1}>{i + 1}</MenuItem>)}
-                </Select>
-              </FormControl>
-              <TextField size="small" label="Year" type="number" value={year} onChange={e => setYear(Number(e.target.value))} sx={{ width: 90 }} />
-              <Button variant="contained" onClick={calcBulk} disabled={calcLoading} startIcon={<TrendingUp />}>{calcLoading ? '...' : 'AI Calculate'}</Button>
-            </>
-          )}
-          <ExportPdfButton tableId="agency-score-table" filename="agency-report" title="Agency Report" size="small" />
-          <Tooltip title="Refresh">
-            <IconButton onClick={load} aria-label="Refresh"><Refresh /></IconButton>
-          </Tooltip>
-        </Box>
-      </Box>
+        <Tooltip title="Refresh">
+          <span><IconButton onClick={() => load()} aria-label="Refresh" disabled={loading}><RefreshRoundedIcon /></IconButton></span>
+        </Tooltip>
+      </Stack>
 
-      {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
-      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      <Paper variant="outlined" sx={{ p: 1.5, mb: 2, borderRadius: 2 }}>
+        <PeriodPicker value={period} years={years} onChange={setPeriod} />
+        {data && (
+          <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
+            Counted over <b>{periodText || 'All years'}</b>, as of {formatDate(data.asOf)}.{' '}
+            {data.previousPeriod ? `Growth is compared with ${data.previousPeriod.label}.` : 'Growth is not measured for All years: there is no period before it.'}{' '}
+            Targets for {fmtNum(data.periodMonths, 2)} month{data.periodMonths === 1 ? '' : 's'}: {data.periodTargets.visits} visits, {data.periodTargets.calls} calls or texts,
+            {' '}{data.periodTargets.customers} customers, {data.periodTargets.units} unit{data.periodTargets.units === 1 ? '' : 's'}.
+          </Typography>
+        )}
+      </Paper>
 
-      {/* Tabs */}
-      <Box display="flex" gap={1} mb={2} flexWrap="wrap">
-        <Button variant={tab === 'report' ? 'contained' : 'outlined'} size="small" onClick={() => setTab('report')} startIcon={<Groups />}>Agency Report</Button>
-        <Button variant={tab === 'leaderboard' ? 'contained' : 'outlined'} size="small" onClick={() => setTab('leaderboard')}>Score Ranking</Button>
-        <Button variant={tab === 'list' ? 'contained' : 'outlined'} size="small" onClick={() => setTab('list')}>Score List</Button>
-      </Box>
+      {!valid && <Alert severity="warning" sx={{ mb: 2 }}>Choose a From day on or before the To day.</Alert>}
+      {error && <LoadError what="the agency scores" error={error} onRetry={() => load()} />}
+      {!!data?.undatedWonLeftOut && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          {num(data.undatedWonLeftOut)} won deal{data.undatedWonLeftOut === 1 ? ' has' : 's have'} no sale date, so {data.undatedWonLeftOut === 1 ? 'it is' : 'they are'} counted under All years only.
+        </Alert>
+      )}
+      {loading && data && <LinearProgress sx={{ mb: 1 }} />}
 
-      {/* ===== REPORT TAB ===== */}
-      {tab === 'report' && (
+      {loading && !data ? <CardSkeleton count={4} height={90} /> : ctx && (
         <>
-          <Grid container spacing={2} mb={2}>
-            {([
-              ['Agencies', report.length, '#4F46E5'],
-              ['Customers Brought (Total)', report.reduce((s, r) => s + r.customersBrought, 0), '#16A34A'],
-              ['Paid Ads', report.filter(r => r.paidAds).length, '#DC2626'],
-              ['Sell Our Projects', report.filter(r => r.sellsOurProjects).length, '#2563EB'],
-            ] as [string, number, string][]).map(([l, v, c]) => (
-              <Grid item xs={6} sm={3} key={l}>
-                <Card variant="outlined" sx={{ borderTop: `3px solid ${c}`, textAlign: 'center' }}>
-                  <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
-                    <Typography variant="h5" fontWeight={800} sx={{ color: c }}>{v}</Typography>
-                    <Typography variant="caption" color="text.secondary">{l}</Typography>
-                  </CardContent>
-                </Card>
-              </Grid>
-            ))}
-          </Grid>
-
-          <Paper sx={{ p: 2, mb: 2 }}>
-            <TextField
-              fullWidth size="small" value={search} onChange={e => setSearch(e.target.value)}
-              placeholder="Search everything — type multiple words at once, e.g.: russian pattaya paid  |  seller name project"
-              InputProps={{ startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> }}
+          <Totals data={ctx.data} />
+          {ctx.data.agencies.length === 0 ? (
+            <EmptyState title="No agencies to score" message="The report fills in as agencies are added and visits, calls, customers and sales are recorded with them." />
+          ) : (
+            <HubTabs
+              param="scoreView"
+              tabs={[
+                { key: 'report', label: 'Agency Report', render: () => <ReportTab ctx={ctx} /> },
+                { key: 'ranking', label: 'Score Ranking', render: () => <RankingTab ctx={ctx} /> },
+                { key: 'list', label: 'Score List', render: () => <ListTab ctx={ctx} /> },
+              ]}
             />
-            <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-              Showing {filtered.length} of {report.length} agencies{search && ' (filtered — all words must match)'}
-            </Typography>
-          </Paper>
-
-          <Paper sx={{ overflowX: 'auto' }}>
-            {loadError ? <Box px={2}><LoadError what="the agency report" error={loadError} onRetry={load} /></Box> : (
-              <Table id="agency-score-table" size="small">
-                <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
-                  <RowNoHead />
-                  {['Agency', 'Nationality', 'Seller (Assigned)', 'Agency Manager', 'We Visited', 'They Visited', 'Customers Brought', 'Projects', 'Paid Ads', 'Commission', 'Venio Deals', 'Last Report'].map(h =>
-                    <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>)}
-                </TableRow></TableHead>
-                <TableBody>
-                  {loading ? <TableSkeleton cols={13} /> : filtered.length === 0 ? (
-                    <TableRow><TableCell colSpan={13} sx={{ p: 0 }}>
-                      {report.length === 0
-                        ? <EmptyState title="No agency data yet" message="The report fills in as agencies are added and visits, reports and deals are recorded." />
-                        : <EmptyState title="No matching agencies" message="Try fewer words or clear the search box." />}
-                    </TableCell></TableRow>
-                  ) : filtered.slice(0, 500).map((r, i) => (
-                    <TableRow key={r.id} hover>
-                      <RowNoCell n={i + 1} />
-                      <TableCell sx={{ maxWidth: 200 }}>
-                        <Typography variant="body2" fontWeight={700} noWrap onClick={() => setCardFor(r.id)}
-                          sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{r.name}</Typography>
-                        <Typography variant="caption" color="text.secondary">{r.code} · {r.province || r.zone || '—'} · <Chip component="span" label={r.level ?? '—'} size="small" sx={{ height: 16, fontSize: 9 }} /></Typography>
-                      </TableCell>
-                      <TableCell>{r.nationality || '—'}</TableCell>
-                      <TableCell>
-                        {r.assignedSellers.length
-                          ? r.assignedSellers.map(s => <Chip key={s} label={s} size="small" color="primary" variant="outlined" sx={{ mr: 0.3, mb: 0.3, height: 20 }} />)
-                          : <Typography variant="caption" color="text.disabled">—</Typography>}
-                      </TableCell>
-                      <TableCell><Typography variant="body2">{r.agencyManager || '—'}</Typography></TableCell>
-                      <TableCell align="center">{r.weVisited || '—'}</TableCell>
-                      <TableCell align="center">{r.agencyVisitedUs || '—'}</TableCell>
-                      <TableCell align="center">{r.customersBrought ? <Chip size="small" color="success" label={r.customersBrought} /> : '—'}</TableCell>
-                      <TableCell sx={{ maxWidth: 160 }}>
-                        {(r.projectsSold ?? []).length
-                          ? <Tooltip title={(r.projectsSold ?? []).join(', ')}><Typography variant="caption" noWrap sx={{ display: 'block', maxWidth: 150 }}>{(r.projectsSold ?? []).join(', ')}</Typography></Tooltip>
-                          : '—'}
-                      </TableCell>
-                      <TableCell align="center">{r.paidAds ? <Chip size="small" color="error" label="Paid" /> : <Typography variant="caption" color="text.disabled">—</Typography>}</TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(r.commissionTotal)}</TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                        {r.dealValue ? <Box><Typography variant="body2" fontWeight={600}>{money(r.dealValue)}</Typography><Typography variant="caption" color="text.secondary">{r.dealCount} deal</Typography></Box> : '—'}
-                      </TableCell>
-                      <TableCell sx={{ maxWidth: 220 }}>
-                        {r.lastReport
-                          ? <Tooltip title={r.lastReport}><Box><Typography variant="caption" noWrap sx={{ display: 'block', maxWidth: 210 }}>{r.lastReport}</Typography>{r.lastReportDate && <Typography variant="caption" color="text.disabled">{formatDate(r.lastReportDate)}</Typography>}</Box></Tooltip>
-                          : <Typography variant="caption" color="text.disabled">—</Typography>}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </Paper>
-          {filtered.length > 500 && <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>Showing the first 500 rows — use the search box to narrow down</Typography>}
+          )}
         </>
       )}
 
-      {/* ===== SCORE TABS ===== */}
-      {tab !== 'report' && (
-        <>
-          <Grid container spacing={2} mb={2}>
-            {['A', 'B', 'C', 'D'].map(g => (
-              <Grid item xs={6} sm={3} key={g}>
-                <Card variant="outlined" sx={{ borderTop: `4px solid ${GRADE_COLOR[g]}`, textAlign: 'center' }}>
-                  <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
-                    <Typography variant="h4" fontWeight={900} sx={{ color: GRADE_COLOR[g] }}>{g}</Typography>
-                    <Typography variant="h6" fontWeight={700}>{byGrade(g)}</Typography>
-                  </CardContent>
-                </Card>
-              </Grid>
-            ))}
-          </Grid>
-          <Paper sx={{ overflowX: 'auto' }}>
-            {loadError ? <Box px={2}><LoadError what="agency scores" error={loadError} onRetry={load} /></Box> : (
-              <Table size="small">
-                <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
-                  {(tab === 'leaderboard'
-                    ? ['#', 'Agency', 'Level', 'Visits', 'Sales', 'Growth', 'Risk', 'Total', 'Grade']
-                    : ['No.', 'Agency', 'Level', 'Month', 'Visits', 'Sales', 'Growth', 'Risk', 'Total', 'Grade', 'Notes']
-                  ).map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
-                </TableRow></TableHead>
-                <TableBody>
-                  {loading ? <TableSkeleton cols={tab === 'leaderboard' ? 9 : 11} /> : (tab === 'leaderboard' ? leaderboard : scores).length === 0 ? (
-                    <TableRow><TableCell colSpan={11} sx={{ p: 0 }}>
-                      <EmptyState title="No scores for this month yet" message="Run AI Calculate to score every agency for the selected month."
-                        onCreate={calcLoading ? undefined : calcBulk} createLabel="AI Calculate" />
-                    </TableCell></TableRow>
-                  ) :(tab === 'leaderboard' ? leaderboard : scores).map((s, idx) => (
-                    <TableRow key={s.id} hover>
-                      {tab === 'leaderboard' && <TableCell><Typography fontWeight={700}>#{idx + 1}</Typography></TableCell>}
-                      {tab === 'list' && <RowNoCell n={idx + 1} />}
-                      <TableCell><Typography variant="body2" fontWeight={700}>{s.agency.name}</Typography><Typography variant="caption" color="text.secondary">{s.agency.code}</Typography></TableCell>
-                      <TableCell><Chip label={s.agency.level ?? '—'} size="small" /></TableCell>
-                      {tab === 'list' && <TableCell>{formatDate(new Date(s.year, s.month - 1, 1), { month: 'short', year: 'numeric' })}</TableCell>}
-                      {[s.visitScore, s.salesScore, s.growthScore, s.riskScore].map((v, i) => (
-                        <TableCell key={i}>{v != null ? <Box><Typography variant="body2">{v}</Typography><LinearProgress variant="determinate" value={v} sx={{ height: 4, borderRadius: 2 }} /></Box> : '—'}</TableCell>
-                      ))}
-                      <TableCell><Typography fontWeight={700} variant="body2">{s.overallScore ?? '—'}</Typography></TableCell>
-                      <TableCell><Chip label={s.grade ?? '—'} size="small" sx={{ bgcolor: GRADE_COLOR[s.grade ?? ''] ?? '#E2E8F0', color: GRADE_COLOR[s.grade ?? ''] ? '#fff' : 'inherit', fontWeight: 700 }} /></TableCell>
-                      {tab === 'list' && <TableCell>{s.notes ?? '—'}</TableCell>}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </Paper>
-        </>
+      <RecordsDialog open={records} params={periodParams(period)} periodText={periodText || 'All years'} onClose={() => setRecords(null)} />
+      {data && sheetFor && (
+        <ScoreSheetDialog row={sheetFor} data={data} periodText={periodText || 'All years'} onClose={() => setSheetFor(null)}
+          onRecords={(kind) => { setRecords({ row: sheetFor, kind }); }} />
       )}
-      <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} />
     </Box>
+  );
+}
+
+// ── The period ──────────────────────────────────────────────────────────────
+
+function PeriodPicker({ value, years, onChange }: { value: PeriodChoice; years: number[]; onChange: (p: PeriodChoice) => void }) {
+  const latest = years[years.length - 1];
+  const pickKind = (kind: PeriodChoice['kind']) => {
+    if (kind === value.kind) return;
+    if (kind === 'all') onChange({ kind: 'all' });
+    else if (kind === 'years') onChange({ kind: 'years', years: [latest] });
+    // the date filter opens on This Month, so the range starts as this month
+    else onChange({ kind: 'range', ...presetRange('this_month') });
+  };
+  return (
+    <Stack direction={{ xs: 'column', md: 'row' }} gap={1.5} alignItems={{ md: 'center' }} flexWrap="wrap">
+      <ToggleButtonGroup size="small" exclusive value={value.kind} aria-label="Period" onChange={(_, k) => k && pickKind(k)}
+        sx={{ '& .MuiToggleButton-root': { textTransform: 'none', px: 1.5 } }}>
+        <ToggleButton value="all">All years</ToggleButton>
+        <ToggleButton value="years">Years</ToggleButton>
+        <ToggleButton value="range">From – To</ToggleButton>
+      </ToggleButtonGroup>
+      {value.kind === 'years' && (
+        <Stack direction="row" gap={0.7} flexWrap="wrap" useFlexGap role="group" aria-label="Years">
+          {years.map((y) => {
+            const on = value.years.includes(y);
+            return (
+              <Chip key={y} label={y} size="small" clickable color={on ? 'primary' : 'default'} variant={on ? 'filled' : 'outlined'}
+                aria-pressed={on} onClick={() => onChange({ kind: 'years', years: toggleYear(value.years, y) })} sx={{ fontWeight: 600 }} />
+            );
+          })}
+          <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>Pick one year or several.</Typography>
+        </Stack>
+      )}
+      {value.kind === 'range' && <DateRangeFilter value={{ from: value.from, to: value.to }} onChange={(r) => onChange({ kind: 'range', ...r })} />}
+    </Stack>
+  );
+}
+
+// ── Totals ──────────────────────────────────────────────────────────────────
+
+function Totals({ data }: { data: Overview }) {
+  const t = data.totals;
+  return (
+    <Box sx={{ mb: 2 }}>
+      <Grid min={140}>
+        <Fig label="Agencies" value={t.agencies} />
+        <Fig label="Did something" value={t.withActivity} />
+        <Fig label="Units sold" value={t.units} tone="warning.main" />
+        <Fig label="Sales value" value={formatMoneyShort(t.salesValue)} />
+        <Fig label="Customers brought" value={t.customers} tone="success.main" />
+        <Fig label="Visits we made" value={t.visits} tone="primary.main" />
+        <Fig label="Calls and texts" value={t.calls} tone="info.main" />
+        <Fig label="They visited us" value={t.visitedUs} />
+      </Grid>
+    </Box>
+  );
+}
+
+// ── Cells ───────────────────────────────────────────────────────────────────
+
+function GradeChip({ grade }: { grade: Grade }) {
+  return <Chip label={grade} size="small" sx={{ bgcolor: GRADE_COLOR[grade], color: '#fff', fontWeight: 800, minWidth: 28 }} />;
+}
+
+function AgencyCell({ r, onFocus }: { r: ScoreRow; onFocus?: (r: ScoreRow) => void }) {
+  const star = r.isFocus ? <StarIcon fontSize="small" /> : <StarBorderIcon fontSize="small" />;
+  return (
+    <Box sx={{ minWidth: 170, maxWidth: 260 }}>
+      <Stack direction="row" alignItems="center" gap={0.25}>
+        {onFocus ? (
+          <Tooltip title={r.isFocus ? 'On the Focus List - click to take it off' : 'Add to the Focus List'}>
+            <IconButton size="small" color={r.isFocus ? 'warning' : 'default'} aria-label={r.isFocus ? 'Take off the Focus List' : 'Add to the Focus List'}
+              onClick={() => onFocus(r)} sx={{ ml: -0.75 }}>
+              {star}
+            </IconButton>
+          </Tooltip>
+        ) : r.isFocus && <Tooltip title="On the Focus List"><StarIcon fontSize="small" color="warning" /></Tooltip>}
+        <Tooltip title="Open the agency">
+          <Link component={RouterLink} to={`/agencies/${r.id}`} underline="hover" fontWeight={700} noWrap sx={{ display: 'block' }}>{r.name}</Link>
+        </Tooltip>
+      </Stack>
+      <Typography variant="caption" color="text.secondary" component="div" noWrap>
+        {[r.code, r.province || r.zone, agencyTypeLabel(r.agencyType), r.active ? null : 'inactive'].filter(Boolean).join(' · ')}
+      </Typography>
+    </Box>
+  );
+}
+
+function SellersCell({ r }: { r: ScoreRow }) {
+  if (!r.sellers.length) return <Typography variant="caption" color="text.disabled">No seller</Typography>;
+  return <StaffNames people={r.sellers} />;
+}
+
+function ScoreCell({ r, onSheet }: { r: ScoreRow; onSheet: (r: ScoreRow) => void }) {
+  return (
+    <Stack direction="row" alignItems="center" gap={0.75}>
+      <Tooltip title="How this score was worked out">
+        <Link component="button" type="button" underline="hover" onClick={() => onSheet(r)} aria-label={`How the score of ${r.name} was worked out`}
+          sx={{ fontWeight: 800, fontSize: 16, minWidth: 24 }}>
+          {r.score.total}
+        </Link>
+      </Tooltip>
+      <GradeChip grade={r.score.grade} />
+    </Stack>
+  );
+}
+
+const head = (label: string, align?: 'right' | 'center', hint?: string) => (
+  <TableCell key={label} align={align} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+    {hint ? <Tooltip title={hint}><span>{label}</span></Tooltip> : label}
+  </TableCell>
+);
+
+function NothingRow({ cols, query, onClear }: { cols: number; query: string; onClear: () => void }) {
+  if (query.trim()) return <NoMatchRow query={query} cols={cols} what="agency" onClear={onClear} />;
+  return (
+    <TableRow>
+      <TableCell colSpan={cols} sx={{ py: 4, textAlign: 'center', borderBottom: 'none' }}>
+        <Stack alignItems="center" gap={1}>
+          <FilterAltOffRoundedIcon sx={{ color: 'text.disabled' }} />
+          <Typography variant="body2" color="text.secondary">No agency matches these filters.</Typography>
+          <Button size="small" onClick={onClear}>Clear the filters</Button>
+        </Stack>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+function Toolbar({ children, count, total, exportId, exportName, title }: {
+  children: ReactNode; count: number; total: number; exportId: string; exportName: string; title: string;
+}) {
+  return (
+    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+      {children}
+      <Box sx={{ flex: 1 }} />
+      <Typography variant="body2" color="text.secondary" role="status">{count === total ? `${num(total)} agencies` : `${num(count)} of ${num(total)} agencies`}</Typography>
+      <ExportPdfButton tableId={exportId} filename={exportName} title={title} size="small" />
+    </Stack>
+  );
+}
+
+// ── Agency Report ───────────────────────────────────────────────────────────
+
+function ReportTab({ ctx }: { ctx: Ctx }) {
+  const { data, rows } = ctx;
+  const [query, setQuery] = useState('');
+  const [topBy, setTopBy] = useState<Measure>(TAB_ORDER.report.first);
+  const [type, setType] = useState('');
+  const [activeOnly, setActiveOnly] = useState(false);
+  const list = useMemo(
+    () => rankBy(filterRows(rows, { query, agencyType: type, activeOnly }, data.tagLabels), topBy, TAB_ORDER.report.then),
+    [rows, query, type, activeOnly, topBy, data.tagLabels],
+  );
+  const pg = usePagination(list, 'agency-scores-report');
+  const firstNo = pg.pager.page * pg.pager.rowsPerPage;
+  const clear = () => { setQuery(''); setType(''); setActiveOnly(false); };
+
+  useRegisterExport({
+    title: `Agency Report - ${ctx.periodText}`,
+    columns: ['No.', 'Agency', 'Code', 'Seller', 'Units sold', 'Sales value', 'Projects', 'Customers brought', 'Calls and texts', 'Visits we made', 'They visited us', 'Commission', 'Score', 'Grade', 'Focus', 'Last report'],
+    rows: list.map((r, i) => [
+      i + 1, r.name, r.code, r.sellers.map((s) => s.name).join(', '), r.figures.units, r.figures.salesValue, r.figures.projects.join('; '),
+      r.figures.customers, r.figures.calls, r.figures.visits, r.figures.visitedUs, r.commission.commission + r.commission.bonus,
+      r.score.total, r.score.grade, r.isFocus ? 'Yes' : '', r.lastReport?.summary ?? '',
+    ]),
+  }, [list]);
+
+  const COLS = 14;
+  return (
+    <>
+      <Section title="Top performers" hint={`The ten highest by ${MEASURE_LABELS[topBy].toLowerCase()} in ${ctx.periodText}, and how the grades fall.`}>
+        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' } }}>
+          <TopChart rows={list} measure={topBy} />
+          <GradeChart grades={data.totals.grades} />
+        </Box>
+      </Section>
+
+      <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+        <Toolbar count={list.length} total={rows.length} exportId="agency-report-table" exportName="agency-report" title={`Agency Report - ${ctx.periodText}`}>
+          <SearchField value={query} onChange={setQuery} placeholder="Search agency, seller, project, tag" width="min(320px, 100%)" />
+          <TextField select size="small" label="Top by" value={topBy} onChange={(e) => setTopBy(e.target.value as Measure)} sx={{ minWidth: 170 }}>
+            {REPORT_TOP_BY.map((m) => <MenuItem key={m} value={m}>{MEASURE_LABELS[m]}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label="Agency type" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 150 }}>
+            <MenuItem value="">Every type</MenuItem>
+            <MenuItem value="company">Company</MenuItem>
+            <MenuItem value="freelance">Freelance agent</MenuItem>
+          </TextField>
+          <FormControlLabel control={<Switch size="small" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} />}
+            label={<Typography variant="body2">Only agencies that did something</Typography>} />
+        </Toolbar>
+        <TableContainer>
+          <Table id="agency-report-table" size="small" sx={{ '& td': { verticalAlign: 'top' } }}>
+            <TableHead>
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
+                <RowNoHead />
+                {head('Agency', undefined, 'The star puts it on the Focus List; the name opens the agency')}
+                {head('Seller')}
+                {head('Units sold', 'right', data.basis.units)}
+                {head('Sales value', 'right')}
+                {head('Projects')}
+                {head('Customers', 'right', data.basis.customers)}
+                {head('Calls', 'right', data.basis.calls)}
+                {head('Visits', 'right', data.basis.visits)}
+                {head('Visited us', 'right', data.basis.visitedUs)}
+                {head('Commission', 'right', 'Commission and bonus paid for the period')}
+                {head('Score')}
+                {head('Last report', undefined, 'The latest written visit report up to the end of the period')}
+                {head('Last sale')}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {!list.length ? <NothingRow cols={COLS} query={query} onClear={clear} /> : pg.pageRows.map((r, i) => (
+                <TableRow key={r.id} hover>
+                  <RowNoCell n={firstNo + i + 1} />
+                  <TableCell><AgencyCell r={r} onFocus={ctx.toggleFocus} /></TableCell>
+                  <TableCell><SellersCell r={r} /></TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.units} label={`units sold by ${r.name}`} onClick={() => ctx.openRecords(r, 'units')} /></TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(r.figures.salesValue)}</TableCell>
+                  <TableCell sx={{ maxWidth: 180 }}>
+                    {r.figures.projects.length
+                      ? <Tooltip title={r.figures.projects.join(', ')}><Typography variant="caption" noWrap component="div">{r.figures.projects.join(', ')}</Typography></Tooltip>
+                      : <Typography variant="caption" color="text.disabled">—</Typography>}
+                  </TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.customers} label={`customers brought by ${r.name}`} onClick={() => ctx.openRecords(r, 'customers')} /></TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.calls} label={`calls and texts with ${r.name}`} onClick={() => ctx.openRecords(r, 'calls')} /></TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.visits} label={`visits to ${r.name}`} onClick={() => ctx.openRecords(r, 'visits')} /></TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.visitedUs} label={`visits of ${r.name} to us`} onClick={() => ctx.openRecords(r, 'visitedUs')} /></TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(r.commission.commission + r.commission.bonus)}</TableCell>
+                  <TableCell><ScoreCell r={r} onSheet={ctx.openSheet} /></TableCell>
+                  <TableCell sx={{ maxWidth: 240 }}>
+                    {r.lastReport ? (
+                      <Tooltip title={`${r.lastReport.summary} - open the visits`}>
+                        <Box role="button" tabIndex={0} aria-label={`Open the visits to ${r.name}`} sx={{ cursor: 'pointer' }}
+                          onClick={() => ctx.openRecords(r, 'visits')} onKeyDown={(e) => { if (e.key === 'Enter') ctx.openRecords(r, 'visits'); }}>
+                          <Typography variant="caption" noWrap component="div">{r.lastReport.summary}</Typography>
+                          <Stack direction="row" gap={0.75} alignItems="center">
+                            <Typography variant="caption" color="text.secondary">{formatDate(r.lastReport.date)}</Typography>
+                            {r.lastReport.by && <StaffName name={r.lastReport.by.name} employeeId={r.lastReport.by.employeeId} userId={r.lastReport.by.userId} size={18} variant="caption" inline />}
+                          </Stack>
+                        </Box>
+                      </Tooltip>
+                    ) : <Typography variant="caption" color="text.disabled">—</Typography>}
+                  </TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    {r.figures.lastSale ? (
+                      <>
+                        <Typography variant="caption" component="div">{formatDate(r.figures.lastSale.date)}</Typography>
+                        <Typography variant="caption" color="text.secondary">{[r.figures.lastSale.project, r.figures.lastSale.unit].filter(Boolean).join(' · ')}</Typography>
+                      </>
+                    ) : <Typography variant="caption" color="text.disabled">—</Typography>}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+        <TablePager {...pg.pager} />
+      </Paper>
+      <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
+        Units sold sets the focus: the star puts an agency on the Focus List, the list sellers contact first.
+      </Typography>
+    </>
+  );
+}
+
+function TopChart({ rows, measure }: { rows: ScoreRow[]; measure: Measure }) {
+  const theme = useTheme();
+  const top = rankBy(rows, measure, TAB_ORDER.report.then).filter((r) => measureOf(r, measure) > 0).slice(0, 10)
+    .map((r) => ({ name: r.name, value: measureOf(r, measure) }));
+  if (!top.length) return <Empty>No agency has any {MEASURE_LABELS[measure].toLowerCase()} in this period.</Empty>;
+  const fmt = (v: number) => (measure === 'salesValue' ? formatMoney(v) : num(v));
+  return (
+    <Box sx={{ height: Math.max(140, top.length * 30 + 30) }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={top} layout="vertical" margin={{ top: 0, right: 24, bottom: 0, left: 8 }}>
+          <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+          <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} tickFormatter={(v) => (measure === 'salesValue' ? formatMoneyShort(Number(v)) : num(Number(v)))} />
+          <YAxis type="category" dataKey="name" width={170} tick={{ fontSize: 11 }} />
+          <ReTip formatter={(v) => [fmt(Number(v)), MEASURE_LABELS[measure]]} />
+          <Bar {...motionProps(0)} dataKey="value" fill={theme.palette.primary.main} radius={[0, 4, 4, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
+    </Box>
+  );
+}
+
+function GradeChart({ grades }: { grades: Record<Grade, number> }) {
+  const rows = GRADES.map((g) => ({ name: g, value: grades[g] ?? 0 }));
+  return (
+    <Box>
+      <Typography variant="subtitle2" fontWeight={700}>Agencies by grade</Typography>
+      <Box sx={{ height: 200 }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -20 }}>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="name" tick={{ fontSize: 12, fontWeight: 700 }} />
+            <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+            <ReTip formatter={(v) => [num(Number(v)), 'Agencies']} />
+            <Bar {...motionProps(0)} dataKey="value" radius={[4, 4, 0, 0]}>
+              {rows.map((r) => <Cell key={r.name} fill={GRADE_COLOR[r.name as Grade]} />)}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </Box>
+    </Box>
+  );
+}
+
+// ── Score Ranking ───────────────────────────────────────────────────────────
+
+function RankingTab({ ctx }: { ctx: Ctx }) {
+  const { data, rows } = ctx;
+  const [query, setQuery] = useState('');
+  const [by, setBy] = useState<Measure>(TAB_ORDER.ranking.first);
+  const [seller, setSeller] = useState<SellerPerformance | null>(null);
+  const list = useMemo(() => {
+    const mine = seller ? new Set(seller.agencyIds) : null;
+    const found = filterRows(mine ? rows.filter((r) => mine.has(r.id)) : rows, { query }, data.tagLabels);
+    return rankBy(found, by, TAB_ORDER.ranking.then);
+  }, [rows, query, by, seller, data.tagLabels]);
+  const pg = usePagination(list, 'agency-scores-ranking');
+  const firstNo = pg.pager.page * pg.pager.rowsPerPage;
+  const clear = () => { setQuery(''); setSeller(null); };
+
+  useRegisterExport({
+    title: `Score Ranking - ${ctx.periodText}`,
+    columns: ['No.', 'Agency', 'Code', 'Seller', 'Visits we made', 'Calls and texts', 'Customers brought', 'They visited us', 'Last contact', 'Score', 'Grade'],
+    rows: list.map((r, i) => [
+      i + 1, r.name, r.code, r.sellers.map((s) => s.name).join(', '), r.figures.visits, r.figures.calls, r.figures.customers, r.figures.visitedUs,
+      r.lastContact?.date ?? 'never', r.score.total, r.score.grade,
+    ]),
+  }, [list]);
+
+  const COLS = 10;
+  return (
+    <>
+      <Section title="Findings" hint="Found by plain rules over the figures of this period; each says the rule and the numbers it was found from.">
+        <Findings findings={data.findings} />
+      </Section>
+
+      <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden', mb: 2.5 }}>
+        <Toolbar count={list.length} total={rows.length} exportId="agency-ranking-table" exportName="agency-score-ranking" title={`Score Ranking - ${ctx.periodText}`}>
+          <SearchField value={query} onChange={setQuery} placeholder="Search agency, seller, keyword" width="min(320px, 100%)" />
+          <TextField select size="small" label="Rank by" value={by} onChange={(e) => setBy(e.target.value as Measure)} sx={{ minWidth: 170 }}>
+            {RANKING_BY.map((m) => <MenuItem key={m} value={m}>{m === 'visits' ? 'Most visited' : MEASURE_LABELS[m]}</MenuItem>)}
+          </TextField>
+          {seller && <Chip label={`Seller: ${seller.name}`} onDelete={() => setSeller(null)} color="primary" variant="outlined" />}
+        </Toolbar>
+        <TableContainer>
+          <Table id="agency-ranking-table" size="small" sx={{ '& td': { verticalAlign: 'top' } }}>
+            <TableHead>
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
+                <RowNoHead />
+                {head('Agency')}
+                {head('Seller')}
+                {head('Visits we made', 'right', data.basis.visits)}
+                {head('Calls and texts', 'right', data.basis.calls)}
+                {head('Customers brought', 'right', data.basis.customers)}
+                {head('They visited us', 'right', data.basis.visitedUs)}
+                {head('Units sold', 'right', data.basis.units)}
+                {head('Last contact', undefined, data.basis.lastContact)}
+                {head('Score')}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {!list.length ? <NothingRow cols={COLS} query={query} onClear={clear} /> : pg.pageRows.map((r, i) => (
+                <TableRow key={r.id} hover>
+                  <RowNoCell n={firstNo + i + 1} />
+                  <TableCell><AgencyCell r={r} /></TableCell>
+                  <TableCell><SellersCell r={r} /></TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.visits} label={`visits to ${r.name}`} onClick={() => ctx.openRecords(r, 'visits')} /></TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.calls} label={`calls and texts with ${r.name}`} onClick={() => ctx.openRecords(r, 'calls')} /></TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.customers} label={`customers brought by ${r.name}`} onClick={() => ctx.openRecords(r, 'customers')} /></TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.visitedUs} label={`visits of ${r.name} to us`} onClick={() => ctx.openRecords(r, 'visitedUs')} /></TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.units} label={`units sold by ${r.name}`} onClick={() => ctx.openRecords(r, 'units')} /></TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    {r.lastContact ? (
+                      <>
+                        <Typography variant="body2">{formatDate(r.lastContact.date)}</Typography>
+                        <Typography variant="caption" color={r.daysSinceContact !== null && r.daysSinceContact >= 30 ? 'error.main' : 'text.secondary'}>
+                          {daysAgo(r.daysSinceContact)}, {CONTACT_WORDS[r.lastContact.kind]}
+                        </Typography>
+                      </>
+                    ) : <Typography variant="caption" color="error.main">No contact recorded</Typography>}
+                  </TableCell>
+                  <TableCell><ScoreCell r={r} onSheet={ctx.openSheet} /></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+        <TablePager {...pg.pager} />
+      </Paper>
+
+      <SellerSection data={data} onSeller={(s) => { setSeller(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+    </>
+  );
+}
+
+function Findings({ findings }: { findings: Finding[] }) {
+  if (!findings.length) return <Empty>Nothing stands out in this period: no agency falling or rising sharply, none gone quiet after selling, no top agency without a seller.</Empty>;
+  return (
+    <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)' } }}>
+      {findings.map((f) => <FindingList key={f.key} f={f} />)}
+    </Box>
+  );
+}
+
+function FindingList({ f }: { f: Finding }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? f.items : f.items.slice(0, 3);
+  const color = f.tone === 'warning' ? 'warning.main' : f.tone === 'success' ? 'success.main' : 'info.main';
+  return (
+    <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5, borderLeft: '4px solid', borderLeftColor: color }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1}>
+        <Stack direction="row" gap={0.75} alignItems="center">
+          <TipsAndUpdatesRoundedIcon fontSize="small" sx={{ color }} />
+          <Typography fontWeight={700}>{f.title}</Typography>
+        </Stack>
+        <Chip size="small" label={num(f.total)} sx={{ fontWeight: 700 }} />
+      </Stack>
+      <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.25 }}>{f.rule}</Typography>
+      <Stack spacing={0.75} sx={{ mt: 1 }}>
+        {shown.map((i) => (
+          <Box key={i.agencyId}>
+            <Link component={RouterLink} to={`/agencies/${i.agencyId}`} underline="hover" fontWeight={600}>{i.name}</Link>
+            <Typography component="span" variant="caption" color="text.secondary"> {i.code}</Typography>
+            <Typography variant="body2" color="text.secondary">{i.detail}</Typography>
+          </Box>
+        ))}
+      </Stack>
+      {f.items.length > 3 && <Button size="small" onClick={() => setAll((a) => !a)} sx={{ mt: 0.5 }}>{all ? 'Show fewer' : `Show all ${f.items.length}`}</Button>}
+      {f.total > f.items.length && (
+        <Typography variant="caption" color="text.secondary" component="p">The first {f.items.length} of {num(f.total)} are listed; search the ranking for the rest.</Typography>
+      )}
+    </Paper>
+  );
+}
+
+type SellerBy = 'units' | 'customers' | 'visits' | 'calls' | 'avgScore';
+const SELLER_BY: Record<SellerBy, string> = { units: 'Units sold', customers: 'Customers brought', visits: 'Visits we made', calls: 'Calls and texts', avgScore: 'Average score' };
+
+function SellerSection({ data, onSeller }: { data: Overview; onSeller: (s: SellerPerformance) => void }) {
+  const theme = useTheme();
+  const [by, setBy] = useState<SellerBy>('units');
+  const sellers = useMemo(() => [...data.sellers].sort((a, b) => b[by] - a[by] || b.units - a.units || b.visits - a.visits || a.name.localeCompare(b.name)), [data.sellers, by]);
+  const chart = sellers.slice(0, 8).map((s) => ({ name: s.name, visits: s.visits, calls: s.calls, customers: s.customers, units: s.units }));
+  const series: { key: ActivityPart; label: string; color: string }[] = [
+    { key: 'visits', label: 'Visits we made', color: theme.palette.primary.main },
+    { key: 'calls', label: 'Calls and texts', color: '#7C3AED' },
+    { key: 'customers', label: 'Customers brought', color: theme.palette.success.main },
+    { key: 'units', label: 'Units sold', color: theme.palette.warning.main },
+  ];
+  return (
+    <Section title="Seller performance" hint={data.basis.sellers}
+      right={(
+        <TextField select size="small" label="Rank by" value={by} onChange={(e) => setBy(e.target.value as SellerBy)} sx={{ minWidth: 170 }}>
+          {(Object.keys(SELLER_BY) as SellerBy[]).map((k) => <MenuItem key={k} value={k}>{SELLER_BY[k]}</MenuItem>)}
+        </TextField>
+      )}>
+      {!sellers.length ? <Empty>No agency is assigned to a seller.</Empty> : (
+        <>
+          <Box sx={{ height: 260, mb: 2 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chart} margin={{ top: 8, right: 8, bottom: 0, left: -20 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 11 }} interval={0} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                <ReTip />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                {series.map((s, i) => <Bar key={s.key} {...motionProps(i)} dataKey={s.key} name={s.label} fill={s.color} radius={[3, 3, 0, 0]} />)}
+              </BarChart>
+            </ResponsiveContainer>
+          </Box>
+          <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+            <Table size="small">
+              <TableHead>
+                <TableRow sx={{ bgcolor: 'action.hover' }}>
+                  <RowNoHead />
+                  {head('Seller')}
+                  {head('Agencies', 'right', 'Click to see their agencies in the ranking above')}
+                  {head('Visits we made', 'right')}
+                  {head('Calls and texts', 'right')}
+                  {head('Customers brought', 'right')}
+                  {head('Units sold', 'right')}
+                  {head('Sales value', 'right')}
+                  {head('Average score', 'right')}
+                  {head('Grades')}
+                  {head('No contact 30+ days', 'right', 'Their agencies with no contact of any kind for 30 days or more, or never')}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {sellers.map((s, i) => (
+                  <TableRow key={s.employeeId} hover>
+                    <RowNoCell n={i + 1} />
+                    <TableCell><StaffName name={s.name} employeeId={s.employeeId} userId={s.userId} bold /></TableCell>
+                    <TableCell align="right"><CellNumber n={s.agencies} label={`the agencies of ${s.name}`} onClick={() => onSeller(s)} /></TableCell>
+                    <TableCell align="right">{num(s.visits)}</TableCell>
+                    <TableCell align="right">{num(s.calls)}</TableCell>
+                    <TableCell align="right">{num(s.customers)}</TableCell>
+                    <TableCell align="right">{num(s.units)}</TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(s.salesValue)}</TableCell>
+                    <TableCell align="right">{s.avgScore}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      {GRADES.filter((g) => s.grades[g]).map((g) => (
+                        <Chip key={g} size="small" label={`${g} ${s.grades[g]}`} sx={{ mr: 0.5, bgcolor: GRADE_COLOR[g], color: '#fff', fontWeight: 700, height: 20 }} />
+                      ))}
+                    </TableCell>
+                    <TableCell align="right" sx={{ color: s.quiet ? 'error.main' : undefined }}>{num(s.quiet)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+          {data.unassignedAgencies > 0 && (
+            <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
+              {num(data.unassignedAgencies)} agenc{data.unassignedAgencies === 1 ? 'y has' : 'ies have'} no seller assigned and {data.unassignedAgencies === 1 ? 'is' : 'are'} in nobody's row.
+            </Typography>
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
+// ── Score List ──────────────────────────────────────────────────────────────
+
+const TAG_FILTERS: ActivityTag[] = ['call', 'message', 'brought_customer', 'sold', 'plan', 'visit', 'visited_us'];
+
+function ListTab({ ctx }: { ctx: Ctx }) {
+  const { data, rows } = ctx;
+  const [query, setQuery] = useState('');
+  const [tags, setTags] = useState<ActivityTag[]>([]);
+  const [grades, setGrades] = useState<Grade[]>([]);
+  const [howOpen, setHowOpen] = useState(false);
+  const list = useMemo(
+    () => rankBy(filterRows(rows, { query, tags, grades }, data.tagLabels), TAB_ORDER.list.first, TAB_ORDER.list.then),
+    [rows, query, tags, grades, data.tagLabels],
+  );
+  const pg = usePagination(list, 'agency-scores-list');
+  const firstNo = pg.pager.page * pg.pager.rowsPerPage;
+  const clear = () => { setQuery(''); setTags([]); setGrades([]); };
+  const flip = <T,>(xs: T[], x: T) => (xs.includes(x) ? xs.filter((y) => y !== x) : [...xs, x]);
+  const w = data.explained.weights;
+
+  useRegisterExport({
+    title: `Score List - ${ctx.periodText}`,
+    columns: ['No.', 'Agency', 'Code', 'Activity', 'Visits', 'Visit points', 'Calls', 'Call points', 'Customers', 'Customer points', 'Units', 'Unit points', 'Growth points', 'Risk', 'Risk points', 'Score', 'Grade'],
+    rows: list.map((r, i) => [
+      i + 1, r.name, r.code, r.tags.map((t) => data.tagLabels[t] ?? t).join(', '),
+      r.figures.visits, r.score.parts.visits ?? 0, r.figures.calls, r.score.parts.calls ?? 0, r.figures.customers, r.score.parts.customers ?? 0,
+      r.figures.units, r.score.parts.units ?? 0, r.score.parts.growth ?? 'not measured', `${r.score.risk.label} ${r.score.risk.level}`, r.score.parts.risk ?? 0,
+      r.score.total, r.score.grade,
+    ]),
+  }, [list]);
+
+  const part = (r: ScoreRow, p: ActivityPart, kind: RecordKind) => (
+    <TableCell align="right">
+      <CellNumber n={r.figures[p]} label={`${RECORD_LABELS[kind].toLowerCase()} of ${r.name}`} onClick={() => ctx.openRecords(r, kind)} />
+      <Typography variant="caption" color="text.secondary" component="div" sx={{ whiteSpace: 'nowrap' }}>{fmtNum(r.score.parts[p] ?? 0)} / {w[p]}</Typography>
+    </TableCell>
+  );
+
+  const COLS = 11;
+  return (
+    <>
+      <Box sx={{ mb: 2 }}>
+        <Grid min={130}>
+          {GRADES.map((g) => (
+            <Fig key={g} label={`Grade ${g}`} value={data.totals.grades[g] ?? 0} tone={GRADE_COLOR[g]} active={grades.includes(g)}
+              onClick={() => setGrades((xs) => flip(xs, g))} />
+          ))}
+        </Grid>
+      </Box>
+
+      <Paper variant="outlined" sx={{ p: 1.5, mb: 2, borderRadius: 2 }}>
+        <Button size="small" startIcon={<CalculateRoundedIcon />} onClick={() => setHowOpen((o) => !o)} aria-expanded={howOpen}>
+          {howOpen ? 'Hide how the score is worked out' : 'How the score is worked out'}
+        </Button>
+        <Collapse in={howOpen}>
+          <Box component="ul" sx={{ m: 0, mt: 1, pl: 3 }}>
+            {data.explained.lines.map((l) => <Typography component="li" variant="body2" key={l} sx={{ mb: 0.5 }}>{l}</Typography>)}
+          </Box>
+          <Typography variant="body2" sx={{ mt: 1 }}>
+            For {ctx.periodText} ({fmtNum(data.periodMonths, 2)} month{data.periodMonths === 1 ? '' : 's'}) the targets are {data.periodTargets.visits} visits,
+            {' '}{data.periodTargets.calls} calls or texts, {data.periodTargets.customers} customers and {data.periodTargets.units} unit{data.periodTargets.units === 1 ? '' : 's'}.
+            Click a score to see its sum.
+          </Typography>
+        </Collapse>
+      </Paper>
+
+      <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+        <Toolbar count={list.length} total={rows.length} exportId="agency-score-table" exportName="agency-score-list" title={`Score List - ${ctx.periodText}`}>
+          <SearchField value={query} onChange={setQuery} placeholder="Search agency name or keywords" width="min(320px, 100%)" />
+          <Stack direction="row" gap={0.5} flexWrap="wrap" useFlexGap role="group" aria-label="Activity">
+            {TAG_FILTERS.map((t) => {
+              const on = tags.includes(t);
+              return (
+                <Chip key={t} size="small" clickable label={data.tagLabels[t] ?? t} color={on ? TAG_COLOR[t] : 'default'} variant={on ? 'filled' : 'outlined'}
+                  aria-pressed={on} onClick={() => setTags((xs) => flip(xs, t))} />
+              );
+            })}
+          </Stack>
+          {(tags.length > 0 || grades.length > 0) && <Button size="small" onClick={() => { setTags([]); setGrades([]); }}>Clear filters</Button>}
+        </Toolbar>
+        <TableContainer>
+          <Table id="agency-score-table" size="small" sx={{ '& td': { verticalAlign: 'top' } }}>
+            <TableHead>
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
+                <RowNoHead />
+                {head('Agency')}
+                {head('Activity', undefined, 'From the sellers\' records in the period: a visit, a call, a message, an open plan, a customer brought, a sale, a visit to us')}
+                {head(`Visits (${w.visits})`, 'right', data.basis.visits)}
+                {head(`Calls (${w.calls})`, 'right', data.basis.calls)}
+                {head(`Customers (${w.customers})`, 'right', data.basis.customers)}
+                {head(`Units (${w.units})`, 'right', data.basis.units)}
+                {head(data.previousPeriod ? `Growth (${w.growth})` : 'Growth', undefined, data.previousPeriod ? `Against ${data.previousPeriod.label}` : 'Not measured for All years')}
+                {head(`Risk (${w.risk})`)}
+                {head('Score')}
+                {head('Seller')}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {!list.length ? <NothingRow cols={COLS} query={query} onClear={clear} /> : pg.pageRows.map((r, i) => (
+                <TableRow key={r.id} hover>
+                  <RowNoCell n={firstNo + i + 1} />
+                  <TableCell><AgencyCell r={r} /></TableCell>
+                  <TableCell sx={{ maxWidth: 220 }}>
+                    {r.tags.length ? (
+                      <Stack direction="row" gap={0.5} flexWrap="wrap" useFlexGap>
+                        {r.tags.map((t) => <Chip key={t} size="small" label={data.tagLabels[t] ?? t} color={TAG_COLOR[t]} variant="outlined" sx={{ height: 20 }} />)}
+                      </Stack>
+                    ) : <Typography variant="caption" color="text.disabled">Nothing in the period</Typography>}
+                  </TableCell>
+                  {part(r, 'visits', 'visits')}
+                  {part(r, 'calls', 'calls')}
+                  {part(r, 'customers', 'customers')}
+                  {part(r, 'units', 'units')}
+                  <TableCell>
+                    {r.score.growth.status === 'not_measured'
+                      ? <Typography variant="caption" color="text.secondary">Not measured</Typography>
+                      : <DeltaChip now={r.score.growth.current} before={r.score.growth.previous} good="up" comparedLabel={data.previousPeriod?.label} dense />}
+                    <Typography variant="caption" color="text.secondary" component="div">
+                      {r.score.parts.growth === null ? 'left out' : `${fmtNum(r.score.parts.growth)} / ${w.growth}`}
+                    </Typography>
+                  </TableCell>
+                  <TableCell>
+                    <Tooltip title={r.score.risk.reasons.length ? r.score.risk.reasons.map((x) => `${x.text} (+${x.points})`).join(' · ') : 'Nothing raised the risk'}>
+                      <Chip size="small" variant="outlined" label={`${r.score.risk.label} ${r.score.risk.level}`}
+                        color={r.score.risk.label === 'High' ? 'error' : r.score.risk.label === 'Medium' ? 'warning' : 'success'} />
+                    </Tooltip>
+                    <Typography variant="caption" color="text.secondary" component="div">{fmtNum(r.score.parts.risk ?? 0)} / {w.risk}</Typography>
+                  </TableCell>
+                  <TableCell><ScoreCell r={r} onSheet={ctx.openSheet} /></TableCell>
+                  <TableCell><SellersCell r={r} /></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+        <TablePager {...pg.pager} />
+      </Paper>
+    </>
+  );
+}
+
+// ── The records behind a number ─────────────────────────────────────────────
+
+function RecordsDialog({ open, params, periodText, onClose }: {
+  open: { row: ScoreRow; kind: RecordKind } | null; params: Record<string, string>; periodText: string; onClose: () => void;
+}) {
+  const nav = useNavigate();
+  const [answer, setAnswer] = useState<RecordsAnswer | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const paramsKey = JSON.stringify(params);
+  const ask = useCallback(() => {
+    if (!open) return () => {};
+    let alive = true;
+    setAnswer(null); setError(''); setLoading(true);
+    api.get<RecordsAnswer>('/agency-scores/records', { params: { agencyId: open.row.id, kind: open.kind, ...JSON.parse(paramsKey) } })
+      .then((r) => { if (alive) setAnswer(r.data); })
+      .catch((e) => { if (alive) setError(errMsg(e)); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [open, paramsKey]);
+  useEffect(() => ask(), [ask]);
+
+  const no = useMemo(() => new Map((answer?.rows ?? []).map((r, i) => [r, i + 1])), [answer]);
+  const kind = open?.kind;
+  const basis = kind && answer ? answer.basis[kind] : '';
+  const units = kind === 'units' ? (answer?.rows ?? []).reduce((n, r) => n + (r.units ?? 1), 0) : 0;
+
+  return (
+    <Dialog open={!!open} onClose={onClose} maxWidth="lg" fullWidth>
+      <DialogTitle sx={{ pr: 6 }}>
+        {open ? `${open.row.name}: ${RECORD_LABELS[open.kind]}` : ''}
+        <Typography variant="body2" color="text.secondary">
+          {periodText}
+          {answer ? ` · ${num(answer.rows.length)} record${answer.rows.length === 1 ? '' : 's'}${kind === 'units' ? `, ${num(units)} unit${units === 1 ? '' : 's'}` : ''}` : ''}
+        </Typography>
+        <IconButton aria-label="Close" onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        {basis && <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>What is counted: {basis}</Typography>}
+        {loading && <LinearProgress />}
+        {error && <LoadError what="the records" error={error} compact onRetry={() => ask()} />}
+        {answer?.truncated && <Alert severity="info" sx={{ mb: 1 }}>Only the newest {num(answer.rows.length)} are listed. Choose a shorter period to see the rest.</Alert>}
+        {answer && (
+          <RowsTable
+            rows={answer.rows}
+            max={100}
+            empty="No records behind this figure in the period."
+            search={{ placeholder: 'Search these records', fields: (r) => [r.type, r.title, r.detail, r.outcome, r.date, ...r.who.map((p) => p.name)] }}
+            onRow={(r) => { const to = recordLink(r); if (to) nav(to); }}
+            cols={[
+              { label: 'No.', w: '1px', align: 'right', render: (r) => <Typography variant="body2" color="text.secondary">{no.get(r)}</Typography> },
+              { label: 'Date', render: (r) => <Box sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.date)}{r.time && <Typography variant="caption" color="text.secondary" component="div">{r.time}</Typography>}</Box> },
+              { label: 'Who', render: (r) => <StaffNames people={r.who} /> },
+              { label: 'Type', render: (r) => r.type },
+              {
+                label: 'What', render: (r) => (
+                  <Box sx={{ maxWidth: 420 }}>
+                    <Typography variant="body2" fontWeight={600}>{r.title}</Typography>
+                    {r.detail && <Typography variant="caption" color="text.secondary" component="div">{r.detail}</Typography>}
+                  </Box>
+                ),
+              },
+              { label: 'Outcome', render: (r) => r.outcome ?? '—' },
+              ...(kind === 'units' ? [{ label: 'Units', align: 'right' as const, render: (r: RecordsAnswer['rows'][number]) => num(r.units ?? 1) }] : []),
+            ]}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── The score, worked out ───────────────────────────────────────────────────
+
+function ScoreSheetDialog({ row, data, periodText, onClose, onRecords }: {
+  row: ScoreRow; data: Overview; periodText: string; onClose: () => void; onRecords: (kind: RecordKind) => void;
+}) {
+  const s = scoreSheet(row, data);
+  return (
+    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle sx={{ pr: 6 }}>
+        {row.name}: score {s.total}, grade {s.grade}
+        <Typography variant="body2" color="text.secondary">{periodText}. Each part is worked out from the figure beside it; a figure opens its records.</Typography>
+        <IconButton aria-label="Close" onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        <TableContainer>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                {head('Part')}
+                {head('Figure')}
+                {head('Working')}
+                {head('Points', 'right')}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {s.lines.map((l) => (
+                <TableRow key={l.part}>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    <Typography variant="body2" fontWeight={600}>{l.label}</Typography>
+                    <Typography variant="caption" color="text.secondary">up to {l.weight}</Typography>
+                  </TableCell>
+                  <TableCell>
+                    {l.kind && l.count
+                      ? <Link component="button" type="button" underline="hover" onClick={() => onRecords(l.kind as RecordKind)} sx={{ textAlign: 'left' }}>{l.figure}</Link>
+                      : <Typography variant="body2">{l.figure}</Typography>}
+                  </TableCell>
+                  <TableCell><Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: 13 }}>{l.working}</Typography></TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700 }}>{l.points === null ? 'left out' : `${fmtNum(l.points)} / ${l.weight}`}</TableCell>
+                </TableRow>
+              ))}
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
+                <TableCell><Typography variant="body2" fontWeight={800}>Score</Typography></TableCell>
+                <TableCell />
+                <TableCell><Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: 13 }}>{s.totalWorking}</Typography></TableCell>
+                <TableCell align="right" sx={{ fontWeight: 800, fontSize: 18 }}>{s.total}</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableCell><Typography variant="body2" fontWeight={800}>Grade</Typography></TableCell>
+                <TableCell />
+                <TableCell><Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: 13 }}>{s.gradeWorking}</Typography></TableCell>
+                <TableCell align="right"><GradeChip grade={s.grade} /></TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </DialogContent>
+    </Dialog>
   );
 }

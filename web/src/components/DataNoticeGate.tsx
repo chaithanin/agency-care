@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Typography,
+  Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Typography,
 } from '@mui/material';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -31,14 +31,17 @@ import {
  */
 
 /**
- * The words, exactly as the owner wrote them.
+ * The words, exactly as the owner wrote them, in Thai and then in English (owner, 2026-12-11:
+ * "ขอเป็น 2 ภาษา" - in two languages).
  *
  * Thai on purpose. CONTRIBUTING.md keeps the interface in English, but this is a legal warning
  * worded by the owner and it must read the same for everybody, so `translate="no"` keeps Google
- * Translate (GoogleTranslate.tsx) from rewriting it. Change NOTICE_VERSION with the words.
+ * Translate (GoogleTranslate.tsx) from rewriting either language. Change NOTICE_VERSION with the words.
  */
 const TITLE = '⚠️ คำเตือน: ข้อมูลเป็นทรัพย์สินของบริษัท';
 const BODY = 'ข้อมูลทั้งหมดในระบบนี้ถือเป็นทรัพย์สินของบริษัท ห้ามคัดลอก ดาวน์โหลด ส่งออก เผยแพร่ หรือส่งต่อให้บุคคลภายนอกโดยไม่ได้รับอนุญาต หากฝ่าฝืนนโยบาย บริษัทจะดำเนินการทางวินัยและดำเนินคดีตามกฎหมายอย่างถึงที่สุด';
+const TITLE_EN = 'Warning: All data is company property';
+const BODY_EN = 'All data in this system is the property of the company. Copying, downloading, exporting, publishing or passing it on to any outside party without permission is prohibited. Any breach of this policy will result in disciplinary action and legal proceedings to the fullest extent of the law.';
 const ACCEPT = 'รับทราบและยอมรับ (Acknowledge & Accept)';
 
 /** How soon to try again after the server could not be reached. */
@@ -88,12 +91,19 @@ function DataNoticeDialog({ open, busy, onAccept }: { open: boolean; busy: boole
         id="data-notice-title"
         sx={{ fontWeight: 700, fontSize: { xs: 18, sm: 21 }, lineHeight: 1.45, color: 'error.main', overflowWrap: 'anywhere' }}
       >
-        {TITLE}
+        <Box component="span" lang="th" sx={{ display: 'block' }}>{TITLE}</Box>
+        <Box component="span" lang="en" sx={{ display: 'block', fontSize: { xs: 16, sm: 18 }, mt: 0.25 }}>{TITLE_EN}</Box>
       </DialogTitle>
       <DialogContent>
-        <Typography id="data-notice-body" sx={{ fontSize: { xs: 15, sm: 16 }, lineHeight: 1.85, overflowWrap: 'anywhere' }}>
-          {BODY}
-        </Typography>
+        <Box id="data-notice-body">
+          <Typography lang="th" sx={{ fontSize: { xs: 15, sm: 16 }, lineHeight: 1.85, overflowWrap: 'anywhere' }}>
+            {BODY}
+          </Typography>
+          <Divider sx={{ my: 1.5 }} />
+          <Typography lang="en" sx={{ fontSize: { xs: 15, sm: 16 }, lineHeight: 1.75, overflowWrap: 'anywhere' }}>
+            {BODY_EN}
+          </Typography>
+        </Box>
       </DialogContent>
       <DialogActions sx={{ px: { xs: 2, sm: 3 }, pb: { xs: 2, sm: 3 }, pt: 1 }}>
         <Button

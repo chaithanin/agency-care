@@ -133,10 +133,11 @@ const QUICK_MANAGER = [
   { icon: PersonIcon, label: 'Customer', to: '/customers' }, { icon: TaskAltIcon, label: 'Task', to: '/tasks?tab=tasks' },
   { icon: EmailIcon, label: 'Notifications', to: '/notification-center' }, { icon: TodayIcon, label: 'Appointment', to: '/appointments' },
 ];
-// Sales quick actions — only the menus sales can access (RBAC)
+// Sales quick actions — only the menus sales can access (RBAC). Booking became management's on
+// 2026-12-09, so its place is the seller's own deals, on the Leads board.
 const QUICK_SALES = [
   { icon: EventIcon, label: 'Office Visits', to: '/my-visits' }, { icon: TodayIcon, label: 'Appointment', to: '/appointments' },
-  { icon: ReceiptIcon, label: 'Booking', to: '/bookings' }, { icon: TaskAltIcon, label: 'Task', to: '/tasks?tab=tasks' },
+  { icon: HandshakeIcon, label: 'Leads', to: '/deals' }, { icon: TaskAltIcon, label: 'Task', to: '/tasks?tab=tasks' },
   { icon: PersonIcon, label: 'Customer', to: '/customers' }, { icon: PaymentsIcon, label: 'Expense', to: '/expenses' },
   { icon: EmailIcon, label: 'Notifications', to: '/notifications' },
 ];

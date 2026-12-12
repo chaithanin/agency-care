@@ -11,6 +11,7 @@ import EventBusyIcon from '@mui/icons-material/EventBusy';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import { errMsg } from '../api/client';
 import { Holding, HoldingQuery, HoldingSummary, holdings } from '../api/holdings';
+import { RowNoCell, RowNoHead } from '../components/RowNo';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -262,6 +263,7 @@ export default function HoldingUnitsPage({ embedded = false }: { embedded?: bool
           <Table size="small">
             <TableHead>
               <TableRow>
+                <RowNoHead />
                 {['Holding ID', 'Project', 'Building', 'Room', 'Size', 'Buyer', 'Phone', 'Seller',
                   'Closer', 'Agency', 'Agent', 'Amount', 'Refundable', 'Start', 'Expiry',
                   'Days left', 'Status', 'Refund', 'Manager', 'Updated'].map((h) => (
@@ -270,8 +272,9 @@ export default function HoldingUnitsPage({ embedded = false }: { embedded?: bool
               </TableRow>
             </TableHead>
             <TableBody>
-              {pg.pageRows.map((r) => (
+              {pg.pageRows.map((r, i) => (
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpen(r)}>
+                  <RowNoCell n={pg.pager.page * pg.pager.rowsPerPage + i + 1} />
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.holdingNo}</TableCell>
                   <TableCell>{r.project}</TableCell>
                   <TableCell>{r.building ?? '—'}</TableCell>

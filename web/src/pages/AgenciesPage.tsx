@@ -70,6 +70,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import AgencyQuickActions from '../components/agency/AgencyQuickActions';
 import { useAuth } from '../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
+import { ASSIGNEE_POSITIONS, assigneeChoices, managesAssignments, mayAssignAgencies } from '../auth/assignmentAccess';
 import { useRealtime } from '../realtime/realtime';
 
 /** ค่าพิเศษของฟิลเตอร์ Seller = agency ที่ยังไม่ได้ assign ใครเลย */
@@ -630,6 +631,20 @@ export default function AgenciesPage() {
   // assign dialog
   const [assignFor, setAssignFor] = useState<Agency | null>(null);
   const [assignEmp, setAssignEmp] = useState('');
+  /**
+   * Giving an agency to a seller and taking one off (owner, 2026-12-11 - auth/assignmentAccess.ts):
+   * offered only to those the server lets assign. A non-manager picks from active sellers and never
+   * themselves; the server refuses the rest - an agency that is not theirs - and says why.
+   */
+  const canAssign = mayAssignAgencies(user);
+  const managesSellers = managesAssignments(user);
+  const [sellerOpts, setSellerOpts] = useState<EmpOpt[]>([]);
+  useEffect(() => {
+    if (!canAssign || managesSellers) return;
+    api.get<EmpOpt[]>('/employees/options', { params: { position: ASSIGNEE_POSITIONS } })
+      .then((r) => setSellerOpts(r.data ?? [])).catch(() => {});
+  }, [canAssign, managesSellers]);
+  const assignPeople = managesSellers ? employees : assigneeChoices(user, sellerOpts);
 
   // GPS dialog
   const [gpsFor, setGpsFor] = useState<Agency | null>(null);
@@ -1135,7 +1150,7 @@ export default function AgenciesPage() {
                       <Typography variant="caption"><b>{t('ag.assignedSeller')}:</b></Typography>
                       {a.assignments?.length
                         ? (a.assignments ?? []).filter((x) => x.employee).map((x) => (
-                            <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={x.employee.name} onDelete={() => doUnassign(a.id, x.employee.id)} />
+                            <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={x.employee.name} onDelete={canAssign ? () => doUnassign(a.id, x.employee.id) : undefined} />
                           ))
                         : <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>}
                     </Stack>
@@ -1185,9 +1200,11 @@ export default function AgenciesPage() {
                         <MonetizationOnIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
-                    <Button size="small" onClick={() => { setAssignFor(a); setAssignEmp(''); }}>
-                      {t('ag.addSeller')}
-                    </Button>
+                    {canAssign && (
+                      <Button size="small" onClick={() => { setAssignFor(a); setAssignEmp(''); }}>
+                        {t('ag.addSeller')}
+                      </Button>
+                    )}
                     <Tooltip title="Create Task / Workflow">
                       <IconButton size="small" color="primary" aria-label="Create Task / Workflow" onClick={() => setWorkflowFor(a)}>
                         <AccountTreeIcon fontSize="small" />
@@ -1324,7 +1341,7 @@ export default function AgenciesPage() {
                       <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                         {(a.assignments ?? []).filter((x) => x.employee).map((x) => (
                           <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={x.employee.name}
-                            onDelete={() => doUnassign(a.id, x.employee.id)} />
+                            onDelete={canAssign ? () => doUnassign(a.id, x.employee.id) : undefined} />
                         ))}
                       </Stack>
                     ) : (
@@ -1476,7 +1493,7 @@ export default function AgenciesPage() {
         <DialogContent>
           <TextField select label={t('ag.selectSeller')} value={assignEmp}
             onChange={(e) => setAssignEmp(e.target.value)} fullWidth sx={{ mt: 1 }}>
-            {employees.map((e) => (
+            {assignPeople.map((e) => (
               <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>
             ))}
           </TextField>

@@ -81,6 +81,9 @@ describe('what is known about a lead', () => {
     expect(assignedText({ how: 'automatic', by: 'Zoho', at: null })).toBe('Automatic, from Zoho');
     expect(assignedText({ how: 'by_person', by: 'Daniel', at: null })).toBe('Manual, by Daniel');
     expect(assignedText({ how: 'nobody', by: null, at: null })).toBe('Not assigned to a seller yet');
+    // the online-lead rules (2026-12-10): on arrival nobody's name; a proposal applied by a manager names them
+    expect(assignedText({ how: 'automatic', by: null, at: null, rule: 'Russian-speaking' })).toBe('Automatic, by the online rules');
+    expect(assignedText({ how: 'automatic', by: 'Nina', at: null, rule: 'Russian-speaking' })).toBe('Automatic, applied by Nina');
     expect(words(brief())).toContain(NOT_RECORDED);
     expect(words(brief())).toContain('Not contacted yet');
   });

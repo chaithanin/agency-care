@@ -23,6 +23,8 @@ const EMP: Record<string, { id: string; userId: string; name: string }> = {
   'u-cat': { id: 'e-cat', userId: 'u-cat', name: 'Cat' },
 };
 const ROLE: Record<string, string> = { 'u-ann': 'manager', 'u-ben': 'sales', 'u-cat': 'sales' };
+/** A task about a customer has its follow-up day and time (task-due.rules.ts). */
+const WHEN = { dueDate: '2099-01-15', dueTime: '10:00' };
 
 function world() {
   const tasks: any[] = [];
@@ -156,7 +158,7 @@ describe('from the employee chat', () => {
 describe("from a customer's WhatsApp message", () => {
   it('it is about the customer the message belongs to, whatever the body says', async () => {
     const w = world();
-    const t: any = await w.whatsapp.makeTask(ANN, 'w1', { title: 'Arrange the visit', customerLeadId: 'somebody-else', customerName: 'X' } as never);
+    const t: any = await w.whatsapp.makeTask(ANN, 'w1', { title: 'Arrange the visit', customerLeadId: 'somebody-else', customerName: 'X', ...WHEN } as never);
     expect(t).toMatchObject({ customerLeadId: 'lead1', customerName: 'Somchai', sourceType: 'wa_message', sourceId: 'w1' });
     expect((await w.whatsapp.thread('66812345678', { id: 'u-ann' })).messages[0].task).toEqual({ id: 't1', status: 'pending', canOpen: true });
   });
@@ -172,7 +174,9 @@ describe("from a customer's WhatsApp message", () => {
     await expect(make(false).whatsappTask('lead1', 'w1', { title: 'x' } as never, BEN)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(make(false).customerTasks('lead1', BEN)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(make(true).whatsappTask('lead2', 'w1', { title: 'x' } as never, BEN)).rejects.toBeInstanceOf(NotFoundException);
-    await make(true).whatsappTask('lead1', 'w1', { title: 'x' } as never, BEN);
+    // a task about a customer is a follow-up: no day and time, no task (owner, 2026-12-09, 53.jpg)
+    await expect(make(true).whatsappTask('lead1', 'w1', { title: 'x' } as never, BEN)).rejects.toBeInstanceOf(BadRequestException);
+    await make(true).whatsappTask('lead1', 'w1', { title: 'x', ...WHEN } as never, BEN);
     const rows = await make(true).customerTasks('lead1', BEN);
     expect(rows).toEqual([expect.objectContaining({ id: 't1', title: 'x', people: ['Ben'], canOpen: true })]);
   });

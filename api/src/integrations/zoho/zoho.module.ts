@@ -4,6 +4,7 @@ import { ZohoController } from './zoho.controller';
 import { ZohoService } from './zoho.service';
 import { ZohoImportService } from './zoho-import.service';
 import { ZohoSyncService } from './zoho-sync.service';
+import { OnlineArrivalModule } from '../../online-sale/online-arrival';
 
 /**
  * Zoho CRM: the read-only connection, the import (stages 1–2), the activity history and the
@@ -11,7 +12,7 @@ import { ZohoSyncService } from './zoho-sync.service';
  * AuditService is global.
  */
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, OnlineArrivalModule],
   controllers: [ZohoController],
   providers: [ZohoService, ZohoImportService, ZohoSyncService],
   exports: [ZohoService, ZohoImportService, ZohoSyncService],

@@ -11,6 +11,7 @@ import { DealsService } from '../deals/deals.service';
 import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { WorkflowService } from '../automation/automation.service';
 import { describeError } from '../common/swallow';
+import { keepReport, withoutReport } from '../deals/online-follow-up.rules';
 import { CatchCron } from '../common/catch-cron';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { TagService } from '../tag/tag.service';
@@ -917,7 +918,12 @@ export class CustomerLeadService {
     throw new ForbiddenException(NOT_YOUR_CUSTOMER);
   }
 
-  async update(id: string, dto: any, user?: EditUser) {
+  /**
+   * `assign.rule`: the online-lead rules gave the seller (2026-12-10, online-sale/lead-rules.rules.ts).
+   * It goes into the `assign` entry beside "A → B", which is how the lead later reads "Automatic, by the
+   * online rules" and not "Manual" (lead-brief.ts assignedOf).
+   */
+  async update(id: string, dto: any, user?: EditUser, assign?: { rule: string; reason?: string | null }) {
     await this.assertLeadAccess(id, user);
     const userId = user?.id;
     // Reassignment tracking — capture the Sales/Closer assignment before the update so we can log
@@ -1039,13 +1045,28 @@ export class CustomerLeadService {
         const meta: Record<string, unknown> = {};
         if (salesChanged) meta.sales = `${names(bOwn)} → ${names(aOwn)}`;
         if (closerChanged) meta.closer = `${names(bClo)} → ${names(aClo)}`;
+        if (salesChanged && assign?.rule) {
+          meta.rule = assign.rule;
+          if (assign.reason) meta.ruleReason = assign.reason;
+        }
         void this.audit.log(userId, 'assign', 'customer_lead', id, meta);
         // ASSIGN-MULTI: keep the linked deals' single primary saleId/closerId in sync (= first assignee's User id).
         const dealData: Record<string, unknown> = {};
         if (salesChanged) dealData.saleId = aOwn[0] ? (uid.get(aOwn[0]) ?? null) : null;
         if (closerChanged) dealData.closerId = aClo[0] ? (uid.get(aClo[0]) ?? null) : null;
+        // the deals whose seller this changes: an online one starts its 3-day follow-up with the new seller
+        const newSeller = typeof dealData.saleId === 'string' ? dealData.saleId : null;
+        const moved = newSeller
+          ? await Promise.resolve()
+            .then(() => this.prisma.booking.findMany({ where: { leadId: id, deletedAt: null, OR: [{ saleId: null }, { saleId: { not: newSeller } }] }, select: { id: true } }))
+            .catch(() => [] as { id: string }[])
+          : [];
         if (Object.keys(dealData).length) {
           await this.prisma.booking.updateMany({ where: { leadId: id, deletedAt: null }, data: dealData }).catch(() => {});
+        }
+        if (moved?.length && userId) {
+          await this.deals?.startOnlinePlans?.({ id: userId } as never, moved.map((d) => d.id))
+            ?.catch((e: unknown) => this.logger.warn(`online follow-up plan of ${id} failed: ${describeError(e)}`));
         }
       }
     }
@@ -1112,7 +1133,8 @@ export class CustomerLeadService {
     const followUp = dto.data?.followUpDate || dto.dueDate;
     const rec = await this.prisma.customerRecord.create({
       data: {
-        customerLeadId, kind: dto.kind, data: dto.data ?? {}, status: dto.status,
+        // a follow-up report's ticks are written by its own route only (deals/online-follow-up.rules.ts)
+        customerLeadId, kind: dto.kind, data: withoutReport(dto.data ?? {}), status: dto.status,
         dueDate: dto.dueDate ? new Date(dto.dueDate) : (followUp ? new Date(followUp) : undefined), createdById: userId,
       },
     });
@@ -1143,10 +1165,14 @@ export class CustomerLeadService {
   async updateRecord(recordId: string, dto: { data?: any; status?: string; dueDate?: string }, user?: EditUser) {
     await this.assertRecordAccess(recordId, user);
     await this.assertCanModifyRecord(user);
+    // Correcting a note's words keeps the follow-up report it was saved with, and cannot write one.
+    const stored = dto.data !== undefined
+      ? await Promise.resolve().then(() => this.prisma.customerRecord.findUnique({ where: { id: recordId }, select: { data: true } })).catch(() => null)
+      : null;
     const updated = await this.prisma.customerRecord.update({
       where: { id: recordId },
       data: {
-        ...(dto.data !== undefined ? { data: dto.data } : {}),
+        ...(dto.data !== undefined ? { data: keepReport(dto.data, stored?.data) as never } : {}),
         ...(dto.status !== undefined ? { status: dto.status } : {}),
         ...(dto.dueDate !== undefined ? { dueDate: dto.dueDate ? new Date(dto.dueDate) : null } : {}),
         editedById: user?.id ?? null,

@@ -13,6 +13,11 @@
  *
  *   a plan           Call / Text, a visit to the agency, or one of the report types, once it was made
  *                    (common/activity-progress.ts), credited to its seller and everyone who attended
+ *   an appointment   one of the old U / V / C / B form, once it took place (completed or checked in):
+ *                    it ticks its letter on the Agency Matrix and makes no plan, so nothing else has it
+ *   a Matrix mark    V, U, B, C or L ticked done on the Agency Matrix by a person. A tick normally
+ *                    makes a plan as well (agency-matrix.service.ts `syncVisitPlan`) and is then that
+ *                    plan's twin; a tick with no plan behind it (every L, a sync that failed) is only here
  *   an office visit  an agency or a customer who came to us, credited to everyone it was assigned to
  *   a phone call     from the call log, connected, with a number that is on exactly one agency
  *   a deal           a move into or out of Holding / Reservation on the deal board
@@ -24,6 +29,7 @@
  *
  * Pure functions: the service reads, this file decides.
  */
+import { APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE, apptTypeToMatrix } from '../agency-matrix/matrix-letters.rules';
 import { isReportOnlyType, type ReportOnlyType } from '../common/report-types';
 import { searchWords } from '../common/written-report';
 import { sellerActivityBucket } from '../dashboard/seller-activity-split';
@@ -39,13 +45,13 @@ export type WorkKind = (typeof WORK_KINDS)[number];
 /** The words on the page, and what each number counts. */
 export const WORK_KIND_INFO: Record<WorkKind, { label: string; counts: string }> = {
   call_agency: { label: 'Call Agency', counts: 'Calls to an agency that a seller reported, and calls in the phone log that connected to an agency\'s number. A call that is in both is counted once.' },
-  text_agency: { label: 'Text Agency', counts: 'Messages to an agency that a seller reported.' },
-  call_or_text: { label: 'Call or Text', counts: 'Call / Text activities where nobody chose call or text.' },
-  visit_agency: { label: 'We Visit the Agency', counts: 'Visits to the agency\'s office that were made: checked in, reported or finished.' },
-  agency_visits_us: { label: 'Agency Visits Us', counts: 'Office visits by an agency, and Agency Visits Us reports. The same visit in both is counted once.' },
+  text_agency: { label: 'Text Agency', counts: 'Messages to an agency that a seller reported, and L (LINE) ticked on the Agency Matrix.' },
+  call_or_text: { label: 'Call or Text', counts: 'Call / Text activities where nobody chose call or text, C ticked on the Agency Matrix with no activity behind it, and appointments by phone or LINE that took place.' },
+  visit_agency: { label: 'We Visit the Agency', counts: 'Visits to the agency\'s office that were made: an activity checked in, reported or finished, an appointment to visit the agency that took place, or V ticked on the Agency Matrix. One visit recorded in more than one of them is counted once.' },
+  agency_visits_us: { label: 'Agency Visits Us', counts: 'Office visits by an agency, Agency Visits Us reports, showroom appointments that took place, and U ticked on the Agency Matrix. The same visit in more than one is counted once.' },
   agency_called_us: { label: 'Agency Called Us', counts: 'Agency Called Us reports, and incoming calls in the phone log that connected from an agency\'s number.' },
   agency_texted_us: { label: 'Agency Texted Us', counts: 'Agency Texted Us reports.' },
-  have_customer: { label: 'Have Customer', counts: 'A customer came: brought by an agency, or a new customer who came to the office directly.' },
+  have_customer: { label: 'Have Customer', counts: 'A customer came: brought by an agency, or a new customer who came to the office directly. Bring Customer appointments that took place and B ticked on the Agency Matrix count too, once.' },
   old_customer: { label: 'Old Customer', counts: 'A customer we already had came back, and Old Customer reports.' },
   orientation: { label: 'Orientation', counts: 'Project orientations, at our office or at the agency.' },
   new_agency: { label: 'New Agency', counts: 'A new agency met or visiting for the first time.' },
@@ -55,7 +61,7 @@ export const WORK_KIND_INFO: Record<WorkKind, { label: string; counts: string }>
   cancelled_sale: { label: 'Cancelled Sale', counts: 'Rooms Mango cancelled in the period.' },
 };
 
-export type WorkSource = 'plan' | 'office_visit' | 'phone' | 'deal' | 'booking' | 'mango';
+export type WorkSource = 'plan' | 'appointment' | 'matrix' | 'office_visit' | 'phone' | 'deal' | 'booking' | 'mango';
 
 export interface WorkItem {
   /** `source:record id`. */
@@ -153,15 +159,53 @@ export function dealKind(
   return was && !wonKeys.has(m.newStage) ? 'cancel_holding' : null;
 }
 
+/**
+ * The Matrix letters that are work: V, U, B, C and L, ticked done. P is a plan and proves nothing on
+ * its own (`syncVisitPlan` turns it into a visit plan that is still only a plan); E and O are none of
+ * the kinds asked for. A mark the appointment wrote is the appointment's, and the appointment is
+ * counted itself. The letter is read through `planKinds`, so a V is a visit exactly as a plan of
+ * action 'visit' is, and an L a text as a LINE follow-up is.
+ */
+export const MARK_WORK_LETTERS = ['visit', 'visit_us', 'bring_customer', 'call', 'line'] as const;
+
+export function markKinds(m: { activityType: string; status: string; note?: string | null }): WorkKind[] {
+  if (m.status !== 'done' || m.note === APPOINTMENT_MARK_NOTE) return [];
+  if (!(MARK_WORK_LETTERS as readonly string[]).includes(m.activityType)) return [];
+  return planKinds({ status: 'done', actionType: m.activityType });
+}
+
+/**
+ * What an appointment of the old form was, once it took place: the letter it ticks on the Matrix
+ * (agency-matrix/matrix-letters.rules.ts). A gallery appointment (`meetingMode` set) is not here: its
+ * arrival is an office visit, and is counted as one.
+ */
+export function appointmentKinds(a: { apptType?: string | null; status: string; meetingMode?: string | null; agencyId?: string | null }): WorkKind[] {
+  if (a.meetingMode || !a.agencyId || !APPOINTMENT_DONE_STATUSES.includes(a.status)) return [];
+  return planKinds({ status: 'done', actionType: apptTypeToMatrix(a.apptType) });
+}
+
 // ─── one thing recorded twice ────────────────────────────────────────────────────────────────
 
 const at = (agencyId: string | null, date: string, person: string) => `${agencyId}|${date}|${person}`;
+
+/**
+ * A call, a text and a Call / Text nobody split are one contact: a C ticked on the Matrix is the same
+ * contact as the Call / Text activity it made, though that activity has since said it was a call.
+ */
+const thingOf = (k: WorkKind): string => (k === 'call_agency' || k === 'text_agency' || k === 'call_or_text' ? 'contact' : k);
+
+/** Where sellers record their own work, the record that stands first: the plan has the report. */
+const RECORDED: readonly WorkSource[] = ['plan', 'appointment', 'matrix'];
 
 /**
  * Counts each thing once.
  *
  *  - A seller reports "Agency Visits Us" and reception recorded the same visit: the visit stands, the
  *    report is taken out of that kind. Same agency, day, seller and kind.
+ *  - One visit, contact or customer recorded as a plan, an appointment and a Matrix tick (2026-12-10:
+ *    "not integrated"): the plan stands, then the appointment, then the tick. Same agency, day and
+ *    seller, and the same thing (`thingOf`). Two plans are still two: nothing here merges what one
+ *    table holds twice.
  *  - A seller reports a call the phone log also has: each reported call uses up one logged call of the
  *    same seller, agency, day and direction. Two logged calls and one report are two calls.
  */
@@ -170,20 +214,25 @@ export function withoutRepeats(items: readonly WorkItem[]): WorkItem[] {
   for (const i of items) {
     if (i.source === 'office_visit' && i.agencyId) for (const p of i.people) for (const k of i.kinds) visited.add(`${at(i.agencyId, i.date, p)}|${k}`);
   }
+  const claimed = new Set<string>();
   const reported = new Map<string, number>();
   const out: WorkItem[] = [];
-  for (const i of items) {
-    if (i.source !== 'plan') continue;
-    const kinds = i.kinds.filter((k) => !i.people.some((p) => visited.has(`${at(i.agencyId, i.date, p)}|${k}`)));
-    if (!kinds.length) continue;
-    out.push(kinds.length === i.kinds.length ? i : { ...i, kinds });
-    const owner = i.people[0];
-    if (!owner || !i.agencyId) continue;
-    const dir = kinds.includes('agency_called_us') ? 'in' : kinds.includes('call_agency') || kinds.includes('call_or_text') ? 'out' : null;
-    if (dir) { const k = `${at(i.agencyId, i.date, owner)}|${dir}`; reported.set(k, (reported.get(k) ?? 0) + 1); }
+  for (const source of RECORDED) {
+    for (const i of items) {
+      if (i.source !== source) continue;
+      const seen = (set: Set<string>, k: string) => i.people.some((p) => set.has(`${at(i.agencyId, i.date, p)}|${k}`));
+      const kinds = i.kinds.filter((k) => !seen(visited, k) && (source === 'plan' || !seen(claimed, thingOf(k))));
+      if (!kinds.length) continue;
+      if (i.agencyId) for (const p of i.people) for (const k of kinds) claimed.add(`${at(i.agencyId, i.date, p)}|${thingOf(k)}`);
+      out.push(kinds.length === i.kinds.length ? i : { ...i, kinds });
+      const owner = i.people[0];
+      if (!owner || !i.agencyId) continue;
+      const dir = kinds.includes('agency_called_us') ? 'in' : kinds.includes('call_agency') || kinds.includes('call_or_text') ? 'out' : null;
+      if (dir) { const k = `${at(i.agencyId, i.date, owner)}|${dir}`; reported.set(k, (reported.get(k) ?? 0) + 1); }
+    }
   }
   for (const i of items) {
-    if (i.source === 'plan') continue;
+    if (RECORDED.includes(i.source)) continue;
     if (i.source === 'phone' && i.people[0]) {
       const k = `${at(i.agencyId, i.date, i.people[0])}|${i.kinds[0] === 'agency_called_us' ? 'in' : 'out'}`;
       const left = reported.get(k) ?? 0;
