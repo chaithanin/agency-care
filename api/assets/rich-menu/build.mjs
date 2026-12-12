@@ -1,9 +1,13 @@
 // Renders the LINE rich menu images (staff.png, agency.png, default.png) from HTML with headless Chrome.
 //
-//   node api/assets/rich-menu/build.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe"
+//   node api/assets/rich-menu/build.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" [audience ...]
+//
+// Name audiences (staff, agency, default) to rebuild only those; an image rebuilt with nothing changed
+// still gets new bytes, and the admin page then calls a published menu out of date.
 //
 // Dev-time only: the PNGs are committed and the API uploads them as-is. Labels and grid must
-// match api/src/line-rich-menu/rich-menu.definitions.ts (tap areas are an even grid).
+// match api/src/line-rich-menu/rich-menu.definitions.ts (tap areas: an optional full-width band on
+// top, then an even grid).
 // Icons are MUI "Rounded" icons read from web/node_modules, so no extra dependencies.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdtempSync, existsSync, statSync } from 'node:fs';
@@ -50,7 +54,9 @@ const MENUS = {
     ],
   },
   default: {
-    w: 2500, h: 843, cols: 2, rows: 1, layout: 'stack', compact: true,
+    w: 2500, h: 1250, cols: 2, rows: 1, layout: 'stack', compact: true,
+    // 2026-12-12: the Events band (topBand: 407 in rich-menu.definitions.ts)
+    band: { h: 407, icon: 'ConfirmationNumberRounded', label: 'Event registration', sub: 'Register for an event and get your QR ticket in LINE' },
     tiles: [
       ['BadgeRounded', 'GTG staff', 'Link your Agency Care account'],
       ['HandshakeRounded', 'Agency partner', 'Link with your AG- code'],
@@ -59,11 +65,23 @@ const MENUS = {
 };
 
 function html(key, m) {
+  const top = m.band?.h ?? 0;
+  const gh = m.h - top; // the grid's height, below the band
   const cw = Math.floor(m.w / m.cols);
-  const rh = Math.floor(m.h / m.rows);
+  const rh = Math.floor(gh / m.rows);
+  const band = m.band ? `
+    <div class="band" style="height:${top}px">
+      <div class="badge bandbadge">
+        <svg viewBox="0 0 24 24" class="glyph bandglyph"><g fill="url(#g)">${icon(m.band.icon)}</g></svg>
+      </div>
+      <div class="text bandtext">
+        <div class="label">${m.band.label}</div>
+        <div class="sub">${m.band.sub}</div>
+      </div>
+    </div>` : '';
   const tiles = m.tiles.map(([ic, label, sub], i) => {
     const c = i % m.cols, r = Math.floor(i / m.cols);
-    const x = c * cw, y = r * rh;
+    const x = c * cw, y = top + r * rh;
     const w = c === m.cols - 1 ? m.w - x : cw, h = r === m.rows - 1 ? m.h - y : rh;
     return `
     <div class="tile" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">
@@ -79,8 +97,9 @@ function html(key, m) {
 
   // hairline grid between tiles (drawn separately so tiles stay pure tap areas)
   const lines = [];
-  for (let c = 1; c < m.cols; c++) lines.push(`<div class="vline" style="left:${c * cw - 1}px"></div>`);
-  for (let r = 1; r < m.rows; r++) lines.push(`<div class="hline" style="top:${r * rh - 1}px"></div>`);
+  for (let c = 1; c < m.cols; c++) lines.push(`<div class="vline" style="left:${c * cw - 1}px;top:${top + 70}px"></div>`);
+  for (let r = 1; r < m.rows; r++) lines.push(`<div class="hline" style="top:${top + r * rh - 1}px"></div>`);
+  if (top) lines.push(`<div class="hline" style="top:${top - 1}px"></div>`);
 
   return `<!doctype html><html><head><meta charset="utf-8"><style>
   html,body{margin:0;width:${m.w}px;height:${m.h}px;overflow:hidden;background:#070B18}
@@ -98,6 +117,11 @@ function html(key, m) {
   .glyph{width:${m.compact ? 142 : 172}px;height:${m.compact ? 142 : 172}px}
   .label{color:#F4F7FB;font-weight:700;letter-spacing:-1px;line-height:1.05;white-space:nowrap;font-size:${m.compact ? 104 : 112}px}
   .sub{color:#8FA0BA;font-weight:500;white-space:nowrap;margin-top:${m.compact ? 16 : 22}px;font-size:${m.compact ? 56 : 58}px;line-height:1.15}
+  .band{position:absolute;left:0;top:0;width:${m.w}px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:64px;
+    background:linear-gradient(90deg, rgba(62,229,140,.10), rgba(31,209,196,.07) 45%, rgba(58,116,245,.12))}
+  .bandbadge{width:220px;height:220px}
+  .bandglyph{width:128px;height:128px}
+  .bandtext{text-align:left}
   .vline,.hline{position:absolute;background:rgba(255,255,255,.075)}
   .vline{top:70px;bottom:70px;width:2px}
   .hline{left:70px;right:70px;height:2px}
@@ -106,12 +130,14 @@ function html(key, m) {
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#3EE58C"/><stop offset=".5" stop-color="#1FD1C4"/><stop offset="1" stop-color="#3A74F5"/>
     </linearGradient></defs></svg>
-  <div class="canvas">${lines.join('')}${tiles}</div>
+  <div class="canvas">${band}${lines.join('')}${tiles}</div>
   </body></html>`;
 }
 
 const work = mkdtempSync(join(tmpdir(), 'richmenu-'));
+const only = process.argv.slice(3);
 for (const [key, m] of Object.entries(MENUS)) {
+  if (only.length && !only.includes(key)) continue;
   const file = join(work, `${key}.html`);
   writeFileSync(file, html(key, m));
   const out = join(here, `${key}.png`);

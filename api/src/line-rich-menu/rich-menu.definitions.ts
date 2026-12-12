@@ -22,10 +22,15 @@ export interface MenuDefinition {
   audience: Audience;
   name: string;
   chatBarText: string;
-  size: { width: 2500; height: 1686 | 843 };
+  size: { width: 2500; height: number };
   cols: number;
   rows: number;
-  /** Row-major: left→right, top→bottom. Exactly cols × rows. */
+  /**
+   * Optional full-width band across the top, this many px tall. Its action is actions[0]; the grid
+   * fills the height below it.
+   */
+  topBand?: number;
+  /** The band's action first (if any), then the grid row-major: left→right, top→bottom. */
   actions: MenuAction[];
 }
 
@@ -61,6 +66,12 @@ export const POSTBACK = {
   agencyContact: 'agency_contact',
   agencyHelp: 'agency_help',
   agencyLinkHelp: 'agency_link_help',
+  /**
+   * Answered by the Events module (api/src/events/line.handler.ts, only while EVENTS_ENABLED=1): it
+   * replies with the open events, each link signed for THIS LINE user so the registration is tied to
+   * the LINE account and the QR ticket can be sent there.
+   */
+  eventsList: 'cems_events',
 } as const;
 
 const pb = (label: string, action: string, displayText: string): MenuAction =>
@@ -101,10 +112,14 @@ export const MENUS: Record<Audience, MenuDefinition> = {
     audience: 'default',
     name: 'Agency Care · Get started',
     chatBarText: 'Get started',
-    size: { width: 2500, height: 843 },
+    // 2026-12-12 (user): a band across the top "for registering for the event". The two link
+    // tiles below keep their old 1250×843 size.
+    size: { width: 2500, height: 1250 },
+    topBand: 407,
     cols: 2,
     rows: 1,
     actions: [
+      pb('Event registration', POSTBACK.eventsList, 'Register for an event'),
       { type: 'uri', label: 'Link staff account', path: '/line-connection' },
       pb('Link as agency', POSTBACK.agencyLinkHelp, 'I am an agency partner'),
     ],
@@ -120,18 +135,24 @@ export function audienceFor(link: { employeeLinked: boolean; agencyLinked: boole
 
 export interface Bounds { x: number; y: number; width: number; height: number }
 
-/** Split the menu into an even grid; the last column/row absorbs rounding so the grid covers every pixel. */
-export function gridBounds(def: Pick<MenuDefinition, 'size' | 'cols' | 'rows'>): Bounds[] {
+/**
+ * The tap areas, in the order of `actions`: the top band (if any) across the full width, then an even
+ * grid below it. The last column/row absorbs rounding, so the areas cover every pixel.
+ */
+export function gridBounds(def: Pick<MenuDefinition, 'size' | 'cols' | 'rows' | 'topBand'>): Bounds[] {
   const out: Bounds[] = [];
+  const top = def.topBand ?? 0;
+  if (top) out.push({ x: 0, y: 0, width: def.size.width, height: top });
+  const height = def.size.height - top;
   const cw = Math.floor(def.size.width / def.cols);
-  const rh = Math.floor(def.size.height / def.rows);
+  const rh = Math.floor(height / def.rows);
   for (let r = 0; r < def.rows; r++) {
     for (let c = 0; c < def.cols; c++) {
       out.push({
         x: c * cw,
-        y: r * rh,
+        y: top + r * rh,
         width: c === def.cols - 1 ? def.size.width - c * cw : cw,
-        height: r === def.rows - 1 ? def.size.height - r * rh : rh,
+        height: r === def.rows - 1 ? height - r * rh : rh,
       });
     }
   }
@@ -168,7 +189,12 @@ export function buildRichMenuBody(def: MenuDefinition, appUrl: string) {
 /** LINE's documented limits, checked before anything is sent. Returns the problems found. */
 export function validateDefinition(def: MenuDefinition): string[] {
   const errs: string[] = [];
-  if (def.actions.length !== def.cols * def.rows) errs.push(`${def.audience}: ${def.actions.length} actions for a ${def.cols}×${def.rows} grid`);
+  const areas = def.cols * def.rows + (def.topBand ? 1 : 0);
+  if (def.actions.length !== areas) errs.push(`${def.audience}: ${def.actions.length} actions for ${areas} areas`);
+  // LINE's image rules: 800–2500 px wide, at least 250 px tall, width/height at least 1.45
+  const { width, height } = def.size;
+  if (width < 800 || width > 2500 || height < 250 || width / height < 1.45) errs.push(`${def.audience}: ${width}×${height} is outside LINE's image limits`);
+  if (def.topBand !== undefined && (def.topBand <= 0 || def.topBand >= height)) errs.push(`${def.audience}: top band must be inside the menu`);
   if (def.name.length > 300) errs.push(`${def.audience}: name longer than 300`);
   if (def.chatBarText.length > 14) errs.push(`${def.audience}: chatBarText longer than 14`);
   if (def.actions.length > 20) errs.push(`${def.audience}: more than 20 areas`);

@@ -23,6 +23,7 @@ Everyone logged in sees the Event menu, event list and totals. Admin/manager: cr
 - `src/prisma/prisma.service.ts` — one flag-gated line in `applyPendingMigrations()`.
 - `src/app.module.ts` — registers `EventsModule`.
 - `src/notification/line-webhook.controller.ts` — a flag-gated branch that handles only `cems_*` postbacks and `#event`.
+- The OA's default rich menu ("Get started", for anyone not linked as staff or agency) has an **Event registration** band across the top (since 2026-12-12). It posts `action=cems_events`, which gets the same answer as `#event`: the open events, each link signed for that LINE user, so the registration is tied to the LINE account. The menu itself is `src/line-rich-menu/rich-menu.definitions.ts` (`topBand`); its image is `api/assets/rich-menu/default.png` (`build.mjs ... default`). A change goes live only when an admin presses **Republish** on the Rich Menu page.
 - `web/src/App.tsx`, `web/src/components/Layout.tsx` — routes and one menu entry (shown only when the API reports the module on).
 
 ## LINE

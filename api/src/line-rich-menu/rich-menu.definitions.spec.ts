@@ -39,7 +39,8 @@ describe('menu definitions', () => {
     for (const a of AUDIENCES) {
       const def = MENUS[a];
       const b = gridBounds(def);
-      expect(b).toHaveLength(def.cols * def.rows);
+      expect(b).toHaveLength(def.cols * def.rows + (def.topBand ? 1 : 0));
+      expect(b).toHaveLength(def.actions.length);
       expect(b.reduce((s, x) => s + x.width * x.height, 0)).toBe(def.size.width * def.size.height);
       for (const x of b) {
         expect(x.x + x.width).toBeLessThanOrEqual(def.size.width);
