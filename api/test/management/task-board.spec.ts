@@ -396,15 +396,15 @@ describe('a search that names a person is that person (71.jpg)', () => {
 describe('the quick buttons and the chat on each row', () => {
   const MORE = () => [
     ...TASKS(),
-    task('assigned', ['e-ann'], { tag: 'general', status: 'in_progress', dueDate: day(1) }),
-    task('to-approve', ['e-ann'], { tag: 'general', status: 'submitted', dueDate: day(2) }),
+    task('assigned', ['e-ann'], { tag: 'verify_payment', status: 'in_progress', dueDate: day(1) }),
+    task('to-approve', ['e-ann'], { tag: 'verify_payment', status: 'submitted', dueDate: day(2) }),
   ];
   const quick = async (who: never, kind: 'board' | 'sales' = 'board') =>
     Object.fromEntries((await world(MORE()).svc.list(who, {}, kind)).rows.map((r) => [r.id, (r as Row).quick]));
 
   it('what the server takes from this person on this task, and nothing more', async () => {
     expect(await quick(ANN)).toMatchObject({ late: ['start', 'done'], assigned: ['report'], 'to-approve': [], done: [] });
-    expect(await quick(OTHER)).toMatchObject({ late: ['start', 'done'], today: ['start', 'done'], assigned: ['report'], 'to-approve': ['approve'] });
+    expect(await quick(OTHER)).toMatchObject({ late: ['start', 'done'], today: ['start', 'done'], assigned: ['report', 'done'], 'to-approve': ['approve'] });
   });
 
   it("a team leader writes on their team's tasks as the task page lets them, and acts only on their own", async () => {

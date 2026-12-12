@@ -11,6 +11,7 @@ import SearchField from './SearchField';
 import WrittenReport from './WrittenReport';
 import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
 import { textMatches } from '../utils/textMatch';
+import { MangoFreshness, mangoReadText } from '../utils/mangoFreshness';
 
 /**
  * What is behind a figure on the report strip (owner, 2026-11-26).
@@ -24,7 +25,7 @@ export type SnapshotFigure = 'customers' | 'closed' | 'holding';
 const TITLE: Record<SnapshotFigure, string> = {
   customers: 'Customers',
   closed: 'Deals closed — rooms sold',
-  holding: 'Holding / Reservation — deals on hold now',
+  holding: 'On hold now — the Holding / Reservation column',
 };
 
 interface CustomerRow {
@@ -43,14 +44,22 @@ interface HoldRow {
   id: string; bookingNo: string | null; status: string; agencyId: string | null; agency: string; agent: string;
   customer: string; leadId: string | null; project: string; room: string; roomType: string; value: number;
   sale: string; closer: string; since: string | null; link: string;
+  /** Rooms of the deal the unit list already has as booked or sold: the deal was not moved on. */
+  roomsGone?: string[];
 }
 interface Rows {
   basis: string;
   source?: 'mango' | 'agency_care';
   customers?: CustomerRow[];
   sold?: SoldRow[];
+  /** The "· N cancelled" beside the figure: rooms Mango cancelled in these dates, `date` = cancel date. */
+  cancelled?: SoldRow[];
+  /** When each company of Mango was last read. */
+  mango?: MangoFreshness | null;
   deals?: { id: string; date: string | null; customer: string | null; project: string | null; room: string | null; link: string }[];
   holding?: HoldRow[];
+  /** The moment "on hold now" was read. */
+  asOf?: string;
 }
 
 function Line({ children }: { children: React.ReactNode }) {
@@ -93,7 +102,10 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
   const count = rows ? (rows.customers?.length ?? (rows.sold?.length || rows.deals?.length) ?? rows.holding?.length ?? 0) : 0;
 
   const customers = (rows?.customers ?? []).filter((c) => textMatches([c.customer, c.agency, c.seller, formatDate(c.date), ...(c.reports ?? []).map((x) => x.text)], query));
-  const sold = (rows?.sold ?? []).filter((s) => textMatches([s.project, s.building, s.room, s.roomType, s.customer, s.seller, s.company, s.bookNumber, s.contractNumber], query));
+  const soldText = (s: SoldRow) => [s.project, s.building, s.room, s.roomType, s.customer, s.seller, s.company, s.bookNumber, s.contractNumber];
+  const sold = (rows?.sold ?? []).filter((s) => textMatches(soldText(s), query));
+  const cancelled = (rows?.cancelled ?? []).filter((s) => textMatches(soldText(s), query));
+  const read = rows?.source === 'mango' ? mangoReadText(rows.mango) : null;
   const deals = (rows?.deals ?? []).filter((d) => textMatches([d.customer, d.project, d.room], query));
   const holding = (rows?.holding ?? []).filter((h) => textMatches([h.customer, h.status, h.project, h.room, h.roomType, h.agency, h.agent, h.sale, h.closer, h.bookingNo], query));
   const found = figure === 'customers' ? customers.length : figure === 'holding' ? holding.length : sold.length || deals.length;
@@ -103,7 +115,7 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
       <DialogTitle sx={{ pr: 6 }}>
         <Typography fontWeight={700}>{TITLE[figure]}</Typography>
         <Typography variant="caption" color="text.secondary">
-          {figure === 'holding' ? 'As of now' : period}{rows ? ` · ${count} ${count === 1 ? 'record' : 'records'}` : ''}
+          {figure === 'holding' ? `As of ${rows?.asOf ? formatDateTime(rows.asOf) : 'now'}, whatever the report's dates` : period}{rows ? ` · ${count} ${count === 1 ? 'record' : 'records'}` : ''}
         </Typography>
         <Tooltip title="Close"><IconButton onClick={onClose} aria-label="Close" sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton></Tooltip>
       </DialogTitle>
@@ -111,6 +123,7 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
         {!rows && !error && <LinearProgress />}
         {error && <LoadError what="this list" error={error} compact onRetry={() => setRetry((n) => n + 1)} />}
         {rows && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>{rows.basis}</Typography>}
+        {read && <Typography variant="caption" color={read.warn ? 'warning.dark' : 'text.secondary'} fontWeight={read.warn ? 600 : 400} sx={{ display: 'block', mb: 1 }}>{read.text}</Typography>}
         {count > 0 && (
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 1 }}>
             <SearchField value={query} onChange={setQuery} width="min(380px, 100%)"
@@ -153,6 +166,22 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
               <Line>{s.company} · Booking {s.bookNumber ?? '—'}{s.contractNumber ? ` · Contract ${s.contractNumber}` : ''}{s.roomType ? ` · ${s.roomType}` : ''}</Line>
             </Item>
           )))}
+        {rows?.source === 'mango' && cancelled.length > 0 && (
+          <>
+            <Typography variant="subtitle2" fontWeight={700} sx={{ mt: 2, mb: 0.5 }}>
+              Cancelled in these dates ({rows.cancelled?.length ?? 0}) — not counted as sold
+            </Typography>
+            {cancelled.map((s) => (
+              <Item key={`x-${s.id}`}
+                title={`${s.project ?? '—'} · ${[s.building, s.room].filter(Boolean).join(' ') || '—'}`}
+                right={<><Typography variant="body2" fontWeight={700} color="text.secondary" sx={{ textDecoration: 'line-through' }}>{formatMoneyShort(s.value)}</Typography><Line>{s.date ? `cancelled ${formatDate(s.date)}` : 'no cancel date'}</Line></>}>
+                <Line>Customer: {s.customer ?? '—'}</Line>
+                <Line>Sales: {s.seller ?? '—'}</Line>
+                <Line>{s.company} · Booking {s.bookNumber ?? '—'}{s.contractNumber ? ` · Contract ${s.contractNumber}` : ''}</Line>
+              </Item>
+            ))}
+          </>
+        )}
         {rows?.deals && rows.source === 'agency_care' && deals.map((d) => (
           <Item key={d.id} title={d.customer || '—'} right={<Line>{d.date ? formatDate(d.date) : ''}</Line>}
             actions={<RecordActions r={{ link: d.link, openLabel: 'Open deal', dealId: d.id, customerName: d.customer }} />}>
@@ -164,7 +193,12 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
           ? <EmptyState title="Nothing on hold" message="No deal is in the Holding / Reservation column right now." />
           : holding.map((h) => (
             <Item key={h.id}
-              title={<>{h.customer} <Chip size="small" label={h.status} sx={{ ml: 0.5, height: 18, fontSize: 10 }} /></>}
+              title={<>{h.customer} <Chip size="small" label={h.status} sx={{ ml: 0.5, height: 18, fontSize: 10 }} />
+                {(h.roomsGone?.length ?? 0) > 0 && (
+                  <Tooltip title="The unit list already has this room as booked or sold, so the deal should have moved on from Holding / Reservation.">
+                    <Chip size="small" color="warning" label={`${h.roomsGone!.join(', ')} already booked or sold`} sx={{ ml: 0.5, height: 18, fontSize: 10 }} />
+                  </Tooltip>
+                )}</>}
               right={<><Typography variant="body2" fontWeight={700}>{formatMoneyShort(h.value)}</Typography><Line>{h.since ? `since ${formatDateTime(h.since)}` : ''}</Line></>}
               actions={<RecordActions r={{ link: h.link, openLabel: 'Open deal', dealId: h.id, agencyId: h.agencyId, agencyName: h.agency, leadId: h.leadId, customerName: h.customer }} />}>
               <Line>{h.project} · {h.room}{h.roomType !== '—' ? ` · ${h.roomType}` : ''}</Line>

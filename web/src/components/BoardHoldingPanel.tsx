@@ -7,6 +7,7 @@ import {
 import PauseCircleOutlineRoundedIcon from '@mui/icons-material/PauseCircleOutlineRounded';
 import { api, errMsg } from '../api/client';
 import LoadError from './LoadError';
+import { RowNoCell, RowNoHead } from './RowNo';
 import RecordActions from './RecordActions';
 import StaffName from './StaffName';
 import { formatDate, formatMoney } from '../utils/format';
@@ -123,15 +124,16 @@ export default function BoardHoldingPanel() {
               <Table size="small" stickyHeader>
                 <TableHead>
                   <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper', whiteSpace: 'nowrap' } }}>
-                    <TableCell>Since</TableCell><TableCell>Deadline</TableCell><TableCell>Deal</TableCell><TableCell>Agency / agent</TableCell>
+                    <RowNoHead /><TableCell>Since</TableCell><TableCell>Deadline</TableCell><TableCell>Deal</TableCell><TableCell>Agency / agent</TableCell>
                     <TableCell>Customer</TableCell><TableCell>Project / room</TableCell><TableCell align="right">Value</TableCell>
                     <TableCell>Sale / closer</TableCell><TableCell>Why on hold</TableCell><TableCell>Follow-ups</TableCell>
                     <TableCell>Status</TableCell><TableCell />
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {shown.map((h) => { const f = follow.get(h.id); return (
+                  {shown.map((h, i) => { const f = follow.get(h.id); return (
                     <TableRow key={h.id} hover>
+                      <RowNoCell n={i + 1} />
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{h.since ? formatDate(h.since) : '—'}</TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>
                         {f ? (

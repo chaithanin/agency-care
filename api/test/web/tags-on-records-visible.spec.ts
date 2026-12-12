@@ -109,8 +109,9 @@ describe('searching by tag reaches every page', () => {
   });
 
   it('and both searches use it, so a deal findable on one screen is findable on the other', () => {
-    const board = DEALS_SVC.indexOf('async board(');
-    expect(DEALS_SVC.slice(board, DEALS_SVC.indexOf('const now = new Date();', board))).toMatch(/await this\.searchTerms\(f\.q\)/);
+    // the board's query is built in boardRows, which the board and its Calendar view both read through
+    const board = DEALS_SVC.indexOf('async boardRows(');
+    expect(DEALS_SVC.slice(board, DEALS_SVC.indexOf('async board(', board))).toMatch(/await this\.searchTerms\(f\.q\)/);
     const closed = DEALS_SVC.indexOf('async closedDeals(');
     expect(DEALS_SVC.slice(closed)).toMatch(/AND: await this\.searchTerms\(f\.q\)/);
   });

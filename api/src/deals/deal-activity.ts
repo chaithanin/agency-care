@@ -14,47 +14,73 @@ const RECORD_LABEL: Record<string, string> = {
   contact: 'Contact', task: 'Customer task', event: 'Appointment', quotation: 'Quotation', file: 'Document', case: 'Case', photo: 'Photo', contract: 'Contract',
 };
 
-type DealRow = Pick<Booking, 'id' | 'leadId' | 'holdNote' | 'holdNoteAt' | 'holdNoteById' | 'nextFollowUpAt' | 'expireDate' | 'soldAt' | 'status' | 'subStatus' | 'unitIds' | 'saleId' | 'projectName' | 'unit'>;
+export type DealRow = Pick<Booking, 'id' | 'leadId' | 'holdNote' | 'holdNoteAt' | 'holdNoteById' | 'nextFollowUpAt' | 'expireDate' | 'soldAt' | 'status' | 'subStatus' | 'unitIds' | 'saleId' | 'projectName' | 'unit'>;
 
 /**
- * Everything that happened on a deal, for the top of its dialog: what the sellers wrote - on the
- * customer's office visits and calls, in notes and conversations, in the follow-ups on the deal - and
- * every move and change, in words (deal-activity.rules.ts).
- *
- * It adds nobody to the people who see these. The caller has checked that this person may open the
- * deal; the visits, the notes and the calls of its customer are already on the deal, its card or its
- * Holding panel for them. `seenTasks` keeps the title of a private task from those who may not see it.
- *
- * One source that cannot be read leaves the others standing, and is named in `missing`: a history with
- * a hole in it must not look like a quiet deal.
+ * Whose history is read: deals by id, customers by id, and - for the board's calendar
+ * (deal-calendar.service.ts) - only what happened between two instants. `take` is per source.
  */
-export async function loadDealActivity(
-  prisma: PrismaService, d: DealRow, seenTasks: Prisma.TaskWhereInput, stage: { isWon?: boolean; isLost?: boolean } | null, now = new Date(),
-) {
+export interface ActivityScope { dealIds: string[]; leadIds: string[]; within?: { gte: Date; lt: Date }; take: number }
+
+/** A read that fails on its own: named in `missing`, with an empty list in its place. */
+export type ActivityRead = <T>(label: string, run: () => Promise<T[]>) => Promise<T[]>;
+
+/** A tally and the read that reports to it. */
+export function activityReads(): { tally: ReadTally; read: ActivityRead } {
   const tally = new ReadTally(undefined, 'deal activity');
   // inside a promise, so that a table this client does not have is a failed read and not a failed page
-  const read = <T>(label: string, run: () => Promise<T[]>): Promise<T[]> => tally.of(label, Promise.resolve().then(run), [] as T[]);
-  const leadId = d.leadId;
-  const [visits, logs, reassigns, followUps, records, talks, calls, stages] = await Promise.all([
+  const read: ActivityRead = <T>(label: string, run: () => Promise<T[]>): Promise<T[]> => tally.of(label, Promise.resolve().then(run), [] as T[]);
+  return { tally, read };
+}
+
+/**
+ * The rows a deal's history is made of: the visits on the deal or its customer, the deal's changes and
+ * follow-ups, and the customer's reassignments, notes, conversations and calls.
+ */
+export async function readActivityRows(prisma: PrismaService, read: ActivityRead, s: ActivityScope) {
+  const leads = s.leadIds.length ? { in: s.leadIds } : null;
+  const at = s.within ? { createdAt: s.within } : {};
+  const [visits, logs, reassigns, followUps, records, talks, calls] = await Promise.all([
     read('office visits', () => prisma.officeVisit.findMany({
-      where: { deletedAt: null, OR: [{ bookingId: d.id }, ...(leadId ? [{ leadId }] : [])] }, orderBy: { visitAt: 'desc' }, take: READ_MAX,
+      where: { deletedAt: null, OR: [{ bookingId: { in: s.dealIds } }, ...(leads ? [{ leadId: leads }] : [])], ...(s.within ? { visitAt: s.within } : {}) },
+      orderBy: { visitAt: 'desc' }, take: s.take,
       select: {
-        id: true, visitNo: true, visitAt: true, note: true, result: true, feedback: true, problemHelp: true, nextAction: true, nextVisitDate: true,
+        id: true, bookingId: true, leadId: true, visitNo: true, visitAt: true, note: true, result: true, feedback: true, problemHelp: true, nextAction: true, nextVisitDate: true,
         discussionTopics: true, createdById: true, saleId: true, photos: true,
       },
     })),
-    read('changes', () => prisma.auditLog.findMany({ where: { entity: 'deal', entityId: d.id }, orderBy: { createdAt: 'desc' }, take: READ_MAX })),
-    read('assignments', async () => (leadId ? prisma.auditLog.findMany({ where: { entity: 'customer_lead', entityId: leadId, action: 'assign' }, orderBy: { createdAt: 'desc' }, take: READ_MAX }) : [])),
-    read('follow-ups', () => prisma.dealFollowUp.findMany({ where: { bookingId: d.id }, orderBy: { createdAt: 'desc' }, take: READ_MAX })),
-    read('customer notes', async () => (leadId ? prisma.customerRecord.findMany({ where: { customerLeadId: leadId }, orderBy: { createdAt: 'desc' }, take: READ_MAX }) : [])),
-    read('conversations', async () => (leadId ? prisma.conversationLog.findMany({ where: { customerLeadId: leadId }, orderBy: { createdAt: 'desc' }, take: READ_MAX }) : [])),
-    read('calls', async () => (leadId ? prisma.callHistory.findMany({
-      where: { leadId, OR: [{ summary: { not: null } }, { followUp: { not: null } }] }, orderBy: { createdAt: 'desc' }, take: READ_MAX,
-      select: { id: true, direction: true, startedAt: true, createdAt: true, durationSec: true, summary: true, followUp: true, employeeId: true, createdById: true },
+    read('changes', () => prisma.auditLog.findMany({ where: { entity: 'deal', entityId: { in: s.dealIds }, ...at }, orderBy: { createdAt: 'desc' }, take: s.take })),
+    read('assignments', async () => (leads ? prisma.auditLog.findMany({ where: { entity: 'customer_lead', entityId: leads, action: 'assign', ...at }, orderBy: { createdAt: 'desc' }, take: s.take }) : [])),
+    read('follow-ups', () => prisma.dealFollowUp.findMany({ where: { bookingId: { in: s.dealIds }, ...at }, orderBy: { createdAt: 'desc' }, take: s.take })),
+    read('customer notes', async () => (leads ? prisma.customerRecord.findMany({ where: { customerLeadId: leads, ...at }, orderBy: { createdAt: 'desc' }, take: s.take }) : [])),
+    read('conversations', async () => (leads ? prisma.conversationLog.findMany({ where: { customerLeadId: leads, ...at }, orderBy: { createdAt: 'desc' }, take: s.take }) : [])),
+    read('calls', async () => (leads ? prisma.callHistory.findMany({
+      where: {
+        leadId: leads, OR: [{ summary: { not: null } }, { followUp: { not: null } }],
+        // a call is dated by when it started, as in the history; one that never started by when it was logged
+        ...(s.within ? { AND: [{ OR: [{ startedAt: s.within }, { startedAt: null, createdAt: s.within }] }] } : {}),
+      },
+      orderBy: { createdAt: 'desc' }, take: s.take,
+      select: { id: true, leadId: true, direction: true, startedAt: true, createdAt: true, durationSec: true, summary: true, followUp: true, employeeId: true, createdById: true },
     }) : [])),
-    read('stages', () => prisma.dealStage.findMany({ select: { key: true, label: true } })),
   ]);
+  return { visits, logs, reassigns, followUps, records, talks, calls };
+}
+export type ActivityRows = Awaited<ReturnType<typeof readActivityRows>>;
 
+/** One of the sources was read up to its limit: there is more than is shown. */
+export const activityCut = (rows: ActivityRows, take: number) =>
+  [rows.visits, rows.logs, rows.reassigns, rows.followUps, rows.records, rows.talks, rows.calls].some((r) => r.length >= take);
+
+/**
+ * Everything those rows name, read once for all of them: people, agencies, customers, units, the titles
+ * of the tasks this person may see, and the stages. `deals` are the deals the rows belong to (their hold
+ * notes name a writer); `alsoUnits` are units to name besides those in the changes.
+ */
+export async function activityContext(
+  prisma: PrismaService, read: ActivityRead, rows: ActivityRows, deals: Pick<DealRow, 'holdNoteById'>[], seenTasks: Prisma.TaskWhereInput, alsoUnits: string[] = [],
+) {
+  const { visits, logs, reassigns, followUps, records, talks, calls } = rows;
   // ── the ids those rows name ──
   const values = (key: string) => logs.flatMap((l) => {
     const m = (l.metadata ?? {}) as { before?: Record<string, unknown>; after?: Record<string, unknown> };
@@ -65,18 +91,19 @@ export async function loadDealActivity(
   const callers = uniq(calls.map((c) => c.employeeId));
   const writers = uniq([
     ...logs.map((l) => l.userId), ...reassigns.map((l) => l.userId), ...followUps.map((f) => f.byId), ...records.map((r) => r.createdById), ...talks.map((t) => t.authorId),
-    ...calls.map((c) => c.createdById), ...visits.flatMap((v) => [v.saleId, v.createdById]), d.holdNoteById, ...values('saleId'), ...values('closerId'),
+    ...calls.map((c) => c.createdById), ...visits.flatMap((v) => [v.saleId, v.createdById]), ...deals.map((d) => d.holdNoteById), ...values('saleId'), ...values('closerId'),
   ]);
-  const [users, employees, agencies, leads, units, tasks] = await Promise.all([
+  const [users, employees, agencies, leads, units, tasks, stages] = await Promise.all([
     read('names', async () => (writers.length ? prisma.user.findMany({ where: { id: { in: writers } }, select: { id: true, name: true, photoUrl: true } }) : [])),
     read('names', async () => (callers.length ? prisma.employee.findMany({ where: { id: { in: callers } }, select: { id: true, userId: true, name: true, photoUrl: true, user: { select: { photoUrl: true } } } }) : [])),
     read('agencies', async () => (values('agencyId').length ? prisma.agency.findMany({ where: { id: { in: uniq(values('agencyId')) } }, select: { id: true, name: true } }) : [])),
     read('customers', async () => (values('leadId').length ? prisma.customerLead.findMany({ where: { id: { in: uniq(values('leadId')) } }, select: { id: true, name: true } }) : [])),
     read('units', async () => {
-      const ids = uniq([...values('unitIds'), ...(d.unitIds ?? [])]);
+      const ids = uniq([...values('unitIds'), ...alsoUnits]);
       return ids.length ? prisma.unit.findMany({ where: { id: { in: ids } }, select: { id: true, project: true, room: true } }) : [];
     }),
     read('tasks', async () => (taskIds.length ? prisma.task.findMany({ where: { id: { in: taskIds }, AND: [seenTasks] }, select: { id: true, title: true } }) : [])),
+    read('stages', () => prisma.dealStage.findMany({ select: { key: true, label: true } })),
   ]);
   const user = new Map(users.map((u) => [u.id, u]));
   const caller = new Map(employees.map((e) => [e.id, { id: e.userId, name: e.name, photoUrl: e.photoUrl || e.user?.photoUrl || null }]));
@@ -92,10 +119,21 @@ export async function loadDealActivity(
     const u = id ? user.get(id) : undefined;
     return { byId: u?.id ?? null, byName: u?.name ?? (id ? 'Former staff member' : null), byPhoto: u?.photoUrl ?? null };
   };
+  return { names, by, caller, room };
+}
+export type ActivityContext = Awaited<ReturnType<typeof activityContext>>;
+
+/**
+ * One deal's history from the rows given for it, in words, not yet folded. The deal dialog gives it
+ * every row of the deal and its customer; the board's calendar gives each deal its share of a month.
+ */
+export function activityEntries(d: DealRow, rows: ActivityRows, ctx: ActivityContext): ActivityEntry[] {
+  const { visits, logs, reassigns, followUps, records, talks, calls } = rows;
+  const { names, by, caller } = ctx;
   const report = (id: string, heading: string, text: string | null, at: Date, who: ReturnType<typeof by>): ActivityEntry[] =>
     (text ? [{ id, type: 'report', title: heading, lines: [], text, at, ...who }] : []);
 
-  const entries: ActivityEntry[] = [
+  return [
     ...visits.flatMap((v): ActivityEntry[] => {
       const heading = `Office visit${v.visitNo ? ` ${v.visitNo}` : ''}`;
       const who = by(v.saleId ?? v.createdById);
@@ -154,15 +192,35 @@ export async function loadDealActivity(
       };
     }),
   ];
-  const history = foldBareEdits(entries);
+}
+
+/**
+ * Everything that happened on a deal, for the top of its dialog: what the sellers wrote - on the
+ * customer's office visits and calls, in notes and conversations, in the follow-ups on the deal - and
+ * every move and change, in words (deal-activity.rules.ts).
+ *
+ * It adds nobody to the people who see these. The caller has checked that this person may open the
+ * deal; the visits, the notes and the calls of its customer are already on the deal, its card or its
+ * Holding panel for them. `seenTasks` keeps the title of a private task from those who may not see it.
+ *
+ * One source that cannot be read leaves the others standing, and is named in `missing`: a history with
+ * a hole in it must not look like a quiet deal.
+ */
+export async function loadDealActivity(
+  prisma: PrismaService, d: DealRow, seenTasks: Prisma.TaskWhereInput, stage: { isWon?: boolean; isLost?: boolean } | null, now = new Date(),
+) {
+  const { tally, read } = activityReads();
+  const rows = await readActivityRows(prisma, read, { dealIds: [d.id], leadIds: d.leadId ? [d.leadId] : [], take: READ_MAX });
+  const ctx = await activityContext(prisma, read, rows, [d], seenTasks, d.unitIds ?? []);
+  const history = foldBareEdits(activityEntries(d, rows, ctx));
   return {
     entries: history,
     reports: history.filter((e) => e.type === 'report').length,
     /** One of the sources was read up to its limit: there is more than is shown. */
-    cut: [visits, logs, reassigns, followUps, records, talks, calls].some((rows) => rows.length >= READ_MAX),
+    cut: activityCut(rows, READ_MAX),
     missing: tally.missing,
     late: dealLate({ ...d, onHold: !!holdingSideOf(d.status, d.subStatus), closed: !!stage?.isWon || !!stage?.isLost }, now),
     /** The units of the deal by name, for its key facts. */
-    units: (d.unitIds ?? []).flatMap((id) => room.get(id) ?? []),
+    units: (d.unitIds ?? []).flatMap((id) => ctx.room.get(id) ?? []),
   };
 }

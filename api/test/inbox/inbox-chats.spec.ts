@@ -365,7 +365,8 @@ describe('tasks', () => {
     inboxMessage: [{ id: 'n1', conversationId: 'w', direction: 'note', text: 'Ours', sentAt: ago(1) }, { id: 'x1', conversationId: 'l', direction: 'in', text: 'Other chat', sentAt: ago(1) }],
     inboxFile: [{ messageId: 'm2', path: 'inbox/p', mime: 'image/jpeg', name: 'photo.jpg', size: 5 }],
   });
-  const form = (x = {}) => ({ title: 'Send the plan', assignedToId: 'e-sal', ...x }) as any;
+  // a task about a customer is a follow-up with its day and time (owner, 2026-12-09, 53.jpg; task-due.rules.ts)
+  const form = (x = {}) => ({ title: 'Send the plan', assignedToId: 'e-sal', dueDate: '2099-01-15', dueTime: '10:00', ...x }) as any;
 
   it('from one message: about its customer, linked both ways, the person told, and only once', async () => {
     const w = seed();

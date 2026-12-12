@@ -132,13 +132,19 @@ export function dealOf(deals: DealRow[], stages: Map<string, StageInfo>): LeadDe
 
 /**
  *   nobody        no seller yet
- *   automatic     the seller came with the lead from Zoho, and no person has changed it since
+ *   automatic     the seller came with the lead from Zoho or respond.io, and no person has changed it
+ *                 since; or the online-lead rules gave it (`rule`, 2026-12-10): on arrival (`by` null),
+ *                 or in a proposal a manager applied (`by` that manager)
  *   by_person     somebody gave it to the seller (the customer page, or Assign in Online Sale)
  *   registration  a person registered the customer, with this seller; no later change is recorded
  *   not_recorded  it has a seller and nothing says how
  */
 export type AssignedHow = 'nobody' | 'automatic' | 'by_person' | 'registration' | 'not_recorded';
-export interface LeadAssigned { how: AssignedHow; by: string | null; at: string | null }
+export interface LeadAssigned {
+  how: AssignedHow; by: string | null; at: string | null;
+  /** The online-lead rule that gave it ("Russian-speaking"); only on a seller the rules gave. */
+  rule?: string;
+}
 
 export function assignedOf(x: {
   owners: Array<{ name: string; code: string | null }>;
@@ -147,8 +153,8 @@ export function assignedOf(x: {
   dataSource?: Text;
   /** The owner Zoho had on the record, kept by the import. */
   zohoOwner?: Text;
-  /** The customer's `create` and `assign` entries of the audit log, oldest first. */
-  log: Array<{ action: string; at: Date; by: string | null; sales?: Text }>;
+  /** The customer's `create` and `assign` entries of the audit log, oldest first. `rule`: the online-lead rule that gave it. */
+  log: Array<{ action: string; at: Date; by: string | null; sales?: Text; rule?: Text }>;
 }): LeadAssigned {
   const unknown: LeadAssigned = { how: 'not_recorded', by: null, at: null };
   if (!x.owners.length) return clean(x.ownerName) ? unknown : { how: 'nobody', by: null, at: null };
@@ -158,8 +164,10 @@ export function assignedOf(x: {
     // upload and an office visit also set one, and write no entry.
     const last = (given.sales as string).split('→').pop() ?? '';
     const names = (v: string[]) => v.map((n) => n.trim().toLowerCase()).filter(Boolean).sort().join('|');
-    return names(last.split(',')) === names(x.owners.flatMap((o) => o.name.split(',')))
-      ? { how: 'by_person', by: given.by, at: iso(given.at) } : unknown;
+    if (names(last.split(',')) !== names(x.owners.flatMap((o) => o.name.split(',')))) return unknown;
+    // the rules' own mark: automatic, whether on arrival (nobody's name) or applied by a manager
+    const rule = clean(given.rule);
+    return rule ? { how: 'automatic', by: given.by, at: iso(given.at), rule } : { how: 'by_person', by: given.by, at: iso(given.at) };
   }
   if (x.dataSource === 'zoho_import') {
     const code = OWNER_MAP[clean(x.zohoOwner)];
@@ -394,7 +402,8 @@ async function readChunk(
         owners: l.ownerIds.map((id) => employee.get(id)).filter((e): e is NonNullable<typeof e> => !!e),
         ownerName: l.ownerName, dataSource: l.dataSource, zohoOwner: clean(data('zoho_owner')[0]?.d.name),
         log: of('audit').map((a) => ({
-          action: a.action, at: a.createdAt, by: who(a.userId), sales: clean((a.metadata as Record<string, unknown> | null)?.sales),
+          action: a.action, at: a.createdAt, by: who(a.userId),
+          sales: clean((a.metadata as Record<string, unknown> | null)?.sales), rule: clean((a.metadata as Record<string, unknown> | null)?.rule),
         })),
       }),
       restricted: true, contact: null, discussed: [], discussedTotal: 0, next: null, deal: null,

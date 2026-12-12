@@ -46,6 +46,8 @@ import { coordsFrom, formatCoords, parseCoords } from '../utils/coords';
 import { useDraft } from '../hooks/useDraft';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useT } from '../i18n';
+import { useAuth } from '../auth/AuthContext';
+import { CANNOT_ASSIGN_HINT, assigneeChoices, mayAssignAgencies } from '../auth/assignmentAccess';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -486,6 +488,10 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
   const [sellers, setSellers] = useState<EmpOpt[]>([]);
   const [sellerId, setSellerId] = useState('');
+  // Who may change the seller here, and to whom (owner, 2026-12-11 - auth/assignmentAccess.ts): the
+  // picker is locked for those the server would refuse, and a non-manager is not offered themselves.
+  const { user } = useAuth();
+  const canAssign = mayAssignAgencies(user);
   const origSellerRef = useRef('');
   useEffect(() => {
     if (!open) return;
@@ -866,11 +872,12 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
    * picker lists sales and closers only, so a seller holding any other position showed as an empty
    * box - an agency that has a seller looked, in its own editor, like one without.
    */
+  const pickable = assigneeChoices(user, sellers);
   const sellerChoices: EmpOpt[] = [
-    ...sellers,
+    ...pickable,
     ...(editFor?.assignments ?? [])
       .map((x) => x.employee)
-      .filter((e): e is { id: string; name: string } => !!e?.id && !!e?.name && !sellers.some((s) => s.id === e.id))
+      .filter((e): e is { id: string; name: string } => !!e?.id && !!e?.name && !pickable.some((s) => s.id === e.id))
       .map((e) => ({ id: e.id, code: '', name: e.name })),
   ];
 
@@ -1054,7 +1061,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   onChange={(e) => setSellerId(e.target.value)}
                   size="small"
                   sx={{ minWidth: 220 }}
-                  helperText="Change to assign a different seller"
+                  disabled={!canAssign}
+                  helperText={canAssign ? 'Change to assign a different seller' : CANNOT_ASSIGN_HINT}
                 >
                   <MenuItem value="">— None —</MenuItem>
                   {/* `options` returns no position field, so the closer tag comes from the closers list we already hold. */}

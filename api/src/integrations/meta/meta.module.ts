@@ -9,11 +9,12 @@ import { MetaMessagingService } from './meta-messaging.service';
 import { MetaReceivingService } from './meta-receiving.service';
 import { MetaWebhookController } from './meta-webhook.controller';
 import { InboxIntakeModule } from '../../inbox/inbox-intake.module';
+import { OnlineArrivalModule } from '../../online-sale/online-arrival';
 import { META_CREDENTIALS } from './meta.rules';
 
 /** The Meta connection — read only in phase 1 (2026-11-26). AuditService is global. */
 @Module({
-  imports: [PrismaModule, TaskModule, InboxIntakeModule],
+  imports: [PrismaModule, TaskModule, InboxIntakeModule, OnlineArrivalModule],
   controllers: [MetaController, MetaWebhookController],
   providers: [MetaConnectionService, MetaLeadsService, MetaWhatsAppService, MetaMessagingService, MetaReceivingService, { provide: META_CREDENTIALS, useExisting: MetaConnectionService }],
   exports: [MetaConnectionService, META_CREDENTIALS, MetaLeadsService, MetaWhatsAppService, MetaMessagingService],

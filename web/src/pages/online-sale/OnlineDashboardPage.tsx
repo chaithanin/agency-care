@@ -9,6 +9,7 @@ import LoadError from '../../components/LoadError';
 import { CardSkeleton } from '../../components/Skeletons';
 import { businessDaysAgo, businessToday } from '../../utils/today';
 import SourcesPanel from './SourcesPanel';
+import TeamSection from './TeamSection';
 import { dayLabel, howLong, leadsLink, originLabel, type Kind } from './onlineLeads';
 
 /**
@@ -134,6 +135,9 @@ export default function OnlineDashboardPage() {
       )}
 
       <SourcesPanel startOpen />
+
+      {/* the online team, person by person, over days of its own (2026-12-10) */}
+      <TeamSection />
 
       {s && !error && (
         <>

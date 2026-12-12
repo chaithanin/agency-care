@@ -13,6 +13,7 @@ import { api, errMsg } from '../api/client';
 import { LINE_OA_ADD_FRIEND_URL } from '../config/lineOa';
 import LoadError from '../components/LoadError';
 import { confirmAction } from '../components/confirm';
+import ChangePasswordCard from '../components/profile/ChangePasswordCard';
 
 interface MeData {
   id: string; name: string; email: string; role: string; activeRole: string;
@@ -129,6 +130,8 @@ export default function ProfilePage() {
           <Typography variant="body2" color="text.secondary">Zone: {me.employee.zone}</Typography>
         )}
       </Paper>
+
+      <ChangePasswordCard email={me?.email} impersonating={!!user?.isImpersonated} onChanged={(m) => { setErr(''); setMsg(m); }} />
 
       {/* LINE Linking Card */}
       <Paper sx={{ p: 3, borderRadius: 3 }}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box, Button, Chip, Drawer, Grid, IconButton, InputAdornment, MenuItem, Paper, Stack, Table,
@@ -24,6 +24,8 @@ import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
+import CommissionViewSwitch, { useCommissionView } from '../components/commission/CommissionViewSwitch';
+import MangoSalesCommission from '../components/commission/MangoSalesCommission';
 
 // Phase 3 — every commission entry across deals. Deleted deals and legacy imports never reach this
 // list: the server filters them out before the totals are worked out, because a total that counts a
@@ -77,7 +79,17 @@ function Tile({ label, value, tone }: { label: string; value: string; tone?: str
   );
 }
 
+/**
+ * Two views (owner, 2026-12-11): the entries recorded on each deal, and - for management - the
+ * commission worked out from the Mango sales report (components/commission/MangoSalesCommission).
+ */
 export default function CommissionsPage() {
+  const cv = useCommissionView();
+  const switcher = <CommissionViewSwitch {...cv} />;
+  return cv.view === 'mango' ? <MangoSalesCommission switcher={switcher} /> : <DealCommissionEntries switcher={switcher} />;
+}
+
+function DealCommissionEntries({ switcher }: { switcher: ReactNode }) {
   const { user } = useAuth();
   const canReview = ['manager', 'admin', 'super_admin'].includes(String(user?.role));
   const canApprove = ['admin', 'super_admin'].includes(String(user?.role));
@@ -163,6 +175,7 @@ export default function CommissionsPage() {
 
   return (
     <Box>
+      {switcher}
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
         <Box>
           <Typography variant="h5" fontWeight={800}>Commission</Typography>
