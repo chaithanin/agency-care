@@ -43,6 +43,12 @@ export class ChatController {
     return this.chat.contacts(user.id);
   }
 
+  /** The organisation chart by department: click a person to message them (owner, 2026-12-13). */
+  @Get('org-chart')
+  orgChart(@CurrentUser() user: any) {
+    return this.chat.orgChart(user.id);
+  }
+
   @Get('conversations')
   conversations(@CurrentUser() user: any) {
     return this.chat.listConversations(user.id);
