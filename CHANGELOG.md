@@ -5,6 +5,17 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — New Customers Registered: an icon for where each customer came from
+
+- The owner asked on 2026-12-12, with a screenshot of Dashboard → New Customers Registered, for an icon showing where each lead came from: Facebook, WhatsApp, Instagram ads or anything else. The TYPE column said "Online · Facebook" or "Online · other" in words only.
+- The **Type** column now shows the source's icon and name, then the kind and the system in between, then the source's own words when they add something. Example: Facebook icon, "Facebook", "Online · via Zoho", "Facebook : LOVE it form". The date stays underneath.
+  - Meta's own imports name the exact kind: Facebook / Instagram **Lead Ads**, **WhatsApp**, and Facebook / Instagram **message**.
+  - A Zoho lead shows the channel it began on and says "via Zoho". Zoho's `other` is read again from its Lead_Source text (e.g. "Website Visit" → Website). "Online" is never read as LINE.
+  - Walk-in, Call and Agency customers have their own icons. A lead with nothing recorded says "Source not recorded".
+- The icons are the existing `LeadSourceIcon` used by the Manager Report, with the Unified Inbox colours, plus an Email entry. One rule decides the source: `web/src/utils/leadSource.ts`.
+- The search box finds a customer by source ("whatsapp", "zoho", "lead ads"). The customer's own panel has a **Came from** line.
+- `GET /dashboard/new-leads` rows add `leadType`, `onlineChannel`, `dataSource` and `leadSource` (the lead's `source`). `type` is unchanged, and a page open from before reads its icon from `type`. Nothing is stored and no column is added.
+
 ## Unreleased — Agencies: Create Visit Plans spreads the agencies over days, with activity, guidance, files and a second person
 
 - The owner asked on 2026-12-12 for five things in the **Create Visit Plans (N Agencies)** dialog on Agencies → All Agencies. All of them are in the dialog now, which has a review step before anything is created:
