@@ -31,6 +31,21 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   - This also applies to closers, who have been scoped since 2026-12-10. The bulk routes did not check before.
 - No new tables or columns.
 
+## Unreleased — Employee Chat: an organisation chart, and the live connection that stopped after 15 minutes
+
+- The owner asked on 2026-12-13 for an organisation chart by department on Employee Chat, where pressing a photo opens a message to that person, and said the chat was not working.
+- **Why it stopped working.** The live connection kept the access token it opened with. A token lasts 15 minutes and Cloud Run closes the connection every 5, so after a few reconnects the server refused the expired token, and socket.io does not retry after the server closes. From then on the person showed Offline to everybody, and new messages, typing and toasts reached nobody until the page was reloaded. Production logs showed it: connections held 301 s, then one lasting 0.15 s, then nothing.
+  - Every connection attempt now asks for the newest token, renewed first when it has under a minute left (`web/src/realtime/realtime.ts`, rules in `web/src/realtime/reconnect.ts`).
+  - When the server refuses, the token is renewed and the connection tries again after 1, 2, 4, 8 and 16 s, then stops.
+  - The HTTP client and the live connection share one token renewal (`refreshAccessToken` in `web/src/api/client.ts`).
+  - After a reconnect, Employee Chat reloads conversations, messages and who is online.
+- **Organisation chart.** "Who you can talk to" now opens on an Org chart view, with the old List one press away; the choice is remembered on that browser. Typing in "Find a colleague" shows the matching list.
+  - One card per department, in the departments' set order. Inside, the reporting lines: a person, and beneath them the people who report to them. A department's manager leads; a boss in another department is shown as "Reports to …".
+  - Staff with no department are grouped by position or role, and the card says so; managers and admins get a link to People → Master to set it.
+  - Pressing anyone else's card opens the direct conversation. A green dot shows who is connected now.
+  - New `GET /api/chat/org-chart` (`api/src/chat/org-chart.rules.ts`, `ChatService.orgChart`). It reads active staff accounts only, never an agency's, and stores nothing. No schema change.
+- Tests: `api/test/chat/org-chart.spec.ts`, `api/test/web/realtime-reconnect.spec.ts`.
+
 ## Unreleased — Data notice: a large ATTENTION sign above the card
 
 - The owner asked on 2026-12-12 for a large "Attention" message above the daily data-property warning.

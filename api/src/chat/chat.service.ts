@@ -4,6 +4,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { buildOrgChart } from './org-chart.rules';
 import { NotificationService } from '../notification/notification.service';
 import {
   CHAT_MESSAGE_NOTIFICATION, EXTERNAL_ROLES, MAX_ATTACHMENT_BYTES, TYPING_TTL_MS,
@@ -117,6 +118,44 @@ export class ChatService implements OnModuleInit {
     }));
     const online = new Set(this.realtime.onlineAmong(rows.map((r) => r.id)));
     return orderContacts(rows, online);
+  }
+
+  /**
+   * The organisation chart, by department (owner, 2026-12-13): the same people as the contact list,
+   * you included, drawn by department and reporting line, each with who is connected right now.
+   * Read from People → Master; nothing is stored. The rules are in org-chart.rules.ts.
+   */
+  async orgChart(userId: string) {
+    await this.requireActiveUser(userId);
+    const users = await this.prisma.user.findMany({
+      where: this.internalStaff, select: { id: true, name: true, role: true, photoUrl: true }, orderBy: { name: 'asc' },
+    });
+    const [employees, departments] = await Promise.all([
+      this.prisma.employee.findMany({
+        where: { userId: { in: users.map((u) => u.id) } },
+        select: {
+          id: true, userId: true, nickname: true, photoUrl: true, departmentId: true, reportsToId: true, position: true,
+          jobPosition: { select: { name: true, departmentId: true } },
+        },
+      }),
+      this.prisma.department.findMany({
+        where: { isActive: true }, select: { id: true, name: true, managerId: true, sortOrder: true },
+      }),
+    ]);
+    const byUser = new Map(employees.filter((e) => e.userId).map((e) => [e.userId as string, e]));
+    const people = users.map((u) => {
+      const e = byUser.get(u.id);
+      return {
+        userId: u.id, name: u.name, role: String(u.role), photoUrl: u.photoUrl,
+        employee: e ? {
+          id: e.id, nickname: e.nickname, photoUrl: e.photoUrl, departmentId: e.departmentId,
+          positionDepartmentId: e.jobPosition?.departmentId ?? null, jobPosition: e.jobPosition?.name ?? null,
+          legacyPosition: e.position ? String(e.position) : null, reportsToId: e.reportsToId,
+        } : null,
+      };
+    });
+    const online = new Set(this.realtime.onlineAmong(users.map((u) => u.id)));
+    return { me: userId, groups: buildOrgChart({ departments, people, online, me: userId }) };
   }
 
   private async requireMember(userId: string, conversationId: string) {
