@@ -53,6 +53,28 @@ export function hasCredentials(): boolean {
 
 let refreshing: Promise<string> | null = null;
 
+/**
+ * A new access token from the refresh token, ONE request for everybody asking at the same moment.
+ *
+ * Exported for the live connection (realtime/realtime.ts, 2026-12-13), which hands the token to the
+ * server itself and so never passes through the interceptor below. A failure is the caller's to
+ * handle; the interceptor ends the session on it, the live connection simply stops trying.
+ */
+export function refreshAccessToken(): Promise<string> {
+  if (!refreshing) {
+    refreshing = axios
+      .post(`${baseURL}/auth/refresh`, { refreshToken: tokenStore.refresh })
+      .then((r) => {
+        tokenStore.set(r.data.accessToken, r.data.refreshToken);
+        return r.data.accessToken as string;
+      })
+      .finally(() => {
+        refreshing = null;
+      });
+  }
+  return refreshing;
+}
+
 // Session-expiry safety net: when a 401 cannot be recovered (no refresh token, or refresh failed),
 // end the session instead of leaving a zombie "logged-in" UI that silently 401s forever.
 // - Redirects AT MOST ONCE (module flag; resets naturally on the full page load it causes).
@@ -119,18 +141,7 @@ api.interceptors.response.use(
       // Existing silent-refresh path — unchanged: refresh once, retry the original request once.
       original._retry = true;
       try {
-        if (!refreshing) {
-          refreshing = axios
-            .post(`${baseURL}/auth/refresh`, { refreshToken: tokenStore.refresh })
-            .then((r) => {
-              tokenStore.set(r.data.accessToken, r.data.refreshToken);
-              return r.data.accessToken as string;
-            })
-            .finally(() => {
-              refreshing = null;
-            });
-        }
-        const newToken = await refreshing;
+        const newToken = await refreshAccessToken();
         original.headers.Authorization = `Bearer ${newToken}`;
         return api(original);
       } catch {

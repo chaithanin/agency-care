@@ -13,6 +13,8 @@ import { phoneCards } from '../../utils/phoneCards';
 import { statusLabel } from '../../utils/status';
 import { stickyTools } from '../../utils/stickyTools';
 import LeadBriefView, { LeadContacted, LeadDiscussed, LeadNext, LeadPipeline } from '../LeadBriefView';
+import LeadSourceIcon from '../LeadSourceIcon';
+import { leadSourceOf, leadSourceText, type LeadSource } from '../../utils/leadSource';
 import { AuthPhoto } from '../LeadPhotosTab';
 import SearchField, { NoMatchRow, useTextFilter } from '../SearchField';
 import TablePager from '../TablePager';
@@ -22,16 +24,46 @@ import ListDialog from './ListDialog';
  * `agency` and `photoIds` (2026-12-03) are optional on purpose: the page and the API deploy as one
  * image but a browser can hold the old page for a while, and an older answer must still render.
  * `brief` is null when the server could not read the details: the list says so, and never "not contacted".
+ * `leadType`, `onlineChannel`, `dataSource` and `leadSource` (2026-12-12) say where the customer came
+ * from; an older answer without them is read from `type` instead (utils/leadSource.ts).
  */
 interface NewLeadRow {
   id: string; name: string; type: string; phone: string; email: string; sales: string; status: string; interestedProject: string;
   registered: string; agency?: string; agencyId?: string | null; photoIds?: string[]; brief?: LeadBrief | null;
+  leadType?: string | null; onlineChannel?: string | null; dataSource?: string | null; leadSource?: string | null;
 }
 
 const fields = (r: NewLeadRow) => [
-  r.name, r.type, r.phone, r.email, r.sales, r.agency, r.status && statusLabel(r.status), r.interestedProject, formatDate(r.registered),
+  r.name, r.type, leadSourceText(leadSourceOf(r)), r.phone, r.email, r.sales, r.agency, r.status && statusLabel(r.status), r.interestedProject, formatDate(r.registered),
   ...leadBriefText(r.brief),
 ];
+/**
+ * Where the customer came from (owner, 2026-12-12: "add icon ... this leads coming from, from facebook
+ * leads, whatsapp or instagram ads, or anything else"): the source's icon - the same one the Manager
+ * Report draws - its name, then the kind and the system in between ("Online · via Zoho"), then the
+ * source's own words when they say more, such as which Facebook form.
+ */
+function SourceCell({ s }: { s: LeadSource }) {
+  const sub = [s.kind !== s.label ? s.kind : null, s.via].filter(Boolean).join(' · ');
+  return (
+    <Stack direction="row" gap={0.75} alignItems="flex-start">
+      <Box component="span" sx={{ pt: '2px', display: 'inline-flex', flexShrink: 0 }}><LeadSourceIcon source={s.key} title="Came from" /></Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="body2" fontWeight={600}>{s.label}</Typography>
+        {sub && <Typography variant="caption" color="text.secondary" display="block">{sub}</Typography>}
+        {s.detail && (
+          <Tooltip title={s.detail}>
+            <Typography variant="caption" color="text.secondary"
+              sx={{ overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflowWrap: 'anywhere' }}>
+              {s.detail}
+            </Typography>
+          </Tooltip>
+        )}
+      </Box>
+    </Stack>
+  );
+}
+
 const notContacted = (r: NewLeadRow) => !!r.brief && !r.brief.restricted && !r.brief.contact?.contacted;
 
 /**
@@ -140,7 +172,7 @@ export default function NewCustomersDialog({ open, query: scope, range, onClose 
             <Box sx={{ overflowX: 'auto' }}>
               <Table size="small" sx={(t) => ({ minWidth: 1280, '& td': { verticalAlign: 'top' }, [t.breakpoints.down('sm')]: CARDS })}>
                 <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                  <TableCell sx={{ minWidth: 180 }}>Customer</TableCell><TableCell>Type</TableCell><TableCell>Agency</TableCell><TableCell>Sales</TableCell>
+                  <TableCell sx={{ minWidth: 180 }}>Customer</TableCell><TableCell sx={{ minWidth: 160 }}>Type</TableCell><TableCell>Agency</TableCell><TableCell>Sales</TableCell>
                   <TableCell>Contacted</TableCell><TableCell sx={{ width: '26%' }}>What was discussed</TableCell><TableCell sx={{ minWidth: 150 }}>Next plan</TableCell>
                   <TableCell>Pipeline</TableCell><TableCell>Photo</TableCell>
                 </TableRow></TableHead>
@@ -157,7 +189,7 @@ export default function NewCustomersDialog({ open, query: scope, range, onClose 
                           </>
                         )}
                       </TableCell>
-                      <TableCell>{r.type}<Typography variant="body2" color="text.secondary">{formatDate(r.registered)}</Typography></TableCell>
+                      <TableCell><SourceCell s={leadSourceOf(r)} /><Typography variant="body2" color="text.secondary" mt={0.5}>{formatDate(r.registered)}</Typography></TableCell>
                       <TableCell><PhoneLabel>Agency</PhoneLabel><AgencyName r={r} /></TableCell>
                       <TableCell>
                         <PhoneLabel>Sales</PhoneLabel>{r.sales}
@@ -192,6 +224,11 @@ export default function NewCustomersDialog({ open, query: scope, range, onClose 
           <Stack spacing={2}>
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.75 }}>
               {([
+                ['Came from', (
+                  <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                    <LeadSourceIcon source={leadSourceOf(info).key} title="Came from" />{leadSourceText(leadSourceOf(info))}
+                  </Box>
+                )],
                 ['Contact', [info.phone, info.email].filter(Boolean).join(' · ')],
                 ['Assigned Sales', info.sales],
                 ['Agency', info.agency ? <AgencyName r={info} /> : ''],

@@ -1,6 +1,7 @@
 import { io, Socket } from 'socket.io-client';
 import { useEffect, useRef } from 'react';
-import { tokenStore } from '../api/client';
+import { refreshAccessToken, tokenStore } from '../api/client';
+import { needsRefresh, retryDelay } from './reconnect';
 
 // ── Real-time client — ฟังสัญญาณ 'data:changed' จาก backend แล้วให้หน้าที่ subscribe refetch ──
 type Handler = (meta?: unknown) => void;
@@ -13,19 +14,64 @@ function dispatch(resource: string, meta: unknown) {
   subscribers.get('*')?.forEach(run); // '*' = ฟังทุก resource
 }
 
-/** เชื่อมต่อ socket (เรียกหลัง login) — websocket-only เพื่อเลี่ยง session-affinity บน Cloud Run */
+/** The token to connect with: the newest one, renewed first when it is about to run out. */
+async function freshToken(): Promise<string> {
+  const token = tokenStore.access;
+  if (token && tokenStore.refresh && needsRefresh(token, Date.now())) {
+    try { return await refreshAccessToken(); } catch { /* the next HTTP call ends the session */ }
+  }
+  return tokenStore.access ?? '';
+}
+
+/**
+ * เชื่อมต่อ socket (เรียกหลัง login) — websocket-only เพื่อเลี่ยง session-affinity บน Cloud Run
+ *
+ * Why the token is a function (2026-12-13, Employee Chat "not working"). The connection used to be
+ * given the token it was opened with, once. An access token lasts 15 minutes and Cloud Run closes a
+ * live connection every 5, so from the third or fourth reconnect on, the old token was refused and
+ * the server closed the connection - and socket.io never tries again after the SERVER closes it. In
+ * the logs: connections held 301 s, then one that lasted 0.15 s, then nothing. From then on the
+ * person was "offline" to everybody, and new messages, typing and toasts reached nobody until the
+ * page was reloaded. Now every attempt asks for the newest token (renewed when nearly out), and a
+ * refusal gets a renewed token and a few more tries.
+ */
 export function connectRealtime() {
   if (socket) return;
-  const token = tokenStore.access;
-  if (!token) return;
+  if (!tokenStore.access) return;
   // base override: ถ้ามี VITE_API_BASE_URL แบบ absolute ให้ต่อไป host เดียวกัน, ปกติ = same-origin
   const base = import.meta.env.VITE_API_BASE_URL as string | undefined;
   const url = base && /^https?:\/\//.test(base) ? base.replace(/\/api\/?$/, '') : undefined;
-  socket = io(url ?? '/', {
+  const s = io(url ?? '/', {
     transports: ['websocket'],
-    auth: { token },
+    auth: (cb) => { void freshToken().then((token) => cb({ token })); },
     reconnection: true,
     reconnectionDelay: 1500,
+  });
+  socket = s;
+  let refusals = 0;
+  let everConnected = false;
+  let steady: ReturnType<typeof setTimeout> | null = null;
+  s.on('connect', () => {
+    // Back after a gap: whatever changed meanwhile was never pushed, so pages that listen reload.
+    if (everConnected) dispatch('@realtime:reconnected', null);
+    everConnected = true;
+    // A refused connection also says "connect" for a moment before it is closed, so the count of
+    // refusals is cleared only by a connection that stays.
+    if (steady) clearTimeout(steady);
+    steady = setTimeout(() => { refusals = 0; }, 10_000);
+  });
+  s.on('disconnect', (reason) => {
+    if (steady) { clearTimeout(steady); steady = null; }
+    // Only the server closing it needs us; every other reason socket.io retries by itself.
+    if (reason !== 'io server disconnect' || socket !== s || !tokenStore.refresh) return;
+    refusals += 1;
+    const wait = retryDelay(refusals);
+    if (wait === null) return;
+    setTimeout(() => {
+      void refreshAccessToken().catch(() => null).finally(() => {
+        if (socket === s && !s.connected) s.connect();
+      });
+    }, wait);
   });
   socket.on('data:changed', (p: { resource?: string; meta?: unknown }) => {
     if (p?.resource) dispatch(p.resource, p.meta);

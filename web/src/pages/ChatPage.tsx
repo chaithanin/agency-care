@@ -3,8 +3,11 @@ import {
   Alert, Avatar, Badge, Box, Button, Chip, CircularProgress, Divider, Drawer, IconButton,
   InputAdornment, List, ListItem, ListItemAvatar, ListItemButton, ListItemText, Paper,
   useMediaQuery, useTheme,
-  Stack, TextField, Typography, Tooltip,
+  Stack, TextField, Typography, Tooltip, ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
+import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
+import ViewListRoundedIcon from '@mui/icons-material/ViewListRounded';
+import OrgChart, { type OrgGroup, type OrgNode } from '../components/chat/OrgChart';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
@@ -81,6 +84,16 @@ export default function ChatPage() {
   const [online, setOnline] = useState<string[]>([]);
   const [contacts, setContacts] = useState<{ online: Contact[]; offline: Contact[] }>({ online: [], offline: [] });
   const [contactsErr, setContactsErr] = useState('');
+  /**
+   * The people pane as an organisation chart by department, or as the online / offline list
+   * (owner, 2026-12-13). The chart is the default; the choice is remembered on this browser.
+   */
+  const [peopleView, setPeopleView] = useState<'chart' | 'list'>(() => {
+    try { return localStorage.getItem('chat.peopleView') === 'list' ? 'list' : 'chart'; } catch { return 'chart'; }
+  });
+  const [orgChart, setOrgChart] = useState<OrgGroup[] | null>(null);
+  const [orgErr, setOrgErr] = useState('');
+  const canSetDepartments = ['manager', 'super_admin', 'admin'].includes(String(user?.activeRole ?? user?.role ?? ''));
   const [membersOpen, setMembersOpen] = useState(false);
   const [addQuery, setAddQuery] = useState('');
   const lastTypingSent = useRef(0);
@@ -178,11 +191,31 @@ export default function ChatPage() {
       .then((r) => { setContacts({ online: r.data?.online ?? [], offline: r.data?.offline ?? [] }); setContactsErr(''); })
       .catch((e) => setContactsErr(errMsg(e)));
   }, []);
+  /** The chart, read only while it is the one on screen; it carries its own online dots. */
+  const loadOrgChart = useCallback(() => {
+    if (peopleView !== 'chart') return;
+    api.get('/chat/org-chart')
+      .then((r) => { setOrgChart(r.data?.groups ?? []); setOrgErr(''); })
+      .catch((e) => setOrgErr(errMsg(e)));
+  }, [peopleView]);
   useEffect(() => {
-    loadPresence(); loadContacts();
-    const id = window.setInterval(() => { loadPresence(); loadContacts(); }, 30000);
+    loadPresence(); loadContacts(); loadOrgChart();
+    const id = window.setInterval(() => { loadPresence(); loadContacts(); loadOrgChart(); }, 30000);
     return () => window.clearInterval(id);
-  }, [loadPresence, loadContacts]);
+  }, [loadPresence, loadContacts, loadOrgChart]);
+  const choosePeopleView = (v: 'chart' | 'list' | null) => {
+    if (!v) return;
+    setPeopleView(v);
+    try { localStorage.setItem('chat.peopleView', v); } catch { /* private mode: the choice lasts this visit */ }
+  };
+
+  /**
+   * Back after the live connection dropped (2026-12-13): nothing that happened meanwhile was pushed,
+   * so read it all again rather than wait for the next message to notice.
+   */
+  useRealtime('@realtime:reconnected', () => {
+    void loadConversations(); void loadMessages(); loadPresence(); loadContacts(); loadOrgChart();
+  });
 
   /**
    * Colleagues matching the one search box, minus the ones already in a direct conversation —
@@ -382,15 +415,30 @@ export default function ChatPage() {
    */
   const contactList = (
     <Box sx={{ flex: 1, overflowY: 'auto', p: { xs: 2, sm: 3 } }}>
-      <Stack direction="row" alignItems="center" spacing={1} mb={1}>
+      <Stack direction="row" alignItems="center" spacing={1} mb={1} useFlexGap flexWrap="wrap">
         <Typography variant="h6" fontWeight={800}>Who you can talk to</Typography>
         <Box flexGrow={1} />
+        <ToggleButtonGroup size="small" exclusive value={peopleView} onChange={(_e, v) => choosePeopleView(v)} aria-label="How to show people">
+          <ToggleButton value="chart" aria-label="Organisation chart"><AccountTreeRoundedIcon fontSize="small" sx={{ mr: 0.5 }} />Org chart</ToggleButton>
+          <ToggleButton value="list" aria-label="List"><ViewListRoundedIcon fontSize="small" sx={{ mr: 0.5 }} />List</ToggleButton>
+        </ToggleButtonGroup>
         <TextField size="small" placeholder="Find a colleague" value={peopleQuery}
           onChange={(e) => setPeopleQuery(e.target.value)} sx={{ width: { xs: 160, sm: 240 } }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
       </Stack>
-      {contactsErr && <Alert severity="warning" sx={{ mb: 2 }}>{contactsErr}</Alert>}
-      {([['Online', contacts.online], ['Offline', contacts.offline]] as const).map(([label, list]) => {
+      {/* The chart, unless somebody is being looked for by name: then the matching list answers faster. */}
+      {peopleView === 'chart' && !peopleQuery.trim() && (
+        <>
+          <Typography variant="body2" color="text.secondary" mb={1.5}>By department. Press a photo to send that person a message.</Typography>
+          {orgErr && <Alert severity="warning" sx={{ mb: 2 }}>{orgErr}</Alert>}
+          {orgChart === null && !orgErr
+            ? <Box sx={{ textAlign: 'center', p: 4 }}><CircularProgress size={28} /></Box>
+            : <OrgChart groups={orgChart ?? []} disabled={busy} canSetDepartments={canSetDepartments}
+                onMessage={(n: OrgNode) => void startDirect({ id: n.userId, name: n.name, email: '', photoUrl: n.photoUrl })} />}
+        </>
+      )}
+      {(peopleView === 'list' || !!peopleQuery.trim()) && contactsErr && <Alert severity="warning" sx={{ mb: 2 }}>{contactsErr}</Alert>}
+      {(peopleView === 'list' || !!peopleQuery.trim()) && ([['Online', contacts.online], ['Offline', contacts.offline]] as const).map(([label, list]) => {
         const shown = list.filter((p) => !peopleQuery.trim()
           || `${p.name} ${p.nickname ?? ''} ${p.email}`.toLowerCase().includes(peopleQuery.trim().toLowerCase()));
         if (!shown.length) return null;
@@ -418,7 +466,7 @@ export default function ChatPage() {
           </Box>
         );
       })}
-      {!contactsErr && contacts.online.length + contacts.offline.length === 0 && (
+      {(peopleView === 'list' || !!peopleQuery.trim()) && !contactsErr && contacts.online.length + contacts.offline.length === 0 && (
         <Box sx={{ textAlign: 'center', p: 4 }}>
           <Avatar sx={{ width: 64, height: 64, mx: 'auto', mb: 2 }}><AddCommentRoundedIcon /></Avatar>
           <Typography variant="h6">Nobody else yet</Typography>

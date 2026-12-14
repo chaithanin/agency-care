@@ -3,6 +3,7 @@ import ApartmentRoundedIcon from '@mui/icons-material/ApartmentRounded';
 import ChatRoundedIcon from '@mui/icons-material/ChatRounded';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
 import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded';
+import MailOutlineRoundedIcon from '@mui/icons-material/MailOutlineRounded';
 import PhoneRoundedIcon from '@mui/icons-material/PhoneRounded';
 import SmsRoundedIcon from '@mui/icons-material/SmsRounded';
 import { ChannelIcon } from '../pages/online-sale/inbox/ChannelAvatar';
@@ -39,6 +40,7 @@ const OTHER: Record<string, { Icon: typeof PhoneRoundedIcon; label: string; colo
   online: { Icon: LanguageRoundedIcon, label: 'Online', color: '#db2777' },
   google_ads: { Icon: LanguageRoundedIcon, label: 'Google Ads (Website)', color: '#ca8a04' },
   website: { Icon: LanguageRoundedIcon, label: 'Website', color: '#ca8a04' },
+  email: { Icon: MailOutlineRoundedIcon, label: 'Email', color: '#475569' },
 };
 
 /** The words for a source key, for a search box and a tooltip. Empty when nothing was recorded. */

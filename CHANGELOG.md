@@ -22,6 +22,17 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   - The Visits records list needed no change: outside management, a person sees only their own plans there.
 - No new tables or columns.
 
+## Unreleased — New Customers Registered: an icon for where each customer came from
+
+- The owner asked on 2026-12-12, with a screenshot of Dashboard → New Customers Registered, for an icon showing where each lead came from: Facebook, WhatsApp, Instagram ads or anything else. The TYPE column said "Online · Facebook" or "Online · other" in words only.
+- The **Type** column now shows the source's icon and name, then the kind and the system in between, then the source's own words when they add something. Example: Facebook icon, "Facebook", "Online · via Zoho", "Facebook : LOVE it form". The date stays underneath.
+  - Meta's own imports name the exact kind: Facebook / Instagram **Lead Ads**, **WhatsApp**, and Facebook / Instagram **message**.
+  - A Zoho lead shows the channel it began on and says "via Zoho". Zoho's `other` is read again from its Lead_Source text (e.g. "Website Visit" → Website). "Online" is never read as LINE.
+  - Walk-in, Call and Agency customers have their own icons. A lead with nothing recorded says "Source not recorded".
+- The icons are the existing `LeadSourceIcon` used by the Manager Report, with the Unified Inbox colours, plus an Email entry. One rule decides the source: `web/src/utils/leadSource.ts`.
+- The search box finds a customer by source ("whatsapp", "zoho", "lead ads"). The customer's own panel has a **Came from** line.
+- `GET /dashboard/new-leads` rows add `leadType`, `onlineChannel`, `dataSource` and `leadSource` (the lead's `source`). `type` is unchanged, and a page open from before reads its icon from `type`. Nothing is stored and no column is added.
+
 ## Unreleased — Agencies: Create Visit Plans spreads the agencies over days, with activity, guidance, files and a second person
 
 - The owner asked on 2026-12-12 for five things in the **Create Visit Plans (N Agencies)** dialog on Agencies → All Agencies. All of them are in the dialog now, which has a review step before anything is created:
@@ -36,6 +47,21 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   - Naming somebody else is refused with a message. It is not quietly changed to the caller.
   - This also applies to closers, who have been scoped since 2026-12-10. The bulk routes did not check before.
 - No new tables or columns.
+
+## Unreleased — Employee Chat: an organisation chart, and the live connection that stopped after 15 minutes
+
+- The owner asked on 2026-12-13 for an organisation chart by department on Employee Chat, where pressing a photo opens a message to that person, and said the chat was not working.
+- **Why it stopped working.** The live connection kept the access token it opened with. A token lasts 15 minutes and Cloud Run closes the connection every 5, so after a few reconnects the server refused the expired token, and socket.io does not retry after the server closes. From then on the person showed Offline to everybody, and new messages, typing and toasts reached nobody until the page was reloaded. Production logs showed it: connections held 301 s, then one lasting 0.15 s, then nothing.
+  - Every connection attempt now asks for the newest token, renewed first when it has under a minute left (`web/src/realtime/realtime.ts`, rules in `web/src/realtime/reconnect.ts`).
+  - When the server refuses, the token is renewed and the connection tries again after 1, 2, 4, 8 and 16 s, then stops.
+  - The HTTP client and the live connection share one token renewal (`refreshAccessToken` in `web/src/api/client.ts`).
+  - After a reconnect, Employee Chat reloads conversations, messages and who is online.
+- **Organisation chart.** "Who you can talk to" now opens on an Org chart view, with the old List one press away; the choice is remembered on that browser. Typing in "Find a colleague" shows the matching list.
+  - One card per department, in the departments' set order. Inside, the reporting lines: a person, and beneath them the people who report to them. A department's manager leads; a boss in another department is shown as "Reports to …".
+  - Staff with no department are grouped by position or role, and the card says so; managers and admins get a link to People → Master to set it.
+  - Pressing anyone else's card opens the direct conversation. A green dot shows who is connected now.
+  - New `GET /api/chat/org-chart` (`api/src/chat/org-chart.rules.ts`, `ChatService.orgChart`). It reads active staff accounts only, never an agency's, and stores nothing. No schema change.
+- Tests: `api/test/chat/org-chart.spec.ts`, `api/test/web/realtime-reconnect.spec.ts`.
 
 ## Unreleased — Data notice: a large ATTENTION sign above the card
 

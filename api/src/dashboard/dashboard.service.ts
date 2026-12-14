@@ -778,6 +778,8 @@ export class DashboardService {
       select: {
         id: true, name: true, leadType: true, onlineChannel: true, phone: true, mobile: true, email: true,
         ownerIds: true, reportStatus: true, status: true, interestedProjects: true, agencyId: true, agencyName: true, createdAt: true,
+        // where it came from, for the icon (2026-12-12): the importing system and Zoho's Lead_Source text
+        dataSource: true, source: true,
       },
     });
     const ownerIdSet = new Set<string>();
@@ -822,6 +824,9 @@ export class DashboardService {
     const briefs = await this.leadBriefs(rows.map((r) => r.id), user);
     return rows.map((r) => ({
       id: r.id, name: r.name, type: typeLabel(r.leadType, r.onlineChannel),
+      // The raw fields behind `type`, so the page can show where the customer came from with an icon
+      // (owner, 2026-12-12): Facebook Lead Ads, a WhatsApp chat, a Zoho lead from an Instagram form.
+      leadType: r.leadType ?? null, onlineChannel: r.onlineChannel ?? null, dataSource: r.dataSource ?? null, leadSource: r.source ?? null,
       // null when the details could not be read: the page says so instead of "Not contacted"
       brief: briefs?.get(r.id) ?? null, agencyId: r.agencyId,
       phone: r.phone || r.mobile || '', email: r.email || '',
