@@ -5,6 +5,23 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Team leaders: the files and the conversation of their team's plans
+
+- Since 2026-12-10 the leader set on a team (Team.leaderId) opens their team's visit plans. Two other places checked the same rule without the team:
+  - the plan's files panel refused them, for reading and for adding;
+  - the plan's conversation refused them, and a team leader tagged in it was not sent there.
+  - A team leader who used **Create Visit Plans** for a team member got the plans, but every file was refused.
+- Both places now add the team step, so a team leader reads and adds files, and reads and writes the conversation, on their team's plans.
+- The team is read through one shared function, `api/src/visit/visit-team.ts`. The visit page uses it too, so the three places cannot disagree again.
+- The team is read only when the person's own claim (owner, attendee) has not already decided, and at most once per request. Copying a file to 300 plans reads it once.
+- If that read fails, the person is refused as before. A failed read never opens a plan.
+- **Unchanged:**
+  - An attendee still reads and does not write.
+  - Removing a file is still limited to whoever uploaded it, or management.
+  - The files panel still counts a closer as management. `test/visit/visit-access.spec.ts` pins this difference, and it was reported to the owner earlier; this change neither widens nor closes it.
+  - The Visits records list needed no change: outside management, a person sees only their own plans there.
+- No new tables or columns.
+
 ## Unreleased — New Customers Registered: an icon for where each customer came from
 
 - The owner asked on 2026-12-12, with a screenshot of Dashboard → New Customers Registered, for an icon showing where each lead came from: Facebook, WhatsApp, Instagram ads or anything else. The TYPE column said "Online · Facebook" or "Online · other" in words only.

@@ -8,6 +8,8 @@ import { RequestUser } from '../common/current-user.decorator';
 import { EXTERNAL_ROLES } from '../common/deal-visibility';
 import { describeError } from '../common/swallow';
 import { planAccess } from '../visit/visit-access';
+import { ledEmployeeIdsOf, sightServiceFor, teamOpensPlan } from '../visit/visit-team';
+import type { CustomerSightService } from '../common/customer-sight';
 import { mayOpenOfficeVisit } from '../office-visit/office-visit-access';
 import { templateFor, WORKFLOW_TEMPLATES } from '../visit/visit-workflow.service';
 import { ManagementService } from '../management/management.service';
@@ -71,6 +73,26 @@ export class RecordChatService {
     @Optional() private readonly onboardings?: AgencyOnboardingService,
   ) {}
 
+  /** Built on first use: the specs construct this service by hand. */
+  private sightSvc?: CustomerSightService;
+  /**
+   * The team each person leads, read at most once per person per request. `people()` builds fresh
+   * Person objects for every request, so keying on the object keeps the memory to that request. A
+   * failed read leaves the team empty: the person is refused as before, and the message to everyone
+   * else still goes out.
+   */
+  private readonly ledByPerson = new WeakMap<Person, Promise<string[]>>();
+
+  private ledOf(who: Person): Promise<string[]> {
+    let led = this.ledByPerson.get(who);
+    if (!led) {
+      this.sightSvc ??= sightServiceFor(this.prisma);
+      led = ledEmployeeIdsOf(this.sightSvc, { id: who.id, role: who.role, employeeId: who.employeeId }).catch(() => []);
+      this.ledByPerson.set(who, led);
+    }
+    return led;
+  }
+
   // ── The record ─────────────────────────────────────────────────────────────
 
   private async load(type: string, id: string): Promise<ChatRecord> {
@@ -129,7 +151,8 @@ export class RecordChatService {
     return {
       type: 'visit_plan', id, title: p.agency.name, subtitle: [kind, day(p.planDate), p.employee?.name].filter(Boolean).join(' · '),
       root: await conversationOfPlan(this.prisma, id), owners: [p.employee?.userId ?? null], agencyId: p.agencyId, visitPlanId: id, auditTitle: p.agency.name,
-      mayOpen: async (who) => planAccess(who, p).read,
+      // A team leader reads their team's plans, so they read its conversation too (visit-team.ts)
+      mayOpen: async (who) => planAccess(who, p).read || teamOpensPlan(who, p, 'read', () => this.ledOf(who)),
     };
   }
 
@@ -186,7 +209,11 @@ export class RecordChatService {
     const others = related ?? (await recordsOf(this.prisma, rec.root));
     const held = others.tasks.find((t) => !!who.employeeId && [t.assignedToId, ...t.assigneeIds].includes(who.employeeId));
     if (held) return { how: 'other', link: recordPage('task', held.id)! };
-    const plan = others.plans.find((p) => planAccess(who, p).read);
+    let plan = others.plans.find((p) => planAccess(who, p).read);
+    // ...or a plan of their team, if they lead one: the team is read once for this person
+    for (const p of plan ? [] : others.plans) {
+      if (await teamOpensPlan(who, p, 'read', () => this.ledOf(who))) { plan = p; break; }
+    }
     if (plan) return { how: 'other', link: recordPage('visit_plan', plan.id)! };
     if (rec.root.type === 'office_visit' && rec.type !== 'office_visit' && (await (await this.officeVisit(rec.root.id).catch(() => null))?.mayOpen(who))) {
       return { how: 'other', link: chatPage('office_visit', rec.root.id) };
