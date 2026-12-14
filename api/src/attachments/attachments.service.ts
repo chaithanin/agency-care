@@ -11,6 +11,9 @@ import {
 // One rule for who may read a visit plan, shared with VisitService.getPlan — see visit-access.ts
 // for why the two must not hold separate copies of it.
 import { planAccess } from '../visit/visit-access';
+// ...and the one way to read the team a team leader leads, shared with the page and the plan's chat.
+import { ledEmployeeIdsOf, sightServiceFor, teamOpensPlan } from '../visit/visit-team';
+import type { CustomerSightService } from '../common/customer-sight';
 // One rule for whose an advertising request is, shared with AdvertisingService.
 import { ownsAdRequest } from '../advertising/advertising-access';
 // Who may see a marketing material request - the request's own rule, asked rather than copied.
@@ -72,6 +75,32 @@ export class AttachmentsService {
     @Optional() private readonly audit?: AuditService,
   ) {}
 
+  /** Built on first use, so the specs that construct this service with two arguments need no third. */
+  private sightSvc?: CustomerSightService;
+  /**
+   * The team each request's person leads, read at most once per request. The controller builds a
+   * fresh actor for every request, so keying on that object scopes the memory to the request: copying
+   * a file to 300 plans reads the team once, not 300 times. A failed read leaves the team empty, so
+   * the person is refused exactly as before; it never opens anything.
+   */
+  private readonly ledByActor = new WeakMap<AttachActor, Promise<string[]>>();
+
+  private ledOf(actor: AttachActor): Promise<string[]> {
+    let led = this.ledByActor.get(actor);
+    if (!led) {
+      this.sightSvc ??= sightServiceFor(this.db);
+      led = ledEmployeeIdsOf(this.sightSvc, {
+        id: actor.userId,
+        // Either role counts in the shared sight, as it does for the actor everywhere in this file.
+        role: actor.permanentRole ?? actor.role,
+        activeRole: actor.activeRole ?? actor.role,
+        employeeId: actor.employeeId,
+      }).catch(() => []);
+      this.ledByActor.set(actor, led);
+    }
+    return led;
+  }
+
   private async assertTaskSeen(actor: AttachActor, taskId: string) {
     const task = await this.db.task.findUnique({ where: { id: taskId }, select: PRIVATE_TASK_SELECT });
     if (task?.privateOwnerId && !maySeeTask(await taskViewer(this.db, actor.userId), task)) {
@@ -126,6 +155,11 @@ export class AttachmentsService {
       const access = planAccess(actor, plan);
       const allowed = mode === 'read' ? access.read : access.write;
       if (allowed) return;
+      // The leader set on a team works on that team's plans, files included, as the page lets them
+      // (owner, 2026-12-10). Without this a team leader opened a member's plan and the files panel
+      // alone refused them, the same drift as above. The team is read only now, after their own
+      // claim has said no, and once per request (see `ledOf`).
+      if (await teamOpensPlan(actor, plan, mode, () => this.ledOf(actor))) return;
       throw new ForbiddenException(access.refusal ?? 'This is not your plan');
     }
     if (entity === 'task') {

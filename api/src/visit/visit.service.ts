@@ -26,6 +26,7 @@ import { coVisitorIds, normalisePlanItems, planGuidance, spreadPlan, validDay } 
 import { randomUUID } from 'crypto';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager, planAccess } from './visit-access';
+import { ledEmployeeIdsOf } from './visit-team';
 import { progressOf } from '../common/activity-progress';
 import { planPurpose } from '../dashboard/plan-rows.rules';
 import { bangkokToday, businessDay, dayRangeFilter } from '../common/day-range';
@@ -80,8 +81,8 @@ export class VisitService {
    * closer ROLE alone no longer opens a team (owner, 2026-12-10).
    */
   private async ledEmployeeIds(user: RequestUser, employeeId: string): Promise<string[]> {
-    const s = await this.sights.sightFor({ ...user, employeeId }, { deals: false });
-    return !s.all && s.teamIds.length ? s.employeeIds : [];
+    // visit-team.ts: the one way to read it, shared with the files panel and the plan's conversation
+    return ledEmployeeIdsOf(this.sights, { ...user, employeeId });
   }
 
   /**
