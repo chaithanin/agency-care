@@ -101,3 +101,60 @@ export function perDayFor(input: string, selected: number): number | null {
   const n = Number(s);
   return Number.isInteger(n) && n >= 1 ? n : null;
 }
+
+// ─── Create Visit Plans on the Agencies page (owner, 2026-12-12) ─────────────────────────────
+
+/**
+ * "add option to choses the type of activities, visit agency office, or call agency , or text agency".
+ * Three choices for the person, two categories underneath: a call and a text are both the Call / Text
+ * category with the choice already made, so nobody is asked "call or text?" a second time.
+ */
+export type PlanActivity = 'visit' | 'call' | 'text';
+export const PLAN_ACTIVITY_OPTIONS: readonly { value: PlanActivity; label: string }[] = [
+  { value: 'visit', label: 'Visit agency office' },
+  { value: 'call', label: 'Call agency' },
+  { value: 'text', label: 'Text agency' },
+];
+
+/** The category and call-or-text every row of the review starts from, for an activity. */
+export function activityDefaults(activity: PlanActivity): { category: string; callOrText: CallOrText | '' } {
+  return activity === 'visit'
+    ? { category: 'routine_visit', callOrText: '' }
+    : { category: CALL_TEXT_TEMPLATE, callOrText: activity };
+}
+
+type Post = <T>(url: string, body: unknown) => Promise<{ data: T }>;
+
+/**
+ * The chosen files, on every plan one request made.
+ *
+ * Each file is sent ONCE, to the first plan, and the server is asked to put the same stored file on
+ * the rest (`POST /attachments/file/:id/copy`) - sixty plans do not mean sixty uploads of one
+ * brochure. Never throws: the plans exist already, so a file that did not make it is named and can
+ * be attached again from the plan.
+ */
+export async function attachFilesToPlans(post: Post, planIds: string[], files: File[]): Promise<{ sent: number; failed: string[] }> {
+  const [first, ...rest] = planIds;
+  if (!first || !files.length) return { sent: 0, failed: [] };
+  let sent = 0;
+  const failed: string[] = [];
+  const why = (e: unknown) => (e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? (e as Error)?.message ?? 'failed';
+  for (const f of files) {
+    try {
+      const fd = new FormData();
+      fd.append('file', f);
+      const { data } = await post<{ id: string }>(`/attachments/visit_plan/${first}`, fd);
+      if (rest.length) {
+        const { data: copy } = await post<{ copied: number; failed: { entityId: string; reason: string }[] }>(`/attachments/file/${data.id}/copy`, { entityIds: rest });
+        if (copy.failed?.length) {
+          failed.push(`${f.name} (missing from ${copy.failed.length} of ${planIds.length} plans: ${copy.failed[0].reason})`);
+          continue;
+        }
+      }
+      sent++;
+    } catch (e) {
+      failed.push(`${f.name} (${why(e)})`);
+    }
+  }
+  return { sent, failed };
+}

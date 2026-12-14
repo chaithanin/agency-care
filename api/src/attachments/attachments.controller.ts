@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Controller, Delete, Get, Param, Post, Req, Res,
+  BadRequestException, Body, Controller, Delete, Get, Param, Post, Req, Res,
   UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -66,6 +66,15 @@ export class AttachmentsController {
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(name)}"`);
     res.send(buffer);
+  }
+
+  /**
+   * The same file on more records of its kind - for the plans one "Create Visit Plans" made
+   * (2026-12-12). Three segments, so `POST :entity/:id` (the upload) can never take it.
+   */
+  @Post('file/:id/copy')
+  copy(@Req() req: ReqUser, @Param('id') id: string, @Body() body: { entityIds?: unknown }) {
+    return this.svc.copyTo(actorOf(req), id, body?.entityIds);
   }
 
   /** Kept beside the download. No DELETE `:entity/:id` exists, so this one was never shadowed. */

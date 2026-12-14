@@ -111,6 +111,8 @@ interface Plan {
   planDate?: string;
   planTime?: string | null;
   note?: string;
+  /** What whoever made the plan asked the seller to do or talk about ("Task Details"). */
+  requestDetails?: string | null;
   purpose?: string[];
   agency: { code: string; name: string; latitude?: number; longitude?: number; phone?: string };
   employee: { id: string; name: string };
@@ -450,6 +452,16 @@ export default function VisitDetailPage() {
       </Paper>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {/* What the person who planned it asked the seller to talk about (owner, 2026-12-12: "comments
+          to guide the seller to tallk about something when we visit them"). Read here, on the visit,
+          not only in the plan list where it was the only place it showed. */}
+      {plan.requestDetails?.trim() && (
+        <Alert severity="info" icon={false} sx={{ mb: 2 }}>
+          <Typography variant="body2" fontWeight={700} sx={{ mb: 0.25 }}>Guidance for this visit</Typography>
+          <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{plan.requestDetails}</Typography>
+        </Alert>
+      )}
 
       {/* FR07 — said on the page, not only in the button's tooltip: a tooltip does not open on a
           phone, which is where this work is actually done. */}

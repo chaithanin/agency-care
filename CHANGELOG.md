@@ -5,6 +5,21 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agencies: Create Visit Plans spreads the agencies over days, with activity, guidance, files and a second person
+
+- The owner asked on 2026-12-12 for five things in the **Create Visit Plans (N Agencies)** dialog on Agencies → All Agencies. All of them are in the dialog now, which has a review step before anything is created:
+  - **Agencies per day:** the selected agencies are laid over the days from the first day, N a day, in the order the list shows them. It can skip weekends, and it never uses the seller's days off. Left blank, all of them go on the one date, as before. This uses the layout and review that **Plans → Add Multiple Agencies** already had (`POST /visits/plans/bulk/preview`, `PlanSpreadReview`). The page used to send one request per agency and drop the ones that failed.
+  - **Type of activity:** Visit agency office, Call agency or Text agency. A call and a text are the Call / Text category with the choice already made, so nobody is asked "call or text?" again.
+  - **Guidance for the seller:** one text box, saved on every plan as its task details (`requestDetails`). The visit page now shows it at the top as "Guidance for this visit". It is not the plan's own content (`note`), which the seller edits while preparing.
+  - **Files:** chosen in the dialog and attached once the plans exist. Each file is uploaded once, to the first plan. The new `POST /attachments/file/:id/copy` then puts the same stored file on the other plans. It checks each plan like an upload to it, works for visit plans only, and names any plan it could not attach to. Removing the file from one plan leaves it on the others.
+  - **Also give these plans to:** other people added to every plan as attendees, in the same transaction. Each plan is one visit that appears in both people's lists, not two plans.
+- `POST /visits/plans/bulk` takes `requestDetails` and `attendeeIds`, and returns the ids of the plans it created.
+- **Who may use it:** `POST /visits/plans/bulk` and its preview are now open to sales, because the Agencies page is a sales screen.
+  - Both routes now apply the same rule as a single plan: a seller plans for themselves, and a team leader for their team.
+  - Naming somebody else is refused with a message. It is not quietly changed to the caller.
+  - This also applies to closers, who have been scoped since 2026-12-10. The bulk routes did not check before.
+- No new tables or columns.
+
 ## Unreleased — Data notice: a large ATTENTION sign above the card
 
 - The owner asked on 2026-12-12 for a large "Attention" message above the daily data-property warning.

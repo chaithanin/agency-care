@@ -117,18 +117,23 @@ export class VisitController {
    * order, and a literal path placed after a parameterised one is a route that never runs.
    * The same roles as the create it previews - a preview somebody could not then save would be a
    * button that leads nowhere.
+   *
+   * Sales since 2026-12-12: the Agencies page's "Create Visit Plans" is a sales screen, and it now
+   * spreads the chosen agencies over days through these routes. What a seller may name is the same
+   * as for one plan (`POST plans`, open to sales): themselves, or the team they lead - the service
+   * checks it with the same scope, so this adds a way of planning, not a person to plan for.
    */
-  @Roles('admin', 'closer')
+  @Roles('admin', 'closer', 'sales')
   @Post('plans/bulk/preview')
-  previewBulkPlans(@Body() dto: { employeeId?: string; startDate?: string; perDay?: number | null; agencyIds?: string[]; skipWeekends?: boolean }) {
-    return this.service.previewSpread(dto);
+  previewBulkPlans(@CurrentUser() user: RequestUser, @Body() dto: { employeeId?: string; startDate?: string; perDay?: number | null; agencyIds?: string[]; skipWeekends?: boolean }) {
+    return this.service.previewSpread(dto, user);
   }
 
-  @Roles('admin', 'closer')
+  @Roles('admin', 'closer', 'sales')
   @Post('plans/bulk')
-  bulkCreatePlans(@CurrentUser() user: RequestUser, @Body() dto: { agencyIds: string[]; employeeId: string; planDate: string; actionType?: string; requestDetails?: string; priority?: string; note?: string; items?: unknown[] }) {
+  bulkCreatePlans(@CurrentUser() user: RequestUser, @Body() dto: { agencyIds: string[]; employeeId: string; planDate: string; actionType?: string; requestDetails?: string; priority?: string; note?: string; items?: unknown[]; attendeeIds?: unknown }) {
     // the name is for the one summary the chosen people are sent (2026-12-12)
-    return this.service.bulkCreate(dto, user.id, user.name);
+    return this.service.bulkCreate(dto, user.id, user.name, user);
   }
 
   @Get('plans')

@@ -39,6 +39,10 @@ const MGMT_RECORD_ENTITIES: readonly string[] = ['company_document', 'meeting'];
  * generic `attachment` row on removal only, as before.
  */
 export const FILES_IN_RECORD_HISTORY: readonly string[] = ['company_document', 'meeting'];
+/** The kinds whose files may be copied to other records of the same kind (see `copyTo`). */
+export const COPYABLE: readonly string[] = ['visit_plan'];
+/** One "Create Visit Plans" request makes at most 300 plans (plan-spread.rules MAX_SPREAD_AGENCIES). */
+export const MAX_COPY_TARGETS = 300;
 /** Management for those kinds - the same three roles AdvertisingService and the material request rules use. */
 const REQUEST_MANAGERS: readonly string[] = ['manager', 'super_admin', 'admin'];
 
@@ -353,6 +357,55 @@ export class AttachmentsService {
       contentType: row.contentType, size: row.size, uploadedById: row.uploadedById,
       createdAt: row.createdAt,
     };
+  }
+
+  /**
+   * The same stored file on more records of the same kind, without sending its bytes again
+   * (owner, 2026-12-12: "add option to attached files" on Create Visit Plans, where one request
+   * makes a plan per agency). Uploading a 5 MB brochure to sixty plans would be sixty uploads.
+   *
+   * Each copy is its own row pointing at the same stored object. That is safe because nothing
+   * deletes stored objects - `remove()` drops the row and leaves the object - so removing the file
+   * from one plan never takes it from another.
+   *
+   * Every target is checked like an upload to it: the person must be able to WRITE to that record,
+   * and it must have room. A target that fails is named back rather than failing the rest; the
+   * source must be readable by them. Only the kinds in COPYABLE: a customer document's retention is
+   * counted from when it was filed, and a copy would start that clock again.
+   */
+  async copyTo(actor: AttachActor, id: string, targets: unknown): Promise<{ copied: number; failed: { entityId: string; reason: string }[] }> {
+    if (!Array.isArray(targets)) throw new BadRequestException('Say which records to copy the file to');
+    const row = await this.db.attachment.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('File not found');
+    if (!COPYABLE.includes(row.entity)) throw new BadRequestException(`Files on "${row.entity}" cannot be copied`);
+    await this.assertRecordAccess(actor, row.entity as Attachable, row.entityId, 'read');
+    const ids = [...new Set(targets.filter((t): t is string => typeof t === 'string' && !!t.trim()))].filter((t) => t !== row.entityId);
+    if (ids.length > MAX_COPY_TARGETS) throw new BadRequestException(`No more than ${MAX_COPY_TARGETS} records at once`);
+    if (!ids.length) return { copied: 0, failed: [] };
+
+    const counts = await this.db.attachment.groupBy({ by: ['entityId'], where: { entity: row.entity, entityId: { in: ids } }, _count: { _all: true } });
+    const have = new Map(counts.map((c) => [c.entityId, c._count._all]));
+    const failed: { entityId: string; reason: string }[] = [];
+    const ok: string[] = [];
+    for (const entityId of ids) {
+      try {
+        await this.assertRecordAccess(actor, row.entity as Attachable, entityId, 'write');
+        const full = countError(have.get(entityId) ?? 0);
+        if (full) throw new BadRequestException(full);
+        ok.push(entityId);
+      } catch (e) {
+        failed.push({ entityId, reason: (e as Error).message || 'Not allowed' });
+      }
+    }
+    if (ok.length) {
+      await this.db.attachment.createMany({
+        data: ok.map((entityId) => ({
+          entity: row.entity, entityId, path: row.path, name: row.name,
+          contentType: row.contentType, size: row.size, uploadedById: actor.userId,
+        })),
+      });
+    }
+    return { copied: ok.length, failed };
   }
 
   /** The bytes, for the download proxy. Access is checked against the record, not the file. */

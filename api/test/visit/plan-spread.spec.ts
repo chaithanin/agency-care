@@ -246,7 +246,9 @@ describe('what is and is not wired', () => {
 
   it('the preview has the same roles as the create it previews', () => {
     const i = CTRL.indexOf("@Post('plans/bulk/preview')");
-    expect(CTRL.slice(i - 40, i)).toContain("@Roles('admin', 'closer')");
+    expect(CTRL.slice(i - 50, i)).toContain("@Roles('admin', 'closer', 'sales')");
+    const j = CTRL.indexOf("@Post('plans/bulk')");
+    expect(CTRL.slice(j - 50, j)).toContain("@Roles('admin', 'closer', 'sales')");
   });
 
   it('the save checks days off again rather than trusting the preview', () => {
@@ -265,7 +267,7 @@ describe('what is and is not wired', () => {
   });
 
   it('the old one-date shape still goes down the old path', () => {
-    expect(SVC).toContain('if (dto.items !== undefined) return this.bulkCreateItems(');
+    expect(SVC).toMatch(/if \(dto\.items !== undefined\) \{\s*return this\.bulkCreateItems\(/);
     expect(SVC).toContain('skipDuplicates: true'); // the legacy createMany, untouched
   });
 

@@ -22,7 +22,8 @@ import { isNextAction } from '../common/next-actions';
 import { CheckedFollowUp, FollowUpOf, SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 import { assertNotOnDayOff } from '../staff-schedule/day-off.guard';
 import { dayKey } from '../staff-schedule/day-off.rules';
-import { normalisePlanItems, spreadPlan, validDay } from './plan-spread.rules';
+import { coVisitorIds, normalisePlanItems, planGuidance, spreadPlan, validDay } from './plan-spread.rules';
+import { randomUUID } from 'crypto';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager, planAccess } from './visit-access';
 import { progressOf } from '../common/activity-progress';
@@ -280,8 +281,21 @@ export class VisitService {
      * left working exactly as it was.
      */
     items?: unknown[];
-  }, userId?: string, actorName?: string) {
-    if (dto.items !== undefined) return this.bulkCreateItems({ employeeId: dto.employeeId, items: dto.items, priority: dto.priority, actionType: dto.actionType }, userId, actorName);
+    /** Other people who get every one of these plans, as attendees (owner, 2026-12-12). Items shape only. */
+    attendeeIds?: unknown;
+  }, userId?: string, actorName?: string, user?: RequestUser) {
+    // The same rule as one plan (createPlan): somebody scoped to their own work plans for themselves,
+    // and a team leader for the team. The bulk routes were open to admin and closer only and asked
+    // nothing; since 2026-12-10 a closer is scoped too, and the Agencies page now sends sellers here.
+    // Refused rather than quietly re-pointed at the caller: a week of visits for the wrong person is
+    // worse than being told. `user` is absent only for callers inside the API.
+    if (user && dto.employeeId) this.assertInScope(await this.visitScope(user), dto.employeeId);
+    if (dto.items !== undefined) {
+      return this.bulkCreateItems({
+        employeeId: dto.employeeId, items: dto.items, priority: dto.priority, actionType: dto.actionType,
+        requestDetails: dto.requestDetails, attendeeIds: dto.attendeeIds,
+      }, userId, actorName);
+    }
     if (!dto.agencyIds?.length) return { created: 0 };
     if (!dto.employeeId) throw new BadRequestException('Please select a seller');
     const pendingWarning = await this.checkPendingReports(dto.employeeId); // ⭐ เฟส 2 — เตือน report ค้าง (ไม่บล็อก)
@@ -325,8 +339,10 @@ export class VisitService {
    * the person is told the preview could not account for days off instead of being shown a
    * confident plan that might be refused.
    */
-  async previewSpread(dto: { employeeId?: string; startDate?: string; perDay?: number | null; agencyIds?: string[]; skipWeekends?: boolean }) {
+  async previewSpread(dto: { employeeId?: string; startDate?: string; perDay?: number | null; agencyIds?: string[]; skipWeekends?: boolean }, user?: RequestUser) {
     if (!dto.employeeId) throw new BadRequestException('Please select a seller');
+    // whose days off may be read: the same people the save would accept
+    if (user) this.assertInScope(await this.visitScope(user), dto.employeeId);
     const start = validDay(dto.startDate);
     if (!start) throw new BadRequestException('Choose the first day of the plan');
 
@@ -382,11 +398,20 @@ export class VisitService {
    * is not a real date fails the WHOLE request with the row named, because a plan for eleven
    * agencies that quietly creates ten is worse than one that says what is wrong.
    */
-  private async bulkCreateItems(dto: { employeeId: string; items: unknown[]; priority?: string; actionType?: string }, userId?: string, actorName?: string) {
+  private async bulkCreateItems(dto: { employeeId: string; items: unknown[]; priority?: string; actionType?: string; requestDetails?: unknown; attendeeIds?: unknown }, userId?: string, actorName?: string) {
     if (!dto.employeeId) throw new BadRequestException('Please select a seller');
     const { items, problems } = normalisePlanItems(dto.items);
     if (problems.length) throw new BadRequestException(problems.slice(0, 5).join('; '));
-    if (!items.length) return { created: 0, skippedExisting: 0 };
+    if (!items.length) return { created: 0, skippedExisting: 0, planIds: [] };
+    const guidance = planGuidance(dto.requestDetails);
+    const along = coVisitorIds(dto.attendeeIds, dto.employeeId);
+    if (along.problem) throw new BadRequestException(along.problem);
+    if (along.ids.length) {
+      // Checked before anything is written: an id that is nobody would fail the attendee rows AFTER
+      // the plans exist, and leave a week of visits that one of the two people never sees.
+      const known = await this.prisma.employee.findMany({ where: { id: { in: along.ids } }, select: { id: true } });
+      if (known.length !== along.ids.length) throw new BadRequestException('Somebody chosen to go along is not on the staff list - choose again');
+    }
 
     const pendingWarning = await this.checkPendingReports(dto.employeeId);
     const who = await this.prisma.employee.findUnique({ where: { id: dto.employeeId }, select: { name: true } }).catch(() => null);
@@ -406,29 +431,48 @@ export class VisitService {
     const taken = new Set(existing.map((x) => `${x.agencyId}|${dayKey(x.planDate)}`));
     const fresh = items.filter((i) => !taken.has(`${i.agencyId}|${i.planDate}`));
 
-    const result = fresh.length
-      ? await this.prisma.visitPlan.createMany({
-          data: fresh.map((i) => ({
-            agencyId: i.agencyId,
-            employeeId: dto.employeeId,
-            planDate: new Date(`${i.planDate}T00:00:00.000Z`),
-            actionType: i.actionType ?? dto.actionType ?? 'visit',
-            priority: i.priority ?? dto.priority ?? 'medium',
-            note: i.note,
-            workflowTemplate: i.workflowTemplate,
-            ...(i.plannedCommunicationType ? { plannedCommunicationType: i.plannedCommunicationType } : {}),
-            isRecurring: false,
-            createdById: userId ?? null,
-          })),
-        })
-      : { count: 0 };
+    // The ids are made here so the plans can be named back to the page, which attaches the chosen
+    // files to them, and so the people going along are added in the same transaction. `createMany`
+    // returns only a count.
+    const planIds = fresh.map(() => randomUUID());
+    const planRows = fresh.map((i, n) => ({
+      id: planIds[n],
+      agencyId: i.agencyId,
+      employeeId: dto.employeeId,
+      planDate: new Date(`${i.planDate}T00:00:00.000Z`),
+      actionType: i.actionType ?? dto.actionType ?? 'visit',
+      priority: i.priority ?? dto.priority ?? 'medium',
+      note: i.note,
+      workflowTemplate: i.workflowTemplate,
+      ...(i.plannedCommunicationType ? { plannedCommunicationType: i.plannedCommunicationType } : {}),
+      ...(guidance ? { requestDetails: guidance } : {}),
+      isRecurring: false,
+      createdById: userId ?? null,
+    }));
+    const attendeeRows = planIds.flatMap((visitPlanId) => along.ids.map((employeeId) => ({ visitPlanId, employeeId, addedById: userId ?? null })));
+    // One writer, so the plan writers stay countable (call-or-text-at-plan-time.spec.ts).
+    const writePlans = () => this.prisma.visitPlan.createMany({ data: planRows });
+    let result: { count: number } = { count: 0 };
+    if (planRows.length && attendeeRows.length) {
+      // both or neither: a plan the other person was meant to share, and does not, is a silent gap
+      const [plans] = await this.prisma.$transaction([
+        writePlans(),
+        this.prisma.visitAttendee.createMany({ data: attendeeRows, skipDuplicates: true }),
+      ]);
+      result = plans;
+    } else if (planRows.length) {
+      result = await writePlans();
+    }
     await this.auditPlan(userId, 'create', dto.employeeId, {
       after: {
         employeeId: dto.employeeId, agencyCount: items.length, days: dates.length,
         firstDay: items.map((i) => i.planDate).sort()[0], created: result.count, skippedExisting: items.length - fresh.length,
+        ...(along.ids.length ? { goingAlong: along.ids } : {}), ...(guidance ? { withGuidance: true } : {}),
       },
     });
     this.realtime.emitChange('plans', { employeeId: dto.employeeId });
+    // the people going along see these plans in their own list too
+    if (planRows.length) for (const employeeId of along.ids) this.realtime.emitChange('plans', { employeeId });
     // a bulk plan is ONE summary to each chosen person, counting only what was really made
     if (userId && fresh.length) {
       void this.planCreated?.planned({ id: userId, name: actorName }, fresh.map((i) => ({
@@ -436,7 +480,7 @@ export class VisitService {
         workflowTemplate: i.workflowTemplate, plannedCommunicationType: i.plannedCommunicationType, employeeName: who?.name,
       })), { via: 'bulk', total: result.count });
     }
-    return { created: result.count, skippedExisting: items.length - fresh.length, pendingWarning };
+    return { created: result.count, skippedExisting: items.length - fresh.length, planIds, pendingWarning };
   }
 
   // list ตามช่วงวัน/เซลส์ — admin/manager/closer เห็นหมด, sales เห็นเฉพาะตัวเอง
