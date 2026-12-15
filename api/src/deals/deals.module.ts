@@ -18,7 +18,7 @@ import { TaskModule } from '../task/task.module';
 @Module({
   imports: [PrismaModule, NotificationModule, CommissionModule, TagModule, TaskModule],
   controllers: [DealsController, HoldFollowUpController],
-  providers: [DealsService, DealsScheduler, SellerLinkService, DepartedDealsService, DealCalendarService, HoldFollowUpService, SoldReportService],
+  providers: [DealsService, DealsScheduler, SellerLinkService, DepartedDealsService, DealCalendarService, SoldReportService, HoldFollowUpService],
   exports: [DealsService, SellerLinkService], // ให้ customer-lead สร้าง deal อัตโนมัติตอนสร้าง lead
 })
 export class DealsModule {}

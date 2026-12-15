@@ -149,7 +149,12 @@ describe('the Booking page (the same deals)', () => {
   it('lists the bookings in sight for a closer, and every one for a manager', async () => {
     const closer = fakeDb(people('closer'));
     await bookings(closer.db).list(CLOSER, {});
-    expect(closer.whereOf('booking.findMany', 1).AND[0].OR).toContainEqual({ closerId: { in: ['u-cl'] } });
+    // #15 (2026-12-15): the Booking page keeps a person to the deals they are ON, as seller or
+    // closer - no longer the wider board rule, which read their deals first to widen the list to
+    // their customers' deals. So the list is now the first deal read, and it names no customer.
+    // booking/booking-seller-sight.spec.ts holds the rule against real rows.
+    expect(closer.whereOf('booking.findMany').AND[0].OR).toEqual([{ saleId: { in: ['u-cl'] } }, { closerId: { in: ['u-cl'] } }]);
+    expect(JSON.stringify(closer.whereOf('booking.findMany'))).not.toContain('leadId');
     const boss = fakeDb();
     await bookings(boss.db).list(MANAGER, {});
     expect(boss.whereOf('booking.findMany').AND).toBeUndefined();
