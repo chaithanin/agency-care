@@ -465,7 +465,10 @@ describe('web — every form that makes or edits a Call / Text plan asks, and th
   });
 
   it('the Matrix legend letter stays "C"', () => {
-    expect(MATRIX).toMatch(/call:\s+\{ code: 'C', label: 'Call \/ Text'/);
+    // The Matrix's letters and colours moved to utils/matrixActivity.ts on 2026-12-15, so the Activity
+    // Calendar paints with the same table; the page reads it from there.
+    expect(MATRIX).toContain("import { MATRIX_META, MATRIX_TYPES, type MatrixActType } from '../utils/matrixActivity';");
+    expect(read('web/src/utils/matrixActivity.ts')).toMatch(/call:\s+\{ code: 'C', label: 'Call \/ Text'/);
   });
 });
 
