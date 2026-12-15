@@ -33,6 +33,7 @@ import GroupsIcon from '@mui/icons-material/GroupsRounded';
 import BusinessIcon from '@mui/icons-material/BusinessRounded';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
+import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
 import { alpha } from '@mui/material/styles';
 import { api, errMsg } from '../api/client';
 import FeedDetailDialog from '../components/FeedDetailDialog';
@@ -43,8 +44,9 @@ import { ListSkeleton } from '../components/Skeletons';
 import { formatDate } from '../utils/format';
 import { businessDaysAgo, businessToday, businessYmd, monthRange } from '../utils/today';
 import QuickAccess from '../components/QuickAccess';
-import { useAuth } from '../auth/AuthContext';
-import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
+import { featureOn, useAuth } from '../auth/AuthContext';
+import { ONLINE_FEED_FILTER, feedTypeOf, onlineSourceChoices } from '../utils/onlineFeed';
+import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 
 function relTime(d?: string) {
   if (!d) return '';
@@ -80,7 +82,7 @@ const RANGE_PRESETS: { label: string; get: () => { from: string; to: string } }[
 ];
 // 'Call' and 'Text' are kinds the server filters on: a Call / Text plan once it is recorded, or once
 // call-or-text was chosen when it was planned (2026-11-30) — a planned call files under Call
-const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Call', 'Text', 'Visit', 'Task', 'General Note', 'Expense', 'Case', 'Deal'];
+const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Call', 'Text', 'Visit', 'Task', 'General Note', 'Expense', 'Case', 'Deal', ONLINE_FEED_FILTER];
 
 /**
  * The colour and icon of each kind of feed card (owner, 2026-11-26: a call and a text are not the
@@ -115,6 +117,14 @@ const KIND_STYLE: Record<string, { color: string; icon: typeof EventIcon; label?
   case: { color: '#DC2626', icon: ReportProblemIcon, label: 'Case' },
   expense: { color: '#475569', icon: PaymentsIcon, label: 'Expense' },
   quotation: { color: '#475569', icon: DescriptionIcon, label: 'Quotation' },
+  // the "Online leads" view (api home/feed-online.rules.ts)
+  online_new: { color: '#DB2777', icon: PersonAddIcon, label: 'New lead' },
+  zoho: { color: '#C8202F', icon: PhoneInTalkIcon, label: 'Zoho' },
+  facebook: { color: '#1877F2', icon: ChatIcon, label: 'Facebook' },
+  instagram: { color: '#C13584', icon: ChatIcon, label: 'Instagram' },
+  whatsapp: { color: '#128C7E', icon: ChatIcon, label: 'WhatsApp' },
+  respondio: { color: '#2F54EB', icon: ChatIcon, label: 'respond.io' },
+  chat: { color: '#475569', icon: ChatIcon, label: 'Chat' },
 };
 
 /** Who handed out a task or an activity (api home/feed-assigned.rules.ts); absent when nobody can say. */
@@ -178,6 +188,11 @@ export default function HomePage() {
   const [feedSearch, setFeedSearch] = useState('');
   // One person's activity, filtered on the server so a quiet person still gets a full feed
   const [feedPerson, setFeedPerson] = useState<{ id: string; name: string } | null>(null);
+  // "Online leads": one of its five sources, '' = all of them
+  const [feedSource, setFeedSource] = useState('');
+  const onlineView = feedFilter === ONLINE_FEED_FILTER;
+  // respond.io is a managers' feature, and hidden from everybody while it is switched off
+  const sourceChoices = onlineSourceChoices(can(user, ADMIN_ROLES) && featureOn(user, 'respondIo'));
   const [staff, setStaff] = useState<{ id: string; name: string }[]>([]);
   const [feedFrom, setFeedFrom] = useState('');
   const [feedTo, setFeedTo] = useState('');
@@ -218,7 +233,8 @@ export default function HomePage() {
     setFeedLoading(true);
     setFeedError('');
     // 'General Note' is the display label for the per-lead 'conversation' record kind
-    const params: Record<string, string> = { type: feedFilter === 'General Note' ? 'conversation' : feedFilter.toLowerCase() };
+    const params: Record<string, string> = { type: feedTypeOf(feedFilter) };
+    if (onlineView && feedSource) params.source = feedSource;
     if (feedFrom) params.from = feedFrom;
     if (feedTo) params.to = feedTo;
     if (feedPerson) params.person = feedPerson.id;
@@ -227,7 +243,7 @@ export default function HomePage() {
     api.get('/home/feed', { params }).then((r) => setFeed(r.data ?? []))
       .catch((e) => { setFeed([]); setFeedError(errMsg(e)); })
       .finally(() => setFeedLoading(false));
-  }, [feedFilter, feedFrom, feedTo, feedView, feedReload, feedPerson]);
+  }, [feedFilter, feedFrom, feedTo, feedView, feedReload, feedPerson, feedSource]);
   useEffect(() => {
     api.get('/home/leaderboard', { params: { metric: lbMetric } }).then((r) => setLeaderboard(r.data ?? [])).catch(() => {});
   }, [lbMetric]);
@@ -384,6 +400,17 @@ export default function HomePage() {
                   onClick={() => { setFeedFrom(''); setFeedTo(''); }} />
               )}
             </Stack>
+            {onlineView && (
+              <Stack direction="row" spacing={1} alignItems="center" mb={1.5} flexWrap="wrap" useFlexGap>
+                <Chip size="small" label="All sources" color={feedSource ? 'default' : 'primary'} variant={feedSource ? 'outlined' : 'filled'}
+                  onClick={() => setFeedSource('')} />
+                {sourceChoices.map((s) => (
+                  <Chip key={s.key} size="small" label={s.label} color={feedSource === s.key ? 'primary' : 'default'}
+                    variant={feedSource === s.key ? 'filled' : 'outlined'} onClick={() => setFeedSource(s.key)} />
+                ))}
+                {!feedFrom && !feedTo && <Typography variant="caption" color="text.secondary">Last 30 days. Pick dates to see further back.</Typography>}
+              </Stack>
+            )}
             {feedLoading ? <ListSkeleton rows={5} />
               : feedError ? <LoadError what="the activity feed" error={feedError} compact onRetry={() => setFeedReload((n) => n + 1)} />
               : feedView === 'calendar' ? (

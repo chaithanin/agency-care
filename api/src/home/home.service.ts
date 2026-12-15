@@ -20,6 +20,9 @@ import { PRIVATE_TASK_SELECT, maySeeTask, seenBy, taskViewer } from '../task/tas
 import { CustomerSightService, NOT_YOUR_AGENCY, NOT_YOUR_CUSTOMER } from '../common/customer-sight';
 import { AssignSource, AssignedBy, Face, assignPeopleIds, assignedByOf, plansNeedingHistory } from './feed-assigned.rules';
 import { dealSightWhere, officeVisitSightWhere, sightIds, sightService } from '../common/sight-ids';
+import { respondIoHidden } from '../common/feature-flags';
+import { workVisibility } from '../common/work-visibility';
+import { LeadForm, ONLINE_DEFAULT_DAYS, OnlineRow, onlineCard, onlineFeedSql, onlineSourcesFor } from './feed-online.rules';
 
 const DAY = 86400000;
 
@@ -167,11 +170,9 @@ export class HomeService {
   }
 
   /** Unified activity feed — aggregates recent events from customer records + tasks + visit reports. */
-  async feed(viewer: FeedViewer, params: { type?: string; scope?: string; limit?: string; from?: string; to?: string; person?: string }) {
+  async feed(viewer: FeedViewer, params: { type?: string; scope?: string; limit?: string; from?: string; to?: string; person?: string; source?: string }) {
     const userId = viewer.id;
     const emp = await this.resolveEmployee(userId);
-    // the viewer's sight, applied inside each source's query (null = a manager, everything)
-    const fs = await this.feedSight(viewer);
     const limit = Math.min(500, Number(params.limit ?? 40));
     const type = params.type && params.type !== 'all' ? params.type : undefined;
     const posts: any[] = [];
@@ -188,6 +189,12 @@ export class HomeService {
     const askedRange = businessInstants(dayRangeFilter(params.from, params.to, 'The feed date range'));
     const fromTs = askedRange?.gte?.getTime() ?? null;
     const toTsExcl = askedRange?.lt?.getTime() ?? null;
+
+    // "Online leads" is its own view, never part of "All" (feed-online.rules.ts)
+    if (type === 'online') return this.onlineFeed(viewer, { source: params.source, limit, range: askedRange, who });
+
+    // the viewer's sight, applied inside each source's query (null = a manager, everything)
+    const fs = await this.feedSight(viewer);
 
     // customer sub-records (conversation/deal/task/case/expense/quotation/...)
     if (!type || (FEED_RECORD_KINDS as readonly string[]).includes(type)) {
@@ -610,6 +617,37 @@ export class HomeService {
       return () => null;
     }
     return (s) => assignedByOf(s, history, who);
+  }
+
+  /**
+   * The online leads' Zoho, respond.io, Facebook, WhatsApp and Instagram activity, from the tables the
+   * syncs and the inbox already fill: one statement, then the Lead Ads forms of the new leads shown.
+   * Only the leads in the viewer's sight; respond.io for a manager only, and not while it is hidden.
+   */
+  private async onlineFeed(
+    viewer: FeedViewer,
+    q: { source?: string; limit: number; range: { gte?: Date; lt?: Date } | null | undefined; who: { employeeId: string; userId: string } | null },
+  ) {
+    const sources = onlineSourcesFor(q.source, { respondIo: workVisibility(viewer) === 'company' && !respondIoHidden() });
+    if (!sources) throw new BadRequestException('Choose Zoho, Facebook, Instagram, WhatsApp or respond.io');
+    const ids = await sightIds(this.prisma, await this.sight.sightFor(viewer));
+    const to = q.range?.lt ?? new Date();
+    const from = q.range?.gte ?? new Date(to.getTime() - ONLINE_DEFAULT_DAYS * DAY);
+    const asked = onlineFeedSql({ from, to, leadIds: ids.all ? null : ids.leadIds, person: q.who, sources, take: q.limit });
+    if (!asked) return [];
+    const rows = await this.prisma.$queryRawUnsafe<OnlineRow[]>(asked.sql, ...asked.params);
+    const fromForms = [...new Set(rows.filter((r) => r.src === 'arrived' && r.a === 'meta_lead_ads').map((r) => r.lead_id))];
+    const forms = new Map<string, LeadForm>();
+    if (fromForms.length) {
+      const events = await this.prisma.metaLeadEvent.findMany({
+        where: { customerLeadId: { in: fromForms } },
+        select: { customerLeadId: true, formName: true, campaignName: true },
+        orderBy: { createdAt: 'asc' },
+      });
+      // the first form a customer filled is the one that brought them
+      for (const e of events) if (e.customerLeadId && !forms.has(e.customerLeadId)) forms.set(e.customerLeadId, { formName: e.formName, campaignName: e.campaignName });
+    }
+    return rows.map((r) => onlineCard(r, forms.get(r.lead_id)));
   }
 
   /** The same answer for one item, for its detail dialog. */
