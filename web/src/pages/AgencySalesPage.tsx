@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, MenuItem, Paper, Stack,
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, MenuItem, Paper, Stack,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -25,6 +25,11 @@ import SyncIcon from '@mui/icons-material/Sync';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt';
 import MangoCustomerDialog from '../components/MangoCustomerDialog';
 import MangoLinkDialog from '../components/MangoLinkDialog';
+import AgencyBulkActions from '../components/agency/AgencyBulkActions';
+import { inListOrder, mayActOnAgencies } from '../utils/agencyBulk';
+import type { BulkAgency } from '../components/agency/BulkPlansDialog';
+import { useRowSelection } from '../hooks/useRowSelection';
+import { useAuth } from '../auth/AuthContext';
 
 interface RegisterPreview {
   linkedAgencies: number;
@@ -262,6 +267,22 @@ export default function AgencySalesPage() {
   };
 
   const lines = data?.lines ?? [];
+
+  /**
+   * Tick agencies to plan visits / calls / texts for them, or assign them a seller (owner, 15 Dec
+   * #8). Only a line linked to an Agency Care agency can be ticked - the others are Mango names with
+   * no agency to plan for; two Mango lines linked to one agency are one tick.
+   */
+  const { user } = useAuth();
+  const canAct = mayActOnAgencies(user);
+  const linkedAgencies = useMemo<BulkAgency[]>(() => {
+    const seen = new Map<string, BulkAgency>();
+    for (const l of lines) if (l.link?.status === 'linked' && !seen.has(l.link.agency.id)) seen.set(l.link.agency.id, l.link.agency);
+    return [...seen.values()];
+  }, [lines]);
+  const linkedIds = useMemo(() => linkedAgencies.map((a) => a.id), [linkedAgencies]);
+  const sel = useRowSelection(linkedIds);
+  const selectedAgencies = useMemo(() => inListOrder(linkedAgencies, linkedAgencies, sel.selected), [linkedAgencies, sel.selected]);
   // Before the search: the register and customer actions read every booking showing, not the found ones.
   const anyBookings = data ? (data.search ? data.search.of > 0 : data.totals.bookings > 0) : false;
 
@@ -372,6 +393,12 @@ export default function AgencySalesPage() {
                   <TableHead>
                     <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper', whiteSpace: 'nowrap' } }}>
                       <RowNoHead />
+                      {canAct && (
+                        <TableCell padding="checkbox">
+                          <Checkbox size="small" checked={sel.allSelected} indeterminate={sel.someSelected} onChange={sel.toggleAll}
+                            disabled={!linkedIds.length} inputProps={{ 'aria-label': 'Select every linked agency shown' }} />
+                        </TableCell>
+                      )}
                       <TableCell padding="checkbox" />
                       <TableCell>Agency</TableCell>
                       <TableCell>Projects</TableCell>
@@ -389,6 +416,14 @@ export default function AgencySalesPage() {
                         <Fragment key={l.agentCode || '(none)'}>
                           <TableRow hover onClick={() => toggle(l.agentCode)} sx={{ cursor: 'pointer', '& td': { fontVariantNumeric: 'tabular-nums' } }}>
                             <RowNoCell n={i + 1} />
+                            {canAct && (
+                              <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
+                                {l.link?.status === 'linked' && (
+                                  <Checkbox size="small" checked={sel.has(l.link.agency.id)} onChange={() => l.link?.status === 'linked' && sel.toggle(l.link.agency.id)}
+                                    inputProps={{ 'aria-label': `Select ${l.link.agency.name}` }} />
+                                )}
+                              </TableCell>
+                            )}
                             <TableCell padding="checkbox">
                               <IconButton size="small" aria-label={open === l.agentCode ? `Hide bookings of ${l.name}` : `Show bookings of ${l.name}`}>
                                 {open === l.agentCode ? <KeyboardArrowDown fontSize="small" /> : <KeyboardArrowRight fontSize="small" />}
@@ -430,7 +465,7 @@ export default function AgencySalesPage() {
                           </TableRow>
                           {open === l.agentCode && (
                             <TableRow>
-                              <TableCell colSpan={9} sx={{ bgcolor: 'action.hover', p: 1.5 }}>
+                              <TableCell colSpan={canAct ? 10 : 9} sx={{ bgcolor: 'action.hover', p: 1.5 }}>
                                 {b === 'loading' || !b ? <TableSkeletonBlock rows={3} />
                                   : 'error' in b ? <Alert severity="error">{b.error}</Alert>
                                   : (
@@ -483,6 +518,9 @@ export default function AgencySalesPage() {
             )}
           </>
         )}
+
+      {/* the ticked agencies: Create Visit Plans; Assign seller (AgencyBulkActions) */}
+      {canAct && <AgencyBulkActions selected={selectedAgencies} onClear={sel.clear} onRemove={sel.toggle} />}
 
       {/* Asks before replacing what a project shows. A report exported with a narrower date
           filter than last time would otherwise quietly shrink that project's history. */}

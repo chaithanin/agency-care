@@ -3,7 +3,7 @@ import {
   Box, Paper, Stack, Typography, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Button, Alert, ToggleButton, ToggleButtonGroup, Autocomplete, TextField,
   Dialog, DialogTitle, DialogContent, DialogActions, Chip, CircularProgress, Link as MuiLink,
-  IconButton, Tooltip,
+  IconButton, Tooltip, Checkbox,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
@@ -17,6 +17,11 @@ import { TableSkeletonBlock } from '../components/Skeletons';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import { businessToday } from '../utils/today';
+import AgencyBulkActions from '../components/agency/AgencyBulkActions';
+import { inListOrder, mayActOnAgencies } from '../utils/agencyBulk';
+import type { BulkAgency } from '../components/agency/BulkPlansDialog';
+import { useRowSelection } from '../hooks/useRowSelection';
+import { useAuth } from '../auth/AuthContext';
 
 /**
  * Agency Performance — deals introduced per agency, per year.
@@ -172,6 +177,25 @@ export default function AgencyPerformancePage() {
     return m;
   }, [data]);
   const agencyCount = data?.agencyCount ?? rowNo.size;
+
+  /**
+   * Tick agencies to plan visits / calls / texts for them, as on All Agencies (owner, 15 Dec #8).
+   * Only rows that are an agency (not "No agency recorded"). Ticks survive a change of filters: an
+   * agency ticked before stays in the selection, named as it was last seen.
+   */
+  const { user } = useAuth();
+  const canAct = mayActOnAgencies(user);
+  const shownAgencies = useMemo<BulkAgency[]>(
+    () => (data?.agencies ?? []).flatMap((a) => (a.agencyId ? [{ id: a.agencyId, name: a.name }] : [])),
+    [data],
+  );
+  const [seenAgencies, setSeenAgencies] = useState<Map<string, BulkAgency>>(new Map());
+  useEffect(() => {
+    if (shownAgencies.length) setSeenAgencies((prev) => new Map([...prev, ...shownAgencies.map((a) => [a.id, a] as const)]));
+  }, [shownAgencies]);
+  const shownIds = useMemo(() => shownAgencies.map((a) => a.id), [shownAgencies]);
+  const sel = useRowSelection(shownIds);
+  const selectedAgencies = useMemo(() => inListOrder(shownAgencies, [...seenAgencies.values()], sel.selected), [shownAgencies, seenAgencies, sel.selected]);
 
   const exportCsv = () => {
     if (!data) return;
@@ -371,6 +395,12 @@ export default function AgencyPerformancePage() {
                 rows scroll visibly underneath a sticky header. */}
             <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>
               <TableCell align="right" sx={{ width: 56 }}>No.</TableCell>
+              {canAct && (
+                <TableCell padding="checkbox">
+                  <Checkbox size="small" checked={sel.allSelected} indeterminate={sel.someSelected} onChange={sel.toggleAll}
+                    disabled={!shownIds.length} inputProps={{ 'aria-label': 'Select every agency shown' }} />
+                </TableCell>
+              )}
               <TableCell>Agency Name</TableCell>
               <TableCell>Seller</TableCell>
               {data.years.map((y) => <TableCell key={y} align="right">{y}</TableCell>)}
@@ -380,6 +410,7 @@ export default function AgencyPerformancePage() {
             </TableRow>
             <TableRow sx={{ '& th': { fontWeight: 800, bgcolor: 'background.paper', top: 37 } }}>
               <TableCell component="th" />
+              {canAct && <TableCell component="th" padding="checkbox" />}
               <TableCell component="th">
                 Grand Total
                 <Typography component="span" variant="body2" color="text.secondary" fontWeight={700} sx={{ ml: 1 }}>
@@ -404,10 +435,18 @@ export default function AgencyPerformancePage() {
           <TableBody>
             {data.agencies.map((a) => (
               <TableRow key={a.agencyId ?? a.name} hover onClick={() => setOpened(a)} sx={{ cursor: 'pointer' }}
-                title="Open the deals behind this row">
+                selected={!!a.agencyId && sel.has(a.agencyId)} title="Open the deals behind this row">
                 <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
                   {rowNo.get(a) ?? ''}
                 </TableCell>
+                {canAct && (
+                  <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
+                    {a.agencyId && (
+                      <Checkbox size="small" checked={sel.has(a.agencyId)} onChange={() => sel.toggle(a.agencyId as string)}
+                        inputProps={{ 'aria-label': `Select ${a.name}` }} />
+                    )}
+                  </TableCell>
+                )}
                 {/* The name opens the agency's profile (owner, 2026-11-30); the rest of the row
                     still opens the deals behind it. stopPropagation keeps one click one action. */}
                 <TableCell>
@@ -458,6 +497,8 @@ export default function AgencyPerformancePage() {
       </TableContainer>
         </>
       )}
+      {/* the ticked agencies: Create Visit Plans; Assign seller for managers (AgencyBulkActions) */}
+      {canAct && <AgencyBulkActions selected={selectedAgencies} onClear={sel.clear} onRemove={sel.toggle} />}
       {opened && (
         <PerformanceDealsDialog agency={opened} years={picked} project={project} q={q} sellerId={seller?.id ?? ''} onClose={() => setOpened(null)} />
       )}

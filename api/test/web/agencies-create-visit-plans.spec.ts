@@ -91,7 +91,17 @@ describe('files on every plan', () => {
 });
 
 describe('the dialog', () => {
-  const PAGE = WEB('pages', 'AgenciesPage.tsx');
+  // Owner, 15 Dec (#8): the dialog moved out of All Agencies into components/agency/BulkPlansDialog,
+  // so that every agency list opens the same one. These assertions follow it there, deliberately;
+  // All Agencies opens it through AgencyBulkActions like the other lists.
+  const PAGE = WEB('components', 'agency', 'BulkPlansDialog.tsx');
+
+  it('All Agencies opens the shared dialog, and keeps no copy of its own', () => {
+    const agencies = WEB('pages', 'AgenciesPage.tsx');
+    expect(agencies).toContain('<AgencyBulkActions selected={selectedAgencies}');
+    expect(agencies).not.toContain("'/visits/plans/bulk'");
+    expect(agencies).not.toContain('<PlanSpreadReview');
+  });
 
   it('lays the agencies over the days on the server, reviews, then creates in one request', () => {
     expect(PAGE).toContain("'/visits/plans/bulk/preview'");
