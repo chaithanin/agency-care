@@ -225,9 +225,10 @@ describe('the drill-down takes the same search', () => {
     const ctl = readFileSync(join(__dirname, '..', '..', 'src', 'agency', 'agency.controller.ts'), 'utf8');
     // `?sold=` joined the report route on 2026-12-03 (agency-performance-not-sold.spec.ts)
     expect(ctl).toMatch(/performance\(\s*@Query\('years'\) years\?: string,\s*@Query\('project'\) project\?: string,\s*@Query\('q'\) q\?: string,/);
-    // `?sellerId=` joined both on 2026-12-05 (figures for one salesperson, below)
-    expect(ctl).toContain('this.service.performance(years, project, q, sold, sellerId)');
-    expect(ctl).toContain('this.service.performanceDeals(agencyId || null, years, project, q, sellerId)');
+    // `?sellerId=` joined both on 2026-12-05 (figures for one salesperson, below), and
+    // `?sellerRole=` on 2026-12-15 (agency-performance-seller-role.spec.ts)
+    expect(ctl).toContain('this.service.performance(years, project, q, sold, sellerId, sellerRole)');
+    expect(ctl).toContain('this.service.performanceDeals(agencyId || null, years, project, q, sellerId, sellerRole)');
   });
 });
 
