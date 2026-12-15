@@ -74,6 +74,8 @@ type PlanRow = ActivityPlanRow & {
    * Matrix (api/src/manager-report/manager-report.rules.ts `ledgerVisitRow`). A plan opens at /visits.
    */
   link?: string | null;
+  /** A visit made on another day than it was planned for: the day it was planned for. `date` is the check-in's (2026-12-15, #4). */
+  plannedFor?: string;
 };
 type CallRow = {
   id: string; at: string; employeeId: string | null; seller: string; contact: string; direction: string | null; status: string | null;
@@ -88,7 +90,11 @@ type LogList = 'all' | 'outbound' | 'missed';
 /** The list behind a number that is not a record of work: plans not made, the phone log, online leads. */
 type SellerList =
   | { kind: 'plans'; title: string; figure: string; note: string; rows: PlanRow[]; /** more than one seller: say who */ bySeller?: boolean }
-  | { kind: 'log' | 'leads'; title: string; figure: string; note: string; employeeId: string; total: number; /** which calls of the log */ log?: LogList };
+  | { kind: 'log' | 'leads'; title: string; figure: string; note: string; employeeId: string; total: number; /** which calls of the log */ log?: LogList }
+  /** The "Calls" tile: the reported calls the phone log does not hold, then the whole phone log. */
+  | { kind: 'calls'; title: string; figure: string; note: string; rows: PlanRow[]; employeeId: string; logged: number }
+  /** The "On hold" tile: the deals on hold on the report's days. */
+  | { kind: 'hold'; title: string; figure: string; note: string; rows: HoldRow[] };
 type DealMove = 'reservation' | 'holding' | 'closed' | 'cancelled';
 type DealRow = {
   bookingId: string; move: DealMove; at: string; reason: string | null; customer: string; project: string; room: string;
@@ -97,6 +103,13 @@ type DealRow = {
   saleId?: string | null; closerId?: string | null; closer?: string | null;
 };
 type MoveTotal = { deals: number; units: number; value: number };
+/** A deal on hold on the report's days (manager-report.service.ts `dealsOnHold`). */
+type HoldRow = Omit<DealRow, 'move' | 'at' | 'reason'> & {
+  side: 'holding' | 'unsorted'; since: string; /** null: still on hold */ until: string | null;
+  /** how the hold's start is known: a stage-history row, or only the deal's last stage date */ how: 'history' | 'stage date'; expires: string | null;
+};
+/** The "Calls" tile (manager-report.service.ts `calls.every`). */
+type EveryCall = { total: number; logged: number; reported: number; matched: number; ticks: number; rows: PlanRow[] };
 type Report = {
   range: { from: string; to: string; today: string; period: string; monthStart: string; asOf: string };
   person: { employeeId: string; name: string; photoUrl: string | null } | null;
@@ -106,6 +119,8 @@ type Report = {
     visitors: number; agencyVisits: number; calls: number; callLog: number; onlineLeads: number;
     sold: number; soldValue: number; cancelled: number; cancelledValue: number;
     reserved: number; putOnHold: number; holdingNow: number; adSpend: number;
+    /** The deals on hold on these days; absent from an older server. */
+    onHold?: number;
   };
   visitors: null | {
     total: number; withAgency: number; direct: number; walkIn: number; online: number; call: number;
@@ -127,6 +142,8 @@ type Report = {
     done: number; reported: number; missing: number; planned: number; textsDone: number; textsMissing: number; unmarked: number; rows: PlanRow[]; notDoneRows: PlanRow[]; textRows: PlanRow[];
     /** `rows` is the newest page of the whole log; GET /manager-report/call-log has the rest, and each figure's own. */
     log: { total: number; outbound: number; missed: number; rows: CallRow[] };
+    /** Every call once, the "Calls" tile; absent from an older server. */
+    every?: EveryCall;
     /** Each seller under their face (manager-report.rules.ts `callsBySeller`); absent from an older server. */
     bySeller?: SellerCallsRow[];
   };
@@ -139,7 +156,11 @@ type Report = {
   };
   /** Rooms sold and cancelled from Mango, as CRM 360's Deals Closed; held, reserved and given up from Booking. */
   sales: RoomSalesData;
-  deals: { reservation: MoveTotal; holding: MoveTotal; closed: MoveTotal; cancelled: MoveTotal; rows: DealRow[]; now: { holding: number; reservation: number; total: number; value: number } | null };
+  deals: {
+    reservation: MoveTotal; holding: MoveTotal; closed: MoveTotal; cancelled: MoveTotal; rows: DealRow[]; now: { holding: number; reservation: number; total: number; value: number } | null;
+    /** The deals on hold at any time on these days, up to `upTo`; absent from an older server. */
+    onHold?: MoveTotal & { upTo: string; rows: HoldRow[] };
+  };
   tasks: { open: number; overdue: number; waiting: number; awaiting: number; done?: number; team: { employeeId: string; name: string; position: string; photoUrl: string | null; active: number; today: number; overdue: number; waiting: number; done?: number; workload: string }[] };
   meetings: {
     id: string; type: string; title: string; date: string; time: string | null; attendees: number; agendaItems: number; actionItems: number;
@@ -187,6 +208,18 @@ const planSearch = { placeholder: 'Search customer, agency, salesperson or repor
 const planPeople = (r: PlanRow) => (r.faces?.length ? <StaffNames people={r.faces} size={24} /> : <StaffName name={r.seller} employeeId={r.employeeId} size={24} />);
 
 /** The phone log behind a figure: all the calls, the outgoing ones, or the missed and rejected ones. */
+/** The seller, the closer and the agency of a deal, each with their face and labelled. */
+function DealPeople({ r }: { r: Pick<DealRow, 'seller' | 'saleId' | 'closer' | 'closerId' | 'agency'> }) {
+  return (
+    <Stack spacing={0.5}>
+      {r.seller && r.seller !== '—' && <StaffName name={r.seller} userId={r.saleId} size={24} title="Seller" />}
+      {r.closer && <StaffName name={r.closer} userId={r.closerId} size={24} sub="Closer" title="Closer" />}
+      {r.agency && r.agency !== '—' && <Typography variant="body2" color="text.secondary">{r.agency}</Typography>}
+      {(!r.seller || r.seller === '—') && !r.closer && (!r.agency || r.agency === '—') && '—'}
+    </Stack>
+  );
+}
+
 function CallLog({ kind, total, first, from, to, personId, onRow }: {
   kind: LogList; total: number; first: CallRow[] | null; from: string; to: string; personId: string; onRow: (c: CallRow) => void;
 }) {
@@ -354,6 +387,18 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const h = data?.headline;
   const dealRows = (data?.deals.rows ?? []).filter((r) => !dealFilter || r.move === dealFilter);
   const saleSource = data?.sales.source === 'mango' ? ' · Mango' : ' · deal board';
+  // the Calls and On hold tiles (2026-12-15, #4): each opens exactly what it counts
+  const every = data?.calls.every;
+  const onHold = data?.deals.onHold;
+  const openEveryCall = () => {
+    if (!data || !every) return;
+    setSellerList({ kind: 'calls', title: 'Calls', figure: num(every.total), note: `${rangeText} · ${data.counting.everyCall ?? ''}`, rows: every.rows, employeeId: data.person?.employeeId ?? '', logged: every.logged });
+  };
+  const openOnHold = () => {
+    if (!data || !onHold) return;
+    const upTo = onHold.upTo < `${data.range.to}T17:00:00.000Z` ? ` (up to ${formatDateTime(onHold.upTo)})` : '';
+    setSellerList({ kind: 'hold', title: 'On hold', figure: num(onHold.deals), note: `${rangeText}${upTo} · ${data.counting.onHold ?? ''}`, rows: onHold.rows });
+  };
   const booking = data && bookingRead(data.sales) ? data.sales : null;
   const showRooms = (l: RoomList) => () => { setRoomList(l); scrollTo('sales'); };
   // a target is for the whole month, whatever days the report shows
@@ -495,10 +540,16 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           <Box sx={{ display: 'grid', gap: 1.5, mb: 2.5, gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)', lg: 'repeat(5, 1fr)' } }}>
             <BigTile label="Visitors at the office" value={num(h.visitors)} color="#2563eb" onClick={() => scrollTo('visitors')}
               sub={v ? `${num(v.withAgency)} with agency · ${num(v.direct)} direct` : undefined} />
-            <BigTile label="We visited agencies" value={num(h.agencyVisits)} color="#7c3aed" onClick={() => scrollTo('agency-visits')}
+            {/* the four tiles of the day as the owner defined them (2026-12-15, #4); each opens exactly what it counts */}
+            <BigTile label="We visited agencies" value={num(h.agencyVisits)} color="#7c3aed" onClick={showVisits('done')}
               sub={<>{num(data.agencyVisits.agencies)} agencies{data.agencyVisits.missing > 0 && <Box component="span" sx={{ color: 'error.main', fontWeight: 700 }}> · {num(data.agencyVisits.missing)} without a report</Box>}</>} />
-            <BigTile label="Calls made" value={num(h.calls)} color="#0891b2" onClick={() => scrollTo('calls')}
-              sub={`${num(h.callLog)} in the phone log`} />
+            {every ? (
+              <BigTile label="Calls" value={num(every.total)} color="#0891b2" onClick={openEveryCall}
+                sub={`${num(every.logged)} in the phone log + ${num(every.reported)} reported · texts apart`} />
+            ) : (
+              <BigTile label="Calls made" value={num(h.calls)} color="#0891b2" onClick={() => scrollTo('calls')}
+                sub={`${num(h.callLog)} in the phone log`} />
+            )}
             <BigTile label="Online leads" value={num(h.onlineLeads)} color="#db2777" onClick={() => scrollTo('online-leads')}
               sub={data.onlineLeads.byChannel.slice(0, 2).map((c) => `${c.key} ${c.count}`).join(' · ') || undefined} />
             <BigTile label="Ad spend" value={formatMoneyShort(h.adSpend)} color="#ea580c" onClick={() => scrollTo('marketing')}
@@ -509,8 +560,13 @@ export default function ManagerReportPage({ role }: { role?: string }) {
             <BigTile label="New reservations" value={num(booking ? booking.reserved.units : h.reserved)} color="#059669"
               onClick={booking ? showRooms('reserved') : () => { setDealFilter('reservation'); scrollTo('deals'); }}
               sub={booking ? `${num(booking.putOnHold.units)} put on hold · Booking` : `${num(h.putOnHold)} put on hold · deal board`} />
-            <BigTile label="On hold now" value={num(booking ? booking.now.onHold.units : h.holdingNow)} color="#ca8a04" {...(booking ? { onClick: showRooms('now_hold') } : { to: '/bookings/holding' })}
-              sub={booking ? `${num(booking.now.reserved.units)} reserved · Booking, today` : data.deals.now ? `${num(data.deals.now.reservation)} reserved · on the board today` : 'On the board today'} />
+            {onHold ? (
+              <BigTile label="On hold" value={num(onHold.deals)} color="#ca8a04" onClick={openOnHold}
+                sub={`${num(onHold.units)} units · ${formatMoneyShort(onHold.value)} · deal board`} />
+            ) : (
+              <BigTile label="On hold now" value={num(booking ? booking.now.onHold.units : h.holdingNow)} color="#ca8a04" {...(booking ? { onClick: showRooms('now_hold') } : { to: '/bookings/holding' })}
+                sub={booking ? `${num(booking.now.reserved.units)} reserved · Booking, today` : data.deals.now ? `${num(data.deals.now.reservation)} reserved · on the board today` : 'On the board today'} />
+            )}
             <BigTile label="Units cancelled" value={num(h.cancelled)} color="#dc2626" onClick={showRooms('cancelled')}
               sub={`${formatMoneyShort(h.cancelledValue)}${saleSource}`} />
             <BigTile label="Overdue tasks" value={num(data.tasks.overdue)} color="#b91c1c" onClick={() => scrollTo('tasks')}
@@ -675,7 +731,12 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                 ) : (
                   <RowsTable key={visitList} rows={visitRows} search={planSearch} cards={[3, 5]} max={25} empty={visitList === 'planned' ? 'No agency visit was planned in this period.' : 'No agency visit was made in this period.'} onRow={openPlan}
                     cols={[
-                      { label: 'Date', render: (r) => `${formatDate(r.date)}${r.time ? ` ${r.time}` : ''}`, w: 130 },
+                      { label: 'Date', w: 130, render: (r) => (
+                        <>
+                          {`${formatDate(r.date)}${r.time ? ` ${r.time}` : ''}`}
+                          {r.plannedFor && r.plannedFor !== r.date && <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Planned for {formatDate(r.plannedFor)}</Typography>}
+                        </>
+                      ) },
                       { label: 'Seller', render: planPeople },
                       { label: 'Agency', render: (r) => r.agencyId ? <Link component="button" sx={{ textAlign: 'left' }} onClick={(e) => { e.stopPropagation(); nav(`/agencies/${r.agencyId}`); }}>{r.agency}</Link> : r.agency },
                       { label: 'Report', render: (r) => <ReportMark {...r} /> },
@@ -882,14 +943,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                 { label: 'Customer', render: (r) => r.customer },
                 { label: 'Project · room', render: (r) => `${r.project} · ${r.room}${r.units > 1 ? ` (${r.units} units)` : ''}` },
                 { label: 'Value', align: 'right', render: (r) => `${formatMoneyShort(r.value)}${r.rental ? ' (lease)' : ''}` },
-                { label: 'Seller · closer · agency', render: (r) => (
-                  <Stack spacing={0.5}>
-                    {r.seller && r.seller !== '—' && <StaffName name={r.seller} userId={r.saleId} size={24} title="Seller" />}
-                    {r.closer && <StaffName name={r.closer} userId={r.closerId} size={24} sub="Closer" title="Closer" />}
-                    {r.agency && r.agency !== '—' && <Typography variant="body2" color="text.secondary">{r.agency}</Typography>}
-                    {(!r.seller || r.seller === '—') && !r.closer && (!r.agency || r.agency === '—') && '—'}
-                  </Stack>
-                ) },
+                { label: 'Seller · closer · agency', render: (r) => <DealPeople r={r} /> },
               ]} />
           </Section>
 
@@ -1031,6 +1085,36 @@ export default function ManagerReportPage({ role }: { role?: string }) {
             {sellerList.kind === 'plans' && <ActivityPlanTable rows={sellerList.rows} showSeller={sellerList.bySeller} onOpen={openPlan} />}
             {sellerList.kind === 'log' && (
               <CallLog kind={sellerList.log ?? 'all'} total={sellerList.total} first={null} from={data.range.from} to={data.range.to} personId={sellerList.employeeId} onRow={openCall} />
+            )}
+            {sellerList.kind === 'calls' && (
+              <Stack spacing={2.5}>
+                <Box>
+                  <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>Reported by a seller, not in the phone log ({num(sellerList.rows.length)})</Typography>
+                  <ActivityPlanTable rows={sellerList.rows} showSeller onOpen={openPlan} />
+                </Box>
+                <Box>
+                  <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>The phone log ({num(sellerList.logged)})</Typography>
+                  <CallLog kind="all" total={sellerList.logged} first={null} from={data.range.from} to={data.range.to} personId={sellerList.employeeId} onRow={openCall} />
+                </Box>
+              </Stack>
+            )}
+            {sellerList.kind === 'hold' && (
+              <RowsTable rows={sellerList.rows} empty="No deal was on hold on these days." max={Infinity} onRow={(r) => nav(`/deals?open=${r.bookingId}`)}
+                search={{ placeholder: 'Search customer, project, room, seller or agency', fields: (r) => [r.customer, r.project, r.room, r.seller, r.closer, r.agency] }}
+                cols={[
+                  { label: 'On hold', w: 190, render: (r) => (
+                    <>
+                      {`${formatDateTime(r.since)} – ${r.until ? formatDateTime(r.until) : 'still'}`}
+                      <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                        {r.side === 'unsorted' ? 'Holding / Reservation, side not chosen' : 'Holding'}{r.how === 'stage date' ? ' · from the stage date' : ''}{r.expires ? ` · expires ${formatDate(r.expires)}` : ''}
+                      </Typography>
+                    </>
+                  ) },
+                  { label: 'Customer', render: (r) => r.customer },
+                  { label: 'Project · room', render: (r) => `${r.project} · ${r.room}${r.units > 1 ? ` (${r.units} units)` : ''}` },
+                  { label: 'Value', align: 'right', render: (r) => `${formatMoneyShort(r.value)}${r.rental ? ' (lease)' : ''}` },
+                  { label: 'Seller · closer · agency', render: (r) => <DealPeople r={r} /> },
+                ]} />
             )}
             {sellerList.kind === 'leads' && (
               <OnlineLeads channel={null} total={sellerList.total} first={null} from={data.range.from} to={data.range.to} personId={sellerList.employeeId} onRow={(l) => nav(`/customers/${l.id}`)} />
