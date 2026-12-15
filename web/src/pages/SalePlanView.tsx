@@ -396,7 +396,7 @@ export default function SalePlanView() {
           </Box>
         </Paper>
       )}
-      <ActivityDetailDialog activityId={detailId} onClose={() => setDetailId(null)} />
+      <ActivityDetailDialog activityId={detailId} onClose={() => setDetailId(null)} onChanged={() => setReloadKey((k) => k + 1)} />
       {pickCell && (
         <PendingPlansDialog
           cell={pickCell}

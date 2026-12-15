@@ -67,6 +67,23 @@ export function isAttachable(v: unknown): v is Attachable {
 const MANAGER_ROLES = ['manager', 'super_admin', 'admin', 'closer'];
 export const isAttachManager = (role?: string | null) => !!role && MANAGER_ROLES.includes(role);
 
+/**
+ * The files of a task, for somebody the management shortcut above did not let in: the people on it,
+ * by EMPLOYEE id, and whoever created it, by USER id (a non-manager assigner - Agency Support -
+ * creates a task with files and must be able to attach them and read them back, 2026-11-30).
+ * AttachmentsService asks this, and so does the Attach button on the task lists
+ * (management/task-quick.rules.ts), so the button and the 403 cannot disagree.
+ */
+export function onTaskForFiles(
+  actor: { userId?: string | null; employeeId?: string | null },
+  task: { assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null },
+): boolean {
+  const assignee = !!actor.employeeId
+    && (task.assignedToId === actor.employeeId || (task.assigneeIds ?? []).includes(actor.employeeId));
+  const creator = !!actor.userId && !!task.createdById && task.createdById === actor.userId;
+  return assignee || creator;
+}
+
 export interface AttachActor {
   userId: string;
   role?: string | null;

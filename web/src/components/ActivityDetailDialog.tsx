@@ -3,21 +3,31 @@ import {
   Drawer, Box, Typography, Chip, Stack, Divider, IconButton, CircularProgress, Paper, Button, TextField,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PlaceIcon from '@mui/icons-material/Place';
 import EventIcon from '@mui/icons-material/Event';
 import LoginIcon from '@mui/icons-material/Login';
 import LogoutIcon from '@mui/icons-material/Logout';
+import { Link as RouterLink } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDateTime } from '../utils/format';
 import LoadError from './LoadError';
 import PersonChip from './PersonChip';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
+import TaskActivityActions from './task/TaskActivityActions';
 
 // "pending" on an activity means the plan hasn't been made yet — keep that wording.
 const activityStatusLabel = (s: string) => (s === 'pending' ? 'Pending Plan' : s === 'pending_checkin' ? 'Pending Check-in' : statusLabel(s));
 
-export default function ActivityDetailDialog({ activityId, onClose }: { activityId: string | null; onClose: () => void }) {
+/**
+ * The Activity panel the Sale Plan opens: a visit plan (`vp-`), an appointment (`ap-`) or a task.
+ * A task can be acted on here (owner, 2026-12-15, item 48: not done, follow-up, reschedule, edit, send
+ * to the seller again - task/TaskActivityActions.tsx). A plan and an appointment open on their own
+ * screen, where their status, their day and their report are changed.
+ * `onChanged`: after something was changed here, for the list behind the panel.
+ */
+export default function ActivityDetailDialog({ activityId, onClose, onChanged }: { activityId: string | null; onClose: () => void; onChanged?: () => void }) {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [kind, setKind] = useState<'visit' | 'task' | 'appointment' | null>(null);
@@ -38,6 +48,10 @@ export default function ActivityDetailDialog({ activityId, onClose }: { activity
   }, [activityId, reload]);
 
   const open = !!activityId;
+  const recordId = activityId ? activityId.split('-').slice(1).join('-') : '';
+  // where a plan or an appointment is changed: its own screen (the visit page; the appointment dialog)
+  const ownScreen = kind === 'visit' ? { to: `/visits/${recordId}`, label: 'Open the activity' }
+    : kind === 'appointment' ? { to: `/appointments?appointment=${encodeURIComponent(recordId)}`, label: 'Open the appointment' } : null;
   // A visit plan carries `employee`, a task carries `assignedTo`; both relations are Employee, so
   // one lookup serves either. An appointment may carry neither, and then the chip shows initials.
   const staff = data?.employee ?? data?.assignedTo ?? null;
@@ -62,6 +76,17 @@ export default function ActivityDetailDialog({ activityId, onClose }: { activity
               {agency.code && <Typography variant="caption" color="primary">{agency.code}</Typography>}
             </Stack>
             {status && <Chip size="small" color={statusColor(status)} label={activityStatusLabel(status)} sx={{ mt: 1 }} />}
+            {ownScreen && (
+              <Box sx={{ mt: 1.5 }}>
+                <Button size="small" variant="outlined" component={RouterLink} to={ownScreen.to} endIcon={<OpenInNewIcon fontSize="small" />} sx={{ textTransform: 'none', fontWeight: 700 }}>
+                  {ownScreen.label}
+                </Button>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>Change its status, its day or its report there.</Typography>
+              </Box>
+            )}
+            {kind === 'task' && recordId && (
+              <TaskActivityActions taskId={recordId} onChanged={() => { setReload((n) => n + 1); onChanged?.(); }} />
+            )}
 
             {/* Staff */}
             {staff?.name && (
