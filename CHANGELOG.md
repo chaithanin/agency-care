@@ -5,6 +5,20 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agency Report & Score: the totals open what they count, with dates and the history by seller and closer
+
+- The owner asked on 2026-12-15, of the totals at the top of Agencies → Scores, that "all this should be interactive if we click on this it need to show us the date activities and if we click in the data activities we can go to the activities and update or comment on it".
+- **Each total opens what it counts.** Customers brought, Visits we made, Calls and texts, and They visited us open every agency's records, with an Agency column; Units sold and Sales value open the sales, with units and value. The list adds up to the total.
+  - Agencies and Did something open the agencies, latest contact first. Their figures open that agency's records.
+  - A row opens its own page (the visit, customer, deal, office visit or appointment), where it is updated and commented on. A phone call has no page of its own: it now opens its customer, or else the Activity tab of its agency. Before, it opened nothing.
+  - One list carries the newest 500 records and says so when there are more; a From and a To reach the rest.
+- **From and To beside "Search these records"**, in the list behind every number on the page. The dates are asked of the server, not searched in the rows already shown. With only a From it reads up to today; with only a To, since the first record. Clearing them goes back to the period of the page.
+- **History** on a customer, a sale, an office visit, an appointment, and a phone call that names its customer: everything done with that customer and their deals, newest first, in the same words as the history in the deal dialog. From a sale it is that deal and its customer.
+  - It names the sellers and the closers with how much each has recorded and when last, and says "nothing recorded" for one who has not. It can be narrowed to sellers, closers, one person, words or dates.
+  - Somebody the customer no longer names goes by the role of their account, so a seller's work still reads as a seller's after the customer is handed over.
+  - Visits and calls to an agency are not about one customer, so they have no history button; the row itself opens the activity.
+- For management only, like the rest of the page. New: `GET /agency-scores/history`, and `agencyId=all` on `GET /agency-scores/records`. Nothing is written and no table or column was added.
+
 ## Unreleased — Agency Report: filters by category, each agency's place, and a search that reads figures
 
 - The owner asked on 2026-12-15, with a screenshot of Agencies → Scores → Agency Report, to "search by category filter, with running number per performance, smart report search options".

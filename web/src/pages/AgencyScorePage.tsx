@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, Collapse, Dialog, DialogContent, DialogTitle, FormControlLabel, IconButton, LinearProgress, Link, MenuItem,
   Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup,
@@ -27,7 +27,7 @@ import TablePager from '../components/TablePager';
 import StaffName, { StaffNames } from '../components/StaffName';
 import DeltaChip from '../components/DeltaChip';
 import { ExportPdfButton } from '../components/ExportPdfButton';
-import { CellNumber, Empty, Fig, Grid, RowsTable, Section, num } from '../components/reportBlocks';
+import { CellNumber, Empty, Fig, Grid, Section, num } from '../components/reportBlocks';
 import { motionProps } from '../components/ui/chartMotion';
 import { toast } from '../components/toast';
 import { useRegisterExport } from '../context/ExportContext';
@@ -36,15 +36,16 @@ import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 import { businessToday } from '../utils/today';
 import { CategoryBoxes, QuickSearches, ReportSearchBox } from '../components/AgencyReportFilters';
 import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
+import { AgenciesDialog, RecordsDialog, type RecordsOf } from '../components/AgencyScoreRecords';
 import {
   CATEGORIES, NO_FILTER, categoryChoices, isFiltered, placesOf, quickCounts, readingOf, reportRows, totalsOf, type Category, type ReportFilter,
 } from '../utils/agencyReportSearch';
 import {
   CONTACT_WORDS, GRADES, MEASURE_LABELS, RANKING_BY, RECORD_LABELS, REPORT_TOP_BY, TAB_ORDER,
-  agencyTypeLabel, daysAgo, filterRows, fmtNum, measureOf, periodFromSearch, periodParams, periodSearch, rangeIsValid, rankBy,
-  recordLink, scoreSheet, toggleYear,
+  agencyTypeLabel, daysAgo, filterRows, fmtNum, hasActivity, measureOf, periodFromSearch, periodParams, periodSearch, rangeIsValid, rankBy,
+  scoreSheet, toggleYear,
   type ActivityPart, type ActivityTag, type Finding, type Grade, type Measure, type Overview, type PeriodChoice, type RecordKind,
-  type RecordsAnswer, type ScoreRow, type SellerPerformance,
+  type ScoreRow, type SellerPerformance,
 } from '../utils/agencyScores';
 
 /**
@@ -58,7 +59,7 @@ import {
  * manager can check it by hand (the score sheet writes the sum out).
  *
  * Every number opens the records behind it (`GET /agency-scores/records`), with who did each and
- * their face; every agency opens its own page.
+ * their face - the totals at the top too (2026-12-15); every agency opens its own page.
  *
  * It replaced a page that read `/agency-scores/report`, `/leaderboard` and the stored monthly scores
  * of the old calculate button, which counted visit plans only - so SALES, GROWTH and RISK were "—"
@@ -94,7 +95,8 @@ export default function AgencyScorePage() {
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [records, setRecords] = useState<{ row: ScoreRow; kind: RecordKind } | null>(null);
+  const [records, setRecords] = useState<RecordsOf | null>(null);
+  const [agenciesOf, setAgenciesOf] = useState<{ title: string; rows: ScoreRow[] } | null>(null);
   const [sheetFor, setSheetFor] = useState<ScoreRow | null>(null);
   /** Focus stars set on this page since the last load. */
   const [focus, setFocus] = useState<Record<string, boolean>>({});
@@ -184,7 +186,7 @@ export default function AgencyScorePage() {
 
       {loading && !data ? <CardSkeleton count={4} height={90} /> : ctx && (
         <>
-          <Totals data={ctx.data} />
+          <Totals data={ctx.data} rows={rows} onRecords={(kind, label) => setRecords({ row: null, kind, label })} onAgencies={(title, list) => setAgenciesOf({ title, rows: list })} />
           {ctx.data.agencies.length === 0 ? (
             <EmptyState title="No agencies to score" message="The report fills in as agencies are added and visits, calls, customers and sales are recorded with them." />
           ) : (
@@ -200,6 +202,10 @@ export default function AgencyScorePage() {
         </>
       )}
 
+      {data && (
+        <AgenciesDialog open={agenciesOf} tagLabels={data.tagLabels} periodText={periodText || 'All years'} onClose={() => setAgenciesOf(null)}
+          onRecords={(row, kind) => setRecords({ row, kind })} />
+      )}
       <RecordsDialog open={records} params={periodParams(period)} periodText={periodText || 'All years'} onClose={() => setRecords(null)} />
       {data && sheetFor && (
         <ScoreSheetDialog row={sheetFor} data={data} periodText={periodText || 'All years'} onClose={() => setSheetFor(null)}
@@ -247,19 +253,23 @@ function PeriodPicker({ value, years, onChange }: { value: PeriodChoice; years: 
 
 // ── Totals ──────────────────────────────────────────────────────────────────
 
-function Totals({ data }: { data: Overview }) {
+/** Each total opens what it counted: the records of every agency, or the agencies themselves. */
+function Totals({ data, rows, onRecords, onAgencies }: {
+  data: Overview; rows: ScoreRow[]; onRecords: (kind: RecordKind, label?: string) => void; onAgencies: (title: string, rows: ScoreRow[]) => void;
+}) {
   const t = data.totals;
+  const sales = formatMoneyShort(t.salesValue);
   return (
     <Box sx={{ mb: 2 }}>
       <Grid min={140}>
-        <Fig label="Agencies" value={t.agencies} />
-        <Fig label="Did something" value={t.withActivity} />
-        <Fig label="Units sold" value={t.units} tone="warning.main" />
-        <Fig label="Sales value" value={formatMoneyShort(t.salesValue)} />
-        <Fig label="Customers brought" value={t.customers} tone="success.main" />
-        <Fig label="Visits we made" value={t.visits} tone="primary.main" />
-        <Fig label="Calls and texts" value={t.calls} tone="info.main" />
-        <Fig label="They visited us" value={t.visitedUs} />
+        <Fig label="Agencies" value={t.agencies} onClick={() => onAgencies('Agencies', rows)} />
+        <Fig label="Did something" value={t.withActivity} onClick={() => onAgencies('Agencies that did something', rows.filter(hasActivity))} />
+        <Fig label="Units sold" value={t.units} tone="warning.main" onClick={() => onRecords('units')} />
+        <Fig label="Sales value" value={sales.length > 7 ? <Box component="span" sx={{ fontSize: 24 }}>{sales}</Box> : sales} onClick={t.salesValue > 0 ? () => onRecords('units', 'Sales value') : undefined} />
+        <Fig label="Customers brought" value={t.customers} tone="success.main" onClick={() => onRecords('customers')} />
+        <Fig label="Visits we made" value={t.visits} tone="primary.main" onClick={() => onRecords('visits')} />
+        <Fig label="Calls and texts" value={t.calls} tone="info.main" onClick={() => onRecords('calls')} />
+        <Fig label="They visited us" value={t.visitedUs} onClick={() => onRecords('visitedUs')} />
       </Grid>
     </Box>
   );
@@ -905,78 +915,6 @@ function ListTab({ ctx }: { ctx: Ctx }) {
         <TablePager {...pg.pager} />
       </Paper>
     </>
-  );
-}
-
-// ── The records behind a number ─────────────────────────────────────────────
-
-function RecordsDialog({ open, params, periodText, onClose }: {
-  open: { row: ScoreRow; kind: RecordKind } | null; params: Record<string, string>; periodText: string; onClose: () => void;
-}) {
-  const nav = useNavigate();
-  const [answer, setAnswer] = useState<RecordsAnswer | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const paramsKey = JSON.stringify(params);
-  const ask = useCallback(() => {
-    if (!open) return () => {};
-    let alive = true;
-    setAnswer(null); setError(''); setLoading(true);
-    api.get<RecordsAnswer>('/agency-scores/records', { params: { agencyId: open.row.id, kind: open.kind, ...JSON.parse(paramsKey) } })
-      .then((r) => { if (alive) setAnswer(r.data); })
-      .catch((e) => { if (alive) setError(errMsg(e)); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
-  }, [open, paramsKey]);
-  useEffect(() => ask(), [ask]);
-
-  const no = useMemo(() => new Map((answer?.rows ?? []).map((r, i) => [r, i + 1])), [answer]);
-  const kind = open?.kind;
-  const basis = kind && answer ? answer.basis[kind] : '';
-  const units = kind === 'units' ? (answer?.rows ?? []).reduce((n, r) => n + (r.units ?? 1), 0) : 0;
-
-  return (
-    <Dialog open={!!open} onClose={onClose} maxWidth="lg" fullWidth>
-      <DialogTitle sx={{ pr: 6 }}>
-        {open ? `${open.row.name}: ${RECORD_LABELS[open.kind]}` : ''}
-        <Typography variant="body2" color="text.secondary">
-          {periodText}
-          {answer ? ` · ${num(answer.rows.length)} record${answer.rows.length === 1 ? '' : 's'}${kind === 'units' ? `, ${num(units)} unit${units === 1 ? '' : 's'}` : ''}` : ''}
-        </Typography>
-        <IconButton aria-label="Close" onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
-      </DialogTitle>
-      <DialogContent dividers>
-        {basis && <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>What is counted: {basis}</Typography>}
-        {loading && <LinearProgress />}
-        {error && <LoadError what="the records" error={error} compact onRetry={() => ask()} />}
-        {answer?.truncated && <Alert severity="info" sx={{ mb: 1 }}>Only the newest {num(answer.rows.length)} are listed. Choose a shorter period to see the rest.</Alert>}
-        {answer && (
-          <RowsTable
-            rows={answer.rows}
-            max={100}
-            empty="No records behind this figure in the period."
-            search={{ placeholder: 'Search these records', fields: (r) => [r.type, r.title, r.detail, r.outcome, r.date, ...r.who.map((p) => p.name)] }}
-            onRow={(r) => { const to = recordLink(r); if (to) nav(to); }}
-            cols={[
-              { label: 'No.', w: '1px', align: 'right', render: (r) => <Typography variant="body2" color="text.secondary">{no.get(r)}</Typography> },
-              { label: 'Date', render: (r) => <Box sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.date)}{r.time && <Typography variant="caption" color="text.secondary" component="div">{r.time}</Typography>}</Box> },
-              { label: 'Who', render: (r) => <StaffNames people={r.who} /> },
-              { label: 'Type', render: (r) => r.type },
-              {
-                label: 'What', render: (r) => (
-                  <Box sx={{ maxWidth: 420 }}>
-                    <Typography variant="body2" fontWeight={600}>{r.title}</Typography>
-                    {r.detail && <Typography variant="caption" color="text.secondary" component="div">{r.detail}</Typography>}
-                  </Box>
-                ),
-              },
-              { label: 'Outcome', render: (r) => r.outcome ?? '—' },
-              ...(kind === 'units' ? [{ label: 'Units', align: 'right' as const, render: (r: RecordsAnswer['rows'][number]) => num(r.units ?? 1) }] : []),
-            ]}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
   );
 }
 

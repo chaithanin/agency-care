@@ -58,7 +58,7 @@ export default function DealHistory({ activity, unreported = 0 }: { activity: De
       {activity.cut && <Alert severity="info" sx={{ mb: 1.5, fontSize: 16 }}>This deal has a long history. The oldest entries are not shown here.</Alert>}
 
       <Stack spacing={1.25}>
-        {rows.map((e) => <Entry key={e.id} e={e} query={query} above={e.id === last?.id && !searching} />)}
+        {rows.map((e) => <HistoryEntryRow key={e.id} e={e} query={query} above={e.id === last?.id && !searching} />)}
         {activity.entries.length === 0 && <Typography variant="body1" color="text.secondary">Nothing has happened on this deal yet.</Typography>}
         {activity.entries.length > 0 && rows.length === 0 && (
           <Typography variant="body1" color="text.secondary">
@@ -73,7 +73,6 @@ export default function DealHistory({ activity, unreported = 0 }: { activity: De
   );
 }
 
-/** `above`: the last report, whose words are already in full over the history. */
 /** A customer's photo: private, so fetched with the viewer's login; opens larger on a tap. */
 function PrivatePhoto({ recordId }: { recordId: string }) {
   const [open, setOpen] = useState(false);
@@ -92,7 +91,8 @@ function PrivatePhoto({ recordId }: { recordId: string }) {
   );
 }
 
-function Entry({ e, query, above }: { e: ActivityEntry; query: string; above: boolean }) {
+/** One thing that happened. `above`: the last report, whose words are already in full over the history. */
+export function HistoryEntryRow({ e, query, above }: { e: ActivityEntry; query: string; above: boolean }) {
   const quiet = e.type === 'edits';
   return (
     <Stack direction="row" spacing={1.5} sx={{ pl: 1.5, py: 0.5, borderLeft: `4px solid ${EDGE[e.type]}` }}>
