@@ -5,6 +5,23 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agency Report: filters by category, each agency's place, and a search that reads figures
+
+- The owner asked on 2026-12-15, with a screenshot of Agencies → Scores → Agency Report, to "search by category filter, with running number per performance, smart report search options".
+- **Filters by category:** Seller, Project sold, Area, Agency type, Tier, Grade and Activity. Several can be picked in each.
+  - Any of the choices picked in one category will do; the categories narrow each other. Activity needs every one picked, as on the Score List.
+  - The number beside a choice is how many agencies it shows with everything else that is set.
+  - Project sold is the projects in the Projects column: sold in the period, not the ones on the agency's profile.
+  - "No seller", "No area", "No type" and "No tier" find the agencies with nothing recorded.
+  - On a phone they open from a Filters button.
+- **Place on each figure:** a `#` under units sold, sales value, customers, calls, visits, visited us and score. It is the agency's place among all the agencies of the period, so it does not change when the list is searched. The one under the "Top by" figure stands out. **No.** still counts the rows shown.
+  - A tie goes to the higher sales value, then customers, then score, as the list always did. A zero has no place.
+- **Search box:** plain words work as before, and matching sellers, projects and areas are offered to pick. It also reads `units>2`, `sales>=10m`, `days>30`, `grade a,b` and `top 10`, alone or together.
+- **Ready-made searches:** Sold; Customers, no sale; Contacted, no customer; No contact 30+ days; Falling; High risk; Focus List.
+- The page says in words what the list was narrowed by, and adds up the agencies found. The export carries the same words in its title, and a Place column.
+- **Changed:** the grades chart follows the filter, as the top-ten chart beside it already did.
+- Only the Agency Report changed; Score Ranking and Score List are as they were. The server sends the same data. No new tables or columns.
+
 ## Unreleased — Team leaders: the files and the conversation of their team's plans
 
 - Since 2026-12-10 the leader set on a team (Team.leaderId) opens their team's visit plans. Two other places checked the same rule without the team:

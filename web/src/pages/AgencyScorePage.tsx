@@ -34,6 +34,11 @@ import { useRegisterExport } from '../context/ExportContext';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 import { businessToday } from '../utils/today';
+import { CategoryBoxes, QuickSearches, ReportSearchBox } from '../components/AgencyReportFilters';
+import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
+import {
+  CATEGORIES, NO_FILTER, categoryChoices, isFiltered, placesOf, quickCounts, readingOf, reportRows, totalsOf, type Category, type ReportFilter,
+} from '../utils/agencyReportSearch';
 import {
   CONTACT_WORDS, GRADES, MEASURE_LABELS, RANKING_BY, RECORD_LABELS, REPORT_TOP_BY, TAB_ORDER,
   agencyTypeLabel, daysAgo, filterRows, fmtNum, measureOf, periodFromSearch, periodParams, periodSearch, rangeIsValid, rankBy,
@@ -345,54 +350,86 @@ function Toolbar({ children, count, total, exportId, exportName, title }: {
 
 // ── Agency Report ───────────────────────────────────────────────────────────
 
+/** An agency's place on a figure among all the agencies of the period, under the figure; the one the list is ranked by stands out. */
+function Place({ n, main, meaning }: { n: number | undefined; main: boolean; meaning: string }) {
+  if (!n) return null;
+  return (
+    <Typography variant="caption" component="div" title={meaning} color={main ? 'primary' : 'text.secondary'} sx={{ fontWeight: main ? 800 : 400, fontVariantNumeric: 'tabular-nums' }}>
+      #{num(n)}
+    </Typography>
+  );
+}
+
 function ReportTab({ ctx }: { ctx: Ctx }) {
   const { data, rows } = ctx;
-  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<ReportFilter>(NO_FILTER);
   const [topBy, setTopBy] = useState<Measure>(TAB_ORDER.report.first);
-  const [type, setType] = useState('');
-  const [activeOnly, setActiveOnly] = useState(false);
-  const list = useMemo(
-    () => rankBy(filterRows(rows, { query, agencyType: type, activeOnly }, data.tagLabels), topBy, TAB_ORDER.report.then),
-    [rows, query, type, activeOnly, topBy, data.tagLabels],
-  );
+  const set = (part: Partial<ReportFilter>) => setFilter((f) => ({ ...f, ...part }));
+  const list = useMemo(() => reportRows(rows, filter, topBy, data.tagLabels), [rows, filter, topBy, data.tagLabels]);
+  const choices = useMemo(() => categoryChoices(rows, filter, data.tagLabels), [rows, filter, data.tagLabels]);
+  const quick = useMemo(() => quickCounts(rows, filter, data.tagLabels), [rows, filter, data.tagLabels]);
+  // over every agency of the period, so a place does not change when the list is searched
+  const places = useMemo(() => placesOf(rows), [rows]);
+  const totals = useMemo(() => totalsOf(list), [list]);
+  const filtered = isFiltered(filter);
+  const reading = readingOf(filter, choices, topBy);
   const pg = usePagination(list, 'agency-scores-report');
   const firstNo = pg.pager.page * pg.pager.rowsPerPage;
-  const clear = () => { setQuery(''); setType(''); setActiveOnly(false); };
+  const clear = () => setFilter(NO_FILTER);
+  const pick = (c: Category, values: string[]) => setFilter((f) => ({ ...f, picks: { ...f.picks, [c]: values } }));
+  const place = (r: ScoreRow, m: Measure) => {
+    const n = places[m].get(r.id);
+    return <Place n={n} main={m === topBy} meaning={`Number ${n} of all ${num(rows.length)} agencies by ${MEASURE_LABELS[m].toLowerCase()}`} />;
+  };
+  const title = [`Agency Report - ${ctx.periodText}`, ...reading].join(' - ');
 
   useRegisterExport({
-    title: `Agency Report - ${ctx.periodText}`,
-    columns: ['No.', 'Agency', 'Code', 'Seller', 'Units sold', 'Sales value', 'Projects', 'Customers brought', 'Calls and texts', 'Visits we made', 'They visited us', 'Commission', 'Score', 'Grade', 'Focus', 'Last report'],
+    title,
+    columns: ['No.', `Place by ${MEASURE_LABELS[topBy].toLowerCase()}`, 'Agency', 'Code', 'Seller', 'Units sold', 'Sales value', 'Projects', 'Customers brought', 'Calls and texts', 'Visits we made', 'They visited us', 'Commission', 'Score', 'Grade', 'Focus', 'Last report'],
     rows: list.map((r, i) => [
-      i + 1, r.name, r.code, r.sellers.map((s) => s.name).join(', '), r.figures.units, r.figures.salesValue, r.figures.projects.join('; '),
+      i + 1, places[topBy].get(r.id) ?? '', r.name, r.code, r.sellers.map((s) => s.name).join(', '), r.figures.units, r.figures.salesValue, r.figures.projects.join('; '),
       r.figures.customers, r.figures.calls, r.figures.visits, r.figures.visitedUs, r.commission.commission + r.commission.bonus,
       r.score.total, r.score.grade, r.isFocus ? 'Yes' : '', r.lastReport?.summary ?? '',
     ]),
-  }, [list]);
+  }, [list, title]);
 
   const COLS = 14;
   return (
     <>
-      <Section title="Top performers" hint={`The ten highest by ${MEASURE_LABELS[topBy].toLowerCase()} in ${ctx.periodText}, and how the grades fall.`}>
+      <Section title="Top performers" hint={`The ten highest by ${MEASURE_LABELS[topBy].toLowerCase()} in ${ctx.periodText}, and how the grades fall${filtered ? ', among the agencies found below' : ''}.`}>
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' } }}>
           <TopChart rows={list} measure={topBy} />
-          <GradeChart grades={data.totals.grades} />
+          <GradeChart grades={totals.grades} />
         </Box>
       </Section>
 
       <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
-        <Toolbar count={list.length} total={rows.length} exportId="agency-report-table" exportName="agency-report" title={`Agency Report - ${ctx.periodText}`}>
-          <SearchField value={query} onChange={setQuery} placeholder="Search agency, seller, project, tag" width="min(320px, 100%)" />
+        <Toolbar count={list.length} total={rows.length} exportId="agency-report-table" exportName="agency-report" title={title}>
+          <ReportSearchBox query={filter.query} choices={choices} picks={filter.picks} onQuery={(query) => set({ query })}
+            onPick={({ category, value }, query) => setFilter((f) => ({ ...f, query, picks: { ...f.picks, [category]: [...(f.picks[category] ?? []), value] } }))} />
           <TextField select size="small" label="Top by" value={topBy} onChange={(e) => setTopBy(e.target.value as Measure)} sx={{ minWidth: 170 }}>
             {REPORT_TOP_BY.map((m) => <MenuItem key={m} value={m}>{MEASURE_LABELS[m]}</MenuItem>)}
           </TextField>
-          <TextField select size="small" label="Agency type" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 150 }}>
-            <MenuItem value="">Every type</MenuItem>
-            <MenuItem value="company">Company</MenuItem>
-            <MenuItem value="freelance">Freelance agent</MenuItem>
-          </TextField>
-          <FormControlLabel control={<Switch size="small" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} />}
+          <FormControlLabel sx={{ ml: 0 }} control={<Switch size="small" checked={filter.activeOnly} onChange={(e) => set({ activeOnly: e.target.checked })} />}
             label={<Typography variant="body2">Only agencies that did something</Typography>} />
         </Toolbar>
+        <Stack gap={1.25} sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+          <ResponsiveFilters activeCount={countActive(...CATEGORIES.map((c) => filter.picks[c]))} onClear={() => set({ picks: {} })}>
+            <CategoryBoxes choices={choices} picks={filter.picks} onChange={pick} />
+          </ResponsiveFilters>
+          <QuickSearches on={filter.quick} counts={quick} hide={data.previousPeriod ? [] : ['falling']}
+            onToggle={(k) => setFilter((f) => ({ ...f, quick: f.quick.includes(k) ? f.quick.filter((x) => x !== k) : [...f.quick, k] }))} />
+          {filtered && (
+            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <Typography variant="body2" sx={{ flex: '1 1 260px' }}>
+                {reading.length > 0 && <b>{reading.join(' · ')}</b>}{reading.length > 0 && <br />}
+                {num(totals.agencies)} agenc{totals.agencies === 1 ? 'y' : 'ies'}: {num(totals.units)} unit{totals.units === 1 ? '' : 's'} sold, {formatMoney(totals.salesValue)},
+                {' '}{num(totals.customers)} customer{totals.customers === 1 ? '' : 's'}, {num(totals.calls)} calls and texts, {num(totals.visits)} visit{totals.visits === 1 ? '' : 's'}
+              </Typography>
+              <Button size="small" startIcon={<FilterAltOffRoundedIcon />} onClick={clear}>Clear all</Button>
+            </Stack>
+          )}
+        </Stack>
         <TableContainer>
           <Table id="agency-report-table" size="small" sx={{ '& td': { verticalAlign: 'top' } }}>
             <TableHead>
@@ -414,24 +451,24 @@ function ReportTab({ ctx }: { ctx: Ctx }) {
               </TableRow>
             </TableHead>
             <TableBody>
-              {!list.length ? <NothingRow cols={COLS} query={query} onClear={clear} /> : pg.pageRows.map((r, i) => (
+              {!list.length ? <NothingRow cols={COLS} query={reading.length === 1 ? filter.query : ''} onClear={clear} /> : pg.pageRows.map((r, i) => (
                 <TableRow key={r.id} hover>
                   <RowNoCell n={firstNo + i + 1} />
                   <TableCell><AgencyCell r={r} onFocus={ctx.toggleFocus} /></TableCell>
                   <TableCell><SellersCell r={r} /></TableCell>
-                  <TableCell align="right"><CellNumber n={r.figures.units} label={`units sold by ${r.name}`} onClick={() => ctx.openRecords(r, 'units')} /></TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(r.figures.salesValue)}</TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.units} label={`units sold by ${r.name}`} onClick={() => ctx.openRecords(r, 'units')} />{place(r, 'units')}</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(r.figures.salesValue)}{place(r, 'salesValue')}</TableCell>
                   <TableCell sx={{ maxWidth: 180 }}>
                     {r.figures.projects.length
                       ? <Tooltip title={r.figures.projects.join(', ')}><Typography variant="caption" noWrap component="div">{r.figures.projects.join(', ')}</Typography></Tooltip>
                       : <Typography variant="caption" color="text.disabled">—</Typography>}
                   </TableCell>
-                  <TableCell align="right"><CellNumber n={r.figures.customers} label={`customers brought by ${r.name}`} onClick={() => ctx.openRecords(r, 'customers')} /></TableCell>
-                  <TableCell align="right"><CellNumber n={r.figures.calls} label={`calls and texts with ${r.name}`} onClick={() => ctx.openRecords(r, 'calls')} /></TableCell>
-                  <TableCell align="right"><CellNumber n={r.figures.visits} label={`visits to ${r.name}`} onClick={() => ctx.openRecords(r, 'visits')} /></TableCell>
-                  <TableCell align="right"><CellNumber n={r.figures.visitedUs} label={`visits of ${r.name} to us`} onClick={() => ctx.openRecords(r, 'visitedUs')} /></TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.customers} label={`customers brought by ${r.name}`} onClick={() => ctx.openRecords(r, 'customers')} />{place(r, 'customers')}</TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.calls} label={`calls and texts with ${r.name}`} onClick={() => ctx.openRecords(r, 'calls')} />{place(r, 'calls')}</TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.visits} label={`visits to ${r.name}`} onClick={() => ctx.openRecords(r, 'visits')} />{place(r, 'visits')}</TableCell>
+                  <TableCell align="right"><CellNumber n={r.figures.visitedUs} label={`visits of ${r.name} to us`} onClick={() => ctx.openRecords(r, 'visitedUs')} />{place(r, 'visitedUs')}</TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(r.commission.commission + r.commission.bonus)}</TableCell>
-                  <TableCell><ScoreCell r={r} onSheet={ctx.openSheet} /></TableCell>
+                  <TableCell><ScoreCell r={r} onSheet={ctx.openSheet} />{place(r, 'score')}</TableCell>
                   <TableCell sx={{ maxWidth: 240 }}>
                     {r.lastReport ? (
                       <Tooltip title={`${r.lastReport.summary} - open the visits`}>
@@ -462,7 +499,9 @@ function ReportTab({ ctx }: { ctx: Ctx }) {
         <TablePager {...pg.pager} />
       </Paper>
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
-        Units sold sets the focus: the star puts an agency on the Focus List, the list sellers contact first.
+        No. counts the agencies found. The # under a figure is the agency's place on that figure among all {num(rows.length)} agencies in {ctx.periodText}, so it stays the same
+        when you search or filter; a tie goes to the higher sales value, then customers, then score. Units sold sets the focus: the star puts an agency on the Focus List,
+        the list sellers contact first.
       </Typography>
     </>
   );
@@ -472,7 +511,7 @@ function TopChart({ rows, measure }: { rows: ScoreRow[]; measure: Measure }) {
   const theme = useTheme();
   const top = rankBy(rows, measure, TAB_ORDER.report.then).filter((r) => measureOf(r, measure) > 0).slice(0, 10)
     .map((r) => ({ name: r.name, value: measureOf(r, measure) }));
-  if (!top.length) return <Empty>No agency has any {MEASURE_LABELS[measure].toLowerCase()} in this period.</Empty>;
+  if (!top.length) return <Empty>None of these agencies has any {MEASURE_LABELS[measure].toLowerCase()} in this period.</Empty>;
   const fmt = (v: number) => (measure === 'salesValue' ? formatMoney(v) : num(v));
   return (
     <Box sx={{ height: Math.max(140, top.length * 30 + 30) }}>
