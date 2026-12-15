@@ -11,6 +11,7 @@ import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { StorageService } from '../storage/storage.service';
 import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from './agency-approval.rules';
 import { readMasterPeriod } from './master-period.rules';
+import { UNKNOWN_FIGURE, isRelationshipFigure } from './relationship-records.rules';
 
 @Controller('agencies')
 export class AgencyController {
@@ -301,6 +302,17 @@ export class AgencyController {
   @Get(':id/relationship')
   relationship(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.service.relationship(user, id);
+  }
+
+  /**
+   * The records behind one "History with us" figure, with what was written on each (owner, 15 Dec).
+   * `?figure=` won | open | customers | visitedUs | visits | calls | chats. For whoever may open the
+   * agency, like the figures; another seller's customer is listed without its link or its words.
+   */
+  @Get(':id/relationship/records')
+  relationshipRecords(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('figure') figure?: string) {
+    if (!isRelationshipFigure(figure)) throw new BadRequestException(UNKNOWN_FIGURE);
+    return this.service.relationshipRecords(user, id, figure);
   }
 
   @Get(':id/timeline')
