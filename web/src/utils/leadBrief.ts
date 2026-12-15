@@ -1,4 +1,5 @@
 import { formatDate, formatDateTime } from './format';
+import { shiftYmd } from './today';
 
 /**
  * What is known about one lead, as the server sends it (api/src/common/lead-brief.ts), and the words a
@@ -22,6 +23,8 @@ export interface LeadBrief {
     what: string; who: string | null; overdue: boolean; others: number;
   } | null;
   deal: { id: string; bookingNo: string; stage: string; others: number } | null;
+  /** The appointments of yesterday and today, whatever became of them, oldest first (2026-12-15); absent from an older server. */
+  appointments?: { id: string; date: string; time: string | null; status: string; what: string; who: string | null }[];
 }
 
 export const NOT_RECORDED = 'Not recorded';
@@ -50,6 +53,12 @@ export function contactLines(c: LeadBrief['contact']): string[] {
  * The small mark beside the seller in the Lead Registration list (Nina, 2026-12-12: "auto or manual
  * assignment"): Auto, Manual or Registered, and the whole sentence for its tooltip. Nothing when there
  * is no seller or nothing says how they were given.
+ *
+ * A Manual or Registered mark names the person who entered it (owner, 2026-12-15, #36): "Manual ·
+ * Nina". The name is the one on the customer's History (the audit log entry of the assignment, or
+ * of the registration), read for the whole page at once (api common/lead-brief.ts readAssigned). An
+ * entry whose person is no longer known reads "Manual" alone, and a lead with no entry gets no mark:
+ * never a guess.
  */
 export function assignedChip(a: Pick<LeadBrief['assigned'], 'how' | 'by' | 'at' | 'rule'> | null | undefined): { label: string; hint: string } | null {
   if (!a) return null;
@@ -57,8 +66,8 @@ export function assignedChip(a: Pick<LeadBrief['assigned'], 'how' | 'by' | 'at' 
   const hint = `${assignedText({ how: a.how, by: a.by, at: a.at, rule: a.rule })}${a.rule ? ` (${a.rule})` : ''}${when}`;
   switch (a.how) {
     case 'automatic': return { label: 'Auto', hint };
-    case 'by_person': return { label: 'Manual', hint };
-    case 'registration': return { label: 'Registered', hint };
+    case 'by_person': return { label: a.by ? `Manual · ${a.by}` : 'Manual', hint };
+    case 'registration': return { label: a.by ? `Registered · ${a.by}` : 'Registered', hint };
     default: return null;
   }
 }
@@ -70,6 +79,15 @@ export function talksText(b: Pick<LeadBrief, 'discussed' | 'discussedTotal'>): s
     ...b.discussed.map((t) => `${[formatDate(t.at), t.how, t.by].filter(Boolean).join(' · ')}\n${t.text}`),
     ...(more > 0 ? [`+ ${more} more on the customer page`] : []),
   ].join('\n');
+}
+
+/**
+ * "Yesterday 14:00 · Appointment: Online · Confirmed · Kim" - an appointment of yesterday or today
+ * (owner, 2026-12-15: "today's and yesterday's appointments"). `today` is yyyy-mm-dd.
+ */
+export function appointmentLine(a: NonNullable<LeadBrief['appointments']>[number], today: string, status: (s: string) => string): string {
+  const day = a.date === today ? 'Today' : a.date === shiftYmd(today, -1) ? 'Yesterday' : formatDate(a.date);
+  return [`${day}${a.time ? ` ${a.time}` : ''}`, a.what, status(a.status), a.who].filter(Boolean).join(' · ');
 }
 
 /** The Activity Calendar on the day of the step: tasks, appointments, visits and follow-ups are all on it. */
@@ -85,6 +103,7 @@ export function leadBriefText(b?: LeadBrief | null): (string | null)[] {
       b.contact?.contacted ? 'Contacted' : 'Not contacted yet', ...contactLines(b.contact), talksText(b),
       n && [formatDate(n.date), n.time, n.what, n.who, n.overdue && 'overdue'].filter(Boolean).join(' '),
       d && `${d.stage} ${d.bookingNo}`,
+      ...(b.appointments ?? []).map((a) => [a.what, a.status, a.who].filter(Boolean).join(' ')),
     ]),
   ];
 }
