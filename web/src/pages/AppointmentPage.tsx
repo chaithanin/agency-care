@@ -39,6 +39,7 @@ import {
 import LoadError from '../components/LoadError';
 import ReasonDialog from '../components/ReasonDialog';
 import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
+import PeopleFilterSelect from '../components/PeopleFilterSelect';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import GalleryAppointmentDialog from '../components/GalleryAppointmentDialog';
@@ -1004,34 +1005,13 @@ export default function AppointmentPage() {
               <TextField size="small" type="date" label="To" InputLabelProps={{ shrink: true }} sx={{ width: 150 }}
                 value={ovTo || calRange.to} onChange={(e) => { setOvTo(e.target.value); if (!ovFrom) setOvFrom(calRange.from); }} inputProps={{ 'aria-label': 'Overview to date' }} />
               <Button size="small" onClick={() => { const t = toBKKDate(new Date()); setOvFrom(t); setOvTo(t); }}>Today</Button>
-              <FormControl size="small" sx={{ minWidth: 180 }}>
-                <InputLabel shrink>Sales</InputLabel>
-                <Select multiple displayEmpty notched value={ovSellers} label="Sales"
-                  onChange={(e) => { const v = e.target.value as unknown as string[]; setOvSellers(typeof v === 'string' ? (v as string).split(',').filter(Boolean) : v); }}
-                  renderValue={(sel) => {
-                    const picked = sel as string[];
-                    if (!picked.length) return 'All Sales';
-                    if (picked.length === 1) return userOpts.find((u) => u.id === picked[0])?.name ?? '1 seller';
-                    return picked.length + ' sellers';
-                  }}>
-                  {sellerOpts.map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
-                </Select>
-              </FormControl>
+              {/* A search box and an "All Sales" line in the list (owner, 2026-12-15). */}
+              <PeopleFilterSelect label="Sales" allLabel="All Sales" noun="seller" people={sellerOpts} known={userOpts}
+                value={ovSellers} onChange={setOvSellers} />
               {/* Appointment.closerId is a user id and the booking form lets anyone be the closer,
                   so the whole roster is offered - the same list the form picks from. */}
-              <FormControl size="small" sx={{ minWidth: 180 }}>
-                <InputLabel shrink>Closer</InputLabel>
-                <Select multiple displayEmpty notched value={ovClosers} label="Closer"
-                  onChange={(e) => { const v = e.target.value as unknown as string[]; setOvClosers(typeof v === 'string' ? (v as string).split(',').filter(Boolean) : v); }}
-                  renderValue={(sel) => {
-                    const picked = sel as string[];
-                    if (!picked.length) return 'All Closers';
-                    if (picked.length === 1) return userOpts.find((u) => u.id === picked[0])?.name ?? '1 closer';
-                    return picked.length + ' closers';
-                  }}>
-                  {userOpts.map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
-                </Select>
-              </FormControl>
+              <PeopleFilterSelect label="Closer" allLabel="All Closers" noun="closer" people={userOpts}
+                value={ovClosers} onChange={setOvClosers} />
               <CategorySelect value={ovCategories} onChange={setOvCategories} sources={LIST_SOURCES} />
               <FormControl size="small" sx={{ minWidth: 140 }}>
                 <InputLabel shrink>Status</InputLabel>
@@ -1235,28 +1215,8 @@ export default function AppointmentPage() {
                   value={filterTo} onChange={e => setFilterTo(e.target.value)}
                   sx={{ width: 140 }}
                 />
-                <FormControl size="small" sx={{ minWidth: 140 }}>
-                  <InputLabel shrink>Sales</InputLabel>
-                  <Select
-                    multiple
-                    displayEmpty
-                    notched
-                    value={filterSellers}
-                    label="Sales"
-                    onChange={e => {
-                      const v = e.target.value as unknown as string[];
-                      setFilterSellers(typeof v === 'string' ? (v as string).split(',').filter(Boolean) : v);
-                    }}
-                    renderValue={sel => {
-                      const picked = sel as string[];
-                      if (!picked.length) return 'All Sales';
-                      if (picked.length === 1) return userOpts.find(u => u.id === picked[0])?.name ?? '1 seller';
-                      return picked.length + ' sellers';
-                    }}
-                  >
-                    {sellerOpts.map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
-                  </Select>
-                </FormControl>
+                <PeopleFilterSelect label="Sales" allLabel="All Sales" noun="seller" people={sellerOpts} known={userOpts}
+                  value={filterSellers} onChange={setFilterSellers} minWidth={140} />
                 {/* Every category the calendar shows (owner, 2026-11-18) - the calendar holds every kind. */}
                 <CategorySelect value={filterCategories} onChange={setFilterCategories}
                   sources={['appointment', 'site_visit', 'office_visit', 'task', 'next_plan']} />

@@ -22,6 +22,16 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   - The Visits records list needed no change: outside management, a person sees only their own plans there.
 - No new tables or columns.
 
+
+## Unreleased — Activity Calendar: search the Sales filter, and "All Sales" in its list
+
+- The Sales filter on the Activity Calendar (Overview and Calendar tabs) was a plain list of names. It now has a search box at the top of its list: type part of a name and the list narrows to the sellers whose name has every word typed, in any order, as every other search box does.
+- The first line of the list is **All Sales**. It is ticked while nobody is picked, and clicking it goes back to every seller in one click. Before, the only way back was to untick each seller, or press Clear, which also cleared the days, the category and the status.
+- A search only narrows what the list shows: sellers picked before stay picked while another name is searched, so several sellers can be picked one search at a time. Escape closes the list; the search empties when it closes.
+- The Overview Closer filter, which lists the whole roster, has the same search box and an **All Closers** line.
+- One shared component, `web/src/components/PeopleFilterSelect.tsx`; its rules are in `web/src/utils/peopleFilter.ts`, tested in `api/test/web/people-filter.spec.ts`.
+- **Unchanged:** nobody picked still sends no seller filter at all, the same as today; the server, the figures and the list are as before. No new tables or columns.
+
 ## Unreleased — New Customers Registered: an icon for where each customer came from
 
 - The owner asked on 2026-12-12, with a screenshot of Dashboard → New Customers Registered, for an icon showing where each lead came from: Facebook, WhatsApp, Instagram ads or anything else. The TYPE column said "Online · Facebook" or "Online · other" in words only.
