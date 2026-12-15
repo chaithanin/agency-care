@@ -1,18 +1,45 @@
-import { businessDayStart, parseDayUTC } from '../common/day-range';
+import type { Prisma } from '@prisma/client';
+import { bangkokToday, businessDayStart, parseDayUTC } from '../common/day-range';
+import type { Sight } from '../common/customer-sight';
+import { MERGED_STAGE } from '../common/report-status-stage';
 
 /**
- * Who may open the Booking page and work on it (owner, 2026-12-09: "restriction sales team cannot
- * enter this page only managment").
+ * Who may work on the Booking page (owner, 2026-12-09: "restriction sales team cannot enter this
+ * page only managment").
  *
- * The page lists every deal in the company with its price, deposit and customer, and moves deals
- * between stages; the sales team works their own deals on the Deals board. So its list, its counts
- * and its writes are management's: manager, admin, super admin. A closer is not management here.
- * The web keeps the menu and the route in step with this (web/src/auth/managementAccess.tsx).
+ * The page moves deals between stages, takes deposits and creates bookings, and the Sold tab
+ * restores closed deals. Those writes are management's: manager, admin, super admin. A closer is
+ * not management here. The management sales report on the Sold tab (#37) is management's too.
  *
  * What stays open is what other pages need from the same controller: units, the price list and
  * its files, the quota report.
  */
 export const BOOKING_REGISTER_ROLES = ['manager', 'super_admin', 'admin'] as const;
+
+/**
+ * Who may READ the Booking page (owner, 2026-12-15, #15: sellers may open Booking, each to their
+ * own deals). Management, and the sales team: `sales` also lets in `staff` and `read_only`
+ * (auth/guards.ts ROLE_IMPLIES), which see exactly what sales sees. Not HR, marketing or an agency
+ * login. WHICH deals each of them sees is `bookingPageSightWhere`, decided on the server.
+ * The web keeps the menu and the page in step with this (web/src/auth/managementAccess.tsx).
+ */
+export const BOOKING_READ_ROLES = [...BOOKING_REGISTER_ROLES, 'closer', 'sales'] as const;
+
+/**
+ * The deals a person sees on the Booking page (owner, 2026-12-15, #15): "each seller sees ONLY the
+ * deals they are on, as seller or closer; team leaders see their team's deals; management sees
+ * everything". `null` = no limit; put it in an `AND`, never spread it.
+ *
+ * Read from the shared sight (common/customer-sight.ts): `userIds` is the person, and for the
+ * leader set on a team (Team.leaderId) the team's members as well. It is narrower than the deals
+ * board's rule (deals/deal-sight.ts), which also opens the deals of the customers in a person's
+ * sight and the deals they only keyed in: the owner asked for the deals they are ON here.
+ */
+export function bookingPageSightWhere(s: Sight): Prisma.BookingWhereInput | null {
+  if (s.all) return null;
+  // an empty list matches nothing, which is the safe answer for an account with nobody behind it
+  return { OR: [{ saleId: { in: s.userIds } }, { closerId: { in: s.userIds } }] };
+}
 
 export interface BookingListFilter { status?: string; from?: string; to?: string }
 
@@ -60,4 +87,91 @@ interface Dated { bookingDate?: Date | null; createdAt: Date }
 export function newestBookedFirst<T extends Dated>(rows: T[]): T[] {
   const day = (r: Dated) => (r.bookingDate ?? r.createdAt).getTime();
   return [...rows].sort((a, b) => day(b) - day(a) || b.createdAt.getTime() - a.createdAt.getTime());
+}
+
+// ── The Booking table (owner, 2026-12-15, #15: "show all units with the customer, prices and
+//    booking date, and let the customer open their profile") ────────────────────────────────────
+
+/** A room on the unit list, as much of it as the table shows. */
+export interface UnitRow {
+  id: string; project: string; building: string | null; floor: string | null; room: string; roomType: string | null;
+  priceFQ: number | null; priceTC: number | null;
+}
+
+/** One room of a deal as the Booking table shows it; `id` null = a room typed on the deal. */
+export interface BookingUnitView {
+  id: string | null; project: string | null; building: string | null; floor: string | null;
+  room: string; roomType: string | null;
+  /** The room's own list price (FQ, else TC) - the reference price the Price List and New Booking use. */
+  price: number | null;
+}
+
+interface DealUnits {
+  unitIds?: string[] | null; unitId?: string | null;
+  building?: string | null; floor?: string | null; unit?: string | null; roomType?: string | null;
+}
+
+/** The deal's picked unit ids, the sold one included, each once and in the order picked. */
+export function pickedUnitIds(d: DealUnits): string[] {
+  return [...new Set([...(d.unitIds ?? []), d.unitId].filter((x): x is string => !!x))];
+}
+
+const roomKey = (v: string | null | undefined) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/**
+ * Every room of a deal. A booking made on this page TYPES its room (building, floor, unit, room
+ * type); a deal from the Leads board PICKS its rooms from the unit list (`unitIds`, and `unitId`
+ * once it is sold), and left those typed fields empty - so its rooms showed as blank here. The
+ * picked rooms come first, each with its own list price; the typed room is added when nothing was
+ * picked, or when it is not one of the picked rooms. A picked room since deleted from the unit
+ * list is left out rather than shown as an empty line.
+ */
+export function bookingUnits(d: DealUnits, units: ReadonlyMap<string, UnitRow>, project: string | null): BookingUnitView[] {
+  const out: BookingUnitView[] = pickedUnitIds(d)
+    .map((id) => units.get(id))
+    .filter((u): u is UnitRow => !!u)
+    .map((u) => ({
+      id: u.id, project: u.project, building: u.building, floor: u.floor, room: u.room, roomType: u.roomType,
+      price: u.priceFQ ?? u.priceTC ?? null,
+    }));
+  const typed = (d.unit ?? '').trim();
+  if (typed && !out.some((u) => roomKey(u.room) === roomKey(typed) || roomKey(`${u.building ?? ''}${u.room}`) === roomKey(typed))) {
+    out.push({ id: null, project, building: d.building ?? null, floor: d.floor ?? null, room: typed, roomType: d.roomType ?? null, price: null });
+  }
+  return out;
+}
+
+/**
+ * The deal's price. The price on the deal when there is one; for a Leads-board deal with no price
+ * typed, the sum of its rooms' list prices, said as such (`from: 'units'`) so it is never read as
+ * the agreed price.
+ */
+export function bookingPrice(d: { sellingPrice?: number | null }, units: readonly BookingUnitView[]): { price: number | null; from: 'deal' | 'units' | null } {
+  if (d.sellingPrice != null) return { price: d.sellingPrice, from: 'deal' };
+  const listed = units.map((u) => u.price).filter((p): p is number => p != null);
+  return listed.length ? { price: Math.round(listed.reduce((a, b) => a + b, 0) * 100) / 100, from: 'units' } : { price: null, from: null };
+}
+
+/**
+ * The stage moves that mean "booked", for a deal with no booking date: a Leads-board deal records
+ * none, only its moves on the board (lead_status_history). Reserved on the merged column, or moved
+ * to Booking or any stage after it (the Booking page's own ladder; `reserve` is the stage the merged
+ * column replaced). Holding alone is not a booking.
+ */
+export const BOOKED_STAGES = ['reserve', 'booking', 'deposit', 'contract', 'transfer', 'completed'] as const;
+export function bookedMoveWhere(bookingIds: string[]): Prisma.LeadStatusHistoryWhereInput {
+  return {
+    bookingId: { in: bookingIds },
+    OR: [{ newStage: MERGED_STAGE, newSubStatus: 'reservation' }, { newStage: { in: [...BOOKED_STAGES] } }],
+  };
+}
+
+/**
+ * The day the deal was booked, yyyy-mm-dd: the booking date typed on the deal, else the Bangkok day
+ * of its first booked move on the Leads board, else none ("Not booked yet"). `from` says which.
+ */
+export function bookedOn(d: { bookingDate?: Date | null }, firstBookedMove: Date | null | undefined): { day: string | null; from: 'booking' | 'board' | null } {
+  if (d.bookingDate) return { day: d.bookingDate.toISOString().slice(0, 10), from: 'booking' };
+  if (firstBookedMove) return { day: bangkokToday(firstBookedMove), from: 'board' };
+  return { day: null, from: null };
 }

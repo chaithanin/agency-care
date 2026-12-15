@@ -6,7 +6,7 @@ import { DealCalendarService } from './deal-calendar.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 import { CreateTaskDto } from '../task/dto/task.dto';
-import { BOOKING_REGISTER_ROLES } from '../booking/booking-list.rules';
+import { BOOKING_READ_ROLES, BOOKING_REGISTER_ROLES } from '../booking/booking-list.rules';
 
 @Controller('deals')
 export class DealsController {
@@ -148,10 +148,11 @@ export class DealsController {
     return this.service.incompleteSummary(user);
   }
 
-  // #10 — Closed Deals module. It is the Sold tab of Booking, which is management's (2026-12-09):
-  // the same roles as the rest of that page. A seller's own won deals stay on the Deals board.
+  // #10 — Closed Deals module. It is the Sold tab of Booking: open to the sales team since
+  // 2026-12-15 (#15), each to the deals they are on (the service narrows it); Restore below and the
+  // sales report stay management's.
   @Get('closed')
-  @Roles(...BOOKING_REGISTER_ROLES)
+  @Roles(...BOOKING_READ_ROLES)
   closed(
     @CurrentUser() user: RequestUser,
     @Query('q') q?: string,

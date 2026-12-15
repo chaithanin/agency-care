@@ -4,7 +4,7 @@ import { memoryStorage } from 'multer';
 import { BookingService } from './booking.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
-import { BOOKING_REGISTER_ROLES } from './booking-list.rules';
+import { BOOKING_READ_ROLES, BOOKING_REGISTER_ROLES } from './booking-list.rules';
 
 // HR-00047 manage roles: Admin / Marketing (+ manager/super_admin). Agency Support Manager (a position)
 // gets access via their manager/admin role; the RolesGuard keys off UserRole, not job position.
@@ -38,12 +38,13 @@ export class BookingController {
     return this.service.deletePriceListFile(id, userId);
   }
 
-  // The Booking page's list, its counts and every write on it are management's (2026-12-09; see
-  // BOOKING_REGISTER_ROLES). Until now any signed-in account could list every deal and edit,
-  // advance, revert or cancel any of them by id. Units, the price list and the quota report below
-  // stay open: the Price List and the deal window read them.
+  // Every write on the Booking page is management's (2026-12-09; see BOOKING_REGISTER_ROLES). Its
+  // list and its counts are open to the sales team too since 2026-12-15 (#15), each to the deals
+  // they are on: the service narrows them (bookingPageSightWhere), so the route is never the only
+  // check. Units, the price list and the quota report below stay open: the Price List and the deal
+  // window read them.
   @Get()
-  @Roles(...BOOKING_REGISTER_ROLES)
+  @Roles(...BOOKING_READ_ROLES)
   list(
     @CurrentUser() user: RequestUser,
     @Query('status') status?: string,
@@ -54,7 +55,7 @@ export class BookingController {
   }
 
   @Get('summary')
-  @Roles(...BOOKING_REGISTER_ROLES)
+  @Roles(...BOOKING_READ_ROLES)
   summary(@CurrentUser() user: RequestUser, @Query('from') from?: string, @Query('to') to?: string) {
     return this.service.summary(user, { from, to });
   }

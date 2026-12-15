@@ -19,15 +19,22 @@ const HUB = WEB('pages', 'BookingHubPage.tsx');
 const entryLines = LAYOUT.split('\n').filter((l) => /\{\s*to:\s*'/.test(l));
 
 describe('one menu entry, named Booking', () => {
-  it('is in the management menu only, once, not hidden (owner, 2026-12-09: "restriction sales team cannot enter this page only managment")', () => {
+  // Management only from 2026-12-09 ("restriction sales team cannot enter this page only managment");
+  // open to the sales team again since 2026-12-15 (#15), each to the deals they are on.
+  it('is once in the management menu and once in the sales menu, shown to whoever the page lets in', () => {
     const lines = entryLines.filter((l) => l.includes("to: '/bookings'"));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("label: 'Booking'");
-    expect(lines[0]).toContain('adminOnly: true');
-    expect(lines[0]).not.toContain('hidden');
-    // and not in the flat sales menu
+    expect(lines).toHaveLength(2);
+    for (const l of lines) {
+      expect(l).toContain("label: 'Booking'");
+      expect(l).not.toContain('adminOnly');
+      expect(l).toContain('hidden: !seesBookings(user)');
+    }
     const salesNav = LAYOUT.slice(LAYOUT.indexOf('const salesNav'));
-    expect(salesNav.slice(0, salesNav.indexOf('];'))).not.toContain("to: '/bookings'");
+    expect(salesNav.slice(0, salesNav.indexOf('];'))).toContain("to: '/bookings'");
+    // the same people the page lets in: management or the sales team
+    const guard = WEB('auth', 'managementAccess.tsx');
+    expect(guard).toContain("export const SALES_TEAM_ROLES = ['closer', 'sales', 'staff', 'read_only'] as const;");
+    expect(guard).toContain('return can(user, ADMIN_ROLES) || can(user, SALES_TEAM_ROLES);');
   });
 
   it('the two pages it absorbed have no entry of their own', () => {
@@ -60,10 +67,21 @@ describe('the tab is the path', () => {
     }
   });
 
-  it('the page lets management in and tells anybody else why not', () => {
-    expect(HUB).toContain('<ManagementOnly page="Booking"');
+  it('the page lets management and the sales team in, and tells anybody else why not', () => {
+    expect(HUB).toContain('<ManagementOnly page="Booking" orSalesTeam');
     const guard = WEB('auth', 'managementAccess.tsx');
     expect(guard).toContain('if (can(user, ADMIN_ROLES)) return <>{children}</>;');
+    expect(guard).toContain('if (orSalesTeam && can(user, SALES_TEAM_ROLES)) return <>{children}</>;');
+  });
+
+  it('the All Deals tab offers its writes to management only (#15)', () => {
+    const page = WEB('pages', 'BookingPage.tsx');
+    expect(page).toContain('const manage = useIsManagement();');
+    expect(page).toContain("{manage && <Button variant=\"contained\" startIcon={<Add />} onClick={openNew}>New Booking</Button>}");
+    expect(page).toContain('{manage && (\n                    <Stack direction="row" spacing={0.5} sx={{ mt: 1 }}>');
+    expect(page).toContain('{manage && <TableCell>');
+    // and the customer opens their profile
+    expect(page).toContain('navigate(`/customers/${b.leadId}`)');
   });
 
   it('each tab renders the page it always was, embedded under the one title', () => {

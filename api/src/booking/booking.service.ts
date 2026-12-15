@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { CustomerSightService } from '../common/customer-sight';
 import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
-import { assertDealInSight, assertMayAttach, dealSightWhere } from '../deals/deal-sight';
+import { assertDealInSight, assertMayAttach } from '../deals/deal-sight';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   QUOTA_BASIS, provenanceOf, quotaTotals, rollUpQuota,
@@ -24,7 +24,10 @@ import { StorageService, UploadFile } from '../storage/storage.service';
 import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
-import { BookingListFilter, bookingListWhere, newestBookedFirst } from './booking-list.rules';
+import {
+  BookingListFilter, UnitRow, bookedMoveWhere, bookedOn, bookingListWhere, bookingPageSightWhere, bookingPrice, bookingUnits,
+  newestBookedFirst, pickedUnitIds,
+} from './booking-list.rules';
 import { UnitHoldService } from '../deals/unit-hold.service';
 import {
   AVAILABLE_STATUS, BOOKED_STATUS, STATUS_LADDER, UNIT_JUST_TAKEN, cancelReleaseWhere, feedStatusOf, feedUnitWrite,
@@ -59,12 +62,13 @@ export class BookingService {
   }
 
   /**
-   * The bookings this person may see, for an `AND`; `null` for a manager. A booking IS a deal row, so
-   * this is the deals board's rule (owner, 2026-12-10), not a second one: it was "my saleId or my
-   * createdById" for a seller, and everything for the closer role.
+   * The bookings this person sees on the Booking page, for an `AND`; `null` for management. Since the
+   * sales team may open the page (owner, 2026-12-15, #15) it is the deals they are ON - as seller or
+   * closer, and a team leader's team's - read from the shared sight (booking-list.rules.ts
+   * `bookingPageSightWhere`). The sight's deal read is skipped: this rule does not use it.
    */
   private async bookingsInSight(user: RequestUser): Promise<Record<string, unknown> | null> {
-    return dealSightWhere(this.prisma, await this.sight.sightFor(user));
+    return bookingPageSightWhere(await this.sight.sightFor(user, { deals: false })) as Record<string, unknown> | null;
   }
 
   /**
@@ -146,8 +150,8 @@ export class BookingService {
     // ไม่งั้น /bookings โชว์ legacy/ที่ถูกลบ/ก่อนวันเริ่ม ในขณะที่ /deals ไม่โชว์
     // The same definition the stage chips count with — see bookingListWhere.
     const where = bookingListWhere(params, await this.startDate());
-    // The deals board's rule (deals/deal-sight.ts): the closer role no longer sees every booking. The
-    // route is management's now; kept so the service never relies on it.
+    // The deals this person is on (booking-list.rules.ts `bookingPageSightWhere`): the route lets the
+    // sales team in since 2026-12-15, so this is the check that keeps a seller to their own deals.
     const inSight = await this.bookingsInSight(user);
     if (inSight) where.AND = [inSight];
     // Capped, and it says so: it was a silent 500. The newest entered are read, then shown newest
@@ -162,20 +166,58 @@ export class BookingService {
     const agencyIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
     const projectIds = [...new Set(rows.map((r) => r.projectId).filter(Boolean) as string[])];
     const saleIds = [...new Set(rows.map((r) => r.saleId).filter(Boolean) as string[])];
-    const [agencies, projects, sales] = await Promise.all([
+    // A deal from the Leads board keeps its rooms, its customer and its booking day elsewhere than a
+    // booking typed here (owner, 2026-12-15, #15: "their units show blank"), so those are read too:
+    // the rooms it picked from the unit list, the customer's own name, and its first booked move.
+    const unitIds = [...new Set(rows.flatMap((r) => pickedUnitIds(r)))];
+    const leadIds = [...new Set(rows.filter((r) => r.leadId && !r.customerName?.trim()).map((r) => r.leadId as string))];
+    const undated = rows.filter((r) => !r.bookingDate).map((r) => r.id);
+    // Each of these only fills a blank: one that cannot be read leaves the blank, never the page empty.
+    const quiet = <T>(what: string) => (e: unknown): T[] => { this.logger.warn(`Booking list: ${what} unavailable - ${(e as Error).message}`); return []; };
+    const [agencies, projects, sales, units, leads, moves] = await Promise.all([
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       projectIds.length ? this.prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true } }) : [],
       saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
+      unitIds.length
+        ? this.prisma.unit.findMany({
+          where: { id: { in: unitIds } },
+          select: { id: true, project: true, building: true, floor: true, room: true, roomType: true, priceFQ: true, priceTC: true },
+        }).catch(quiet<UnitRow>('the picked rooms'))
+        : [],
+      leadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true } }).catch(quiet<{ id: string; name: string }>('the customer names')) : [],
+      // the first booked move of each undated deal, found by the database, not by reading every move
+      undated.length
+        ? this.prisma.leadStatusHistory.groupBy({ by: ['bookingId'], where: bookedMoveWhere(undated), _min: { changedAt: true } })
+          .catch(quiet<{ bookingId: string; _min: { changedAt: Date | null } }>('the booked moves'))
+        : [],
     ]);
     const aMap = new Map(agencies.map((a) => [a.id, a.name]));
     const pMap = new Map(projects.map((p) => [p.id, p.name]));
     const sMap = new Map(sales.map((s) => [s.id, s.name]));
-    const items = rows.map((r) => ({
-      ...r,
-      agencyName: r.agencyId ? aMap.get(r.agencyId) ?? null : null,
-      projectDisplay: r.projectId ? pMap.get(r.projectId) ?? null : r.projectName,
-      saleName: r.saleId ? sMap.get(r.saleId) ?? null : null,
-    }));
+    const uMap = new Map((units as UnitRow[]).map((u) => [u.id, u]));
+    const lMap = new Map((leads as { id: string; name: string }[]).map((l) => [l.id, l.name]));
+    const firstBooked = new Map((moves as { bookingId: string; _min: { changedAt: Date | null } }[]).map((m) => [m.bookingId, m._min.changedAt]));
+    const items = rows.map((r) => {
+      const projectDisplay = r.projectId ? pMap.get(r.projectId) ?? null : r.projectName;
+      const rooms = bookingUnits(r, uMap, projectDisplay ?? r.interestedProjects?.[0] ?? null);
+      const price = bookingPrice(r, rooms);
+      const booked = bookedOn(r, firstBooked.get(r.id));
+      return {
+        ...r,
+        agencyName: r.agencyId ? aMap.get(r.agencyId) ?? null : null,
+        // a Leads-board deal picked its rooms from the unit list, so its project is theirs
+        projectDisplay: projectDisplay ?? rooms.find((u) => u.project)?.project ?? r.interestedProjects?.[0] ?? null,
+        saleName: r.saleId ? sMap.get(r.saleId) ?? null : null,
+        /** Every room of the deal, picked or typed (booking-list.rules.ts `bookingUnits`). */
+        rooms,
+        /** The customer's name on the deal, else on their profile; `leadId` opens the profile. */
+        customerDisplay: r.customerName?.trim() || (r.leadId ? lMap.get(r.leadId) ?? null : null),
+        price: price.price,
+        priceFrom: price.from,
+        bookedOn: booked.day,
+        bookedFrom: booked.from,
+      };
+    });
     return { items, truncated: read.truncated, cap: LIST_CAP.bookings };
   }
 

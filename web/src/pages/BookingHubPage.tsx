@@ -41,7 +41,7 @@ export default function BookingHubPage() {
   const tab = bookingTabForPath(loc.pathname);
 
   return (
-    <ManagementOnly page="Booking" elsewhere="Your own deals, holds and sales are on the Leads board.">
+    <ManagementOnly page="Booking" orSalesTeam elsewhere="Your own deals, holds and sales are on the Leads board.">
       <Box sx={{ p: { xs: 1.5, md: 3 } }}>
         <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
           <Typography variant="h5" fontWeight={800}>Booking</Typography>
