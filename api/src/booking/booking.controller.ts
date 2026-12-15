@@ -50,14 +50,22 @@ export class BookingController {
     @Query('status') status?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('viewedFrom') viewedFrom?: string,
+    @Query('viewedTo') viewedTo?: string,
   ) {
-    return this.service.list(user, { status, from, to });
+    return this.service.list(user, { status, from, to, viewedFrom, viewedTo });
   }
 
   @Get('summary')
   @Roles(...BOOKING_READ_ROLES)
-  summary(@CurrentUser() user: RequestUser, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.service.summary(user, { from, to });
+  summary(
+    @CurrentUser() user: RequestUser,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('viewedFrom') viewedFrom?: string,
+    @Query('viewedTo') viewedTo?: string,
+  ) {
+    return this.service.summary(user, { from, to, viewedFrom, viewedTo });
   }
 
   // ── Units (ห้อง) ──

@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { bangkokToday, businessDayStart, parseDayUTC } from '../common/day-range';
+import { bangkokToday, businessDayStart, parseDayUTC, requireDayUTC } from '../common/day-range';
 import type { Sight } from '../common/customer-sight';
 import { MERGED_STAGE } from '../common/report-status-stage';
 
@@ -41,7 +41,11 @@ export function bookingPageSightWhere(s: Sight): Prisma.BookingWhereInput | null
   return { OR: [{ saleId: { in: s.userIds } }, { closerId: { in: s.userIds } }] };
 }
 
-export interface BookingListFilter { status?: string; from?: string; to?: string }
+export interface BookingListFilter {
+  status?: string; from?: string; to?: string;
+  /** The viewing date, from and to, both days counted in full (owner, 2026-12-15, #15). */
+  viewedFrom?: string; viewedTo?: string;
+}
 
 /**
  * The deals the Booking tab lists — and the deals its stage chips count.
@@ -67,6 +71,15 @@ export function bookingListWhere(f: BookingListFilter, startDate?: string | null
     where.bookingDate = {
       ...(from ? { gte: from } : {}),
       ...(to ? { lt: new Date(to.getTime() + 86400000) } : {}),
+    };
+  }
+  // The viewing date is a DATE column like the booking date, so its days are its own keys.
+  const viewedFrom = parseDayUTC(f.viewedFrom);
+  const viewedTo = parseDayUTC(f.viewedTo);
+  if (viewedFrom || viewedTo) {
+    where.viewingDate = {
+      ...(viewedFrom ? { gte: viewedFrom } : {}),
+      ...(viewedTo ? { lt: new Date(viewedTo.getTime() + 86400000) } : {}),
     };
   }
   if (startDate) {
@@ -174,4 +187,21 @@ export function bookedOn(d: { bookingDate?: Date | null }, firstBookedMove: Date
   if (d.bookingDate) return { day: d.bookingDate.toISOString().slice(0, 10), from: 'booking' };
   if (firstBookedMove) return { day: bangkokToday(firstBookedMove), from: 'board' };
   return { day: null, from: null };
+}
+
+// ── The viewing date (owner, 2026-12-15, #15: approved as one new column, bookings.viewing_date) ──
+
+/**
+ * The viewing date a write sends, as the day it names: '' or null clears it; anything that is not a
+ * real yyyy-mm-dd day (an ISO time is read by its date) is a 400 naming the field, never a silent
+ * null, because a date that quietly vanished is one the team believes they saved.
+ */
+export function viewingDateOf(v: unknown): Date | null {
+  if (v === '' || v == null) return null;
+  return requireDayUTC(typeof v === 'string' ? v.slice(0, 10) : v, 'The viewing date');
+}
+
+/** The viewing date as the day the table shows, or null. */
+export function viewingDay(r: { viewingDate?: Date | null }): string | null {
+  return r.viewingDate ? r.viewingDate.toISOString().slice(0, 10) : null;
 }

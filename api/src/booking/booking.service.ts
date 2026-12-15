@@ -26,7 +26,7 @@ import { CommissionSettingsService } from '../commission/commission-settings.ser
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import {
   BookingListFilter, UnitRow, bookedMoveWhere, bookedOn, bookingListWhere, bookingPageSightWhere, bookingPrice, bookingUnits,
-  newestBookedFirst, pickedUnitIds,
+  newestBookedFirst, pickedUnitIds, viewingDateOf, viewingDay,
 } from './booking-list.rules';
 import { UnitHoldService } from '../deals/unit-hold.service';
 import {
@@ -216,6 +216,8 @@ export class BookingService {
         priceFrom: price.from,
         bookedOn: booked.day,
         bookedFrom: booked.from,
+        /** The day the customer viewed the room, when someone has set it (#15). */
+        viewedOn: viewingDay(r),
       };
     });
     return { items, truncated: read.truncated, cap: LIST_CAP.bookings };
@@ -273,6 +275,7 @@ export class BookingService {
           paymentMethod: (body.paymentMethod as string) || null,
           bookingDate: body.bookingDate ? new Date(body.bookingDate as string) : null,
           expireDate: body.expireDate ? new Date(body.expireDate as string) : null,
+          viewingDate: viewingDateOf(body.viewingDate),
           note: (body.note as string) || null,
           createdById: user.id,
         },
@@ -318,6 +321,8 @@ export class BookingService {
         data[k] = d && !isNaN(d.getTime()) ? d : null;
       }
     }
+    // the viewing date is refused when it is not a day, rather than quietly saved as none
+    if ('viewingDate' in data) data.viewingDate = viewingDateOf(data.viewingDate);
     const before = await this.prisma.booking.findUnique({
       where: { id }, select: { sellingPrice: true, discount: true },
     });
@@ -660,8 +665,8 @@ export class BookingService {
    * chip disagreed with the list under it. Now it counts the list's own deals, in the dates chosen;
    * only the stage is left open, since that is what it splits by.
    */
-  async summary(user: RequestUser, params: Pick<BookingListFilter, 'from' | 'to'> = {}) {
-    const where = bookingListWhere({ from: params.from, to: params.to }, await this.startDate());
+  async summary(user: RequestUser, params: Omit<BookingListFilter, 'status'> = {}) {
+    const where = bookingListWhere({ from: params.from, to: params.to, viewedFrom: params.viewedFrom, viewedTo: params.viewedTo }, await this.startDate());
     const inSight = await this.bookingsInSight(user);
     if (inSight) where.AND = [inSight];
     const grouped = await this.prisma.booking.groupBy({ by: ['status'], where, _count: { _all: true } });

@@ -55,6 +55,8 @@ interface Booking {
   customerDisplay?: string | null;
   price?: number | null; priceFrom?: 'deal' | 'units' | null;
   bookedOn?: string | null; bookedFrom?: 'booking' | 'board' | null;
+  /** The day the customer viewed the room (owner, 2026-12-15, #15); `viewedOn` is it as a day. */
+  viewingDate?: string | null; viewedOn?: string | null;
 }
 /** One room of a deal: picked from the unit list (with its list price) or typed on the deal. */
 interface BookingRoom { id: string | null; project: string | null; building: string | null; floor: string | null; room: string; roomType: string | null; price: number | null }
@@ -71,7 +73,7 @@ interface Unit { id: string; project: string; building?: string | null; floor?: 
 const emptyForm = {
   projectId: '', projectName: '', agencyId: '', agencyName: '', building: '', floor: '', unit: '', roomType: '',
   sellingPrice: '', discount: '', promotion: '', customerName: '', agentName: '', saleId: '', bookingFee: '', deposit: '',
-  paymentMethod: '', bookingDate: '', expireDate: '', note: '', status: 'reserve', unitId: '',
+  paymentMethod: '', bookingDate: '', expireDate: '', viewingDate: '', note: '', status: 'reserve', unitId: '',
 };
 
 /** `embedded`: shown as the Bookings tab of Booking, which owns the page title. */
@@ -94,6 +96,9 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const [bkMonth, setBkMonth] = useState(() => businessMonth());
   const [bkFrom, setBkFrom] = useState('');
   const [bkTo, setBkTo] = useState('');
+  // the viewing date, searched the same way (#15)
+  const [vwFrom, setVwFrom] = useState('');
+  const [vwTo, setVwTo] = useState('');
   // stage เดียวกับหน้า Deals
   const [dealStages, setDealStages] = useState<DealStage[]>([]);
   useEffect(() => { api.get<DealStage[]>('/deals/stages').then((r) => setDealStages(r.data ?? [])).catch(() => {}); }, []);
@@ -155,7 +160,10 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const load = useCallback(() => {
     setLoading(true); setError(''); setLoadErr(null);
     // The chips count the same deals as the list, in the same dates — only the stage is left open.
-    const dates = { ...(bkFrom ? { from: bkFrom } : {}), ...(bkTo ? { to: bkTo } : {}) };
+    const dates = {
+      ...(bkFrom ? { from: bkFrom } : {}), ...(bkTo ? { to: bkTo } : {}),
+      ...(vwFrom ? { viewedFrom: vwFrom } : {}), ...(vwTo ? { viewedTo: vwTo } : {}),
+    };
     Promise.all([
       api.get<{ items: Booking[]; truncated?: boolean; cap?: number }>('/bookings', { params: { ...(filter ? { status: filter } : {}), ...dates } }),
       api.get<Record<string, number>>('/bookings/summary', { params: dates }),
@@ -164,7 +172,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       setCapped({ truncated: !!r.data.truncated, cap: r.data.cap ?? 500 });
     })
       .catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
-  }, [filter, bkFrom, bkTo]);
+  }, [filter, bkFrom, bkTo, vwFrom, vwTo]);
   useEffect(() => { load(); }, [load]);
   // Booking = Deal ตารางเดียวกัน — ฟัง channel เดียวกับ Deals ให้ sync กัน
   useRealtime('deals', load);
@@ -214,6 +222,8 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       if (editId) {
         // แก้ไข: ส่งเฉพาะช่องที่กรอกจริง — ไม่งั้นค่าว่างจะไปทับข้อมูลเดิมที่ฟอร์มไม่ได้โหลดมา
         for (const k of Object.keys(payload)) if (payload[k] === '' || payload[k] == null) delete payload[k];
+        // a viewing date that was set and has been cleared is sent as cleared, not left as it was
+        if (baseForm.viewingDate && !form.viewingDate) payload.viewingDate = null;
         delete payload.status; // เปลี่ยน stage ด้วยปุ่ม ← / → เท่านั้น
         await api.patch(`/bookings/${editId}`, payload);
       } else {
@@ -269,6 +279,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       deposit: b.deposit != null ? String(b.deposit) : '',
       bookingDate: b.bookingDate ? String(b.bookingDate).slice(0, 10) : '',
       expireDate: b.expireDate ? String(b.expireDate).slice(0, 10) : '',
+      viewingDate: b.viewingDate ? String(b.viewingDate).slice(0, 10) : '',
       status: b.status,
     };
     setForm(next); setBaseForm(next);
@@ -365,14 +376,19 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           sx={{ color: filter === 'cancelled' ? '#fff' : cancelledColor, bgcolor: filter === 'cancelled' ? cancelledColor : undefined, borderColor: cancelledColor }} />
       </Stack>
 
-      {/* Booking date range (owner, 2026-10-02 — "search from date to date"). Either end narrows. */}
+      {/* Booking date range (owner, 2026-10-02 — "search from date to date"), and the viewing date
+          the same way (owner, 2026-12-15, #15). Either end narrows; both ranges together narrow both. */}
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mb={2}>
         <TextField size="small" type="date" label="Booked from" value={bkFrom}
           onChange={(e) => setBkFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
         <TextField size="small" type="date" label="to" value={bkTo}
           onChange={(e) => setBkTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
-        {(bkFrom || bkTo) && (
-          <Button size="small" onClick={() => { setBkFrom(''); setBkTo(''); }}>Clear dates</Button>
+        <TextField size="small" type="date" label="Viewed from" value={vwFrom}
+          onChange={(e) => setVwFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
+        <TextField size="small" type="date" label="to" value={vwTo} inputProps={{ 'aria-label': 'Viewed to' }}
+          onChange={(e) => setVwTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
+        {(bkFrom || bkTo || vwFrom || vwTo) && (
+          <Button size="small" onClick={() => { setBkFrom(''); setBkTo(''); setVwFrom(''); setVwTo(''); }}>Clear dates</Button>
         )}
       </Stack>
 
@@ -440,6 +456,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                   </Stack>
                   <Stack spacing={0.3} sx={{ mt: 0.75 }}>
                     <Typography variant="caption" color="text.secondary">Booked: <Box component="span" color="text.primary">{bookedDay(b) ? formatDate(bookedDay(b)) : 'Not booked yet'}</Box>{b.bookedFrom === 'board' ? ' (moved on the Leads board)' : ''}</Typography>
+                    <Typography variant="caption" color="text.secondary">Viewed: <Box component="span" color="text.primary">{b.viewedOn ? formatDate(b.viewedOn) : 'Not recorded'}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Project: <Box component="span" color="text.primary">{b.projectDisplay ?? '-'}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Agency: <Box component="span" color="text.primary">{b.agencyName ?? '-'}</Box></Typography>
                     <Typography variant="caption" color="text.secondary" component="div">Units: <Box component="span" color="text.primary">{roomsOf(b).length ? roomsOf(b).map((r) => `${roomText(r)}${r.price != null ? ` · ${fmtB(r.price)}` : ''}`).join('; ') : '-'}</Box></Typography>
@@ -476,12 +493,12 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
                 <RowNoHead />
-                {['Booking No.', 'Booked', 'Project', 'Agency', 'Agent', 'Units', 'Customer', 'Sales', 'Price', 'Deposit', 'Status', 'Expire', ...(manage ? [''] : [])].map((h) => <TableCell key={h}>{h}</TableCell>)}
+                {['Booking No.', 'Booked', 'Viewed', 'Project', 'Agency', 'Agent', 'Units', 'Customer', 'Sales', 'Price', 'Deposit', 'Status', 'Expire', ...(manage ? [''] : [])].map((h) => <TableCell key={h}>{h}</TableCell>)}
               </TableRow>
             </TableHead>
             <TableBody>
               {rows.length === 0 ? (
-                <TableRow><TableCell colSpan={manage ? 14 : 13} sx={{ p: 0 }}>{emptyState}</TableCell></TableRow>
+                <TableRow><TableCell colSpan={manage ? 15 : 14} sx={{ p: 0 }}>{emptyState}</TableCell></TableRow>
               ) : rows.map((b, i) => {
                 const idx = STAGES.indexOf(b.status as never);
                 const canAdvance = idx >= 0 && idx < STAGES.length - 1;
@@ -492,6 +509,9 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
                       {bookedDay(b) ? formatDate(bookedDay(b)) : <Typography variant="caption" color="text.disabled">Not booked yet</Typography>}
                       {b.bookedFrom === 'board' && <Typography variant="caption" color="text.secondary" display="block">On the Leads board</Typography>}
+                    </TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      {b.viewedOn ? formatDate(b.viewedOn) : <Typography variant="caption" color="text.disabled">Not recorded</Typography>}
                     </TableCell>
                     <TableCell>{b.projectDisplay ?? '-'}</TableCell>
                     <TableCell sx={{ maxWidth: 160 }}>
@@ -616,6 +636,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
             <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Payment Method" value={form.paymentMethod} onChange={(e) => setForm((f) => ({ ...f, paymentMethod: e.target.value }))} /></Grid>
             <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Booking Date" InputLabelProps={{ shrink: true }} value={form.bookingDate} onChange={(e) => setForm((f) => ({ ...f, bookingDate: e.target.value }))} /></Grid>
             <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Expire Date" InputLabelProps={{ shrink: true }} {...fe('expireDate')} value={form.expireDate} onChange={(e) => setForm((f) => ({ ...f, expireDate: e.target.value }))} /></Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Viewing Date" InputLabelProps={{ shrink: true }} helperText="The day the customer viewed the room" value={form.viewingDate} onChange={(e) => setForm((f) => ({ ...f, viewingDate: e.target.value }))} /></Grid>
             <Grid item xs={12}><TextField size="small" fullWidth multiline minRows={2} label="Notes" value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} /></Grid>
             {/*
               Documents on the deal (owner, 2026-10-02 — stage 2). Management asked for a copy of the
