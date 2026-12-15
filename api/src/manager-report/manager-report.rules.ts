@@ -85,6 +85,33 @@ export function targetFigure(actual: number, target: number | null | undefined, 
   };
 }
 
+/** The month `n` months after `period` ('YYYY-MM'); before it when `n` is negative. */
+export function addMonths(period: string, n: number): string {
+  return new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 1 + n, 1)).toISOString().slice(0, 7);
+}
+
+/** The `n` months that end with `period` ('YYYY-MM'), oldest first: the months of a target history. */
+export function monthsEndingAt(period: string, n: number): string[] {
+  const out: string[] = [];
+  for (let i = Math.max(1, n) - 1; i >= 0; i--) out.push(addMonths(period, -i));
+  return out;
+}
+
+/**
+ * How a person did against one target over the months of their history (owner, 2026-12-15, #5: "see
+ * each person's history and performance"): the finished months that had that target, how many of them
+ * it was met, and the average share of it made. A month with no target is not a month missed, and the
+ * month still running is not judged until it ends - its share so far is on its own row.
+ */
+export function targetRecord(months: readonly { finished: boolean; fig: { pct: number | null; pace: TargetPace } }[]) {
+  const judged = months.filter((m) => m.finished && m.fig.pct !== null);
+  return {
+    months: judged.length,
+    met: judged.filter((m) => m.fig.pace === 'met').length,
+    average: judged.length ? Math.round(judged.reduce((n, m) => n + (m.fig.pct ?? 0), 0) / judged.length) : null,
+  };
+}
+
 /** The whole sales team, beside the teams of the staff list, as a key of `team_targets`. */
 export const ALL_TEAMS = 'all';
 
@@ -214,6 +241,61 @@ export function callsBySeller(
     if (g.status && MISSED_CALL_STATUSES.includes(g.status)) r.missed += g.count;
   }
   return [...by.values()].sort((a, b) => (b.calls + b.texts) - (a.calls + a.texts) || b.log - a.log || a.employeeId.localeCompare(b.employeeId));
+}
+
+/** The period's other work under a seller's face in the Calls section (owner, 2026-12-15, #9). */
+export interface SellerWork {
+  /** "We visited agency": visits made to an agency's office (work kind visit_agency). */
+  visits: number;
+  /** "Agency brought customer": a customer who came, with an agency on the record (have_customer). */
+  agencyBrought: number;
+  /** Rooms sold in Mango, and their value (sold). */
+  sold: number; soldValue: number;
+  /** Rooms put on hold or reserved (holding). */
+  holding: number;
+}
+type WorkLike = { people: readonly string[]; kinds: readonly string[]; agencyId: string | null; value: number | null };
+
+/**
+ * Each seller's calls with the rest of their period beside them (owner, 2026-12-15, #9: "add rows for
+ * we visited agency, agency brought customer, sold and holding"). Counted from the work ledger's items,
+ * person by person as the sellers' table counts them (work-ledger.rules.ts `byPerson`), so a number here
+ * is the number in that table and opens the same records (`GET /manager-report/work`). "Agency brought
+ * customer" is the table's Have customer with an agency on the record: a customer who walked in by
+ * themselves is not one an agency brought.
+ *
+ * The callers keep their order. A seller of the report with work and no call is added after them, the
+ * busiest first, so a seller who only visited is not missing from the section. `may` is who the reader
+ * may see the work of: a colleague who went along on a plan has their calls shown, and their work only
+ * when the reader may open it (manager-report.service.ts `reachFor`).
+ */
+export function withSellerWork(
+  rows: readonly SellerCalls[], sellers: readonly string[], items: readonly WorkLike[], may: (employeeId: string) => boolean,
+): (SellerCalls & Partial<SellerWork>)[] {
+  const ids = new Set([...rows.map((r) => r.employeeId), ...sellers].filter(may));
+  const by = new Map<string, SellerWork>();
+  for (const id of ids) by.set(id, { visits: 0, agencyBrought: 0, sold: 0, soldValue: 0, holding: 0 });
+  for (const i of items) {
+    const visit = i.kinds.includes('visit_agency');
+    const brought = !!i.agencyId && i.kinds.includes('have_customer');
+    const sold = i.kinds.includes('sold');
+    const holding = i.kinds.includes('holding');
+    if (!visit && !brought && !sold && !holding) continue;
+    for (const p of i.people) {
+      const w = by.get(p);
+      if (!w) continue;
+      if (visit) w.visits++;
+      if (brought) w.agencyBrought++;
+      if (holding) w.holding++;
+      if (sold) { w.sold++; w.soldValue = Math.round((w.soldValue + (i.value ?? 0)) * 100) / 100; }
+    }
+  }
+  const busy = (w: SellerWork) => w.visits + w.agencyBrought + w.sold + w.holding;
+  const calling = new Set(rows.map((r) => r.employeeId));
+  const added = [...new Set(sellers)].filter((id) => !calling.has(id) && by.has(id) && busy(by.get(id)!) > 0)
+    .sort((a, b) => busy(by.get(b)!) - busy(by.get(a)!) || a.localeCompare(b))
+    .map((employeeId): SellerCalls => ({ employeeId, calls: 0, callsMissing: 0, texts: 0, textsMissing: 0, planned: 0, log: 0, outbound: 0, missed: 0 }));
+  return [...rows, ...added].map((r) => ({ ...r, ...(by.get(r.employeeId) ?? {}) }));
 }
 
 /**

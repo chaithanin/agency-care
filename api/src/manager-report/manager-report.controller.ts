@@ -94,6 +94,16 @@ export class ManagerReportController {
     return this.service.targets(period?.trim() || bangkokToday().slice(0, 7));
   }
 
+  /**
+   * One person's targets against their results, six months at a time ending with `?to=yyyy-mm` (this
+   * month when none), and how often each target was met (2026-12-15, #5). The people in the reader's
+   * reach only, as the rest of this report.
+   */
+  @Get('target-history')
+  targetHistory(@CurrentUser() user: RequestUser, @Query('employeeId') employeeId?: string, @Query('to') to?: string) {
+    return this.service.targetHistory(user, { employeeId: employeeId?.trim() || undefined, to });
+  }
+
   /** A team's targets of a month; `:teamKey` is a team id, or "all" for the whole sales team. */
   @Post('team-targets/:teamKey')
   setTeamTarget(@CurrentUser() user: RequestUser, @Param('teamKey') teamKey: string, @Query('period') period: string | undefined, @Body() body: Record<string, unknown>) {

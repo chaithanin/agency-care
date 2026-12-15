@@ -18,9 +18,12 @@ import PersonChip from '../components/PersonChip';
 import StaffName, { StaffNames, type StaffRef } from '../components/StaffName';
 import LeadSourceIcon, { leadSourceLabel } from '../components/LeadSourceIcon';
 import SellerTargetsDialog from '../components/SellerTargetsDialog';
+import TargetHistoryDialog from '../components/manager/TargetHistory';
 import OnlineLeads, { type LeadRow } from '../components/manager/OnlineLeads';
 import RoomSales, { bookingRead, type RoomList, type RoomSalesData } from '../components/manager/RoomSales';
-import SellerCallCard, { type SellerCallsList, type SellerCallsRow } from '../components/manager/SellerCalls';
+import SellerCallCard, {
+  SELLER_CALLS_CATEGORIES, filterSellerCalls, type SellerCallsCategory, type SellerCallsList, type SellerCallsRow,
+} from '../components/manager/SellerCalls';
 import { SellersTable, TeamTargets, type SellerRow, type TeamTargetsData } from '../components/manager/SellerTargets';
 import AgencyTeamReport from '../components/manager/AgencyTeamReport';
 import { WorkListDialog, type WorkListOpen } from '../components/WorkList';
@@ -266,6 +269,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [people, setPeople] = useState<{ employeeId: string; name: string }[]>([]);
   const [targetsOpen, setTargetsOpen] = useState(false);
+  const [targetHistory, setTargetHistory] = useState<{ employeeId: string; name: string } | null>(null); // 2026-12-15, #5
   const [dealFilter, setDealFilter] = useState<DealMove | null>(null);
   const [roomList, setRoomList] = useState<RoomList | null>(null);
   const [visitList, setVisitList] = useState<VisitList>('done');
@@ -274,6 +278,9 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const [channel, setChannel] = useState<string | null>(null);
   const [sellerList, setSellerList] = useState<SellerList | null>(null);
   const [workList, setWorkList] = useState<WorkListOpen | null>(null);
+  // the seller cards of the Calls section narrowed to one category, one seller, or both (2026-12-15, #9)
+  const [callCategory, setCallCategory] = useState<SellerCallsCategory | ''>('');
+  const [callSeller, setCallSeller] = useState('');
   const [visitModal, setVisitModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
   const canSetTargets = !!role && TARGET_ROLES.includes(role);
   const canAgencyTeam = !!role && AGENCY_TEAM_ROLES.includes(role);
@@ -375,6 +382,21 @@ export default function ManagerReportPage({ role }: { role?: string }) {
     if (!data) return;
     const mine = (rows: PlanRow[] | undefined) => (rows ?? []).filter((x) => x.people.includes(r.employeeId)).sort(byNewest);
     const log = { log: 'all', outbound: 'outbound', missed: 'missed' } as const;
+    // the period's other work (2026-12-15, #9): the work ledger's own records, as the sellers' table opens them
+    const work = {
+      visits: { title: 'We visited agency', kind: 'visit_agency', hint: "visits made to an agency's office" },
+      agencyBrought: { title: 'Agency brought customer', kind: 'have_customer', hint: 'customers with an agency on the record' },
+      sold: { title: 'Sold', kind: 'sold', hint: 'rooms sold in Mango' },
+      holding: { title: 'Holding', kind: 'holding', hint: 'rooms put on hold or reserved' },
+    } as const;
+    if (list === 'visits' || list === 'agencyBrought' || list === 'sold' || list === 'holding') {
+      const w = work[list];
+      setWorkList({
+        title: `${r.name} · ${w.title}`, hint: w.hint,
+        filter: { from: data.range.from, to: data.range.to, kind: w.kind, employeeId: r.employeeId, ...(list === 'agencyBrought' ? { agenciesOnly: 'true' as const } : {}) },
+      });
+      return;
+    }
     if (list === 'log' || list === 'outbound' || list === 'missed') {
       const total = list === 'log' ? r.log : r[list];
       const title = { log: 'Phone log', outbound: 'Outgoing calls', missed: 'Missed / rejected calls' }[list];
@@ -395,6 +417,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
     : callList === 'missing' ? data.calls.rows.filter((r) => !r.reportComplete)
     : callList === 'planned' ? [...data.calls.rows, ...(data.calls.notDoneRows ?? [])].sort(byNewest) : data.calls.rows;
   const texting = callList === 'texts' || callList === 'textsMissing';
+  // a seller picked for the cards who is not in this period's report any more is no longer picked
+  const callSellerShown = data?.calls.bySeller?.some((r) => r.employeeId === callSeller) ? callSeller : '';
   const maxSpend = Math.max(1, ...(data?.marketing.days ?? []).map((d) => d.spend));
 
   return (
@@ -678,6 +702,26 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                 onChange={(e) => { if (e.target.value) { setCustom(true); setRange(from, e.target.value); } }} />
               <Typography variant="body2" color="text.secondary">The dates of the whole report</Typography>
             </Stack>
+            {(data.calls.bySeller?.length ?? 0) > 0 && (
+              <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+                {/* which sellers' cards are shown below; the figures stay the whole section's */}
+                <TextField select size="small" label="Seller cards by" value={callCategory} sx={{ minWidth: 220 }}
+                  onChange={(e) => setCallCategory(e.target.value as SellerCallsCategory | '')}>
+                  <MenuItem value="">Everything</MenuItem>
+                  {SELLER_CALLS_CATEGORIES.map((c) => <MenuItem key={c.key} value={c.key}>{c.label}</MenuItem>)}
+                </TextField>
+                <TextField select size="small" label="Seller" value={callSellerShown} sx={{ minWidth: 200 }}
+                  onChange={(e) => setCallSeller(e.target.value)}>
+                  <MenuItem value="">All sellers</MenuItem>
+                  {[...(data.calls.bySeller ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map((r) => (
+                    <MenuItem key={r.employeeId} value={r.employeeId}>{r.name}</MenuItem>
+                  ))}
+                </TextField>
+                {(callCategory || callSellerShown) && (
+                  <Button size="small" onClick={() => { setCallCategory(''); setCallSeller(''); }}>Show all</Button>
+                )}
+              </Stack>
+            )}
             <Grid>
               <Fig label="Calls made" value={data.calls.done} tone="#0891b2" active={callList === 'done'} onClick={showCalls('done')} />
               <Fig label="Calls without a report" value={data.calls.missing} tone={data.calls.missing ? '#dc2626' : undefined} active={callList === 'missing'} onClick={showCalls('missing')} />
@@ -692,8 +736,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               <Fig label="Outgoing" value={data.calls.log.outbound} active={logList === 'outbound'} onClick={showLog('outbound')} />
               <Fig label="Missed / rejected" value={data.calls.log.missed} tone="#dc2626" active={logList === 'missed'} onClick={showLog('missed')} />
               {/* each seller under their face, filling the room beside the figures (2026-12-10) */}
-              {(data.calls.bySeller ?? []).map((r) => (
-                <SellerCallCard key={r.employeeId} row={r} onOpen={(l) => openSellerCalls(r, l)} onPerson={() => setParams({ mrPerson: r.employeeId })} />
+              {filterSellerCalls(data.calls.bySeller ?? [], callCategory, callSellerShown).map((r) => (
+                <SellerCallCard key={r.employeeId} row={r} only={callCategory} onOpen={(l) => openSellerCalls(r, l)} onPerson={() => setParams({ mrPerson: r.employeeId })} />
               ))}
             </Grid>
             <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
@@ -969,7 +1013,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
             onPerson={(id) => setParams({ mrPerson: id })}
             onLog={(s) => setSellerList({ kind: 'log', title: `${s.name} · Phone log`, figure: num(s.callLog), note: rangeText, employeeId: s.employeeId, total: s.callLog })}
             onLeads={(s) => setSellerList({ kind: 'leads', title: `${s.name} · Online leads`, figure: num(s.onlineLeads), note: rangeText, employeeId: s.employeeId, total: s.onlineLeads })}
-            onTasks={(s, filter) => nav(`/management/tasks?filter=${filter}${personParam(s.employeeId, s.name)}`)} />
+            onTasks={(s, filter) => nav(`/management/tasks?filter=${filter}${personParam(s.employeeId, s.name)}`)}
+            onHistory={(s) => setTargetHistory({ employeeId: s.employeeId, name: s.name })} />
         </>
       )}
 
@@ -1001,6 +1046,10 @@ export default function ManagerReportPage({ role }: { role?: string }) {
       {canSetTargets && (
         <SellerTargetsDialog open={targetsOpen} period={data?.targets.period ?? to.slice(0, 7)} onClose={() => setTargetsOpen(false)}
           onSaved={() => setReload((n) => n + 1)} />
+      )}
+      {targetHistory && (
+        <TargetHistoryDialog employeeId={targetHistory.employeeId} name={targetHistory.name} until={data?.targets.period}
+          onClose={() => setTargetHistory(null)} />
       )}
     </Box>
   );

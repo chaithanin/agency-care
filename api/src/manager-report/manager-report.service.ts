@@ -30,7 +30,8 @@ import { byPerson, sumOf } from '../work-ledger/work-ledger.rules';
 import { WorkLedgerService, type ItemQuery } from '../work-ledger/work-ledger.service';
 import {
   ALL_TEAMS, DealMove, MISSED_CALL_STATUSES, callsBySeller, cleanTarget, contactSource, dealMoveOf, eachDay, latestMovePerDeal,
-  ledgerVisitRow, monthEndOf, monthOf, monthStartOf, moveStands, platformKey, targetAsOf, targetFigure, teamTarget,
+  addMonths, ledgerVisitRow, monthEndOf, monthOf, monthStartOf, monthsEndingAt, moveStands, platformKey, targetAsOf, targetFigure,
+  targetRecord, teamTarget, withSellerWork,
 } from './manager-report.rules';
 import { PERIOD_RE, TargetListChange, onTargetList, targetListChange, targetListDecisions } from './target-list.rules';
 import { AGENCY_TEAM, onAgencyTeam } from './agency-team.rules';
@@ -90,6 +91,8 @@ const planRowOf = (p: PlanPayload, talks: Map<string, string>, names: Map<string
 
 /** A guard on the reads that are summed in memory, not a working limit: a busy year is far below it. */
 const READ_GUARD = 50_000;
+/** Months a target history shows at a time (`targetHistory`): one read of the work ledger for all six. */
+const HISTORY_MONTHS = 6;
 
 /** What each figure counts, in words the page shows under the figure. */
 const COUNTING = {
@@ -553,14 +556,23 @@ export class ManagerReportService {
         missed: callCount((g) => MISSED_CALL_STATUSES.includes(g.status)),
         rows: await this.describeCalls(callLog, reads),
       },
-      /** Each seller under their face, counted from the same plans and groups as the figures above. */
-      bySeller: callsBySeller(
-        {
-          done: callsDone.map((p) => ({ people: reportsFor(p.employeeId, p.attendees ?? []), reportComplete: !!p.report })),
-          texts: textsDone.map((p) => ({ people: reportsFor(p.employeeId, p.attendees ?? []), reportComplete: !!p.report })),
-          planned: plannedIn('call').map((p) => ({ people: reportsFor(p.employeeId, p.attendees ?? []), reportComplete: !!p.report })),
-        },
-        callGroups.map((g) => ({ employeeId: g.employeeId, direction: g.direction, status: g.status, count: g._count._all })),
+      /**
+       * Each seller under their face, counted from the same plans and groups as the figures above, with
+       * the period's agency visits, customers agencies brought, rooms sold and holds beside the calls
+       * (2026-12-15, #9) - from the work ledger, as the sellers' table counts them.
+       */
+      bySeller: withSellerWork(
+        callsBySeller(
+          {
+            done: callsDone.map((p) => ({ people: reportsFor(p.employeeId, p.attendees ?? []), reportComplete: !!p.report })),
+            texts: textsDone.map((p) => ({ people: reportsFor(p.employeeId, p.attendees ?? []), reportComplete: !!p.report })),
+            planned: plannedIn('call').map((p) => ({ people: reportsFor(p.employeeId, p.attendees ?? []), reportComplete: !!p.report })),
+          },
+          callGroups.map((g) => ({ employeeId: g.employeeId, direction: g.direction, status: g.status, count: g._count._all })),
+        ),
+        // one person's report: their own work only (a colleague on their plans keeps the calls); a team's
+        // or a reader's in reach: the people they may open
+        personIds, work.items, (id) => (one ? id === one.id : !reach || reach.employeeIds.includes(id)),
       ).map((r) => ({ ...r, name: empName.get(r.employeeId) ?? '—' })),
     };
 
@@ -958,6 +970,81 @@ export class ManagerReportService {
 
   private checkPeriod(period: string) {
     if (!PERIOD_RE.test(period)) throw new BadRequestException('The month must be yyyy-mm, for example 2026-12.');
+  }
+
+  /**
+   * One person's targets month by month, against what they made (owner, 2026-12-15, #5: "add or remove
+   * anyone, search, and see each person's history and performance"). Six months at a time, ending with
+   * `?to=` (this month when none is asked); the page steps back six months a click.
+   *
+   * Each month is counted as the Manager Report counts it when that month is shown: the targets saved in
+   * kpi_targets, and the person's work from the work ledger - visits made to an agency's office, calls
+   * to agencies, rooms sold in Mango - so a month here and the month on the report read the same, and a
+   * figure opens the same records (`GET /manager-report/work`). The ledger is read once for the six
+   * months, not once a month.
+   *
+   * Whose history: the reader's reach, as every other part of this report (`reachFor`) - everybody for
+   * management, the team for its leader, their own for anybody else. Somebody off the target list still
+   * has a history; each month says whether they were on the list.
+   */
+  async targetHistory(user: RequestUser, q: { employeeId?: string; to?: string }) {
+    const { employeeId } = await this.reachFor(user, q.employeeId);
+    if (!employeeId) throw new BadRequestException('Choose the person whose target history to show.');
+    const today = bangkokToday();
+    const thisMonth = monthOf(today);
+    const last = q.to?.trim() || thisMonth;
+    this.checkPeriod(last);
+    if (last > thisMonth) throw new BadRequestException('The history ends this month at the latest.');
+    const periods = monthsEndingAt(last, HISTORY_MONTHS);
+    const reads = new ReadTally(this.logger, 'Manager Report target history');
+
+    const person = await this.prisma.employee.findFirst({ where: { id: employeeId }, select: PERSON_SELECT });
+    if (!person) throw new BadRequestException('That person is not in the staff list.');
+    const [targets, changes, work] = await Promise.all([
+      this.prisma.kpiTarget.findMany({
+        where: { employeeId, period: { in: periods } },
+        select: { period: true, salesTarget: true, visitTarget: true, callTarget: true },
+      }).catch(reads.emptyOn('targets')),
+      this.prisma.targetListEntry.findMany({
+        where: { employeeId, fromPeriod: { lte: last } },
+        select: { employeeId: true, fromPeriod: true, onList: true, createdAt: true },
+      }).catch(reads.emptyOn('the target list')),
+      this.ledger.load({ from: `${periods[0]}-01`, to: monthEndOf(`${last}-01`) }),
+    ]);
+    const targetOf = new Map(targets.map((t) => [t.period, t]));
+    const mine = work.items.filter((i) => i.people.includes(employeeId));
+
+    const months = periods.map((period) => {
+      const t = targetOf.get(period);
+      const end = monthEndOf(`${period}-01`);
+      const current = period === thisMonth;
+      const asOf = current ? today : end;
+      const { counts, soldValue } = sumOf(mine.filter((i) => i.date.startsWith(`${period}-`)));
+      return {
+        period, from: `${period}-01`, to: end, asOf, current,
+        onList: onTargetList(person.position, targetListDecisions(changes, period).get(employeeId)),
+        visits: targetFigure(counts.visit_agency, t?.visitTarget, asOf),
+        calls: targetFigure(counts.call_agency, t?.callTarget, asOf),
+        sales: { ...targetFigure(soldValue, t?.salesTarget, asOf), units: counts.sold },
+      };
+    });
+    const record = (key: 'visits' | 'calls' | 'sales') => targetRecord(months.map((m) => ({ finished: !m.current, fig: m[key] })));
+    const later = addMonths(last, HISTORY_MONTHS);
+    return {
+      person: {
+        employeeId: person.id, name: person.name, code: person.code, position: person.position,
+        team: person.team?.name ?? null, photoUrl: person.photoUrl || person.user?.photoUrl || null,
+      },
+      range: { from: periods[0], to: last, today },
+      /** Where the six months before these end, and the six after them - null when these end with this month. */
+      earlier: addMonths(periods[0], -1),
+      later: last < thisMonth ? (later < thisMonth ? later : thisMonth) : null,
+      months: [...months].reverse(),
+      record: { visits: record('visits'), calls: record('calls'), sales: record('sales') },
+      counting: COUNTING.targets,
+      incomplete: reads.incomplete || work.status.incomplete,
+      missing: [...new Set([...reads.missing, ...work.status.missing])],
+    };
   }
 
   /**
