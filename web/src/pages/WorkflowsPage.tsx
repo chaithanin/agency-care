@@ -10,6 +10,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import SaveAsIcon from '@mui/icons-material/SaveAs';
+import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheck';
 import { api, errMsg } from '../api/client';
 import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
@@ -22,6 +23,11 @@ import TablePager from '../components/TablePager';
 import { useDraft } from '../hooks/useDraft';
 import StaffName from '../components/StaffName';
 import WorkflowStartFields, { EMPTY_START, SUBJECT_LABEL, StartForm, startPayload } from '../components/workflow/WorkflowStartFields';
+import SubtaskRowsEditor from '../components/workflow/SubtaskRowsEditor';
+import {
+  EMPTY_SUBTASK, SubtaskRow, isMainTask, mainTaskPayload, subtaskProblem, subtaskRowsFromSteps,
+} from '../utils/workflowStart';
+import { businessToday } from '../utils/today';
 import { useAuth } from '../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { TASK_TYPES } from '../utils/taskTypes';
@@ -29,12 +35,14 @@ import { TASK_TYPES } from '../utils/taskTypes';
 // owner 'role' = people holding assigneeRole; otherwise the staff tagged when the workflow starts
 interface Step { title: string; tag?: string; offsetDays?: number; description?: string; owner?: 'tagged' | 'role'; assigneeRole?: string }
 interface Template { id: string; name: string; description?: string; category?: string; steps: Step[] }
-interface WfTask { id: string; title: string; status: string; tag?: string; dueDate?: string; workflowStep?: number; assigneeIds?: string[] }
+interface WfTask { id: string; title: string; status: string; tag?: string; dueDate?: string; dueTime?: string | null; workflowStep?: number; assignedToId?: string; assigneeIds?: string[] }
 interface Instance {
   id: string; name: string; entityType?: string; entityId?: string; status: string; currentStep: number; totalSteps: number;
   assignedToId?: string; assigneeIds?: string[]; createdAt: string; tasks: WfTask[];
   subject?: { type: string; id: string; name: string | null } | null;
   agency?: { id: string; name: string | null; code: string | null } | null;
+  /** A main task's steps carry their own date and person (utils/workflowStart.ts isMainTask). */
+  steps?: unknown;
 }
 interface Emp { id: string; name: string; code: string; isActive?: boolean }
 
@@ -84,6 +92,16 @@ export default function WorkflowsPage() {
   // save a running workflow's steps as a template
   const [saveFrom, setSaveFrom] = useState<Instance | null>(null);
   const [saveName, setSaveName] = useState('');
+  // A main task with titled sub-tasks (owner, 2026-12-15): each on its own date for its own person,
+  // all created at once. Started by whoever may start a workflow; the server checks every sub-task.
+  const today = businessToday();
+  const firstRow = (): SubtaskRow[] => [{ ...EMPTY_SUBTASK, dueDate: businessToday() }];
+  const [mainOpen, setMainOpen] = useState(false);
+  const [mainForm, setMainForm] = useState<StartForm>({ ...EMPTY_START });
+  const [mainRows, setMainRows] = useState<SubtaskRow[]>(firstRow);
+  // Run a template as sub-tasks: every step now, each with its own date and person
+  const [runAsSubtasks, setRunAsSubtasks] = useState(false);
+  const [runRows, setRunRows] = useState<SubtaskRow[]>([]);
 
   const load = async () => {
     setLoadError('');
@@ -156,11 +174,37 @@ export default function WorkflowsPage() {
   };
 
   const runWorkflow = async () => {
-    if (!runTpl || !runForm.staff.length || saving) return;
+    if (!runTpl || saving) return;
+    if (runAsSubtasks) {
+      const why = subtaskProblem(runRows, businessToday());
+      if (why) { setDialogError(why); return; }
+    } else if (!runForm.staff.length) return;
     setSaving(true); setDialogError('');
     try {
-      await api.post('/workflows/instances', { templateId: runTpl.id, ...startPayload({ ...runForm, name: runForm.name || runTpl.name }) });
+      const form = { ...runForm, name: runForm.name || runTpl.name };
+      await api.post('/workflows/instances', runAsSubtasks
+        ? { templateId: runTpl.id, ...mainTaskPayload(form, runRows) }
+        : { templateId: runTpl.id, ...startPayload(form) });
       setRunOpen(false);
+      setTab(1);
+      load();
+    } catch (err) { setDialogError(errMsg(err)); }
+    finally { setSaving(false); }
+  };
+
+  const openMainTask = () => {
+    setMainForm({ ...EMPTY_START }); setMainRows(firstRow()); setDialogError(''); setMainOpen(true);
+  };
+
+  const startMainTask = async () => {
+    if (saving) return;
+    if (!mainForm.name.trim()) { setDialogError('Give the main task a title'); return; }
+    const why = subtaskProblem(mainRows, businessToday());
+    if (why) { setDialogError(why); return; }
+    setSaving(true); setDialogError('');
+    try {
+      await api.post('/workflows/instances', mainTaskPayload(mainForm, mainRows));
+      setMainOpen(false);
       setTab(1);
       load();
     } catch (err) { setDialogError(errMsg(err)); }
@@ -169,9 +213,10 @@ export default function WorkflowsPage() {
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" spacing={1} mb={2}>
+      <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
         <AccountTreeIcon color="primary" />
-        <Typography variant="h5" fontWeight={800}>Workflow / Task Automation</Typography>
+        <Typography variant="h5" fontWeight={800} sx={{ flexGrow: 1 }}>Workflow / Task Automation</Typography>
+        <Button variant="contained" startIcon={<PlaylistAddCheckIcon />} onClick={openMainTask}>New main task</Button>
       </Stack>
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {loadError && <LoadError what="workflows" error={loadError} onRetry={load} />}
@@ -231,7 +276,7 @@ export default function WorkflowsPage() {
                       ))}
                     </Stack>
                   </Box>
-                  <Button variant="outlined" startIcon={<PlayArrowIcon />} onClick={() => { setRunTpl(t); setRunForm({ ...EMPTY_START, name: t.name, subjectType: t.category === 'agency' || t.category === 'customer' ? t.category : '' }); setDialogError(''); setRunOpen(true); }}>Run</Button>
+                  <Button variant="outlined" startIcon={<PlayArrowIcon />} onClick={() => { setRunTpl(t); setRunForm({ ...EMPTY_START, name: t.name, subjectType: t.category === 'agency' || t.category === 'customer' ? t.category : '' }); setRunAsSubtasks(false); setRunRows(subtaskRowsFromSteps(t.steps, businessToday())); setDialogError(''); setRunOpen(true); }}>Run</Button>
                 </Stack>
               </Paper>
             ))}
@@ -254,7 +299,7 @@ export default function WorkflowsPage() {
           {loading && <Paper variant="outlined"><ListSkeleton rows={4} /></Paper>}
           {!loading && instances.length === 0 && (
             <Paper variant="outlined">
-              <EmptyState title="No active workflows yet" message="Run a template from the Templates tab to start one." />
+              <EmptyState title="No active workflows yet" message="Run a template from the Templates tab, or create a main task with sub-tasks." />
             </Paper>
           )}
           {!loading && instances.length > 0 && shownInstances.length === 0 && (
@@ -266,7 +311,10 @@ export default function WorkflowsPage() {
           {instPg.pageRows.map(inst => (
             <Paper key={inst.id} variant="outlined" sx={{ p: 1.5 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                <Typography fontWeight={700}>{inst.name}</Typography>
+                <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Typography fontWeight={700}>{inst.name}</Typography>
+                  {isMainTask(inst.steps) && <Chip size="small" variant="outlined" color="secondary" label="Main task" />}
+                </Stack>
                 <Chip size="small" label={inst.status} color={statusColor(inst.status)} />
               </Stack>
               <Stack spacing={0.75} sx={{ mt: 1 }}>
@@ -286,16 +334,8 @@ export default function WorkflowsPage() {
                   </Stack>
                 </Box>
                 <Box>
-                  <Typography variant="caption" color="text.secondary" display="block">Step</Typography>
-                  <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                    {inst.tasks.map(tk => (
-                      <Tooltip key={tk.id} title={tk.dueDate ? `Due ${formatDate(tk.dueDate)}` : ''}>
-                        <Chip size="small" label={`${(tk.workflowStep ?? 0) + 1}. ${tk.title}`}
-                          color={statusColor(tk.status)}
-                          variant={tk.status === 'done' ? 'filled' : 'outlined'} />
-                      </Tooltip>
-                    ))}
-                  </Stack>
+                  <Typography variant="caption" color="text.secondary" display="block">{isMainTask(inst.steps) ? 'Sub-tasks' : 'Step'}</Typography>
+                  <StepChips inst={inst} empName={empName} />
                 </Box>
                 {canManageTemplates && (
                   <Box>
@@ -316,7 +356,7 @@ export default function WorkflowsPage() {
                 <TableCell>Tagged staff</TableCell>
                 <TableCell>For</TableCell>
                 <TableCell sx={{ width: 200 }}>Progress</TableCell>
-                <TableCell>Step</TableCell>
+                <TableCell>Step / sub-tasks</TableCell>
                 <TableCell>Status</TableCell>
                 <TableCell />
               </TableRow>
@@ -325,7 +365,7 @@ export default function WorkflowsPage() {
               {loading && <TableSkeleton cols={7} rows={4} />}
               {!loading && instances.length === 0 && (
                 <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
-                  <EmptyState title="No active workflows yet" message="Run a template from the Templates tab to start one." />
+                  <EmptyState title="No active workflows yet" message="Run a template from the Templates tab, or create a main task with sub-tasks." />
                 </TableCell></TableRow>
               )}
               {!loading && instances.length > 0 && shownInstances.length === 0 && (
@@ -334,7 +374,10 @@ export default function WorkflowsPage() {
               )}
               {instPg.pageRows.map(inst => (
                 <TableRow key={inst.id} hover>
-                  <TableCell><Typography fontWeight={600}>{inst.name}</Typography></TableCell>
+                  <TableCell>
+                    <Typography fontWeight={600}>{inst.name}</Typography>
+                    {isMainTask(inst.steps) && <Chip size="small" variant="outlined" color="secondary" label="Main task" sx={{ mt: 0.5 }} />}
+                  </TableCell>
                   <TableCell><TaggedStaff inst={inst} empName={empName} /></TableCell>
                   <TableCell><SubjectCell inst={inst} /></TableCell>
                   <TableCell>
@@ -343,17 +386,7 @@ export default function WorkflowsPage() {
                       <Typography variant="caption">{inst.currentStep}/{inst.totalSteps}</Typography>
                     </Stack>
                   </TableCell>
-                  <TableCell>
-                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                      {inst.tasks.map(tk => (
-                        <Tooltip key={tk.id} title={tk.dueDate ? `Due ${formatDate(tk.dueDate)}` : ''}>
-                          <Chip size="small" label={`${(tk.workflowStep ?? 0) + 1}. ${tk.title}`}
-                            color={statusColor(tk.status)}
-                            variant={tk.status === 'done' ? 'filled' : 'outlined'} />
-                        </Tooltip>
-                      ))}
-                    </Stack>
-                  </TableCell>
+                  <TableCell><StepChips inst={inst} empName={empName} /></TableCell>
                   <TableCell><Chip size="small" label={inst.status} color={statusColor(inst.status)} /></TableCell>
                   <TableCell>
                     {canManageTemplates && (
@@ -439,18 +472,46 @@ export default function WorkflowsPage() {
       </Dialog>
 
       {/* Run workflow */}
-      <Dialog open={runOpen} onClose={() => setRunOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog open={runOpen} onClose={() => setRunOpen(false)} maxWidth={runAsSubtasks ? 'md' : 'sm'} fullWidth>
         <DialogTitle>Start Workflow: {runTpl?.name}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             {dialogError && <Alert severity="error">{dialogError}</Alert>}
-            <WorkflowStartFields value={runForm} onChange={setRunForm} employees={employees} />
-            <Alert severity="info">The first step is created immediately and the tagged staff are notified. Subsequent steps are created automatically once the previous one is completed.</Alert>
+            <WorkflowStartFields value={runForm} onChange={setRunForm} employees={employees}
+              {...(runAsSubtasks ? { staffLabel: 'Main task owner and followers (optional)', staffHelp: MAIN_STAFF_HELP, staffRequired: false } : {})} />
+            <FormControlLabel control={<Switch checked={runAsSubtasks} onChange={e => { setRunAsSubtasks(e.target.checked); setDialogError(''); }} />}
+              label="Give each step its own date and person, and create them all now (a main task with sub-tasks)" />
+            {runAsSubtasks
+              ? <SubtaskRowsEditor rows={runRows} onChange={setRunRows} employees={employees} today={today} />
+              : <Alert severity="info">The first step is created immediately and the tagged staff are notified. Subsequent steps are created automatically once the previous one is completed.</Alert>}
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setRunOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={runWorkflow} disabled={!runForm.staff.length || saving}>Start Workflow</Button>
+          <Button variant="contained" onClick={runWorkflow} disabled={(!runAsSubtasks && !runForm.staff.length) || saving}>{runAsSubtasks ? 'Create main task' : 'Start Workflow'}</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* A main task with titled sub-tasks (owner, 2026-12-15) */}
+      <Dialog open={mainOpen} onClose={() => setMainOpen(false)} maxWidth="md" fullWidth>
+        <DialogTitle>New main task</DialogTitle>
+        <DialogContent sx={{ overflowX: 'hidden' }}>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            {dialogError && <Alert severity="error">{dialogError}</Alert>}
+            <TextField label="Main task title" required value={mainForm.name} inputProps={{ maxLength: 200 }}
+              onChange={e => setMainForm({ ...mainForm, name: e.target.value })} fullWidth />
+            <WorkflowStartFields value={mainForm} onChange={setMainForm} employees={employees} showName={false}
+              staffLabel="Main task owner and followers (optional)" staffHelp={MAIN_STAFF_HELP} staffRequired={false} />
+            <Divider textAlign="left" sx={{ '& .MuiDivider-wrapper': { whiteSpace: 'normal' } }}>Sub-tasks</Divider>
+            <Typography variant="caption" color="text.secondary" sx={{ mt: '4px !important' }}>
+              Each sub-task is a task for its own person on its own date, created now. It shows in their My Day and calendars, they are notified, and the usual reminders apply.
+            </Typography>
+            <SubtaskRowsEditor rows={mainRows} onChange={setMainRows} employees={employees} today={today} />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setMainOpen(false)}>Cancel</Button>
+          <Button variant="contained" onClick={startMainTask} disabled={saving || !mainForm.name.trim()}>Create main task</Button>
         </DialogActions>
       </Dialog>
 
@@ -472,6 +533,31 @@ export default function WorkflowsPage() {
         </DialogActions>
       </Dialog>
     </Box>
+  );
+}
+
+const MAIN_STAFF_HELP = 'They follow the whole main task; the first is its owner. Left empty, the first sub-task’s person owns it. Each sub-task goes only to its own person.';
+
+/**
+ * A workflow's step tasks as chips. A main task's sub-tasks also say their date, time and person: they
+ * all run at once, so who and when is what the row is for.
+ */
+function StepChips({ inst, empName }: { inst: Instance; empName: (id?: string) => string }) {
+  const main = isMainTask(inst.steps);
+  return (
+    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+      {inst.tasks.map(tk => {
+        const when = tk.dueDate ? `${formatDate(tk.dueDate)}${tk.dueTime ? ` ${tk.dueTime}` : ''}` : '';
+        return (
+          <Tooltip key={tk.id} title={main ? `${empName(tk.assignedToId)}${when ? ` · due ${when}` : ''}` : tk.dueDate ? `Due ${formatDate(tk.dueDate)}` : ''}>
+            <Chip size="small"
+              label={main ? `${(tk.workflowStep ?? 0) + 1}. ${tk.title} · ${when || '—'} · ${empName(tk.assignedToId)}` : `${(tk.workflowStep ?? 0) + 1}. ${tk.title}`}
+              color={statusColor(tk.status)}
+              variant={tk.status === 'done' ? 'filled' : 'outlined'} />
+          </Tooltip>
+        );
+      })}
+    </Stack>
   );
 }
 

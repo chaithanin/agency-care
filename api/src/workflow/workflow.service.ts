@@ -8,6 +8,11 @@ import { PushService } from '../push/push.service';
 import { LineService } from '../notification/line.service';
 import { stripSystemFields } from '../common/sanitize';
 import { cleanStepOwner, holdsRole, pickStepOwners, stepRole } from './workflow-step-owner.rules';
+import {
+  SubtaskStep, isSubtaskPlan, isSubtaskStep, readSubtasks, subtaskNoticeBody, subtaskProgress, subtasksAsTemplateSteps,
+  withoutSubtaskFields,
+} from './workflow-subtasks.rules';
+import { bangkokToday } from '../common/day-range';
 
 export interface WorkflowStep {
   title: string;
@@ -18,6 +23,10 @@ export interface WorkflowStep {
   owner?: 'tagged' | 'role';
   assigneeRole?: string;
   priority?: string;   // urgent / high(Priority) / medium(Regular) / follow_up — ถ้าไม่ระบุใช้ medium
+  // A main task's sub-task only (workflow-subtasks.rules.ts): its own day, time and person.
+  dueDate?: string;    // 'YYYY-MM-DD'
+  dueTime?: string;    // 'HH:mm', Bangkok
+  assigneeId?: string; // Employee id
 }
 
 /**
@@ -37,6 +46,12 @@ export interface StartWorkflowDto {
   assignedToId?: string; // Employee id — เจ้าของหลัก (defaults to the first tagged staff member)
   assigneeIds?: string[]; // Employee ids — the staff tagged to follow this workflow
   agencyId?: string; // the agency taking part: its tasks carry agencyId → its Tasks tab
+  /**
+   * A main task with sub-tasks (owner, 2026-12-15): every one is created now, on its own date for its
+   * own person. `name` is the main task's title. With a templateId, the template only names it.
+   * See workflow-subtasks.rules.ts.
+   */
+  subtasks?: { title: string; dueDate: string; dueTime?: string; assigneeId: string; tag?: string; description?: string; priority?: string }[];
 }
 
 /**
@@ -77,7 +92,8 @@ export class WorkflowService {
         name: dto.name,
         description: dto.description,
         category: dto.category,
-        steps: (dto.steps ?? []).map(cleanStepOwner) as any,
+        // a template names no person and no day (workflow-subtasks.rules.ts)
+        steps: (dto.steps ?? []).map((st) => withoutSubtaskFields(cleanStepOwner(st))) as any,
         createdById: userId,
       },
     });
@@ -91,7 +107,7 @@ export class WorkflowService {
     const before = await readBefore(() => this.prisma.workflowTemplate.findUnique({ where: { id } }));
     const updated = await this.prisma.workflowTemplate.update({
       where: { id },
-      data: { ...stripSystemFields(dto, ['createdById']), steps: dto.steps ? (dto.steps.map(cleanStepOwner) as any) : undefined },
+      data: { ...stripSystemFields(dto, ['createdById']), steps: dto.steps ? (dto.steps.map((st) => withoutSubtaskFields(cleanStepOwner(st))) as any) : undefined },
     });
     // Steps are recorded by count and by their titles' total - the history says "the steps changed",
     // it is not a copy of the template.
@@ -134,6 +150,8 @@ export class WorkflowService {
       steps = (tpl?.steps as unknown as WorkflowStep[]) ?? [];
     }
     if (!steps.length) throw new BadRequestException('This workflow has no steps to save');
+    // a main task's sub-tasks keep their spacing in days, not their people or dates
+    if (isSubtaskPlan(steps)) steps = subtasksAsTemplateSteps(steps, bangkokToday(inst.createdAt ?? new Date()));
     // the template's category follows what the workflow was for, where a category of that name exists
     const fromSubject = inst.entityType === 'agency' || inst.entityType === 'customer' ? inst.entityType : 'general';
     return this.createTemplate(userId, {
@@ -189,7 +207,7 @@ export class WorkflowService {
           where: { workflowInstanceId: { in: ids } },
           select: {
             id: true, title: true, status: true, tag: true, dueDate: true, workflowInstanceId: true, workflowStep: true, doneAt: true,
-            assignedToId: true, assigneeIds: true, agencyId: true,
+            assignedToId: true, assigneeIds: true, agencyId: true, dueTime: true,
           },
           orderBy: { workflowStep: 'asc' },
         })
@@ -237,17 +255,20 @@ export class WorkflowService {
    * for this run — the template names nobody, so the same template runs under different staff.
    */
   async createInstance(userId: string, dto: StartWorkflowDto) {
+    if (dto.subtasks !== undefined && dto.subtasks !== null) return this.createMainTask(userId, dto);
     // เจ้าของหลักต้องอยู่ในรายชื่อผู้ร่วมทำเสมอ ไม่งั้น task ที่ spawn ออกมาจะไม่ถึงเขา
     const tagged = [...new Set([dto.assignedToId, ...(dto.assigneeIds ?? [])].filter((x): x is string => !!x && typeof x === 'string'))];
     if (!tagged.length) throw new BadRequestException('Tag at least one staff member to follow this workflow');
     const primary = tagged[0];
 
-    let steps: WorkflowStep[] = (dto.steps ?? []).map(cleanStepOwner);
+    // Only `subtasks` makes sub-tasks: a day or a person on these steps is taken off, so a workflow
+    // started this way runs step by step exactly as before (workflow-subtasks.rules.ts).
+    let steps: WorkflowStep[] = (dto.steps ?? []).map((st) => withoutSubtaskFields(cleanStepOwner(st)));
     let name = dto.name ?? 'Workflow';
     if (dto.templateId) {
       const tpl = await this.prisma.workflowTemplate.findUnique({ where: { id: dto.templateId } });
       if (!tpl) throw new NotFoundException('Template not found');
-      steps = (tpl.steps as unknown as WorkflowStep[]) ?? [];
+      steps = ((tpl.steps as unknown as WorkflowStep[]) ?? []).map(withoutSubtaskFields);
       name = dto.name ?? tpl.name;
     }
     if (!steps.length) throw new NotFoundException('Workflow has no steps');
@@ -259,11 +280,7 @@ export class WorkflowService {
     if (unknown.length) throw new BadRequestException(`Unknown staff: ${unknown.join(', ')}`);
 
     await this.checkSubject(dto.entityType, dto.entityId);
-    const agencyId = dto.agencyId ?? (dto.entityType === 'agency' ? dto.entityId : undefined);
-    if (agencyId && agencyId !== dto.entityId) {
-      const ag = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true } });
-      if (!ag) throw new BadRequestException('Agency not found');
-    }
+    const agencyId = await this.agencyTakingPart(dto);
 
     const inst = await this.prisma.workflowInstance.create({
       data: {
@@ -298,6 +315,78 @@ export class WorkflowService {
     return this.getInstance(inst.id);
   }
 
+  /**
+   * A main task with titled sub-tasks (owner, 2026-12-15) - workflow-subtasks.rules.ts. Every
+   * sub-task is a real task, created now through spawnStepTask - the same task and the same
+   * notification as every workflow step - on its own day (and time) for its own person, so it is in
+   * that person's My Day, calendars and reminders from the start.
+   *
+   * The staff tagged on it (optional here) follow the whole main task; each sub-task's person is
+   * added to them, so "this person's workflows" finds it. The first tagged is the main owner, or the
+   * first sub-task's person when nobody was tagged. Who may start one: whoever may start a workflow.
+   */
+  private async createMainTask(userId: string, dto: StartWorkflowDto) {
+    const read = readSubtasks(dto.subtasks, bangkokToday());
+    if (read.error !== undefined) throw new BadRequestException(read.error);
+    const steps = read.steps;
+    let name = typeof dto.name === 'string' ? dto.name.trim() : '';
+    if (dto.templateId) {
+      const tpl = await this.prisma.workflowTemplate.findUnique({ where: { id: dto.templateId } });
+      if (!tpl) throw new NotFoundException('Template not found');
+      name = name || tpl.name;
+    }
+    if (!name) throw new BadRequestException('Give the main task a title');
+
+    const followers = [...new Set([dto.assignedToId, ...(dto.assigneeIds ?? [])].filter((x): x is string => !!x && typeof x === 'string'))];
+    const people = [...new Set(steps.map((st) => st.assigneeId))];
+    const tagged = [...new Set([...followers, ...people])];
+    const primary = tagged[0];
+
+    // EMPLOYEE ids, as for every workflow; a sub-task's person must still be working here
+    const found = await this.prisma.employee.findMany({ where: { id: { in: tagged } }, select: { id: true, name: true, isActive: true } });
+    const byId = new Map(found.map((e) => [e.id, e]));
+    const unknown = tagged.filter((id) => !byId.has(id));
+    if (unknown.length) throw new BadRequestException(`Unknown staff: ${unknown.join(', ')}`);
+    const gone = people.filter((id) => byId.get(id)?.isActive === false);
+    if (gone.length) {
+      throw new BadRequestException(`${gone.map((id) => byId.get(id)?.name ?? id).join(', ')} no longer works here. Choose someone else for their sub-task.`);
+    }
+
+    await this.checkSubject(dto.entityType, dto.entityId);
+    const agencyId = await this.agencyTakingPart(dto);
+
+    const inst = await this.prisma.workflowInstance.create({
+      data: {
+        templateId: dto.templateId,
+        name,
+        entityType: dto.entityType,
+        entityId: dto.entityId,
+        agencyId: agencyId ?? null,
+        assignedToId: primary,
+        assigneeIds: tagged,
+        steps: steps as never,
+        status: 'active',
+        currentStep: 0,
+        totalSteps: steps.length,
+        createdById: userId,
+      },
+    });
+    for (let i = 0; i < steps.length; i++) {
+      await this.spawnStepTask(inst.id, i, steps[i], {
+        owners: [steps[i].assigneeId], agencyId, createdById: userId, instanceName: name, total: steps.length,
+      });
+    }
+    auditQuietly(() => this.audit?.log(userId, 'create', 'workflow_instance', inst.id, {
+      name, subtasks: steps.length, templateId: dto.templateId ?? null, entityType: dto.entityType ?? null, entityId: dto.entityId ?? null,
+      assigneeIds: tagged,
+    }));
+    // the followers are told they were tagged; each sub-task's person is told about their sub-task
+    await this.notifyTagged(followers, name, userId);
+    await this.notifyAgency(agencyId, name, primary);
+
+    return this.getInstance(inst.id);
+  }
+
   async getInstance(id: string) {
     const inst = await this.prisma.workflowInstance.findUnique({ where: { id } });
     if (!inst) throw new NotFoundException('Workflow not found');
@@ -318,6 +407,11 @@ export class WorkflowService {
     if (!steps.length && inst.templateId) {
       const tpl = await this.prisma.workflowTemplate.findUnique({ where: { id: inst.templateId } });
       steps = (tpl?.steps as unknown as WorkflowStep[]) ?? [];
+    }
+    // a main task: its sub-tasks were all made at the start; nothing to make, only to count
+    if (isSubtaskPlan(steps)) {
+      await this.settle(inst.id, inst.totalSteps);
+      return;
     }
     const nextStep = completedStep + 1;
     if (!steps.length || nextStep >= inst.totalSteps) {
@@ -341,7 +435,38 @@ export class WorkflowService {
     await this.prisma.workflowInstance.update({ where: { id: instanceId }, data: { currentStep: nextStep } });
   }
 
+  /**
+   * A task of this workflow was cancelled. A main task counts a cancelled sub-task as finished, so
+   * the last one being cancelled still closes it. A workflow run step by step is not touched: a
+   * cancelled step stops it, as it always did.
+   */
+  async settleSubtasks(instanceId: string) {
+    const inst = await this.prisma.workflowInstance.findUnique({ where: { id: instanceId } });
+    if (!inst || inst.status !== 'active' || !isSubtaskPlan(inst.steps)) return;
+    await this.settle(inst.id, inst.totalSteps);
+  }
+
   // ── helpers ───────────────────────────────────────────────────────────
+
+  /** A main task's progress and status, from its sub-tasks' statuses (subtaskProgress). */
+  private async settle(instanceId: string, total: number) {
+    const rows = await this.prisma.task.findMany({ where: { workflowInstanceId: instanceId }, select: { status: true } });
+    const p = subtaskProgress(rows.map((r) => r.status as string), total);
+    await this.prisma.workflowInstance.update({
+      where: { id: instanceId },
+      data: { currentStep: p.finished, ...(p.status !== 'active' ? { status: p.status } : {}) },
+    });
+  }
+
+  /** The agency taking part: the one picked, or the agency the workflow is for. It must exist. */
+  private async agencyTakingPart(dto: StartWorkflowDto): Promise<string | undefined> {
+    const agencyId = dto.agencyId ?? (dto.entityType === 'agency' ? dto.entityId : undefined);
+    if (agencyId && agencyId !== dto.entityId) {
+      const ag = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true } });
+      if (!ag) throw new BadRequestException('Agency not found');
+    }
+    return agencyId;
+  }
 
   /** A customer / staff / agency subject must exist; other entity types are not looked up. */
   private async checkSubject(entityType?: string, entityId?: string) {
@@ -381,18 +506,22 @@ export class WorkflowService {
     instanceId: string,
     stepIdx: number,
     step: WorkflowStep,
-    ctx: { owners: string[]; agencyId?: string; createdById?: string; instanceName: string },
+    ctx: { owners: string[]; agencyId?: string; createdById?: string; instanceName: string; total?: number },
   ) {
     // workflow ที่หลายคนร่วมทำ → task ของทุก step ต้องแชร์ให้ครบคนเดิม ไม่ใช่ตกกับเจ้าของหลักคนเดียว
     const assigneeIds = [...new Set(ctx.owners.filter(Boolean))];
     if (!assigneeIds.length) return;
-    const due = new Date();
-    due.setDate(due.getDate() + (step.offsetDays ?? 0));
+    // a main task's sub-task is on its own day and time; a step is counted from today, as before
+    const sub = isSubtaskStep(step) ? (step as SubtaskStep) : null;
+    const due = sub ? new Date(`${sub.dueDate}T00:00:00.000Z`) : new Date();
+    if (!sub) due.setDate(due.getDate() + (step.offsetDays ?? 0));
     const task = await this.prisma.task.create({
       data: {
         title: step.title,
-        description: step.description ?? TASK_TEXT.workflowStep(ctx.instanceName, stepIdx + 1),
+        description: step.description
+          ?? (sub ? TASK_TEXT.workflowSubtask(ctx.instanceName, stepIdx + 1, ctx.total ?? stepIdx + 1) : TASK_TEXT.workflowStep(ctx.instanceName, stepIdx + 1)),
         dueDate: due,
+        ...(sub ? { dueTime: sub.dueTime ?? null } : {}),
         priority: (step.priority as never) ?? 'medium',
         status: 'pending',
         type: 'auto',
@@ -409,7 +538,10 @@ export class WorkflowService {
     for (const empId of assigneeIds) {
       // The task id travels with the notification so the person can reschedule it from the bell
       // without hunting for it in the list (#36).
-      await this.notifyAssignee(empId, `New task: ${step.title}`, `From workflow "${ctx.instanceName}" (step ${stepIdx + 1})`, task.id);
+      await this.notifyAssignee(
+        empId, `New task: ${step.title}`,
+        sub ? subtaskNoticeBody(ctx.instanceName, sub) : `From workflow "${ctx.instanceName}" (step ${stepIdx + 1})`, task.id,
+      );
     }
     return task;
   }

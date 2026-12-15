@@ -673,6 +673,12 @@ export class TaskService {
     if (nextStatus === 'done' && task.workflowInstanceId != null && task.workflowStep != null) {
       this.workflow.advanceOnTaskDone(task.workflowInstanceId, task.workflowStep).catch(() => {});
     }
+    // A main task counts a cancelled sub-task as finished (workflow/workflow-subtasks.rules.ts). A
+    // workflow run step by step is left as it was: settleSubtasks does nothing for it.
+    if (nextStatus === 'cancelled' && task.workflowInstanceId != null) {
+      const instanceId = task.workflowInstanceId;
+      Promise.resolve().then(() => this.workflow.settleSubtasks(instanceId)).catch(() => {});
+    }
     return updated;
   }
 
