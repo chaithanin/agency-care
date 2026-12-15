@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Post, Put, Query, Res } from '@ne
 import { Response } from 'express';
 import { SchedulingService } from './scheduling.service';
 import { Roles } from '../auth/guards';
-import { CurrentUser } from '../common/current-user.decorator';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 const toInt = (v?: string) => (v ? parseInt(v, 10) : undefined);
 
@@ -180,9 +180,32 @@ export class SchedulingController {
      * the one whose own figures and week strip are shown, so an existing caller is unaffected.
      */
     @Query('employeeIds') employeeIds?: string,
+    /** One agency every figure is narrowed to (2026-12-15, #47). */
+    @Query('agencyId') agencyId?: string,
   ) {
     const ids = (employeeIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 12);
-    return this.service.sellerPerformance(employeeId, toInt(y), toInt(m), from, to, ids);
+    return this.service.sellerPerformance(employeeId, toInt(y), toInt(m), from, to, ids, agencyId);
+  }
+
+  /**
+   * The records behind one figure of a seller (2026-12-15, #46 / #47): `figure` = visits, new_agencies
+   * or coverage (`bucket` = pass, partial or none), in the page's window and agency. The people the
+   * reader may see only.
+   */
+  @Roles('admin', 'closer')
+  @Get('seller-performance/records')
+  sellerPerformanceRecords(
+    @CurrentUser() user: RequestUser,
+    @Query('employeeId') employeeId?: string,
+    @Query('figure') figure?: string,
+    @Query('bucket') bucket?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('year') y?: string,
+    @Query('month') m?: string,
+    @Query('agencyId') agencyId?: string,
+  ) {
+    return this.service.sellerPerformanceRecords(user, { employeeId, figure, bucket, from, to, year: toInt(y), month: toInt(m), agencyId });
   }
 
   @Roles('admin', 'closer')

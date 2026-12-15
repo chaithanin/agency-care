@@ -19,7 +19,15 @@ const instants = (gte: Date, lt: Date) => {
   return { instantGte: r.gte, instantLt: r.lt };
 };
 import { CatchCron } from '../common/catch-cron';
-import { WorkVisibilityService } from '../common/work-visibility';
+import { NOT_ALLOWED_MESSAGE, NOT_YOUR_TEAM_MESSAGE, WorkVisibilityService } from '../common/work-visibility';
+import { CustomerSightService } from '../common/customer-sight';
+import type { RequestUser } from '../common/current-user.decorator';
+import { bangkokToday } from '../common/day-range';
+import { readPlanConversations } from '../common/written-report';
+import { PLAN_ROW_SELECT, planRow } from '../dashboard/plan-rows.rules';
+import {
+  COVERAGE_BUCKETS, SELLER_PERF_FIGURES, coverageBucket, sellerPerfWhere, windowDays, type CoverageBucket, type SellerPerfFigure,
+} from './seller-performance.rules';
 import {
   appointmentIsFor, buildCalendarDays, type AppointmentRow, type CalendarDayRow,
 } from './calendar-merge.rules';
@@ -560,8 +568,13 @@ export class SchedulingService {
   }
 
   // ===== Seller Performance Dashboard (ตาม mockup) =====
-  async sellerPerformance(employeeId?: string, year?: number, month?: number, from?: string, to?: string, employeeIds?: string[]) {
-    const { y, m, gte, lt, instantGte, instantLt } = this.ym(year, month, from, to);
+  async sellerPerformance(employeeId?: string, year?: number, month?: number, from?: string, to?: string, employeeIds?: string[], agencyId?: string) {
+    const win = this.ym(year, month, from, to);
+    const { y, m, gte, lt } = win;
+    // Every figure below is narrowed to one agency when one is searched for (2026-12-15, #47), with the
+    // same `where`s the records behind the figures use (seller-performance.rules.ts).
+    const agencyPicked = agencyId?.trim() || null;
+    const where = sellerPerfWhere(win, agencyPicked);
     const sellers = await this.prisma.employee.findMany({
       where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
       select: { id: true, name: true, code: true, position: true, inTraining: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
@@ -572,11 +585,11 @@ export class SchedulingService {
 
     // รวมตัวเลขทุกเซลส์ (leaderboard)
     const [doneByEmp, assignByEmp, addedByEmp, plans] = await Promise.all([
-      this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { status: 'done', planDate: { gte, lt } }, _count: { _all: true } }),
-      this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true }, _count: { _all: true } }),
+      this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: where.visitsDone, _count: { _all: true } }),
+      this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: where.assigned, _count: { _all: true } }),
       // Timestamp column → the instant pair, same as `newAgencyStatus`. This is the leaderboard's
       // "agencies added" figure and the two were counting the same thing over different windows.
-      this.prisma.agency.groupBy({ by: ['addedById'], where: { createdAt: { gte: instantGte, lt: instantLt }, addedById: { not: null } }, _count: { _all: true } }),
+      this.prisma.agency.groupBy({ by: ['addedById'], where: where.added, _count: { _all: true } }),
       this.prisma.monthlyPlan.findMany({ where: { year: y, month: m } }),
     ]);
     const doneMap = new Map(doneByEmp.map((d) => [d.employeeId, d._count._all]));
@@ -607,7 +620,7 @@ export class SchedulingService {
 
     // coverage (pipeline) เฉพาะร้านของคนนี้
     const myAgencyIds = (
-      await this.prisma.agencyAssignment.findMany({ where: { employeeId: sel.id, isActive: true }, select: { agencyId: true } })
+      await this.prisma.agencyAssignment.findMany({ where: { ...where.assigned, employeeId: sel.id }, select: { agencyId: true } })
     ).map((a) => a.agencyId);
     const doneByAgency = await this.prisma.visitPlan.groupBy({
       by: ['agencyId'],
@@ -616,8 +629,9 @@ export class SchedulingService {
     });
     let pass = 0, partial = 0;
     for (const d of doneByAgency) {
-      if (d._count._all >= RULES.VISITS_PER_AGENCY) pass++;
-      else if (d._count._all === 1) partial++;
+      const b = coverageBucket(d._count._all, RULES.VISITS_PER_AGENCY);
+      if (b === 'pass') pass++;
+      else if (b === 'partial') partial++;
     }
     const pipeline = { pass, partial, none: agencies - pass - partial, total: agencies };
 
@@ -630,7 +644,7 @@ export class SchedulingService {
     const todayStr = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate())).toISOString().slice(0, 10);
     const weekDates = Array.from({ length: 6 }, (_, i) => new Date(monday.getTime() + i * 86400000));
     const weekPlans = await this.prisma.visitPlan.findMany({
-      where: { employeeId: sel.id, planDate: { gte: weekDates[0], lte: weekDates[5] } },
+      where: { employeeId: sel.id, planDate: { gte: weekDates[0], lte: weekDates[5] }, ...(agencyPicked ? { agencyId: agencyPicked } : {}) },
       include: { agency: { select: { name: true } } },
     });
     const plansByDate = new Map<string, typeof weekPlans>();
@@ -710,7 +724,102 @@ export class SchedulingService {
       week,
       leaderboard,
       compare,
+      /**
+       * The days the figures counted (2026-12-15, #47): the range asked for, or the month when the
+       * range was not a usable one, so the page can say which it was.
+       */
+      range: windowDays(win),
+      /** The agency every figure is narrowed to, when one was searched for. */
+      agency: agencyPicked
+        ? (await this.prisma.agency.findUnique({ where: { id: agencyPicked }, select: { id: true, code: true, name: true } })) ?? { id: agencyPicked, code: '', name: 'Unknown agency' }
+        : null,
     };
+  }
+
+  /**
+   * The records behind one figure of Seller Performance (owner, 2026-12-15, #46 / #47: "clicking a
+   * user or an activity should open the reports or records behind it"). Counted with the figure's own
+   * `where` (seller-performance.rules.ts), in the same window and for the same agency, so a figure of
+   * 7 opens 7 rows.
+   *
+   *   visits        the visits done, as the Dashboard lists plans - each opens the plan and its report
+   *   new_agencies  the agencies the person added in the window
+   *   coverage      the agencies assigned to them, each with its visits done in the window and its
+   *                 place in the donut; `bucket` keeps one slice
+   *
+   * The agencies assigned are `GET /dashboard/seller-agencies`, which this does not repeat.
+   *
+   * Who may open them: the person's records are for whom the reader may see (common/customer-sight.ts):
+   * management everybody, a team leader their team, anybody else their own. Somebody outside is
+   * refused in words, never answered with an empty list that would contradict the figure.
+   */
+  async sellerPerformanceRecords(user: RequestUser, q: {
+    employeeId?: string; figure?: string; bucket?: string; from?: string; to?: string; year?: number; month?: number; agencyId?: string;
+  }) {
+    const employeeId = q.employeeId?.trim();
+    if (!employeeId) throw new BadRequestException('Choose the seller whose records to show.');
+    const figure = q.figure as SellerPerfFigure;
+    if (!(SELLER_PERF_FIGURES as readonly string[]).includes(figure)) {
+      throw new BadRequestException(`The figure must be one of: ${SELLER_PERF_FIGURES.join(', ')}.`);
+    }
+    const bucket = q.bucket ? (q.bucket as CoverageBucket) : null;
+    if (bucket && !(COVERAGE_BUCKETS as readonly string[]).includes(bucket)) {
+      throw new BadRequestException(`The slice must be one of: ${COVERAGE_BUCKETS.join(', ')}.`);
+    }
+    const sight = await new CustomerSightService(this.prisma, this.visibility ?? new WorkVisibilityService(this.prisma)).sightFor(user, { deals: false });
+    if (!sight.all && !sight.employeeIds.includes(employeeId)) {
+      throw new ForbiddenException(sight.teamIds.length ? NOT_YOUR_TEAM_MESSAGE : NOT_ALLOWED_MESSAGE);
+    }
+    const win = this.ym(q.year, q.month, q.from, q.to);
+    const agencyId = q.agencyId?.trim() || null;
+    const where = sellerPerfWhere(win, agencyId);
+    const range = windowDays(win);
+
+    if (figure === 'visits') {
+      const plans = await this.prisma.visitPlan.findMany({
+        where: { ...where.visitsDone, employeeId },
+        orderBy: [{ planDate: 'desc' }, { planTime: 'desc' }],
+        select: PLAN_ROW_SELECT,
+      });
+      const talks = await readPlanConversations(this.prisma, plans.map((p) => p.id), (why) => this.logger.warn(`Conversation logs not read: ${why}`));
+      const today = bangkokToday();
+      return { figure, range, rows: plans.map((p) => planRow(p, talks.get(p.id), today)) };
+    }
+
+    if (figure === 'new_agencies') {
+      const agencies = await this.prisma.agency.findMany({
+        where: { ...where.added, addedById: employeeId },
+        select: { id: true, code: true, name: true, status: true, zone: true, province: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+      });
+      return {
+        figure, range,
+        rows: agencies.map((a) => ({ agencyId: a.id, code: a.code, name: a.name, status: a.status, zone: a.zone, province: a.province, addedAt: a.createdAt.toISOString() })),
+      };
+    }
+
+    // coverage: the donut's own count - the assigned agencies, and every done visit to them in the window
+    const assigned = await this.prisma.agencyAssignment.findMany({
+      where: { ...where.assigned, employeeId },
+      select: { agency: { select: { id: true, code: true, name: true, zone: true, province: true } } },
+    });
+    const ids = [...new Set(assigned.map((a) => a.agency?.id).filter((x): x is string => !!x))];
+    const done = ids.length ? await this.prisma.visitPlan.groupBy({
+      by: ['agencyId'],
+      where: { agencyId: { in: ids }, status: 'done', planDate: { gte: win.gte, lt: win.lt } },
+      _count: { _all: true },
+    }) : [];
+    const visitsOf = new Map(done.map((d) => [d.agencyId, d._count._all]));
+    const seen = new Set<string>();
+    const rows = assigned
+      .filter((a) => a.agency && !seen.has(a.agency.id) && seen.add(a.agency.id))
+      .map((a) => {
+        const visits = visitsOf.get(a.agency!.id) ?? 0;
+        return { agencyId: a.agency!.id, code: a.agency!.code, name: a.agency!.name, zone: a.agency!.zone, province: a.agency!.province, visits, bucket: coverageBucket(visits, RULES.VISITS_PER_AGENCY) };
+      })
+      .filter((r) => !bucket || r.bucket === bucket)
+      .sort((a, b) => b.visits - a.visits || a.name.localeCompare(b.name));
+    return { figure, range, bucket, visitsPerAgency: RULES.VISITS_PER_AGENCY, rows };
   }
 
   // ===== ปฏิทินรายเดือน — VisitPlan ต่อวัน (ดูตารางงานทั้งเดือน) =====
