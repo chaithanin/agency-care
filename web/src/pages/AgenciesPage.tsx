@@ -49,6 +49,7 @@ import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
+import ImageSearchIcon from '@mui/icons-material/ImageSearch';
 import { api, errMsg } from '../api/client';
 import AgencyBulkActions from '../components/agency/AgencyBulkActions';
 import { coordsFrom } from '../utils/coords';
@@ -890,6 +891,37 @@ export default function AgenciesPage() {
   /** The running number of the first row on this page; numbers go on over the pages. */
   const firstNo = pageSize === 'all' ? 1 : page * pageSize + 1;
 
+  /**
+   * "Fill missing logos" (owner, 15 Dec #6): each agency with a website and no logo gets the logo
+   * from its own site. The server does a batch per request, two sites at a time, and says where to
+   * go on from; a logo somebody uploaded is never replaced. Management only, like this page.
+   */
+  const [logosChecked, setLogosChecked] = useState<number | null>(null);
+  const fillMissingLogos = async () => {
+    const ok = await confirmAction({
+      title: 'Fill missing logos from agency websites?',
+      message: 'Every agency with a website and no logo has its logo looked up on its own website, two at a time. A logo someone uploaded is never replaced. This can take a few minutes.',
+      confirmLabel: 'Fill missing logos',
+    });
+    if (!ok) return;
+    let after: string | null = null;
+    let checked = 0;
+    let found = 0;
+    setLogosChecked(0);
+    try {
+      do {
+        const res: { data: { checked: number; found: number; next: string | null } } =
+          await api.post('/agencies/logos/fill-missing', after ? { after } : {});
+        checked += res.data.checked; found += res.data.found; after = res.data.next;
+        setLogosChecked(checked);
+      } while (after);
+      if (!checked) toast.success('Every agency with a website already has a logo');
+      else toast.success(`Found ${found} ${found === 1 ? 'logo' : 'logos'} for ${checked} ${checked === 1 ? 'agency' : 'agencies'} checked`);
+      if (found) load();
+    } catch (e) { toast.error(errMsg(e)); }
+    finally { setLogosChecked(null); }
+  };
+
   const handleExportPdf = () => {
     exportAgencyListPdf(
       sorted.map((a) => ({
@@ -1055,6 +1087,11 @@ export default function AgenciesPage() {
           {seesMaster && (
             <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={handleExportPdf}>
               Export PDF
+            </Button>
+          )}
+          {seesMaster && (
+            <Button variant="outlined" size="small" startIcon={<ImageSearchIcon />} onClick={fillMissingLogos} disabled={logosChecked !== null}>
+              {logosChecked === null ? 'Fill missing logos' : `Looking up logos… ${logosChecked} checked`}
             </Button>
           )}
           <Button variant="contained" onClick={openCreate}>{t('ag.add')}</Button>
