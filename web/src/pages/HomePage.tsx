@@ -31,6 +31,8 @@ import PlaceIcon from '@mui/icons-material/PlaceRounded';
 import StorefrontIcon from '@mui/icons-material/StorefrontRounded';
 import GroupsIcon from '@mui/icons-material/GroupsRounded';
 import BusinessIcon from '@mui/icons-material/BusinessRounded';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
+import SmartToyIcon from '@mui/icons-material/SmartToy';
 import { alpha } from '@mui/material/styles';
 import { api, errMsg } from '../api/client';
 import FeedDetailDialog from '../components/FeedDetailDialog';
@@ -114,6 +116,23 @@ const KIND_STYLE: Record<string, { color: string; icon: typeof EventIcon; label?
   expense: { color: '#475569', icon: PaymentsIcon, label: 'Expense' },
   quotation: { color: '#475569', icon: DescriptionIcon, label: 'Quotation' },
 };
+
+/** Who handed out a task or an activity (api home/feed-assigned.rules.ts); absent when nobody can say. */
+interface AssignedBy { how: 'person' | 'self' | 'auto' | 'ai'; label: string; name: string | null; photo: string | null }
+
+/**
+ * "Assigned by Somchai", "Self-assigned", "Auto-assigned" or "Assigned by AI" on a task or activity
+ * card (owner, 2026-12-15). A person shows their face; the system and the AI the icons the Tasks list uses.
+ */
+function AssignedByChip({ by }: { by: AssignedBy }) {
+  const person = by.how === 'person' || by.how === 'self';
+  return (
+    <Chip size="small" variant="outlined" label={by.label}
+      avatar={person ? <Avatar src={by.photo || undefined} alt="">{by.name ? initials(by.name) : ''}</Avatar> : undefined}
+      icon={person ? undefined : by.how === 'ai' ? <SmartToyIcon /> : <AutoAwesomeIcon />}
+      sx={{ height: 22, fontSize: 12, '& .MuiChip-avatar': { width: 18, height: 18, fontSize: 9 }, '& .MuiChip-icon': { fontSize: 15 } }} />
+  );
+}
 
 /** The chip on a card: the server's kind when it sent one, else the record type in words. */
 function kindOf(p: any): { color: string; icon: typeof EventIcon; label: string } {
@@ -217,7 +236,7 @@ export default function HomePage() {
   const feedWords = feedSearch.toLowerCase().split(/\s+/).filter(Boolean);
   const shownFeed = feedWords.length
     ? feed.filter((p: any) => {
-        const hay = [p.actor, p.title, p.customerName, p.description, p.type, p.kindLabel, ...(p.details ?? [])].filter(Boolean).join(' ').toLowerCase();
+        const hay = [p.actor, p.title, p.customerName, p.description, p.type, p.kindLabel, p.assignedBy?.label, ...(p.details ?? [])].filter(Boolean).join(' ').toLowerCase();
         return feedWords.every((w) => hay.includes(w));
       })
     : feed;
@@ -423,6 +442,8 @@ export default function HomePage() {
                                 {(p.count ?? 1) > 1 && (
                                   <Chip size="small" variant="outlined" label={`${p.count} updates`} sx={{ height: 20, fontSize: 11 }} />
                                 )}
+                                {/* who handed it out; nothing when the record cannot say (a plan from before 12 Dec) */}
+                                {p.assignedBy && <AssignedByChip by={p.assignedBy} />}
                               </Stack>
                               <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
                                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'nowrap', fontWeight: 600 }}>{clockTime(p.occurredAt)}</Typography>
