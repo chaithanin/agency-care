@@ -432,6 +432,8 @@ Write-Host "==> deploying $SERVICE to Cloud Run ($REGION) as a 0% canary ..." -F
 # $ErrorActionPreference = "Stop" that aborts this script even when gcloud is only printing
 # progress. The exit-code check below is what actually decides whether the deploy worked, so the
 # call runs with Continue - the same window Test-SecretExists above opens for the same reason.
+# Memory is 1Gi since 2026-12-15. At 512Mi the live revision sat at about 495 MiB and was killed 5
+# times in 14 days. There is one instance, so each time everybody was disconnected at once.
 $eapDeploy = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 gcloud run deploy $SERVICE `
@@ -439,7 +441,7 @@ gcloud run deploy $SERVICE `
   --project $PROJECT `
   --region $REGION `
   --allow-unauthenticated `
-  --memory 512Mi `
+  --memory 1Gi `
   --cpu 1 `
   --min-instances 1 `
   --add-cloudsql-instances $SQL_CONN `
