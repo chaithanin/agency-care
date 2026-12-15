@@ -16,6 +16,7 @@ import LoadError from '../components/LoadError';
 import { RowNoCell, RowNoHead } from '../components/RowNo';
 import EmptyState from '../components/EmptyState';
 import SearchField from '../components/SearchField';
+import { useDebounced } from '../hooks/useDebounced';
 import { toast } from '../components/toast';
 import { confirmAction } from '../components/confirm';
 import { exportCsv } from '../utils/csvExport';
@@ -59,6 +60,8 @@ interface Line {
 interface Imported { id: string; project: string; fileName: string; rows: number; units: number; uploadedAt: string; uploadedByName: string | null }
 interface Summary {
   definition: string;
+  /** Set when the page searched: what it reads, and how many bookings there were before it. */
+  search: { q: string; basis: string; of: number } | null;
   imports: Imported[];
   years: number[];
   totals: { agencies: number; units: number; bookings: number; cancelled: number; value: number };
@@ -87,9 +90,9 @@ const day = (ymd: string | null) => {
 };
 
 /**
- * A figure, and the way to the rows behind it: every tile opens the agency table it totals, with
- * any search cleared, because the tiles cover every agency and a filtered table would not add up
- * to them.
+ * A figure, and the way to the rows behind it: every tile opens the agency table it totals. The
+ * search is the server's and narrows the bookings themselves (owner, 15 Dec #42), so the tiles,
+ * the table and each line's bookings are the same found rows - the search stays on.
  */
 function Stat({ label, value, hint, onClick }: { label: string; value: string; hint?: string; onClick: () => void }) {
   return (
@@ -170,15 +173,18 @@ export default function AgencySalesPage() {
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
   const tableRef = useRef<HTMLDivElement>(null);
-  const showTable = () => { setQ(''); tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const showTable = () => { tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 
+  // By agency or by seller, on the server (owner, 15 Dec #42), so the tiles follow the search.
+  const query = useDebounced(q.trim(), 350);
   const params = useMemo(() => {
     const p = new URLSearchParams();
     if (project) p.set('project', project);
     if (from) p.set('from', from);
     if (to) p.set('to', to);
+    if (query) p.set('q', query);
     return p;
-  }, [project, from, to]);
+  }, [project, from, to, query]);
 
   const load = useCallback(() => {
     setError(null);
@@ -255,12 +261,9 @@ export default function AgencySalesPage() {
     }
   };
 
-  const lines = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    if (!data || !t) return data?.lines ?? [];
-    return data.lines.filter((l) => l.name.toLowerCase().includes(t) || l.agentCode.toLowerCase().includes(t)
-      || (l.link?.status === 'linked' && l.link.agency.code.toLowerCase().includes(t)));
-  }, [data, q]);
+  const lines = data?.lines ?? [];
+  // Before the search: the register and customer actions read every booking showing, not the found ones.
+  const anyBookings = data ? (data.search ? data.search.of > 0 : data.totals.bookings > 0) : false;
 
   const exportLines = () => {
     if (!data) return;
@@ -299,8 +302,8 @@ export default function AgencySalesPage() {
           Open report in Mango
         </Button>
         <Button size="small" startIcon={<HistoryIcon />} onClick={openHistory}>Uploads</Button>
-        <Button size="small" startIcon={<SyncIcon />} onClick={openRegister} disabled={!data?.totals.bookings}>Update agency register</Button>
-        <Button size="small" startIcon={<PersonAddIcon />} onClick={openCustomers} disabled={!data?.totals.bookings}>Add to Customers</Button>
+        <Button size="small" startIcon={<SyncIcon />} onClick={openRegister} disabled={!anyBookings}>Update agency register</Button>
+        <Button size="small" startIcon={<PersonAddIcon />} onClick={openCustomers} disabled={!anyBookings}>Add to Customers</Button>
         <Button size="small" startIcon={<DownloadIcon />} onClick={exportLines} disabled={!lines.length}>Export agencies</Button>
         <Button size="small" startIcon={<DownloadIcon />} onClick={exportBookings} disabled={!data?.totals.bookings}>Export bookings</Button>
       </Stack>
@@ -335,7 +338,7 @@ export default function AgencySalesPage() {
           ))}
           {filtered && <Button size="small" onClick={() => { setProject(''); setFrom(''); setTo(''); }}>Clear</Button>}
           <Box flex={1} />
-          <SearchField value={q} onChange={setQ} placeholder="Search agency or code" />
+          <SearchField value={q} onChange={setQ} placeholder="Search agency or seller" />
         </Stack>
       )}
 
@@ -353,14 +356,16 @@ export default function AgencySalesPage() {
               <Stat label="Contract value (THB)" value={money(data.totals.value)} onClick={showTable} />
             </Stack>
 
-            {q && lines.length !== data.lines.length && (
+            {data.search && (
               <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-                Showing {n(lines.length)} of {n(data.lines.length)} agencies. The figures above cover all of them.
+                “{data.search.q}”: {n(data.totals.bookings)} of {n(data.search.of)} bookings found. The figures above count only these. {data.search.basis}
               </Typography>
             )}
 
             {!data.lines.length ? (
-              <EmptyState title="No bookings in this range" message="Choose another project or dates, or clear the filters." />
+              data.search
+                ? <EmptyState title="Nothing found" message="No booking's agency or seller matches the search. Try another name or code, or clear the search." />
+                : <EmptyState title="No bookings in this range" message="Choose another project or dates, or clear the filters." />
             ) : (
               <TableContainer ref={tableRef} component={Paper} variant="outlined" sx={{ maxHeight: 680, scrollMarginTop: 80 }}>
                 <Table size="small" stickyHeader>

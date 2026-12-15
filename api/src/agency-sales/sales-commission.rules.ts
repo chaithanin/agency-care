@@ -197,13 +197,13 @@ export function dateOf(r: SaleRow, by: CountBy): string | null {
 }
 
 const isCancelled = (r: SaleRow) => !!r.cancelStatus?.trim();
-const agentOf = (r: SaleRow) => r.agentCode?.trim() || '';
+const agentOf = (r: Pick<SaleRow, 'agentCode'>) => r.agentCode?.trim() || '';
 
 /**
  * Each Mango agent's link to the register, read from its name on its most recent booking - the
  * name `summarise` puts on the agent's line, so this agrees with what Agency Sales shows.
  */
-export function linkAgents(rows: SaleRow[], link: Linker): Map<string, AgencyLink> {
+export function linkAgents(rows: Pick<SaleRow, 'agentCode' | 'agentName' | 'bookDate'>[], link: Linker): Map<string, AgencyLink> {
   const latest = new Map<string, { name: string; day: string }>();
   for (const r of rows) {
     const code = agentOf(r);
