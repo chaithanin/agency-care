@@ -27,7 +27,7 @@ import {
 } from './onboarding-participants.rules';
 import {
   ONBOARDING_PLAN_SOURCE, ONBOARDING_TASK_TAG, assignedByOf, eventText, matrixCells, planChecklist, planDescription, planPeople,
-  planStep, planTaskTitle, type AssignRow,
+  planStep, planTaskTitle, sellerIdsIn, withSellerNames, type AssignRow,
 } from './onboarding-work.rules';
 
 /** entity ที่ใช้ใน audit_logs — ตัวนับ Waiting Agency อ่านจากที่นี่ */
@@ -270,17 +270,27 @@ export class AgencyOnboardingService {
     ].filter((v): v is string => !!v))];
     const names = await extra(() => this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }), [] as { id: string; name: string | null }[]);
     const nameOf = (id: string | null | undefined) => (id ? names.find((u) => u.id === id)?.name ?? null : null);
+    const sellerNameOf = await this.employeeNamesIn([...last.values()].map((l) => l.metadata));
     for (const r of rows) {
       const b = by.get(r.agencyId);
       const l = last.get(r.agencyId);
       out.set(r.agencyId, {
         sellerUserId: r.employeeId ? loginOf.get(r.employeeId) ?? null : null,
         assignedBy: b ? { userId: b.userId, name: nameOf(b.userId), via: b.via } : null,
-        lastEvent: l ? { at: l.createdAt, text: eventText(l.metadata), by: l.userId ? { userId: l.userId, name: nameOf(l.userId) } : null } : null,
+        lastEvent: l ? { at: l.createdAt, text: eventText(withSellerNames(l.metadata, sellerNameOf)), by: l.userId ? { userId: l.userId, name: nameOf(l.userId) } : null } : null,
         openQuestions: questions.filter((q) => q.onboardingId === r.agencyId).length,
       });
     }
     return out;
+  }
+
+  /** Names for the employee ids old "Assigned Seller" events carry (see `sellerIdsIn`). One read, none when there are none. */
+  private async employeeNamesIn(metadatas: unknown[]): Promise<(id: string) => string | null> {
+    const ids = [...new Set(metadatas.flatMap((m) => sellerIdsIn(m)))];
+    if (!ids.length) return () => null;
+    const rows = await extra(() => this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }), [] as { id: string; name: string | null }[]);
+    const map = new Map(rows.map((e) => [e.id, e.name]));
+    return (id) => map.get(id) ?? null;
   }
 
   /**
@@ -638,8 +648,9 @@ export class AgencyOnboardingService {
       take: Math.min(limit, 500),
       select: { id: true, createdAt: true, metadata: true, user: { select: { name: true } } },
     });
+    const sellerNameOf = await this.employeeNamesIn(rows.map((r) => r.metadata));
     return rows.map((r) => {
-      const m = (r.metadata ?? {}) as Record<string, unknown>;
+      const m = (withSellerNames(r.metadata, sellerNameOf) ?? {}) as Record<string, unknown>;
       return {
         id: r.id,
         at: r.createdAt,
@@ -696,7 +707,9 @@ export class AgencyOnboardingService {
       // Fill an empty seat. Never replace somebody who is already there: a manager who chose the
       // account manager by hand must not have it overwritten because an assignment row changed.
       await this.prisma.agencyOnboardingPhase.update({ where: { agencyId }, data: { employeeId: seller } });
-      await this.logEvent(system, agencyId, 'assigned', 'Assigned Seller', null, seller).catch(() => {});
+      // The name, as a hand reassignment logs it - not the employee id (owner, 2026-12-15).
+      const name = (await Promise.resolve().then(() => this.prisma.employee.findUnique({ where: { id: seller }, select: { name: true } })).catch(() => null))?.name;
+      await this.logEvent(system, agencyId, 'assigned', 'Assigned Seller', null, name || seller).catch(() => {});
     }
     await this.syncAutoTasks(agencyId);
     return { started: !existing };

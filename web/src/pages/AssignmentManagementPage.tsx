@@ -57,6 +57,7 @@ import { ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import StaffName from '../components/StaffName';
+import { isPlanMonth, nextPlanMonth } from '../utils/planMonth';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type PlanStatus = 'draft' | 'pending_approval' | 'approved' | 'published' | 'active' | 'closed';
@@ -134,15 +135,13 @@ const MAX_PER_SALES_KEY = 'autoAssign.maxPerSales';
 // ─── Generate Dialog ────────────────────────────────────────────────────────
 function GenerateDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
   const { t } = useT();
-  const now = new Date();
-  const defaultPeriod = `${now.getFullYear()}-${String(now.getMonth() + 2).padStart(2, '0')}`;
-  const [period, setPeriod] = useState(defaultPeriod);
+  const [period, setPeriod] = useState(() => nextPlanMonth());
   const [maxPerSales, setMaxPerSales] = useState('30');
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
 
   const run = async () => {
-    if (!/^\d{4}-\d{2}$/.test(period.trim())) { setErr('Enter the plan month as YYYY-MM, e.g. 2026-08'); return; }
+    if (!isPlanMonth(period)) { setErr(`Enter the plan month as YYYY-MM with a month from 01 to 12, e.g. ${nextPlanMonth()}`); return; }
     if (maxPerSales && !(parseInt(maxPerSales) >= 1)) { setErr('Enter a max agencies per sales rep of at least 1'); return; }
     setLoading(true);
     setErr('');

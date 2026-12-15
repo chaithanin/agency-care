@@ -137,6 +137,31 @@ export function assignedByOf(
   return onboarding.createdById ? { userId: onboarding.createdById, via: 'started' } : null;
 }
 
+/**
+ * Employee ids written into "Assigned Seller" events instead of a name.
+ *
+ * The automatic start logged the new seller's employee id (owner, 2026-12-15: the Onboarding page
+ * showed "Assigned Seller: cmuslhka20070qy2so63wi5e8"). It now logs the name; the rows already
+ * saved are named when read, with these ids.
+ */
+const RECORD_ID = /^c[a-z0-9]{20,30}$/;
+export function sellerIdsIn(metadata: unknown): string[] {
+  const m = (metadata ?? {}) as Record<string, unknown>;
+  if (!String(m.field ?? '').startsWith('Assigned Seller')) return [];
+  return [m.before, m.after].filter((v): v is string => typeof v === 'string' && RECORD_ID.test(v));
+}
+
+/** The same metadata with any such id replaced by the person's name. An unknown id stays as it is. */
+export function withSellerNames(metadata: unknown, nameOf: (id: string) => string | null | undefined): unknown {
+  if (!sellerIdsIn(metadata).length) return metadata;
+  const m = { ...(metadata as Record<string, unknown>) };
+  for (const k of ['before', 'after'] as const) {
+    const v = m[k];
+    if (typeof v === 'string' && RECORD_ID.test(v)) m[k] = nameOf(v) ?? v;
+  }
+  return m;
+}
+
 /** The last thing that happened on an onboarding, in words: "Checklist · LINE group created: Done". */
 export function eventText(metadata: unknown): string {
   const m = (metadata ?? {}) as Record<string, unknown>;

@@ -78,7 +78,7 @@ describe('copying a file to the other plans of one request', () => {
   });
 
   it('only the kinds that are meant to be copied', async () => {
-    expect(COPYABLE).toEqual(['visit_plan']);
+    expect(COPYABLE).toEqual(['visit_plan', 'agency_promotion']);
     const d = db({ source: { ...SOURCE, entity: 'company_document' } });
     await expect(svc(d).copyTo(MGR, 'f1', ['x'])).rejects.toBeInstanceOf(BadRequestException);
   });

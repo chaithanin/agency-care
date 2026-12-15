@@ -43,8 +43,12 @@ const MGMT_RECORD_ENTITIES: readonly string[] = ['company_document', 'meeting'];
  */
 export const FILES_IN_RECORD_HISTORY: readonly string[] = ['company_document', 'meeting'];
 /** The kinds whose files may be copied to other records of the same kind (see `copyTo`). */
-export const COPYABLE: readonly string[] = ['visit_plan'];
-/** One "Create Visit Plans" request makes at most 300 plans (plan-spread.rules MAX_SPREAD_AGENCIES). */
+export const COPYABLE: readonly string[] = ['visit_plan', 'agency_promotion'];
+/**
+ * One "Create Visit Plans" request makes at most 300 plans (plan-spread.rules MAX_SPREAD_AGENCIES).
+ * A promotion issued to many agencies (up to 500, audience.rules AUDIENCE_CAP) has its file copied
+ * in parts of this size by the page (owner, 2026-12-15: "cannot attach file" on Create Promotion).
+ */
 export const MAX_COPY_TARGETS = 300;
 /** Management for those kinds - the same three roles AdvertisingService and the material request rules use. */
 const REQUEST_MANAGERS: readonly string[] = ['manager', 'super_admin', 'admin'];
