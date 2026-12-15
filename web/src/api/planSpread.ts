@@ -72,6 +72,14 @@ export function rowsToItems(rows: SpreadRow[]): { agencyId: string; planDate: st
   }));
 }
 
+/**
+ * Rows without a category. The server refuses a plan without one (owner, 2026-12-15: "category must be
+ * required"), every row of the request included, so Create stays off while any exist.
+ */
+export function rowsMissingCategory(rows: SpreadRow[]): SpreadRow[] {
+  return rows.filter((r) => !r.category);
+}
+
 /** Call / Text rows that would be created without saying call or text. Create stays off while any exist. */
 export function rowsMissingCallOrText(rows: SpreadRow[]): SpreadRow[] {
   return rows.filter((r) => !r.duplicate && r.category === CALL_TEXT_TEMPLATE && !r.callOrText);

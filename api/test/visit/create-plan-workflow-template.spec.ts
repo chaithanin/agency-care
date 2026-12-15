@@ -77,12 +77,15 @@ describe('VisitService.createPlan() — workflowTemplate persistence', () => {
     );
   });
 
-  it('omitted workflowTemplate is passed through as undefined — Prisma leaves the column untouched, preserving today\'s null/inference behavior', async () => {
+  // Changed 2026-12-15 (owner: "category must be required"): an omitted workflowTemplate used to be
+  // passed through as undefined and the plan created with none; now the plan is refused, unwritten.
+  it('omitted workflowTemplate: the plan is refused and nothing is written', async () => {
     const prisma = prismaForCreate();
     const svc = makeVisitService(prisma);
-    await svc.createPlan({ ...BASE_DTO } as any, MANAGER_USER);
-    const data = prisma.visitPlan.create.mock.calls[0][0].data;
-    expect(data.workflowTemplate).toBeUndefined();
+    await expect(svc.createPlan({ ...BASE_DTO } as any, MANAGER_USER)).rejects.toThrow('Choose the category of the plan');
+    await expect(svc.createPlan({ ...BASE_DTO, workflowTemplate: '' } as any, MANAGER_USER)).rejects.toThrow('Choose the category of the plan');
+    expect(prisma.visitPlan.create).not.toHaveBeenCalled();
+    expect(prisma.visitPlan.createMany).not.toHaveBeenCalled();
   });
 
   it('recurring plan creation persists the selected workflowTemplate on every generated date', async () => {

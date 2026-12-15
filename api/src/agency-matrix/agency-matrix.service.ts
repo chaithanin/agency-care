@@ -8,7 +8,8 @@ import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { bangkokToday, requireDayUTC } from '../common/day-range';
-import { checkCallOrText } from '../common/call-or-text';
+import { CALL_TEXT_TEMPLATE_KEY, checkCallOrText } from '../common/call-or-text';
+import { NO_CALL_OR_TEXT } from '../visit/plan-category.rules';
 import { REPORT_ONLY_KEYS, REPORT_ONLY_TYPES, reportOnlyType } from '../common/report-types';
 import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
@@ -698,11 +699,14 @@ export class AgencyMatrixService {
     if (!ACTIVITY_TYPES.includes(body.activityType as ActivityType)) {
       throw new BadRequestException('Invalid activityType');
     }
-    // Call or text (owner, 2026-11-30). Optional — the mobile app and an old page send nothing and
-    // get the plan they always did — but a value that is sent must be 'call' | 'text' and must come
+    // Call or text (owner, 2026-11-30). A value that is sent must be 'call' | 'text' and must come
     // with the Call / Text template. Checked before the mark is written, so a refusal leaves nothing.
     const callOrText = checkCallOrText(body.plannedCommunicationType, body.workflowTemplate);
     if (callOrText.error) throw new BadRequestException(callOrText.error);
+    // A plan made with the Call / Text template says which of the two (owner, 2026-12-15): the
+    // Matrix's template selector always asks, so only a caller that skips it is refused. A mark
+    // without a template - a letter, which is its own kind - is not (plan-category.rules.ts).
+    if (body.workflowTemplate?.trim() === CALL_TEXT_TEMPLATE_KEY && !callOrText.value) throw new BadRequestException(NO_CALL_OR_TEXT);
     // The day is part of `agencyId_employeeId_date_activityType`, so an unreal day does not fail —
     // it lands the mark on a DIFFERENT day's cell and leaves the clicked one empty. `2026-11-31`
     // was stored as 1 December. Refused here, before the row exists.
