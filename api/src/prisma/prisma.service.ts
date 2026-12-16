@@ -2,6 +2,8 @@ import { applyEventsMigrations } from '../events/events.migrations';
 import { applyBookingMigrations } from '../booking/booking.migrations';
 import { applyOnboardingChecklistMigrations } from '../agency-onboarding/onboarding-checklist.migrations';
 import { applyInboxDepartmentMigrations } from '../inbox/inbox-departments.migrations';
+import { applyAgencyRequestTypesMigrations } from '../agency-requests/agency-request-types.migrations';
+import { applyAgencyWechatMigrations } from '../agency/agency-wechat.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -6401,5 +6403,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "created_by_id" TEXT`)
       .then(() => this.logger.log('Visit plan creator column ready'))
       .catch((e) => this.logger.error(`Visit plan creator column: ${(e as Error).message}`));
+
+    // Agency request types, and a request's type and contact (owner, 2026-12-15). Additive; undo in the file.
+    await applyAgencyRequestTypesMigrations(this).then(() => this.logger.log('Agency request types ready')).catch((e) => this.logger.error(`Agency request types: ${(e as Error).message}`));
+    // The agency's WeChat (owner, 2026-12-15). One nullable column; undo in the file.
+    await applyAgencyWechatMigrations(this).then(() => this.logger.log('Agency WeChat column ready')).catch((e) => this.logger.error(`Agency WeChat column: ${(e as Error).message}`));
   }
 }

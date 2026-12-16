@@ -10,6 +10,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { IsRealDate } from '../../common/is-real-date';
@@ -70,6 +71,12 @@ export class CreateAgencyDto {
   @IsOptional()
   @IsString()
   whatsapp?: string;
+
+  /** WeChat id or link (owner, 2026-12-15) - shown with its logo on the Activity Plan. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  wechat?: string;
 
   @IsOptional()
   @IsString()

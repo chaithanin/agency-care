@@ -17,7 +17,8 @@ import type { AuditActionType } from './audit.service';
 
 /** Never copied into an audit row's values (the field name may still be listed as changed). */
 // `passingScore` / `passed` are not secrets, so a bare `pass` prefix is not enough to match.
-const PRIVATE_KEY = /^pass$|password|passwd|passcode|secret|token|api[_-]?key|credential|phone|mobile|email|line[_-]?id|tax[_-]?id|national|id[_-]?card|bank|account[_-]?no/i;
+// `wechat` (2026-12-15) is a person's chat id, like a LINE id.
+const PRIVATE_KEY = /^pass$|password|passwd|passcode|secret|token|api[_-]?key|credential|phone|mobile|email|line[_-]?id|wechat|tax[_-]?id|national|id[_-]?card|bank|account[_-]?no/i;
 /** Longer text than this is not copied (a description, a material, a note body). */
 const MAX_TEXT = 120;
 

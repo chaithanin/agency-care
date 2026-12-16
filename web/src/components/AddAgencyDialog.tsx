@@ -145,6 +145,8 @@ const emptyForm = {
   phone: '',
   email: '',
   whatsapp: '',
+  /** WeChat id or link (owner, 2026-12-15) - the Activity Plan's Chat column shows it. */
+  wechat: '',
   lineId: '',
   lineOa: '',
   communicationPreference: '',
@@ -522,6 +524,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         phone: editFor.phone ?? '',
         email: editFor.email ?? '',
         whatsapp: (editFor as any).whatsapp ?? '',
+        wechat: (editFor as any).wechat ?? '',
         lineId: (editFor as any).lineId ?? '',
         lineOa: (editFor as any).lineOa ?? '',
         communicationPreference: (editFor as any).communicationPreference ?? '',
@@ -759,6 +762,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       phone: form.phone || undefined,
       email: form.email || undefined,
       whatsapp: form.whatsapp || undefined,
+      wechat: clearable(form.wechat),
       lineId: clearable(form.lineId),
       lineOa: clearable(form.lineOa),
       communicationPreference: form.communicationPreference || undefined,
@@ -1024,10 +1028,12 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   size="small" placeholder="@lineid or ID" sx={{ flex: 1 }} />
                 <TextField label="LINE OA" value={form.lineOa} onChange={(e) => setStr('lineOa', e.target.value)}
                   size="small" placeholder="Official Account id" sx={{ flex: 1 }} />
+                <TextField label="WeChat" value={form.wechat} onChange={(e) => setStr('wechat', e.target.value)}
+                  size="small" placeholder="WeChat ID or link" inputProps={{ maxLength: 200 }} sx={{ flex: 1 }} />
                 <TextField select label="Preferred channel" value={form.communicationPreference}
                   onChange={(e) => setStr('communicationPreference', e.target.value)} size="small" sx={{ flex: 1 }}>
                   <MenuItem value=""><em>—</em></MenuItem>
-                  {['Phone', 'LINE', 'WhatsApp', 'Email'].map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                  {['Phone', 'LINE', 'WhatsApp', 'WeChat', 'Email'].map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
                 </TextField>
               </Stack>
 

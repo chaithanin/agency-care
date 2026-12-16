@@ -19,6 +19,8 @@ import MonthCalendar from '../components/MonthCalendar';
 import VisitWizard from '../components/VisitWizard';
 import { api, errMsg } from '../api/client';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+import AgencyChatLinks from '../components/agency/AgencyChatLinks';
+import type { AgencyChatFields } from '../utils/agencyChat';
 import AgencyCard from '../components/AgencyCard';
 import { useRealtime } from '../realtime/realtime';
 import { useT } from '../i18n';
@@ -83,7 +85,8 @@ interface Plan {
   priority?: string;
   callConfirmResult?: string | null;
   callConfirmAt?: string | null;
-  agency: { id: string; code: string; name: string; phone?: string | null };
+  /** With its chat channels (2026-12-15) for the Chat column. */
+  agency: { id: string; code: string; name: string; phone?: string | null } & AgencyChatFields;
   employee: { id: string; name: string; code: string };
   checkin?: { withinRadius: boolean; distanceMeters: number; checkinAt?: string | null; checkOutAt?: string | null } | null;
   report?: { id: string; summary?: string | null } | null;
@@ -845,6 +848,10 @@ export default function PlansPage() {
                   {p.agency.phone && (
                     <Typography variant="caption" color="text.secondary">{t('pl.phone')}: {p.agency.phone}</Typography>
                   )}
+                  <Stack direction="row" spacing={0.5} alignItems="center">
+                    <Typography variant="caption" color="text.secondary">Chat:</Typography>
+                    <AgencyChatLinks agency={p.agency} size={18} />
+                  </Stack>
                   {isManager && (
                     <Typography variant="caption" color="text.secondary">{t('c.seller')}: <StaffName name={p.employee.name} employeeId={p.employee.id} inline variant="caption" size={18} /></Typography>
                   )}
@@ -907,6 +914,8 @@ export default function PlansPage() {
               <TableCell>Time</TableCell>
               <TableCell>Agency</TableCell>
               <TableCell>{t('pl.phone')}</TableCell>
+              {/* the agency's chat - LINE group, WhatsApp, WeChat - with its logo and link (owner, 2026-12-15) */}
+              <TableCell>Chat</TableCell>
               {isManager && <TableCell>{t('c.seller')}</TableCell>}
               <TableCell>Category</TableCell>
               <TableCell>Report</TableCell>
@@ -921,10 +930,10 @@ export default function PlansPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading && plans.length === 0 && <TableSkeleton cols={isManager ? 15 : 14} />}
+            {loading && plans.length === 0 && <TableSkeleton cols={isManager ? 16 : 15} />}
             {filteredPlans.length === 0 && !loading && !loadError && (
               <TableRow>
-                <TableCell colSpan={isManager ? 15 : 14}>
+                <TableCell colSpan={isManager ? 16 : 15}>
                   {hasListFilters
                     ? <EmptyState title="No matching plans" message="Try clearing the search, seller, category, report, purpose or status filters." />
                     : <EmptyState title={t('pl2.noPlanToday')} message="Try a wider date range, or add a visit plan." onCreate={() => { setOpenAdd(true); setError(''); }} createLabel={t('pl2.add')} />}
@@ -961,6 +970,7 @@ export default function PlansPage() {
                     <Typography variant="caption" color="text.secondary">{p.agency.phone}</Typography>
                   ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                 </TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}><AgencyChatLinks agency={p.agency} /></TableCell>
                 {isManager && <TableCell><StaffName name={p.employee.name} employeeId={p.employee.id} /></TableCell>}
                 {/* #fix-wrong-category — editable in place for a manager; a read-only chip for
                     everyone else, who correct it from the activity's own page before work starts. */}

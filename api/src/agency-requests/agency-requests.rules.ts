@@ -144,6 +144,16 @@ export interface RequestRecord {
   searchText: string;
   /** The records whose history belongs to this request: itself, or a team request's tasks. */
   historyIds: string[];
+  // ── 2026-12-15 (owner: "more categories ... custom types; details; the contact person and phone") ──
+  /** A General Request Support request's type, as a manager named it (agency-request-types.rules.ts). */
+  typeId?: string | null;
+  typeName?: string | null;
+  /** What the requester wrote about it: a description, a purpose, an objective. */
+  details?: string | null;
+  /** Who to contact about it - kept on the request, or the agency's own (`withAgencyContact`). */
+  contactName?: string | null;
+  contactPhone?: string | null;
+  contactFrom?: 'request' | 'agency' | null;
 }
 
 export type Urgency = 'urgent' | 'high' | 'normal' | 'low';
@@ -273,6 +283,26 @@ export function inSight(r: Pick<RequestRecord, 'agencyId' | 'askedBy' | 'answer'
   return r.answerKeys.some((k) => v.keys.includes(k));
 }
 
+// ─── who to contact (2026-12-15) ─────────────────────────────────────────────
+
+/**
+ * The contact a row shows. The one kept on the request comes first - the requester chose it for
+ * this request. A request without one shows the agency's own contact (`agencyContact`, from
+ * agency-request-types.rules.ts `agencyContactDefault`), but only to somebody who may see that
+ * agency: a person who sees a request because they must answer it does not get the agency's phone
+ * book with it. Never widens what a row is shown to; only fills a row already shown.
+ */
+export function withAgencyContact<T extends Pick<RequestRecord, 'agencyId' | 'contactName' | 'contactPhone' | 'contactFrom'>>(
+  r: T,
+  agencyContact: { name: string | null; phone: string | null } | null | undefined,
+  v: Pick<Viewer, 'all' | 'agencyIds'>,
+): T {
+  if (r.contactName || r.contactPhone) return { ...r, contactFrom: 'request' };
+  const maySeeAgency = !!r.agencyId && (v.all || v.agencyIds.has(r.agencyId));
+  if (!maySeeAgency || !agencyContact || (!agencyContact.name && !agencyContact.phone)) return { ...r, contactFrom: null };
+  return { ...r, contactName: agencyContact.name, contactPhone: agencyContact.phone, contactFrom: 'agency' };
+}
+
 // ─── search ──────────────────────────────────────────────────────────────────
 
 /** Every word of the search appears somewhere in the request's own fields. */
@@ -282,6 +312,7 @@ export function matchesQuery(r: RequestRecord, q: string | null | undefined): bo
   const hay = [
     r.requestNo, r.agencyName, r.agencyCode, r.what, r.stageLabel, r.stage, KIND_LABEL[r.kind],
     r.askedBy?.name, ...r.answer.people.map((p) => p.name), r.answer.group, r.priority, r.searchText,
+    r.typeName, r.details, r.contactName, r.contactPhone,
   ].filter(Boolean).join('\n').toLowerCase();
   return words.every((w) => hay.includes(w));
 }

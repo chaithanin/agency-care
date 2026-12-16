@@ -46,6 +46,16 @@ export interface UnifiedRequest {
   canOpen: boolean;
   /** The search found it in its history rather than in its own fields. */
   historyMatch?: boolean;
+  // ── 2026-12-15 (owner: "more categories ... custom types; details; the contact person and phone") ──
+  /** A General Request Support request's type, as a manager named it. */
+  typeId?: string | null;
+  typeName?: string | null;
+  /** What the requester wrote about it. */
+  details?: string | null;
+  /** Who to contact: kept on the request, or the agency's own (`contactFrom: 'agency'`). */
+  contactName?: string | null;
+  contactPhone?: string | null;
+  contactFrom?: 'request' | 'agency' | null;
 }
 
 export interface UnifiedList {
@@ -68,8 +78,31 @@ export interface RequestActivity { request: UnifiedRequest; entries: ActivityEnt
 
 export interface ListParams { status?: StatusFilter; q?: string; from?: string; to?: string; kind?: UnifiedKind }
 
+/**
+ * A type of agency request a manager added (2026-12-15) - a General Request Support request may
+ * carry one. Retired ones are no longer offered but still name the requests made with them.
+ * The rules: api/src/agency-requests/agency-request-types.rules.ts.
+ */
+export interface RequestType {
+  id: string;
+  name: string;
+  active: boolean;
+  createdAt: string;
+  retiredAt: string | null;
+}
+
+export interface RequestTypeList {
+  types: RequestType[];
+  /** Whether this person may add and retire types (managers). */
+  canManage: boolean;
+}
+
 export const agencyRequestsApi = {
   list: (params: ListParams) => api.get<UnifiedList>('/agency-requests', { params }).then((r) => r.data),
   activity: (kind: UnifiedKind, id: string) =>
     api.get<RequestActivity>(`/agency-requests/${kind}/${encodeURIComponent(id)}/activity`).then((r) => r.data),
+  types: () => api.get<RequestTypeList>('/agency-requests/types').then((r) => r.data),
+  addType: (name: string) => api.post<RequestType>('/agency-requests/types', { name }).then((r) => r.data),
+  setTypeRetired: (id: string, retired: boolean) =>
+    api.patch<RequestType>(`/agency-requests/types/${encodeURIComponent(id)}`, { retired }).then((r) => r.data),
 };

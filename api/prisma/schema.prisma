@@ -301,6 +301,9 @@ model Agency {
   phone                   String?
   email                   String?
   whatsapp                String? // #4 P1 — WhatsApp contact (เบอร์)
+  /// The agency's WeChat id or link (owner, 2026-12-15: Activity Plan shows the chat channel). Nullable,
+  /// no backfill; added by agency/agency-wechat.migrations.ts.
+  wechat                  String?
   lineOa                  String? @map("line_oa") // HR-00046 — LINE Official Account id/link
   communicationPreference String? @map("communication_preference") // #4 P1 — ช่องทางที่ agency สะดวก (phone/line/whatsapp/email)
   lineId                  String? @map("line_id")
@@ -3580,13 +3583,40 @@ model HelpRequest {
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
+  // ── General Request Support only (owner, 2026-12-15, Agency Requests) ──────
+  // The type a manager added (AgencyRequestType), and who to contact at the agency. All nullable, no
+  // backfill: a request made before reads as "no type" and "no contact". Urgency and details are the
+  // `priority` and `description` above. Added by agency-requests/agency-request-types.migrations.ts.
+  /// AgencyRequestType id. A plain id: a type is retired, never deleted.
+  requestTypeId   String?   @map("request_type_id")
+  contactName     String?   @map("contact_name")
+  contactPhone    String?   @map("contact_phone")
+
   events HelpRequestEvent[]
 
   @@index([status, priority])
   @@index([requesterId])
   @@index([agencyId])
   @@index([recipientUserId])
+  @@index([requestTypeId])
   @@map("help_requests")
+}
+
+/// The types of agency request a manager adds (owner, 2026-12-15: "more categories ... custom
+/// types"). A General Request Support request may carry one. Managers add and retire them; a retired
+/// type is no longer offered but still names the requests made with it. The five fixed kinds of
+/// Agency Requests (agency-requests.rules.ts REQUEST_KINDS) are not rows here and do not change.
+model AgencyRequestType {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  createdById String?   @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  retiredAt   DateTime? @map("retired_at")
+  retiredById String?   @map("retired_by_id")
+
+  @@index([retiredAt])
+  @@map("agency_request_types")
 }
 
 model HelpRequestEvent {
