@@ -9,6 +9,7 @@ import { securityHeaders } from './common/security-headers';
 import { CSP_REPORT_PATH } from './common/csp-report';
 import { ZOHO_WEBHOOK_PATH, zohoWebhookText } from './integrations/zoho/zoho-webhook.rules';
 import { InvalidDateFilter } from './common/invalid-date.filter';
+import { answerUnknownUpgrades } from './realtime/unknown-upgrades';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -86,6 +87,10 @@ async function bootstrap() {
   // ปิด DB connection ให้เรียบร้อยตอน Cloud Run ส่ง SIGTERM (ตอน deploy)
   // ไม่งั้น connection ค้างสะสมทุกครั้งที่ deploy จน Postgres เต็ม (f1-micro มี slot น้อย)
   app.enableShutdownHooks();
+
+  // A WebSocket request on a path nobody serves gets a 404 instead of silence, which made Cloud Run
+  // stop using this instance — see realtime/unknown-upgrades.ts.
+  answerUnknownUpgrades(app.getHttpServer());
 
   const port = Number(process.env.PORT) || config.get<number>('API_PORT', 3000);
   await app.listen(port, '0.0.0.0');
