@@ -47,7 +47,7 @@ const notContacted = (r: NewLeadRow) => !!r.brief && !r.brief.restricted && !r.b
  * The picture is fetched only once its cell is on screen. A photo can be 2 MB and a month-long
  * range lists hundreds of leads, so loading every one when the list opens would download far more
  * than anyone looks at. The image comes through `AuthPhoto`, i.e. the access-checked photo route —
- * someone who may not see that customer gets "unavailable" here, exactly as on the customer page.
+ * someone who may not see that customer gets "No access" here, exactly as on the customer page.
  */
 function LeadThumb({ recordId, more, onOpen }: { recordId: string; more: number; onOpen: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -247,7 +247,7 @@ export default function NewCustomersDialog({ open, query: scope, range, onClose 
         <DialogContent dividers sx={{ textAlign: 'center' }}>
           <Box sx={{ minWidth: 280, minHeight: 200, display: 'grid', placeItems: 'center' }}>
             {photos && (
-              <AuthPhoto key={photos.ids[photos.i]} recordId={photos.ids[photos.i]}
+              <AuthPhoto large key={photos.ids[photos.i]} recordId={photos.ids[photos.i]}
                 style={{ objectFit: 'contain', maxWidth: '85vw', maxHeight: '70vh', width: 'auto', height: 'auto', cursor: 'default' }} />
             )}
           </Box>

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Storage } from '@google-cloud/storage';
 import * as fs from 'fs';
@@ -9,6 +9,22 @@ export interface UploadFile {
   originalname: string;
   mimetype: string;
 }
+
+/**
+ * Did the read fail because the FILE is gone, and not because storage is broken? (2026-12-16)
+ *
+ * Files saved while the private bucket was missing from the configuration went to the server's own
+ * disk and were lost at the next restart; their records still point at them. That is a 404 the
+ * reader can act on. A bucket that does not exist also answers 404, but it is a wrong setting that
+ * would lose every file at once, so it stays an error.
+ */
+export function isMissingFile(e: unknown): boolean {
+  const err = (e ?? {}) as { code?: unknown; message?: unknown };
+  if (err.code === 'ENOENT') return true;
+  return err.code === 404 && !/bucket does not exist/i.test(String(err.message ?? ''));
+}
+
+export const FILE_GONE = 'This file is no longer in the system. Please upload it again if you still have it.';
 
 // เก็บไฟล์ที่อัปโหลด: ใช้ GCS ถ้าตั้ง GCS_BUCKET (production/Cloud Run),
 // ไม่งั้น fallback เป็น local disk (dev)
@@ -59,8 +75,21 @@ export class StorageService {
     return { path: `local:${objectPath}` };
   }
 
-  /** Read a private object → { buffer, contentType }. Uses SA read access (no signed URL). */
+  /**
+   * Read a private object → { buffer, contentType }. Uses SA read access (no signed URL).
+   * A file that is gone is a 404 with a reason, for every page that serves one.
+   */
   async getPrivate(objectPath: string): Promise<{ buffer: Buffer; contentType: string }> {
+    try {
+      return await this.readPrivate(objectPath);
+    } catch (e) {
+      if (!isMissingFile(e)) throw e;
+      this.logger.warn(`File not in storage: ${objectPath}`);
+      throw new NotFoundException(FILE_GONE);
+    }
+  }
+
+  private async readPrivate(objectPath: string): Promise<{ buffer: Buffer; contentType: string }> {
     if (objectPath.startsWith('local:')) {
       const rel = objectPath.slice('local:'.length);
       const dir = this.config.get<string>('UPLOAD_DIR', 'uploads');

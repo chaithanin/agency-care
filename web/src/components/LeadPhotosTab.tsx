@@ -5,7 +5,9 @@ import {
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import DeleteIcon from '@mui/icons-material/Delete';
 import CloseRoundedIcon from '@mui/icons-material/Close';
+import ImageNotSupportedOutlinedIcon from '@mui/icons-material/ImageNotSupportedOutlined';
 import { errMsg } from '../api/client';
+import { photoFailure, type PhotoFailure } from '../utils/photoFailure';
 import { CardSkeleton } from './Skeletons';
 import LoadError from './LoadError';
 import EmptyState from './EmptyState';
@@ -16,18 +18,27 @@ import {
   fetchLeadPhotoObjectUrl, validatePhoto, PHOTO_ACCEPT,
 } from '../api/leadPhotos';
 
-/** Loads a private photo through the authenticated proxy and renders it as an object URL. */
-export function AuthPhoto({ recordId, onClick, style }: { recordId: string; onClick?: () => void; style?: React.CSSProperties }) {
+/**
+ * Loads a private photo through the authenticated proxy and renders it as an object URL.
+ * `large` = the full-size viewer, where there is room for the whole sentence when it fails.
+ */
+export function AuthPhoto({ recordId, onClick, style, large }: { recordId: string; onClick?: () => void; style?: React.CSSProperties; large?: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<PhotoFailure | null>(null);
   useEffect(() => {
     let alive = true; let objUrl: string | null = null;
     fetchLeadPhotoObjectUrl(recordId)
       .then((u) => { if (alive) { objUrl = u; setUrl(u); } else { URL.revokeObjectURL(u); } })
-      .catch(() => { if (alive) setFailed(true); });
+      .catch((e) => { if (alive) setFailed(photoFailure(e)); });
     return () => { alive = false; if (objUrl) URL.revokeObjectURL(objUrl); };
   }, [recordId]);
-  if (failed) return <Box sx={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', bgcolor: 'action.hover' }}><Typography variant="caption" color="text.secondary">unavailable</Typography></Box>;
+  if (failed) return (
+    <Box title={large ? undefined : failed.full}
+      sx={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 0.25, textAlign: 'center', bgcolor: 'action.hover', color: 'text.secondary', ...(large && { px: 4, py: 6, gap: 1 }) }}>
+      <ImageNotSupportedOutlinedIcon fontSize={large ? 'large' : 'small'} />
+      <Typography variant={large ? 'body2' : 'caption'} sx={large ? undefined : { fontSize: 10, lineHeight: 1.1 }}>{large ? failed.full : failed.short}</Typography>
+    </Box>
+  );
   if (!url) return <Skeleton variant="rectangular" width="100%" height="100%" />;
   return <img src={url} alt="evidence" onClick={onClick} style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: onClick ? 'pointer' : 'default', ...style }} />;
 }
@@ -116,7 +127,7 @@ export default function LeadPhotosTab({ leadId }: { leadId: string }) {
       <Dialog open={!!lightbox} onClose={() => setLightbox(null)} maxWidth="lg">
         <Box sx={{ position: 'relative', bgcolor: 'background.paper' }}>
           <IconButton aria-label="Close" onClick={() => setLightbox(null)} sx={{ position: 'absolute', top: 4, right: 4, zIndex: 1, bgcolor: 'rgba(0,0,0,0.4)', color: '#fff' }}><CloseRoundedIcon /></IconButton>
-          {lightbox && <AuthPhoto recordId={lightbox} style={{ objectFit: 'contain', maxWidth: '90vw', maxHeight: '85vh', width: 'auto', height: 'auto', cursor: 'default' }} />}
+          {lightbox && <AuthPhoto large recordId={lightbox} style={{ objectFit: 'contain', maxWidth: '90vw', maxHeight: '85vh', width: 'auto', height: 'auto', cursor: 'default' }} />}
         </Box>
       </Dialog>
     </Box>
