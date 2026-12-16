@@ -111,7 +111,15 @@ export interface CustomerIndex {
   byPhone: Map<string, Set<string>>;
 }
 
-export function buildIndex(customers: { id: string; email?: string | null; phone?: string | null; mobile?: string | null; externalRecordId?: string | null }[]): CustomerIndex {
+/**
+ * `stored`: the customers' further numbers (`customer_phones`, owner 2026-12-15 #11), already as keys.
+ * A number stored for one customer finds that customer as their Telephone would; one stored for two
+ * finds both, so nothing is joined on it (review / a new lead, never a guess).
+ */
+export function buildIndex(
+  customers: { id: string; email?: string | null; phone?: string | null; mobile?: string | null; externalRecordId?: string | null }[],
+  stored: { customerLeadId: string; normalized: string }[] = [],
+): CustomerIndex {
   const idx: CustomerIndex = { byExternal: new Map(), byEmail: new Map(), byPhone: new Map() };
   const add = (m: Map<string, Set<string>>, k: string, id: string) => { const s = m.get(k) ?? new Set(); s.add(id); m.set(k, s); };
   for (const c of customers) {
@@ -120,6 +128,7 @@ export function buildIndex(customers: { id: string; email?: string | null; phone
     if (e) add(idx.byEmail, e, c.id);
     for (const p of phoneKeysOf([c.phone, c.mobile])) add(idx.byPhone, p, c.id);
   }
+  for (const s of stored) if (s.normalized) add(idx.byPhone, s.normalized, s.customerLeadId);
   return idx;
 }
 
@@ -445,6 +454,21 @@ export function phonesToKeep(existing: { phone?: string | null; mobile?: string 
     if (m) out.mobile = m;
   }
   return out;
+}
+
+/**
+ * The Zoho numbers that are not the customer's Telephone or Mobile once the import has filled them
+ * (phonesToKeep), for the customer's further numbers (owner, 2026-12-15 #11): the WhatsApp number,
+ * Mobile, Phone and the Facebook form's phone, in that order, so a number given twice is kept as
+ * WhatsApp. Which are new, and each once, is decided where they are kept (customer-phones.rules.ts).
+ */
+export function zohoNumbers(d: Raw): { number: string | null; kind: 'whatsapp' | 'mobile' | 'phone' | 'other'; label?: string }[] {
+  return [
+    { number: str(d, 'Whatsapp_Number'), kind: 'whatsapp' },
+    { number: str(d, 'Mobile'), kind: 'mobile' },
+    { number: str(d, 'Phone'), kind: 'phone' },
+    { number: str(d, 'Phone_FB_Profile'), kind: 'other', label: 'Facebook form' },
+  ];
 }
 
 /**

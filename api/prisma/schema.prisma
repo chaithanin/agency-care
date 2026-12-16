@@ -2803,11 +2803,37 @@ model CustomerLead {
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
   inboxChats InboxConversation[] // Unified Inbox; a plain id in the database, no foreign key
+  phones     CustomerPhone[] // further numbers (#11); `phone` and `mobile` above stay the main two
 
   @@index([primaryType, status])
   @@index([nextFollowUpAt])
   @@index([lastContactedAt])
   @@map("customer_leads")
+}
+
+/// A customer's further numbers, one row per number (owner, 15 Dec 2026, #11: "several phone numbers
+/// per customer, including WhatsApp"). `customer_leads.phone` and `.mobile` stay the main two and are
+/// never written from here; editing them deletes nothing here. Created by
+/// customer-lead/customer-phones.migrations.ts (both must change together).
+model CustomerPhone {
+  id             String       @id @default(cuid())
+  customerLeadId String       @map("customer_lead_id")
+  customerLead   CustomerLead @relation(fields: [customerLeadId], references: [id], onDelete: Cascade)
+  /// as typed, or as the source wrote it
+  number         String
+  /// for matching: `+` and the digits with the country code, Thai numbers as +66 (customer-phones.rules.ts)
+  normalized     String
+  kind           String       @default("mobile") // mobile | phone | whatsapp | line | other
+  label          String?
+  isPrimary      Boolean      @default(false) @map("is_primary")
+  source         String       @default("manual") // manual | zoho | facebook_form | whatsapp | import
+  createdById    String?      @map("created_by_id") // the User who added it; null for an import
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  @@unique([customerLeadId, normalized])
+  @@index([normalized])
+  @@map("customer_phones")
 }
 
 // ขออนุมัติ manager เพื่อลงทะเบียนลูกค้าที่ "ชนสิทธิ์" agency อื่น/walk-in

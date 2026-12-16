@@ -32,6 +32,9 @@ import { respondIoHidden } from '../common/feature-flags';
 import { readLastContacts } from '../online-sale/last-contact';
 import { seenBy } from '../task/task-private.rules';
 import { readLeadGaps } from './lead-details.reader';
+import { phoneKeys } from '../calling/agency-phone-match.rules';
+import { customersWithNumbers, numbersOf, readStoredPhones } from './customer-phones.store';
+import { besideOwn, ownFieldOf, phoneChangeNote, readPhoneInput, type PhoneInput, type StoredPhone } from './customer-phones.rules';
 import { sightIds } from '../common/sight-ids';
 import { WorkVisibilityService } from '../common/work-visibility';
 
@@ -202,6 +205,8 @@ export class CustomerLeadService {
       // the GIN index on `tags` keeps it cheap. All of this is in the `where`, so a match on page
       // nine is found just as well as one on page one.
       const tagHits = this.tags ? await this.tags.searchLabels(q, 'lead').catch(() => []) : [];
+      // a customer's further numbers are searched too (#11); the sight above still applies
+      const numberHits = await this.customersByStoredNumber(q);
       where.OR = [
         { name: { contains: q, mode: 'insensitive' } },
         { email: { contains: q, mode: 'insensitive' } },
@@ -210,6 +215,7 @@ export class CustomerLeadService {
         { agencyName: { contains: q, mode: 'insensitive' } },
         { interestedIn: { contains: q, mode: 'insensitive' } },
         ...(tagHits.length ? [{ tags: { hasSome: tagHits } }] : []),
+        ...(numberHits.length ? [{ id: { in: numberHits } }] : []),
       ];
     }
 
@@ -409,6 +415,8 @@ export class CustomerLeadService {
         ...(a ? { assignedHow: a.how, assignedByName: a.by, assignedAt: a.at, assignedRule: a.rule ?? null } : {}),
         ...(lead && gaps.contactFallbacks ? { contactFallbacks: gaps.contactFallbacks.get(r.id) ?? [] } : {}),
         ...(lead && gaps.countryHints ? { countryHint: gaps.countryHints.get(r.id) ?? null } : {}),
+        // the further numbers (#11), beside Telephone and Mobile rather than repeating them
+        ...(lead && gaps.phones ? { phones: besideOwn(fullById.get(r.id)!, gaps.phones.get(r.id) ?? []) } : {}),
         ...(lead && briefs ? { brief: briefs.get(r.id) ?? null } : {}),
       };
     });
@@ -433,8 +441,28 @@ export class CustomerLeadService {
     }
   }
 
+  /**
+   * The customers with a further number (#11) that contains the search, when it has four digits or
+   * more: as typed, and as the matching key (081… is +6681…). Soft: none when they cannot be read.
+   */
+  private async customersByStoredNumber(q: string): Promise<string[]> {
+    const digits = q.replace(/\D/g, '');
+    if (digits.length < 4) return [];
+    const tail = digits.replace(/^0+/, '');
+    const rows = await Promise.resolve()
+      .then(() => this.prisma.customerPhone.findMany({
+        where: { OR: [{ number: { contains: q.trim() } }, ...(tail.length >= 4 ? [{ normalized: { contains: tail } }] : [])] },
+        select: { customerLeadId: true }, take: 500,
+      }))
+      .catch((e) => { this.logger?.warn(`Lead list: further numbers not searched: ${describeError(e)}`); return [] as { customerLeadId: string }[]; });
+    return [...new Set(rows.map((r) => r.customerLeadId))];
+  }
+
   async get(id: string, user?: EditUser) {
-    await this.assertCustomerRecordAccess(id, user);
+    // who may read it (assertCustomerRecordAccess), and whether they may also change it: the Phones
+    // section's buttons follow the same rule as the customer's own Edit (canEditLead)
+    const phonesEditable = await this.canEditLead(id, user);
+    if (!phonesEditable) await this.assertCustomerRecordAccess(id, user);
     const lead = await this.prisma.customerLead.findUnique({ where: { id } });
     if (!lead) throw new NotFoundException('Lead not found');
     // resolve ชื่อ Sales (ownerIds) / Closer (closerIds) + agency เพื่อให้หน้า detail โชว์ชื่อ + ลิงก์ได้
@@ -467,7 +495,7 @@ export class CustomerLeadService {
       .then(placeShown)
       .catch(() => null);
     const more = await this.detailsBeyondTheRow(lead, zohoPlace?.country ?? null, user?.id);
-    return { ...lead, ownerName, closerName, owners, agency, agencyName: agency?.name ?? lead.agencyName ?? null, hasWonDeal, zohoPlace, ...more };
+    return { ...lead, ownerName, closerName, owners, agency, agencyName: agency?.name ?? lead.agencyName ?? null, hasWonDeal, zohoPlace, ...more, phonesEditable };
   }
 
   /**
@@ -477,6 +505,7 @@ export class CustomerLeadService {
    * is `null` and the page shows the customer's own field, as it did before.
    *
    *   contactFallbacks  phone / email found elsewhere when the customer's own are blank (lead-details.rules.ts)
+   *   phones            the customer's further numbers (#11), every one, primary first: the Phones section
    *   countryHint       the country Zoho or respond.io knows, when no nationality is recorded
    *   lastContact       the newest contact of every kind, or the customer's own stamp if that is later
    *   brief             contacted or not, first and last and by whom, what was discussed, the next
@@ -496,8 +525,9 @@ export class CustomerLeadService {
       zohoCountry: new Map([[lead.id, zohoCountry]]),
       onError: (what, e) => this.logger?.warn(`Customer ${lead.id}: ${what} not read: ${describeError(e)}`),
     });
-    const [contactFallbacks, countryHint, lastContact, brief] = await Promise.all([
+    const [contactFallbacks, phones, countryHint, lastContact, brief] = await Promise.all([
       gaps.then((g) => g.contactFallbacks?.get(lead.id) ?? (g.contactFallbacks ? [] : null)),
+      gaps.then((g) => (g.phones ? g.phones.get(lead.id) ?? [] : null)),
       gaps.then((g) => (g.countryHints ? g.countryHints.get(lead.id) ?? null : null)),
       soft('the last contact', readLastContacts(this.prisma, [lead], [], new Date(), showRespondIo)
         .then((m) => m.get(lead.id)?.contact ?? null)),
@@ -505,7 +535,7 @@ export class CustomerLeadService {
         seenTasks: await seenBy(this.prisma, userId), reader: READS_EVERYTHING,
       })).get(lead.id) ?? null)()),
     ]);
-    return { contactFallbacks, countryHint, lastContact, brief };
+    return { contactFallbacks, phones, countryHint, lastContact, brief };
   }
 
   /**
@@ -544,21 +574,37 @@ export class CustomerLeadService {
 
     // ── เบอร์โทรซ้ำ: เตือนเท่านั้น ไม่บล็อก — เทียบทั้งเบอร์เต็ม (digits) ──
     const phones = [normPhone(params.phone), normPhone(params.mobile)].filter((p) => p.length >= 6);
+    // the same numbers as matching keys, for the customers' further numbers (#11, owner 2026-12-15)
+    const typedKeys = [...new Set([...phoneKeys(params.phone), ...phoneKeys(params.mobile)])];
     let phoneDuplicates: { id: string; name: string; phone: string }[] = [];
-    if (phones.length) {
-      const rows = await this.prisma.customerLead.findMany({
+    if (phones.length || typedKeys.length) {
+      const select = { id: true, name: true, phone: true, mobile: true, ownerIds: true, closerIds: true, teamId: true } as const;
+      const rows = phones.length ? await this.prisma.customerLead.findMany({
         where: {
           ...(params.excludeId ? { id: { not: params.excludeId } } : {}),
           OR: [{ phone: { in: phones } }, { mobile: { in: phones } }],
         },
-        select: { id: true, name: true, phone: true, mobile: true, ownerIds: true, closerIds: true, teamId: true }, take: 10,
-      }).catch(() => [] as any[]);
+        select, take: 10,
+      }).catch(() => [] as any[]) : [];
+      // also whoever has the number as one of their further numbers; read soft, so the check is as
+      // before when they cannot be read
+      const stored = await customersWithNumbers(this.prisma, typedKeys, { excludeId: params.excludeId, take: 10 },
+        (e) => this.logger?.warn(`Duplicate check: further numbers not read: ${describeError(e)}`));
+      const storedNumber = new Map<string, string>();
+      for (const x of stored) if (!storedNumber.has(x.customerLeadId)) storedNumber.set(x.customerLeadId, x.number);
+      const found = new Set(rows.map((r) => r.id));
+      const more = [...storedNumber.keys()].filter((id) => !found.has(id)).slice(0, Math.max(0, 10 - rows.length));
+      const extraRows = more.length
+        ? await this.prisma.customerLead.findMany({ where: { id: { in: more } }, select }).catch(() => [] as any[])
+        : [];
       // Duplicate protection says WHO already has the number, never another seller's customer's own
       // contact details (owner, 2026-12-10 — common/customer-sight.ts): the stored number can be the
       // customer's OTHER one, which the person typing it did not know. A customer in sight keeps it.
       const showsContact = (r: { id: string; ownerIds?: string[]; closerIds?: string[]; teamId?: string | null }) =>
         !!sight && leadInSight(sight, r);
-      phoneDuplicates = rows.map((r) => ({ id: r.id, name: r.name, phone: showsContact(r) ? (r.phone || r.mobile || '') : '' }));
+      phoneDuplicates = [...rows, ...extraRows].map((r) => ({
+        id: r.id, name: r.name, phone: showsContact(r) ? (r.phone || r.mobile || storedNumber.get(r.id) || '') : '',
+      }));
     }
 
     const extra = { nationalIdTaken, phoneDuplicates };
@@ -602,6 +648,12 @@ export class CustomerLeadService {
         take: 20,
       }).catch(() => [] as any[]),
     ]);
+
+    // the further numbers (#11) of the customers with this name: the last-4 rule reads them too
+    const storedOf = new Map<string, string[]>();
+    for (const x of await numbersOf(this.prisma, leads.map((l) => l.id), (e) => this.logger?.warn(`Duplicate check: further numbers not read: ${describeError(e)}`))) {
+      storedOf.set(x.customerLeadId, [...(storedOf.get(x.customerLeadId) ?? []), x.number]);
+    }
 
     /**
      * FR02 — the agency's CURRENT name, resolved from its id.
@@ -657,7 +709,7 @@ export class CustomerLeadService {
       keys.length > 0 && phones.some((p) => { const l = last4(p); return l && keys.includes(l); });
 
     const matches = [
-      ...leads.filter((l) => phoneHit(l.phone, l.mobile)).map((l) => shape({
+      ...leads.filter((l) => phoneHit(l.phone, l.mobile, ...(storedOf.get(l.id) ?? []))).map((l) => shape({
         source: 'customer_lead', id: l.id, displayName: l.name,
         agencyId: l.agencyId, agencyName: l.agencyName,
         owners: [...(l.ownerIds ?? []).map((id) => empName.get(id) ?? '').filter(Boolean), ...(l.ownerName ? [l.ownerName] : [])],
@@ -673,7 +725,7 @@ export class CustomerLeadService {
 
     // ชื่อตรงแต่เทียบเบอร์ไม่ได้ (ไม่มีเบอร์เก็บไว้) → เตือน ไม่บล็อก
     const weakMatches = [
-      ...leads.filter((l) => !phoneHit(l.phone, l.mobile)).map((l) => shape({
+      ...leads.filter((l) => !phoneHit(l.phone, l.mobile, ...(storedOf.get(l.id) ?? []))).map((l) => shape({
         source: 'customer_lead', id: l.id, displayName: l.name, agencyId: l.agencyId, agencyName: l.agencyName,
         owners: (l.ownerIds ?? []).map((id) => empName.get(id) ?? '').filter(Boolean),
         claimedAt: l.createdAt, strong: false,
@@ -975,6 +1027,104 @@ export class CustomerLeadService {
   private async assertLeadAccess(id: string, user?: EditUser) {
     if (await this.canEditLead(id, user)) return;
     throw new ForbiddenException('You can only edit leads owned by you or your team');
+  }
+
+  // ── Further phone numbers (owner, 2026-12-15, #11) ──────────────────────────────────────────
+  // One row per number in `customer_phones` (customer-phones.rules.ts). The customer's own Telephone
+  // and Mobile are not touched here, and editing those deletes nothing here. Whoever may edit the
+  // customer may change these (assertLeadAccess, the rule of PATCH /customer-leads/:id); each change is
+  // one History row on the customer that names the kind of number, never its digits.
+
+  async addPhone(id: string, body: unknown, user?: EditUser) {
+    await this.assertLeadAccess(id, user);
+    const read = readPhoneInput(body);
+    if ('error' in read) throw new BadRequestException(read.error);
+    const p = read.ok as PhoneInput;
+    const lead = await this.leadForPhones(id);
+    await this.refuseTakenNumber(id, lead, p.normalized);
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        if (p.isPrimary) await tx.customerPhone.updateMany({ where: { customerLeadId: id, isPrimary: true }, data: { isPrimary: false } });
+        await tx.customerPhone.create({
+          data: {
+            customerLeadId: id, number: p.number, normalized: p.normalized, kind: p.kind, label: p.label,
+            isPrimary: p.isPrimary, source: 'manual', createdById: user?.id ?? null,
+          },
+        });
+      });
+    } catch (e) {
+      throw phoneWriteError(e);
+    }
+    this.logPhoneChange(user?.id, id, lead.name, phoneChangeNote('added', p.kind));
+    return { phones: await this.phonesOf(id) };
+  }
+
+  async updatePhone(id: string, phoneId: string, body: unknown, user?: EditUser) {
+    await this.assertLeadAccess(id, user);
+    const read = readPhoneInput(body, true);
+    if ('error' in read) throw new BadRequestException(read.error);
+    const p = read.ok;
+    const row = await this.prisma.customerPhone.findFirst({ where: { id: phoneId, customerLeadId: id } });
+    if (!row) throw new NotFoundException(NOT_THIS_CUSTOMERS_NUMBER);
+    const lead = await this.leadForPhones(id);
+    const data: Prisma.CustomerPhoneUpdateInput = {};
+    if (p.number !== undefined && p.number !== row.number) {
+      if (p.normalized !== row.normalized) await this.refuseTakenNumber(id, lead, p.normalized!, row.id);
+      data.number = p.number;
+      data.normalized = p.normalized;
+    }
+    if (p.kind !== undefined && p.kind !== row.kind) data.kind = p.kind;
+    if (p.label !== undefined && p.label !== row.label) data.label = p.label;
+    if (p.isPrimary !== undefined && p.isPrimary !== row.isPrimary) data.isPrimary = p.isPrimary;
+    if (!Object.keys(data).length) return { phones: await this.phonesOf(id) };
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        if (data.isPrimary === true) {
+          await tx.customerPhone.updateMany({ where: { customerLeadId: id, isPrimary: true, id: { not: row.id } }, data: { isPrimary: false } });
+        }
+        await tx.customerPhone.update({ where: { id: row.id }, data });
+      });
+    } catch (e) {
+      throw phoneWriteError(e);
+    }
+    const onlyPrimary = Object.keys(data).length === 1 && data.isPrimary === true;
+    this.logPhoneChange(user?.id, id, lead.name, phoneChangeNote(onlyPrimary ? 'primary' : 'edited', String(data.kind ?? row.kind)));
+    return { phones: await this.phonesOf(id) };
+  }
+
+  async removePhone(id: string, phoneId: string, user?: EditUser) {
+    await this.assertLeadAccess(id, user);
+    const row = await this.prisma.customerPhone.findFirst({ where: { id: phoneId, customerLeadId: id }, select: { id: true, kind: true } });
+    if (!row) throw new NotFoundException(NOT_THIS_CUSTOMERS_NUMBER);
+    const lead = await this.leadForPhones(id);
+    await this.prisma.customerPhone.delete({ where: { id: row.id } });
+    this.logPhoneChange(user?.id, id, lead.name, phoneChangeNote('removed', row.kind));
+    return { phones: await this.phonesOf(id) };
+  }
+
+  private async leadForPhones(id: string) {
+    const lead = await this.prisma.customerLead.findUnique({ where: { id }, select: { name: true, phone: true, mobile: true } });
+    if (!lead) throw new NotFoundException('Lead not found');
+    return lead;
+  }
+
+  /** A number the customer already has: as Telephone or Mobile, or as another of these. */
+  private async refuseTakenNumber(id: string, lead: { phone: string | null; mobile: string | null }, normalized: string, exceptId?: string) {
+    const own = ownFieldOf(lead, normalized);
+    if (own) throw new ConflictException(`This number is already the customer's ${own}`);
+    const other = await this.prisma.customerPhone.findFirst({
+      where: { customerLeadId: id, normalized, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true },
+    });
+    if (other) throw new ConflictException(NUMBER_ALREADY_STORED);
+  }
+
+  /** The Phones section after a change. Empty when they cannot be read back (the change itself was made). */
+  private async phonesOf(id: string): Promise<StoredPhone[]> {
+    return (await readStoredPhones(this.prisma, [id], (e) => this.logger?.warn(`Customer ${id}: further numbers not read back: ${describeError(e)}`)))?.get(id) ?? [];
+  }
+
+  private logPhoneChange(userId: string | undefined, id: string, name: string, note: string) {
+    recordAudit(this.audit, userId, 'update', 'customer_lead', id, { changes: ['phones'], after: { name }, note });
   }
 
   /**
@@ -1565,6 +1715,14 @@ export class CustomerLeadService {
     });
     return { imported };
   }
+}
+
+const NOT_THIS_CUSTOMERS_NUMBER = 'That number is not one of this customer\'s';
+const NUMBER_ALREADY_STORED = 'This number is already one of the customer\'s numbers';
+
+/** Two saves of the same number at once: the unique (customer, number) index refuses the second. */
+function phoneWriteError(e: unknown): unknown {
+  return (e as { code?: string } | null)?.code === 'P2002' ? new ConflictException(NUMBER_ALREADY_STORED) : e;
 }
 
 /** History entity for a request to re-register a customer who matches another owner's. */

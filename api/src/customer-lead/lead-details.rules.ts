@@ -59,16 +59,19 @@ const phoneKey = (v: string) => v.replace(/\D/g, '').replace(/^0+/, '').slice(-9
 /**
  * The phones and emails found elsewhere for a customer whose own are blank, first source first and
  * each value once: the Facebook lead form, then respond.io, then WhatsApp. Only the kinds asked for:
- * a phone when Telephone and Mobile are both blank, an email when Email is.
+ * a phone when Telephone and Mobile are both blank, an email when Email is. `known`: the customer's
+ * further numbers (#11), their own already, so never found "elsewhere" again.
  */
 export function contactFallbacksOf(x: {
   need: { phone: boolean; email: boolean };
   forms: Array<{ answers: unknown; platform?: string | null }>;
   respondIo?: Array<{ phone?: string | null; email?: string | null }>;
   waIds?: string[];
+  known?: string[];
 }): ContactFallback[] {
   const out: ContactFallback[] = [];
   const seen = new Set<string>();
+  for (const k of x.known ?? []) { const key = phoneKey(text(k)); if (key) seen.add(`phone:${key}`); }
   const add = (kind: 'phone' | 'email', raw: string | null | undefined, from: string) => {
     const value = text(raw);
     if (!value || !x.need[kind]) return;

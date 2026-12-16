@@ -6,6 +6,7 @@ import { describeError } from '../common/swallow';
 import { markFirstContact } from '../online-sale/first-contact';
 import { OnlineArrival } from '../online-sale/online-arrival';
 import { CustomerIndex, buildIndex, emailKey, phoneKeysOf } from '../integrations/zoho/zoho-import.rules';
+import { readAllPhoneKeys } from '../customer-lead/customer-phones.store';
 import { RespondIoAuthError, RespondIoClient, RespondIoRefusedError } from './respondio.client';
 import { ContactRow, MessageRow, epoch, readContact, readMessage } from './respondio-record.rules';
 import {
@@ -243,8 +244,17 @@ export class RespondIoSyncService {
 
   // ─── joining contacts to customers ───────────────────────────────────────────────────────────
 
-  private async customerIndex(db: Pick<PrismaService, 'customerLead'>): Promise<CustomerIndex> {
-    return buildIndex(await db.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true, externalRecordId: true } }));
+  /**
+   * `stored`: the customers' further numbers (#11). Read OUTSIDE the transaction below, on purpose: a
+   * failed read inside it would abort the whole transaction, and the further numbers are a help to the
+   * matching, never a reason for it to stop. A number stored in the seconds between is found next run.
+   */
+  private async customerIndex(db: Pick<PrismaService, 'customerLead'>, stored: { customerLeadId: string; normalized: string }[] = []): Promise<CustomerIndex> {
+    return buildIndex(await db.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true, externalRecordId: true } }), stored);
+  }
+
+  private storedPhoneKeys() {
+    return readAllPhoneKeys(this.prisma, (e) => this.logger.warn(`respond.io: further numbers not read: ${describeError(e)}`));
   }
 
   /** Numbers and addresses that are not a customer's: agencies, their staff, our own people. */
@@ -287,7 +297,8 @@ export class RespondIoSyncService {
     const wroteOn = await this.facts(contacts.filter((c) => asLead(c) && mayBeMail(c)).map((c) => c.id));
     const mayCreate = (c: ContactRow & { read: boolean }) => asLead(c) && !isUnsortedMail(c, wroteOn.get(c.id));
 
-    const first = await this.customerIndex(this.prisma);
+    const stored = await this.storedPhoneKeys();
+    const first = await this.customerIndex(this.prisma, stored);
     const todo = contacts.filter((c) => {
       const m = matchContact(c, first);
       if ('customerId' in m) return true;
@@ -304,7 +315,7 @@ export class RespondIoSyncService {
         const n = { joined: 0, created: 0, made: [] as string[] };
         await tx.$executeRawUnsafe(SETTLE_LOCK);
         const taken = new Set((await tx.respondIoContactLink.findMany({ where: { respondIoContactId: { in: batch.map((c) => c.id) } }, select: { respondIoContactId: true } })).map((l) => l.respondIoContactId));
-        const idx = await this.customerIndex(tx as never);
+        const idx = await this.customerIndex(tx as never, stored);
         for (const c of batch) {
           if (taken.has(c.id)) continue;
           const m = matchContact(c, idx);

@@ -134,7 +134,8 @@ describe('#10 the phone, email and country found elsewhere, for a whole page', (
   it('nothing is asked when every lead has its phone, email and nationality; nothing is ever written', async () => {
     const { prisma, asked } = fakeDb(rows);
     await readLeadGaps(prisma, [lead('d', { mobile: '1', email: 'd@x.co', nationality: 'Lao' })]);
-    expect(asked).toHaveLength(0);
+    // only their further numbers (#11, customer-phones.spec.ts): a lead with a Telephone may have more
+    expect(asked.map((a) => a.table)).toEqual(['customerPhone']);
     const all = fakeDb(rows);
     await readLeadGaps(all.prisma, [lead('a'), lead('b')]);
     expect(all.asked.every((a) => a.op.startsWith('find'))).toBe(true);
