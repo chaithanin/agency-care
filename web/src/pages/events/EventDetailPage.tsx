@@ -5,6 +5,7 @@ import {
 } from '@mui/material';
 import { ev, evErr, fmtDate, type AdminEvent, type DrillRow } from '../../api/events';
 import { useAuth } from '../../auth/AuthContext';
+import { EVENTS_ORIGIN } from '../../utils/eventsHost';
 import EventFormDialog from './EventFormDialog';
 import { STATUS_COLOR, canManageEvents } from './EventsAdminPage';
 
@@ -43,7 +44,7 @@ export default function EventDetailPage() {
         </Stack>
       </Stack>
       {err && <Alert severity="error" onClose={() => setErr('')} sx={{ mb: 1 }}>{err}</Alert>}
-      {e.status === 'draft' && <Alert severity="info" sx={{ mb: 1 }}>Draft — not on the public page yet: {window.location.origin}/events/{e.slug}</Alert>}
+      {e.status === 'draft' && <Alert severity="info" sx={{ mb: 1 }}>Draft — not on the public page yet: {EVENTS_ORIGIN}/events/{e.slug}</Alert>}
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ mb: 2 }}>{tabs.map((t) => <Tab key={t} label={t} />)}</Tabs>
       {name === 'Overview' && <Overview id={id} />}
       {name === 'Registrations' && <Registrations id={id} />}

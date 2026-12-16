@@ -44,6 +44,7 @@ const VisitDetailPage = lazy(() => import('./pages/VisitDetailPage'));
 const RecordChatPage = lazy(() => import('./pages/RecordChatPage'));
 const VisitsPage = lazy(() => import('./pages/VisitsPage'));
 import FoldedRoute from './components/FoldedRoute';
+import { isPublicEventsPath } from './utils/eventsHost';
 const SchedulingPage = lazy(() => import('./pages/SchedulingPage'));
 const MyDayPage = lazy(() => import('./pages/MyDayPage'));
 const SellerPerformancePage = lazy(() => import('./pages/SellerPerformancePage'));
@@ -173,7 +174,6 @@ const EventsAdminPage = lazy(() => import('./pages/events/EventsAdminPage'));
 const EventDetailPage = lazy(() => import('./pages/events/EventDetailPage'));
 const CheckinPage = lazy(() => import('./pages/events/CheckinPage'));
 const CheckinHomePage = lazy(() => import('./pages/events/CheckinHomePage'));
-const isPublicEventsPath = (p: string) => p === '/events' || p.startsWith('/events/') || p === '/my-tickets';
 
 function Splash() {
   return (
@@ -207,11 +207,13 @@ export default function App() {
     );
   }
 
-  if (isPublicEventsPath(window.location.pathname)) {
+  if (isPublicEventsPath(window.location.pathname, window.location.hostname)) {
     return (
       <AppThemeProvider>
         <Suspense fallback={<Splash />}>
           <Routes>
+            {/* event.chaithanin.com itself: the open event, or the list when there are several */}
+            <Route path="/" element={<PublicEventsPage frontDoor />} />
             <Route path="/events" element={<PublicEventsPage />} />
             <Route path="/events/:slug" element={<PublicEventPage />} />
             <Route path="/my-tickets" element={<MyTicketsPage />} />

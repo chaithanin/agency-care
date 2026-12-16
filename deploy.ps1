@@ -284,12 +284,23 @@ $ENV_VARS += ",GEMINI_RELAY_URL=https://gemini-relay-1027220843311.asia-southeas
 # deploy without them turned the module off and dropped the ticket key. See docs/EVENTS_MODULE.md.
 #   EVENTS_ENABLED=1            the module on: evt_* tables made at startup (idempotent), /api/events,
 #                               the public pages, the delivery/reminder jobs and the LINE branch.
-#   EVENTS_PUBLIC_URL           the address put in links and QR codes sent to guests. The run.app address
-#                               until event.chaithanin.com is mapped (the code's default once it is).
+#   EVENTS_PUBLIC_URL           the address put in links and QR codes sent to guests: event.chaithanin.com
+#                               (owner, 2026-12-16). It needs its DNS record and certificate, so it is asked
+#                               first; when it does not answer over HTTPS, guests get the run.app address,
+#                               which always works, instead of a link that does not open.
 #   EVENTS_LINE_DAILY_BUDGET    the most Events LINE messages sent in a day. Events LINE messages also
 #                               obey the Notification Center switch events_line, which is OFF by default.
 $ENV_VARS += ",EVENTS_ENABLED=1"
-$ENV_VARS += ",EVENTS_PUBLIC_URL=https://agency-care-oohrdxzlwq-df.a.run.app"
+$EVENTS_URL = "https://event.chaithanin.com"
+try {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  $null = Invoke-WebRequest -Uri "$EVENTS_URL/api/health" -UseBasicParsing -TimeoutSec 20
+  Write-Host "==> Events links use $EVENTS_URL" -ForegroundColor Cyan
+} catch {
+  Write-Host "==> WARNING: $EVENTS_URL does not answer ($($_.Exception.Message)). Events links use the run.app address." -ForegroundColor Yellow
+  $EVENTS_URL = "https://agency-care-oohrdxzlwq-df.a.run.app"
+}
+$ENV_VARS += ",EVENTS_PUBLIC_URL=$EVENTS_URL"
 $ENV_VARS += ",EVENTS_LINE_DAILY_BUDGET=1000"
 
 # ---------------------------------------------------------------------------------------------

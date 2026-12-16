@@ -5,6 +5,14 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Events at event.chaithanin.com
+
+- The owner asked for the public event page to open at `event.chaithanin.com` instead of the run.app address (16 Dec 2026).
+- **Links and QR images sent to guests** use the new address. `deploy.ps1` asks it first; while it does not answer over HTTPS, they keep the run.app address.
+- **Opened with no path**, it goes straight to the event open for registration, or to the list when several are open. Before, the front door was the staff sign-in page.
+- Links sent earlier keep working. On `agency.chaithanin.com` and the run.app address nothing changes.
+- It needs a DNS record and a certificate: see `docs/EVENTS_MODULE.md`. No schema change.
+
 ## Unreleased — From and To on every list page that lacked them, with project and seller where they fit (#40)
 
 - A manager asked for "From–to date search on every page; filter by project or seller". The owner chose every list page that lacks one (16 Dec 2026). Pages that already had dates (Leads, Customers, Visits, Plans, Agency Report, Seller Performance, Meeting Log, Booking › Sold and others) are unchanged.
