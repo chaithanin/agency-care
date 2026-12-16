@@ -10,13 +10,17 @@ import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import { paymentsApi, type OutstandingDeal } from '../api/payments';
 import { errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { useIsManagement } from '../auth/managementAccess';
 import DealPaymentsPanel from '../components/DealPaymentsPanel';
 import EmptyState from '../components/EmptyState';
+import FromToDates from '../components/FromToDates';
+import PeopleFilterSelect from '../components/PeopleFilterSelect';
 import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate, formatMoney } from '../utils/format';
+import { NO_DATES, byPeople, chosenDates, datesApply, onDates, peopleOf, projectsOf, type FromTo } from '../utils/listFilters';
 import { statusColor, statusLabel } from '../utils/status';
 
 // Phase 2 — Payments: every deal that still owes money, worst first. Opening one shows the same
@@ -44,7 +48,21 @@ export default function PaymentsPage() {
   const [q, setQ] = useState(params.get('q') ?? '');
   const [status, setStatus] = useState(params.get('status') ?? '');
   const [openDeal, setOpenDeal] = useState<string | null>(params.get('deal'));
-  const pg = usePagination(rows, 'payments');
+  // #40: the next due day From–To, a project and, for management, the sellers. Every deal with a
+  // schedule is already here, so they narrow in the browser; empty, they narrow nothing.
+  const management = useIsManagement();
+  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const [project, setProject] = useState('');
+  const [sellers, setSellers] = useState<string[]>([]);
+  const range = useMemo(() => chosenDates(dates), [dates]);
+  const projects = useMemo(() => projectsOf(rows, (r) => r.projectName), [rows]);
+  const sellerOptions = useMemo(() => peopleOf(rows, (r) => ({ id: r.sellerId, name: r.sellerName })), [rows]);
+  const shown = useMemo(() => rows.filter((r) => onDates(r.nextDue?.dueDate, range)
+    && (!project || r.projectName === project)
+    && byPeople(r.sellerId, management ? sellers : [])), [rows, range, project, sellers, management]);
+  const narrowed = datesApply(range) || !!project || (management && sellers.length > 0);
+  const clearNarrowing = () => { setDates(NO_DATES); setProject(''); setSellers([]); pg.setPage(0); };
+  const pg = usePagination(shown, 'payments');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -69,7 +87,7 @@ export default function PaymentsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, status, openDeal]);
 
-  const totals = useMemo(() => rows.reduce(
+  const totals = useMemo(() => shown.reduce(
     (a, r) => ({
       total: a.total + r.total,
       paid: a.paid + r.paid,
@@ -77,7 +95,7 @@ export default function PaymentsPage() {
       overdue: a.overdue + r.overdue,
     }),
     { total: 0, paid: 0, outstanding: 0, overdue: 0 },
-  ), [rows]);
+  ), [shown]);
 
   return (
     <Box>
@@ -113,6 +131,24 @@ export default function PaymentsPage() {
           <MenuItem value="">All</MenuItem>
           {STATUSES.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
         </TextField>
+        <TextField
+          select size="small" label="Project" value={project}
+          onChange={(e) => { setProject(e.target.value); pg.setPage(0); }}
+          sx={{ minWidth: 160 }}
+        >
+          <MenuItem value="">All</MenuItem>
+          {projects.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+        </TextField>
+        {management && (
+          <PeopleFilterSelect label="Seller" allLabel="All sellers" noun="seller" people={sellerOptions}
+            value={sellers} onChange={(v) => { setSellers(v); pg.setPage(0); }} />
+        )}
+      </Stack>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+        <FromToDates what="Next due" value={dates} onChange={(v) => { setDates(v); pg.setPage(0); }} backwards={range === 'backwards'} />
+        {narrowed && !loading && (
+          <Typography variant="body2" color="text.secondary" role="status">{shown.length} of {rows.length} deals</Typography>
+        )}
       </Stack>
 
       {error ? (
@@ -121,6 +157,9 @@ export default function PaymentsPage() {
         <TableSkeletonBlock rows={6} />
       ) : !rows.length ? (
         <EmptyState title="No payment schedules yet" message="A deal appears here once it has a payment schedule." />
+      ) : !shown.length ? (
+        <EmptyState title="No deal matches these filters" message="Nothing is due on these dates, or for this project or seller."
+          onCreate={clearNarrowing} createLabel="Clear the filters" />
       ) : (
         <Paper variant="outlined">
           <Table size="small">

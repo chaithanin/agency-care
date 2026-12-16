@@ -24,6 +24,7 @@ import PendingAttachments, { uploadPending } from '../components/PendingAttachme
 import { toast } from '../components/toast';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
+import FromToDates from '../components/FromToDates';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
@@ -34,6 +35,7 @@ import { materialPresetFrom, type MaterialPreset } from '../utils/onboardingAgen
 import StaffName from '../components/StaffName';
 import AgencyRequestTaskLine from '../components/AgencyRequestTaskLine';
 import { RequestActivitySection } from '../components/agency/RequestActivity';
+import { NO_DATES, chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
 
 /**
  * Marketing Material Requests - the third tab of Agency Requests (2026-11-18).
@@ -66,10 +68,14 @@ export default function MaterialRequestsPanel() {
   );
   const shown = filter(rows);
   const pg = usePagination(shown, 'material-requests');
+  // #40: the day a request was made, From–To. The list is the newest 500, so the server narrows it.
+  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const range = chosenDates(dates);
+  const daysKey = JSON.stringify(datesParams(range));
 
   const load = () => {
     setLoading(true);
-    return materialRequestsApi.list()
+    return materialRequestsApi.list(JSON.parse(daysKey))
       .then((r) => { setRows(r); setLoadErr(null); })
       .catch((e) => setLoadErr(errMsg(e)))
       .finally(() => setLoading(false));
@@ -77,7 +83,8 @@ export default function MaterialRequestsPanel() {
   // A request that cannot be opened leaves the address, so clicking its row again is a change
   // of address and tries again.
   const openDetail = (id: string) => materialRequestsApi.get(id).then(setDetail).catch((e) => { toast.error(errMsg(e)); nav(pathForTab('materials')); });
-  useEffect(() => { load(); materialRequestsApi.options().then(setOptions).catch(() => {}); }, []);
+  useEffect(() => { materialRequestsApi.options().then(setOptions).catch(() => {}); }, []);
+  useEffect(() => { load(); }, [daysKey]);
   useEffect(() => { if (routeId) openDetail(routeId); }, [routeId]);
   useEffect(() => {
     const ask = materialPresetFrom(location.search, location.state);
@@ -101,6 +108,7 @@ export default function MaterialRequestsPanel() {
     <Box>
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
         <SearchField value={query} onChange={setQuery} placeholder="Search request no., agency, item or stage" width={340} />
+        <FromToDates what="Made" value={dates} onChange={setDates} backwards={range === 'backwards'} />
         {searching && <Typography variant="caption" color="text.secondary">{shown.length} of {rows.length}</Typography>}
         <Box flexGrow={1} />
         <Button variant="contained" startIcon={<AddIcon />} onClick={openNew}>New Request</Button>
@@ -116,9 +124,13 @@ export default function MaterialRequestsPanel() {
               {loading && rows.length === 0 && <TableSkeleton rows={5} cols={COLS.length} />}
               {!loading && rows.length === 0 && (
                 <TableRow><TableCell colSpan={COLS.length} sx={{ p: 0 }}>
-                  <EmptyState icon={<Inventory2Icon />} title="No marketing material requests yet"
-                    message="Create a request when an agency asks for leaflets, gifts or other materials."
-                    onCreate={openNew} createLabel="New Request" />
+                  {datesApply(range)
+                    ? <EmptyState icon={<Inventory2Icon />} title="No marketing material requests on these dates"
+                        message="None was made between these dates. Choose other dates or clear them."
+                        onCreate={() => setDates(NO_DATES)} createLabel="Clear the dates" />
+                    : <EmptyState icon={<Inventory2Icon />} title="No marketing material requests yet"
+                        message="Create a request when an agency asks for leaflets, gifts or other materials."
+                        onCreate={openNew} createLabel="New Request" />}
                 </TableCell></TableRow>
               )}
               {!loading && rows.length > 0 && shown.length === 0 && (

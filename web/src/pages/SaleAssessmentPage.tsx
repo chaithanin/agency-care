@@ -26,10 +26,14 @@ import { useAuth } from '../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import Attachments from '../components/Attachments';
 import EmptyState from '../components/EmptyState';
+import FromToDates from '../components/FromToDates';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import PeopleFilterSelect from '../components/PeopleFilterSelect';
 import { TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatDateTime } from '../utils/format';
+import { NO_DATES, chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
+import type { PersonOption } from '../utils/peopleFilter';
 
 type SubjectType = 'customer' | 'agency';
 
@@ -127,13 +131,26 @@ export default function SaleAssessmentPage() {
   const [reviewing, setReviewing] = useState<Assessment | null>(null);
   const [reviewNote, setReviewNote] = useState('');
 
+  // #40: the day it was assessed, From–To, and for a reviewer the sellers who wrote it. The list is
+  // the newest 500, so both are asked of the server, and the totals above count what they leave.
+  // A seller has no Seller filter: they only ever see their own.
+  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const [sellers, setSellers] = useState<string[]>([]);
+  const [people, setPeople] = useState<PersonOption[]>([]);
+  const range = chosenDates(dates);
+  const filterKey = JSON.stringify({ ...datesParams(range), ...(isReviewer && sellers.length ? { saleOwnerId: sellers.join(',') } : {}) });
+  useEffect(() => {
+    if (!isReviewer) return;
+    api.get<PersonOption[]>('/users/options').then((r) => setPeople(r.data ?? [])).catch(() => setPeople([]));
+  }, [isReviewer]);
+
   const load = useCallback(() => {
     setLoading(true); setError('');
-    api.get<{ rows: Assessment[]; totals: typeof totals }>('/sale-assessments')
+    api.get<{ rows: Assessment[]; totals: typeof totals }>('/sale-assessments', { params: JSON.parse(filterKey) })
       .then((r) => { setRows(r.data.rows ?? []); setTotals(r.data.totals ?? null); })
       .catch((e) => setError(errMsg(e)))
       .finally(() => setLoading(false));
-  }, []);
+  }, [filterKey]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -439,10 +456,23 @@ export default function SaleAssessmentPage() {
             <Typography fontWeight={700} fontSize={13} mb={1}>
               {isReviewer ? 'All assessments' : 'My assessments'}
             </Typography>
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mb={1.5}>
+              <FromToDates what="Assessed" value={dates} onChange={setDates} backwards={range === 'backwards'} />
+              {isReviewer && (
+                <PeopleFilterSelect label="Seller" allLabel="All sellers" noun="seller" people={people}
+                  value={sellers} onChange={setSellers} />
+              )}
+            </Stack>
             {error ? (
               <LoadError what="assessments" error={error} onRetry={load} />
             ) : loading ? (
               <Table size="small"><TableBody><TableSkeleton rows={4} cols={7} /></TableBody></Table>
+            ) : rows.length === 0 && (datesApply(range) || sellers.length > 0) ? (
+              <EmptyState
+                title="No assessment on these dates or by these sellers"
+                message="Choose other dates or sellers, or clear them."
+                onCreate={() => { setDates(NO_DATES); setSellers([]); }} createLabel="Clear the filters"
+              />
             ) : rows.length === 0 ? (
               <EmptyState
                 title="Nothing assessed yet"

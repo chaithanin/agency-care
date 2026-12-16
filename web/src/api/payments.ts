@@ -93,6 +93,9 @@ export interface OutstandingDeal {
   dealName?: string | null;
   customerName?: string | null;
   projectName?: string | null;
+  /** The deal's seller (a user id) and their name, for the Seller filter. */
+  sellerId?: string | null;
+  sellerName?: string | null;
   stage: string;
   total: number;
   paid: number;

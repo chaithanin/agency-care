@@ -42,7 +42,8 @@ describe('every endpoint of the workflow now has a caller', () => {
     // all three lists in one read, for the numbers on the tabs - through the combined list since
     // 2026-12-10, which gives every row who asked, who must answer, its age and urgency, and keeps
     // the queue's rule: the agencies in the caller's sight
-    expect(PAGE).toContain("agencyRequestsApi.list({ kind: 'approval', status: 'all' })");
+    // (#40, 2026-12-16: with the From–To chosen above the tabs, sent along when there are any)
+    expect(PAGE).toContain("agencyRequestsApi.list({ kind: 'approval', status: 'all', ...JSON.parse(daysKey) })");
     const svc = fs.readFileSync(api('agency-requests', 'agency-requests.service.ts'), 'utf8');
     expect(svc).toContain("and.push({ OR: [{ id: { in: [...viewer.agencyIds] } }");
   });

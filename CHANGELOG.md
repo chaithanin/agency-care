@@ -5,6 +5,27 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — From and To on every list page that lacked them, with project and seller where they fit (#40)
+
+- A manager asked for "From–to date search on every page; filter by project or seller". The owner chose every list page that lacks one (16 Dec 2026). Pages that already had dates (Leads, Customers, Visits, Plans, Agency Report, Seller Performance, Meeting Log, Booking › Sold and others) are unchanged.
+- **The same two boxes everywhere**, From and To, the ones on Agencies → Scores. They start empty and the page reads as before until a date is picked. Either can be left open. A From after a To says so and narrows nothing. Days are Bangkok days.
+- **Added:**
+  - **Payments:** the day the next payment is due, project, and for managers and admins the seller. The totals add up the deals shown.
+  - **Deposit Tracking:** the deposit date, and for managers and admins the sales rep.
+  - **Leads Registration Report:** the day a lead was registered, and for managers and admins the owner. The figures count the same leads.
+  - **Help Requests** and **Complaint Management:** the day a request was made. The counters above follow the dates.
+  - **Agency Requests:** Marketing Materials and General Request Support, the day a request was made. **Agency Approvals**, the day it was sent.
+  - **Agency Transfers:** the day it was requested, now also shown on each row.
+  - **Sale Assessment:** the day it was made, and for managers and admins one or more sellers.
+  - **Promotions:** a project, and the days a promotion runs. One with no end date runs every day from its start.
+  - **Company News:** the day an announcement was published.
+  - **Booking › All Deals:** a project, and for management one or more sellers. The stage counts follow.
+- **Who sees what is unchanged.** A seller filter is offered to management only. The server adds it on top of its own rule, so a seller still sees only their own deals, requests and leads.
+- Lists that the server cuts off (the newest 100, 200 or 500) ask the server for the dates, so older rows are reached. A day that does not exist, or a range that runs backwards, is refused with a message (400).
+- **Changed:** on Promotions, a promotion with no end date now counts as running on the days asked for. Before, the server's `from` left it out; no page sent `from` until now.
+- New query parameters, all optional: `from`/`to` on `GET /help-requests`, `/help-requests/dashboard`, `/material-requests` and `/agency-transfers`; `project` and `sellers` on `GET /bookings` and `/bookings/summary`; `saleOwnerId` on `GET /sale-assessments` takes a comma list. `GET /deal-payments` (the Payments list) also returns each deal's `sellerId` and `sellerName`.
+- No schema change.
+
 ## Unreleased — Fixes from the 15 Dec feedback: the AI plan month, a seller shown as an id, files on a new promotion, a Booking System button
 
 - **Assignments → Generate New AI Plan** offered month `2026-13` in December: the default was this month + 2 with no roll into the next year, and the dialog accepted month 13. It now offers next month (`2027-01` in December) and asks for a month from 01 to 12. The API also refuses month 13: before, a plan was saved as "2026-13" while quietly holding this month's days.

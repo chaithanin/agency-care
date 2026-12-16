@@ -25,9 +25,12 @@ import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import {
-  BookingListFilter, UnitRow, bookedMoveWhere, bookedOn, bookingListWhere, bookingPageSightWhere, bookingPrice, bookingUnits,
-  newestBookedFirst, pickedUnitIds, viewingDateOf, viewingDay,
+  BookingListFilter, BookingProject, UnitRow, andAlso, bookedMoveWhere, bookedOn, bookingListWhere, bookingPageSightWhere, bookingPrice,
+  bookingUnits, idList, newestBookedFirst, pickedUnitIds, viewingDateOf, viewingDay,
 } from './booking-list.rules';
+
+/** What the Booking tab sends: the filter, with the project by name and the sellers as a comma list (#40). */
+type BookingListQuery = Omit<BookingListFilter, 'project' | 'sellerIds'> & { project?: string; sellers?: string };
 import { UnitHoldService } from '../deals/unit-hold.service';
 import {
   AVAILABLE_STATUS, BOOKED_STATUS, STATUS_LADDER, UNIT_JUST_TAKEN, cancelReleaseWhere, feedStatusOf, feedUnitWrite,
@@ -145,15 +148,35 @@ export class BookingService {
     return setting?.startDate ?? null;
   }
 
-  async list(user: RequestUser, params: BookingListFilter) {
+  /**
+   * The Booking tab's query as the list's filter (#40): the sellers' ids out of their comma list, and
+   * the project named with the ids that also stand for it. Read only when a project is asked for.
+   */
+  private async listFilter(q: BookingListQuery): Promise<BookingListFilter> {
+    const { project: name, sellers, ...rest } = q;
+    const sellerIds = idList(sellers);
+    return { ...rest, ...(sellerIds.length ? { sellerIds } : {}), ...(name?.trim() ? { project: await this.projectNamed(name) } : {}) };
+  }
+
+  private async projectNamed(raw: string): Promise<BookingProject> {
+    const name = raw.trim().slice(0, 200);
+    const [projects, units] = await Promise.all([
+      this.prisma.project.findMany({ where: { name: { equals: name, mode: 'insensitive' } }, select: { id: true } }),
+      this.prisma.unit.findMany({ where: { project: { equals: name, mode: 'insensitive' } }, select: { id: true } }),
+    ]);
+    return { name, projectIds: projects.map((p) => p.id), unitIds: units.map((u) => u.id) };
+  }
+
+  async list(user: RequestUser, params: BookingListQuery) {
     // Booking กับ Deal คือตารางเดียวกัน — ต้อง sync ตัวกรองให้ตรงกับหน้า Deals
     // ไม่งั้น /bookings โชว์ legacy/ที่ถูกลบ/ก่อนวันเริ่ม ในขณะที่ /deals ไม่โชว์
     // The same definition the stage chips count with — see bookingListWhere.
-    const where = bookingListWhere(params, await this.startDate());
+    const where = bookingListWhere(await this.listFilter(params), await this.startDate());
     // The deals this person is on (booking-list.rules.ts `bookingPageSightWhere`): the route lets the
     // sales team in since 2026-12-15, so this is the check that keeps a seller to their own deals.
+    // Added beside the project's condition, never in place of it.
     const inSight = await this.bookingsInSight(user);
-    if (inSight) where.AND = [inSight];
+    if (inSight) andAlso(where, inSight);
     // Capped, and it says so: it was a silent 500. The newest entered are read, then shown newest
     // booked first.
     const read = applyCap(
@@ -665,10 +688,12 @@ export class BookingService {
    * chip disagreed with the list under it. Now it counts the list's own deals, in the dates chosen;
    * only the stage is left open, since that is what it splits by.
    */
-  async summary(user: RequestUser, params: Omit<BookingListFilter, 'status'> = {}) {
-    const where = bookingListWhere({ from: params.from, to: params.to, viewedFrom: params.viewedFrom, viewedTo: params.viewedTo }, await this.startDate());
+  async summary(user: RequestUser, params: Omit<BookingListQuery, 'status'> = {}) {
+    const where = bookingListWhere(await this.listFilter({
+      from: params.from, to: params.to, viewedFrom: params.viewedFrom, viewedTo: params.viewedTo, project: params.project, sellers: params.sellers,
+    }), await this.startDate());
     const inSight = await this.bookingsInSight(user);
-    if (inSight) where.AND = [inSight];
+    if (inSight) andAlso(where, inSight);
     const grouped = await this.prisma.booking.groupBy({ by: ['status'], where, _count: { _all: true } });
     const map: Record<string, number> = {};
     for (const g of grouped) map[g.status] = g._count._all;

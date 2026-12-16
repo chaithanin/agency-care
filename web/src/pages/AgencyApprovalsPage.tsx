@@ -14,6 +14,7 @@ import { agencyRequestsApi, type UnifiedRequest } from '../api/agencyRequests';
 import { useAuth } from '../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import EmptyState from '../components/EmptyState';
+import FromToDates from '../components/FromToDates';
 import LoadError from '../components/LoadError';
 import ReasonDialog from '../components/ReasonDialog';
 import { TableSkeleton } from '../components/Skeletons';
@@ -22,6 +23,7 @@ import { toast } from '../components/toast';
 import { AgeCell, AnswerCell, AskedByCell, UrgencyCell } from '../components/agency/RequestCells';
 import { RequestActivityDrawer } from '../components/agency/RequestActivity';
 import { pathForTab, stageColor } from '../utils/agencyRequests';
+import { NO_DATES, chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
 
 /**
  * Agencies waiting for management sign-off - the Agency Approvals tab of Agency Requests (owner,
@@ -82,12 +84,17 @@ export default function AgencyApprovalsPage() {
   // All three lists in one read, for the numbers on the tabs. Only the latest load is shown:
   // Refresh pressed twice must not end on the older answer.
   const latest = useRef(0);
+  // #40: the day each agency was sent for approval, From–To. The server dates it and narrows it, so
+  // the numbers on the tabs count the same dates as the list.
+  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const range = chosenDates(dates);
+  const daysKey = JSON.stringify(datesParams(range));
   const load = useCallback(() => {
     const run = ++latest.current;
-    agencyRequestsApi.list({ kind: 'approval', status: 'all' })
+    agencyRequestsApi.list({ kind: 'approval', status: 'all', ...JSON.parse(daysKey) })
       .then((d) => { if (run === latest.current) { setRows(d.rows); setLoadError(''); } })
       .catch((e) => { if (run === latest.current) { setRows((r) => r ?? []); setLoadError(errMsg(e)); } });
-  }, []);
+  }, [daysKey]);
   useEffect(load, [load]);
 
   const queue = (status: ApprovalStatus) => (rows ?? []).filter((r) => r.stage === status);
@@ -166,6 +173,7 @@ export default function AgencyApprovalsPage() {
         </Alert>
       )}
 
+      <FromToDates what="Sent" value={dates} onChange={setDates} backwards={range === 'backwards'} />
       <Tabs value={tab} onChange={(_, v: ApprovalStatus) => setTab(v)} variant="scrollable" allowScrollButtonsMobile sx={{ mb: 1.5 }}>
         {TABS.map((t) => (
           <Tab key={t.value} value={t.value} label={<Tooltip title={t.help}><span>{withCount(t.label, queue(t.value).length)}</span></Tooltip>} />
@@ -181,11 +189,13 @@ export default function AgencyApprovalsPage() {
       ) : shown.length === 0 ? (
         <EmptyState
           icon={<HowToRegRoundedIcon />}
-          title={tab === 'pending_approval' ? 'Nothing is waiting for approval' : `Nothing here`}
+          title={datesApply(range) ? 'Nothing here on these dates' : tab === 'pending_approval' ? 'Nothing is waiting for approval' : `Nothing here`}
           message={
-            tab === 'pending_approval'
-              ? 'An agency appears here when somebody submits it for sign-off from the agency’s own page.'
-              : active?.help
+            datesApply(range)
+              ? 'No agency on this tab was sent for approval between these dates. Choose other dates or clear them.'
+              : tab === 'pending_approval'
+                ? 'An agency appears here when somebody submits it for sign-off from the agency’s own page.'
+                : active?.help
           }
         />
       ) : (

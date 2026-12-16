@@ -8,6 +8,7 @@ import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import { api, errMsg } from '../api/client';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
+import FromToDates from '../components/FromToDates';
 import LoadError from '../components/LoadError';
 import ReasonDialog from '../components/ReasonDialog';
 import NewTransferRequestDialog from '../components/NewTransferRequestDialog';
@@ -23,6 +24,7 @@ import { useRealtime } from '../realtime/realtime';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDateTime } from '../utils/format';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
+import { NO_DATES, chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
 
 interface Req {
   id: string; status: string; kind: string; reason: string | null; createdAt: string;
@@ -66,11 +68,16 @@ export default function AgencyTransfersPage() {
   const shown = filter(rows ?? []);
   const pg = usePagination(shown, 'agency-transfers');
 
+  // #40: the day a request was made, From–To. The list is the newest 200, so the server narrows it.
+  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const range = chosenDates(dates);
+  const daysKey = JSON.stringify(datesParams(range));
+
   const load = useCallback(() => {
     setRows(null); setLoadError(null);
-    api.get<Req[]>('/agency-transfers', { params: status ? { status } : {} })
+    api.get<Req[]>('/agency-transfers', { params: { ...(status ? { status } : {}), ...JSON.parse(daysKey) } })
       .then((r) => setRows(r.data)).catch((e) => { setLoadError(errMsg(e)); setRows([]); });
-  }, [status]);
+  }, [status, daysKey]);
   useEffect(() => { load(); }, [load]);
   useRealtime('agency-transfers', load);
 
@@ -115,6 +122,7 @@ export default function AgencyTransfersPage() {
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
         <SearchField value={query} onChange={setQuery}
           placeholder="Search agency, seller, reason or status" width={320} />
+        <FromToDates what="Requested" value={dates} onChange={setDates} backwards={range === 'backwards'} />
         {searching && (
           <Typography variant="caption" color="text.secondary">
             {shown.length} of {(rows ?? []).length}
@@ -135,7 +143,9 @@ export default function AgencyTransfersPage() {
         {loadError ? (
           <Box sx={{ px: 2 }}><LoadError what="transfer requests" error={loadError} onRetry={load} /></Box>
         ) : rows && rows.length === 0 ? (
-          status
+          datesApply(range)
+            ? <EmptyState icon={<SwapHorizIcon />} title="No requests on these dates" message="None was made between these dates. Choose other dates, All, or clear the dates." />
+            : status
             ? <EmptyState icon={<SwapHorizIcon />} title={`No ${status} requests`} message="Choose All to see every transfer request." />
             : <EmptyState icon={<SwapHorizIcon />} title="No transfer requests yet" message="Requests appear here when a seller asks to take over or share an agency." />
         ) : (<>
@@ -170,7 +180,10 @@ export default function AgencyTransfersPage() {
                     </Stack>
                   </TableCell>
                   <TableCell><Chip size="small" label={r.kind === 'share' ? 'Share' : 'Transfer'} /></TableCell>
-                  <TableCell><StaffName name={r.requestedByName === '—' ? null : r.requestedByName} /></TableCell>
+                  <TableCell>
+                    <StaffName name={r.requestedByName === '—' ? null : r.requestedByName} />
+                    <Typography variant="caption" color="text.secondary" display="block">{fmt(r.createdAt)}</Typography>
+                  </TableCell>
                   <TableCell sx={{ maxWidth: 200 }}>
                     <Typography variant="caption" sx={{ whiteSpace: 'normal' }}>{r.reason || '—'}</Typography>
                   </TableCell>

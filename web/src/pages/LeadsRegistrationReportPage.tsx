@@ -18,6 +18,10 @@ import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import DrillDown from '../components/DrillDown';
+import FromToDates from '../components/FromToDates';
+import PeopleFilterSelect from '../components/PeopleFilterSelect';
+import { useIsManagement } from '../auth/managementAccess';
+import { NO_DATES, chosenDates, datesApply, onDates, peopleOf, type FromTo } from '../utils/listFilters';
 
 interface Lead {
   id: string; name: string; phone?: string; mobile?: string; email?: string;
@@ -56,6 +60,18 @@ function Owners({ lead, photos }: { lead: { ownerIds?: string[]; ownerName?: str
   );
 }
 
+/**
+ * A lead's owners as people for the Owner filter: each id with its name when the two lists pair up
+ * (see `Owners` above for why they may not), otherwise the id alone, named by another lead if any.
+ */
+const NOBODY: string[] = [];
+
+function ownerPairs(lead: { ownerIds?: string[]; ownerName?: string }): { id: string; name: string | null }[] {
+  const ids = lead.ownerIds ?? [];
+  const names = (lead.ownerName ?? '').split(',').map((n) => n.trim()).filter(Boolean);
+  return ids.map((id, i) => ({ id, name: names.length === ids.length ? names[i] : null }));
+}
+
 export default function LeadsRegistrationReportPage() {
   const navigate = useNavigate();
   const [leads, setLeads] = useState<Lead[] | null>(null);
@@ -92,13 +108,27 @@ export default function LeadsRegistrationReportPage() {
     () => (leads ?? []).map((l) => ({ ...l, reg: leadRegistration(l) })),
     [leads],
   );
+
+  // #40: the day a lead was registered, From–To, and for management its owners. Every lead is
+  // already here (the loader pages through all of them), so both narrow in the browser, and the
+  // figures above the list count only the leads they leave. Empty, they leave every lead.
+  const management = useIsManagement();
+  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const [owners, setOwners] = useState<string[]>([]);
+  const range = useMemo(() => chosenDates(dates), [dates]);
+  const ownerOptions = useMemo(() => peopleOf(enriched.flatMap(ownerPairs), (p) => p), [enriched]);
+  const picked = management ? owners : NOBODY;
+  const inScope = useMemo(() => enriched.filter((l) => onDates(l.createdAt, range)
+    && (!picked.length || (l.ownerIds ?? []).some((id) => picked.includes(id)))), [enriched, range, picked]);
+  const scoped = datesApply(range) || picked.length > 0;
+
   const summary = useMemo(() => {
-    const total = enriched.length;
-    const complete = enriched.filter((l) => l.reg.complete).length;
+    const total = inScope.length;
+    const complete = inScope.filter((l) => l.reg.complete).length;
     const byMissing: Record<string, number> = {};
-    for (const f of REGISTRATION_FIELDS) byMissing[f] = enriched.filter((l) => l.reg.missing.includes(f)).length;
+    for (const f of REGISTRATION_FIELDS) byMissing[f] = inScope.filter((l) => l.reg.missing.includes(f)).length;
     return { total, complete, incomplete: total - complete, byMissing };
-  }, [enriched]);
+  }, [inScope]);
 
   // The three buttons narrow by registration state; this narrows by text. Both run over every lead
   // the report loaded - the loader pages through all of them, so this searches the whole report and
@@ -107,7 +137,7 @@ export default function LeadsRegistrationReportPage() {
     (l) => [l.name, l.phone, l.mobile, l.email, l.nationalId, l.leadType, l.source, l.ownerName,
       ...l.reg.missing],
   );
-  const byState = enriched.filter((l) =>
+  const byState = inScope.filter((l) =>
     filter === 'all' ? true : filter === 'complete' ? l.reg.complete : !l.reg.complete);
   const shown = byText(byState);
 
@@ -175,6 +205,11 @@ export default function LeadsRegistrationReportPage() {
           <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
             <SearchField value={query} onChange={setQuery}
               placeholder="Search lead, contact, source, owner or missing field" width={360} />
+            <FromToDates what="Registered" value={dates} onChange={setDates} backwards={range === 'backwards'} />
+            {management && (
+              <PeopleFilterSelect label="Owner" allLabel="All owners" noun="owner" people={ownerOptions}
+                value={owners} onChange={setOwners} />
+            )}
             {searching && (
               <Typography variant="caption" color="text.secondary">
                 {shown.length} of {byState.length}
@@ -217,7 +252,10 @@ export default function LeadsRegistrationReportPage() {
                 ))}
                 {shown.length === 0 && (
                   <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
-                    {summary.total === 0
+                    {summary.total === 0 && scoped
+                      ? <EmptyState title="No leads on these dates or for these owners" message="No lead registered between these dates belongs to the owners picked. Choose others or clear them."
+                          onCreate={() => { setDates(NO_DATES); setOwners([]); }} createLabel="Clear the dates and owners" />
+                      : summary.total === 0
                       ? <EmptyState title="No leads yet" message="Leads registered on the Lead Registration page appear in this report." />
                       : byState.length === 0
                         ? <EmptyState title="No matching leads" message="No leads are in this group. Pick another filter above." onCreate={() => setFilter('all')} createLabel="Show all" />

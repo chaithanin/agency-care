@@ -8,8 +8,13 @@ export class AgencyTransferController {
   constructor(private svc: AgencyTransferService) {}
 
   @Get()
-  list(@CurrentUser() user: RequestUser, @Query('status') status?: string) {
-    return this.svc.list(user, status);
+  list(
+    @CurrentUser() user: RequestUser,
+    @Query('status') status?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.svc.list(user, status, { from, to });
   }
 
   @Post()

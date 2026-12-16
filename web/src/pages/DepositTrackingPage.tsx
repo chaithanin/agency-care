@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, Grid, MenuItem, Paper, Stack, Table, TableBody, TableCell,
@@ -18,7 +18,9 @@ import {
 } from '../api/deposits';
 import { api, errMsg } from '../api/client';
 import EmptyState from '../components/EmptyState';
+import FromToDates from '../components/FromToDates';
 import LoadError from '../components/LoadError';
+import PeopleFilterSelect from '../components/PeopleFilterSelect';
 import StaffName from '../components/StaffName';
 import TablePager from '../components/TablePager';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
@@ -27,6 +29,8 @@ import { usePagination } from '../hooks/usePagination';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useIsManagement } from '../auth/managementAccess';
+import { NO_DATES, byPeople, chosenDates, onDates, peopleOf, type FromTo } from '../utils/listFilters';
 
 interface LeadOpt { id: string; agencyName: string; contactPerson: string; status: string }
 
@@ -57,17 +61,27 @@ export default function DepositTrackingPage() {
   const [search, setSearch] = useState('');
 
   // Edit dialog
+  // #40: the deposit day From–To and, for management, the sales rep. A deposit with no deposit day
+  // goes by the day it was recorded. The whole list is here, so both narrow in the browser.
+  const management = useIsManagement();
+  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const [reps, setReps] = useState<string[]>([]);
+  const range = chosenDates(dates);
+  const repOptions = useMemo(() => peopleOf(rows, (d) => d.lead?.assignedTo), [rows]);
+
   // list โหลดมาครบอยู่แล้ว จึงกรองฝั่ง client ไม่ต้องแตะ API
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = words.length
-    ? rows.filter((d) => {
-        const hay = [
-          d.lead?.agencyName, d.lead?.contactPerson, d.depositStatus,
-          d.paymentMethod, d.bankAccount, d.transferReference, String(d.depositAmount),
-        ].filter(Boolean).join(' ').toLowerCase();
-        return words.every((w) => hay.includes(w));
-      })
-    : rows;
+  const shown = rows.filter((d) => {
+    if (!onDates(d.depositDate ?? d.createdAt, range)) return false;
+    if (!byPeople(d.lead?.assignedTo?.id, management ? reps : [])) return false;
+    if (!words.length) return true;
+    const hay = [
+      d.lead?.agencyName, d.lead?.contactPerson, d.depositStatus,
+      d.paymentMethod, d.bankAccount, d.transferReference, String(d.depositAmount),
+    ].filter(Boolean).join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+  const clearNarrowing = () => { setSearch(''); setDates(NO_DATES); setReps([]); };
   const pg = usePagination(shown, 'deposits');
 
   const [editOpen, setEditOpen] = useState(false);
@@ -250,6 +264,13 @@ export default function DepositTrackingPage() {
             <TextField size="small" placeholder="Search — agency / contact / status / reference"
               value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 280 }} />
           </Stack>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+            <FromToDates what="Deposit date" value={dates} onChange={setDates} backwards={range === 'backwards'} />
+            {management && (
+              <PeopleFilterSelect label="Sales Rep" allLabel="All sales reps" noun="sales rep" people={repOptions}
+                value={reps} onChange={setReps} />
+            )}
+          </Stack>
         </Box>
         {loading ? (
           isMobile ? <ListSkeleton rows={5} /> : <Table size="small"><TableBody><TableSkeleton cols={9} /></TableBody></Table>
@@ -257,8 +278,8 @@ export default function DepositTrackingPage() {
           <Box sx={{ px: 1.5 }}><LoadError what="deposits" error={loadErr} onRetry={load} /></Box>
         ) : shown.length === 0 ? (
           rows.length > 0 ? (
-            <EmptyState title="No matching deposits" message="Nothing matches this search. Try other words or clear the search."
-              onCreate={() => setSearch('')} createLabel="Clear search" />
+            <EmptyState title="No matching deposits" message="Nothing matches this search, these dates or this sales rep. Try others or clear them."
+              onCreate={clearNarrowing} createLabel="Clear the filters" />
           ) : (
             <EmptyState title="No deposits yet" message="Record a deposit when an agency lead pays one." onCreate={openCreate} createLabel="New Deposit" />
           )

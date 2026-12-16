@@ -52,8 +52,10 @@ export class BookingController {
     @Query('to') to?: string,
     @Query('viewedFrom') viewedFrom?: string,
     @Query('viewedTo') viewedTo?: string,
+    @Query('project') project?: string,
+    @Query('sellers') sellers?: string,
   ) {
-    return this.service.list(user, { status, from, to, viewedFrom, viewedTo });
+    return this.service.list(user, { status, from, to, viewedFrom, viewedTo, project, sellers });
   }
 
   @Get('summary')
@@ -64,8 +66,10 @@ export class BookingController {
     @Query('to') to?: string,
     @Query('viewedFrom') viewedFrom?: string,
     @Query('viewedTo') viewedTo?: string,
+    @Query('project') project?: string,
+    @Query('sellers') sellers?: string,
   ) {
-    return this.service.summary(user, { from, to, viewedFrom, viewedTo });
+    return this.service.summary(user, { from, to, viewedFrom, viewedTo, project, sellers });
   }
 
   // ── Units (ห้อง) ──

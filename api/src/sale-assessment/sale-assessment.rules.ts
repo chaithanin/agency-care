@@ -164,6 +164,17 @@ export function visibilityFilter(actor: { userId: string; role?: string | null }
   return canReview(actor.role) ? {} : { saleOwnerId: actor.userId };
 }
 
+/**
+ * The sellers a reviewer narrowed the list to, from `?saleOwnerId=` (#40, 2026-12-16): one id as
+ * before, or several joined by commas, as the page's Seller filter sends them. Undefined when none
+ * are named. Only ever applied for a reviewer (see the service): a seller is already narrowed to
+ * themselves by `visibilityFilter`, and this never widens that.
+ */
+export function sellersWhere(saleOwnerId: string | null | undefined): { saleOwnerId: { in: string[] } } | undefined {
+  const ids = [...new Set(String(saleOwnerId ?? '').split(',').map((s) => s.trim()).filter(Boolean))];
+  return ids.length ? { saleOwnerId: { in: ids } } : undefined;
+}
+
 export interface RatedRow {
   rating: number | null;
   status: string;

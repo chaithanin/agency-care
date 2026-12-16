@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { SUPPORT_POSITIONS } from '../inventory/inventory.permissions';
-import { bangkokToday } from '../common/day-range';
+import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
 import { effectiveRole } from '../common/role-access';
 import { isClosing } from '../task-link/task-link.rules';
 import { LinkedTaskActor, LinkedTaskRow, LinkedTaskService, TaskSourceView } from '../task-link/linked-task.service';
@@ -118,8 +118,12 @@ export class MaterialRequestService implements OnModuleInit {
     };
   }
 
-  async list(actor: MaterialActor, q: { stage?: string; scope?: string; agencyId?: string } = {}) {
+  async list(actor: MaterialActor, q: { stage?: string; scope?: string; agencyId?: string; from?: string; to?: string } = {}) {
     const where: Record<string, unknown> = {};
+    // The day a request was made, From–To (#40): asked of the database, since the list reads the
+    // newest 500. Bangkok days on a timestamp; a day that is not real, or backwards, is a 400.
+    const made = businessInstants(dayRangeFilter(q.from, q.to, 'The request dates'));
+    if (made) where.createdAt = made;
     if (q.stage) {
       if (!isMaterialStage(q.stage)) throw new BadRequestException('Unknown stage');
       where.stage = q.stage;
