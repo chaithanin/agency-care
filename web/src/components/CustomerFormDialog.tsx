@@ -27,6 +27,8 @@ import { useTagVocabulary } from '../hooks/useTags';
 import { COUNTRIES } from '../utils/countries';
 import OfficeVisitDialog from './OfficeVisitDialog';
 import { officeVisitPrefillOf, type VisitPrefill } from '../utils/leadDetails';
+import { ChannelPicker } from './ActivityChannel';
+import { isActivityChannel } from '../utils/activityChannel';
 
 interface Emp { id: string; name: string; code: string }
 interface DupMatch {
@@ -51,7 +53,7 @@ interface CustomerForm {
   onlineChannel: string; onlineChannelOther: string;
   classification: string; group: string; tags: string[];
   telephone: string; mobile: string; email: string; nationalId: string; nationality: string;
-  languageTag: string; ownerIds: string[]; closerIds: string[]; note: string; reportStatus: string;
+  languageTag: string; ownerIds: string[]; closerIds: string[]; note: string; noteChannel: string; reportStatus: string;
   qualBudget: string; qualProject: string; qualUnitType: string; qualTimeline: string; qualPurpose: string;
   interestedProjects: string[];
 }
@@ -88,7 +90,7 @@ const TITLE_OPTS = ['', 'Mr.', 'Mrs.', 'Miss', 'Mx.'];
 const empty: CustomerForm = {
   title: '', firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
   leadType: '', agencyId: '', agencyName: '', agencyCode: '', onlineChannel: '', onlineChannelOther: '',
-  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', nationality: '', languageTag: '', ownerIds: [], closerIds: [], note: '', reportStatus: '',
+  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', nationality: '', languageTag: '', ownerIds: [], closerIds: [], note: '', noteChannel: '', reportStatus: '',
   qualBudget: '', qualProject: '', qualUnitType: '', qualTimeline: '', qualPurpose: '',
   interestedProjects: [],
 };
@@ -177,7 +179,7 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
           onlineChannelOther: d.onlineChannel && !ONLINE_CHANNEL_KEYS.has(d.onlineChannel) ? d.onlineChannel : '',
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
           telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '', nationality: d.nationality ?? '',
-          languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], closerIds: d.closerIds ?? [], note: '', reportStatus: d.reportStatus ?? '',
+          languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], closerIds: d.closerIds ?? [], note: '', noteChannel: '', reportStatus: d.reportStatus ?? '',
           qualBudget: d.qualBudget ?? '', qualProject: d.qualProject ?? '', qualUnitType: d.qualUnitType ?? '', qualTimeline: d.qualTimeline ?? '', qualPurpose: d.qualPurpose ?? '',
           interestedProjects: Array.isArray(d.interestedProjects) ? d.interestedProjects : [],
         };
@@ -230,6 +232,8 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
   const save = async () => {
     // Only a name (or company) is required. Phone/email are optional (not mandatory).
     if (!form.firstName.trim() && !form.companyName.trim()) { setError("Enter the customer's first name or company name"); return; }
+    // a General Note says how it was done (owner, 2026-12-15, #29) - asked only when a note is written
+    if (form.note.trim() && !isActivityChannel(form.noteChannel)) { setError('Choose the channel of the General Note: message, call or meet'); return; }
     setBusy(true); setError('');
     const payload = {
       // Title (Mr./Mrs./Miss/Mx.) is baked into the display name so it shows everywhere the name
@@ -269,7 +273,7 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
       // General Note → first entry of the shared per-lead "General Note" thread (kind 'conversation')
       const generalNote = form.note.trim();
       if (generalNote && leadId) {
-        await api.post(`/customer-leads/${leadId}/records`, { kind: 'conversation', data: { note: generalNote } }).catch(() => {});
+        await api.post(`/customer-leads/${leadId}/records`, { kind: 'conversation', data: { note: generalNote, channel: form.noteChannel } }).catch(() => {});
       }
       // Photo Evidence → upload each staged image to private storage + store a `photo` record
       if (leadId && photos.length) {
@@ -569,6 +573,7 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
           <TextField label="General Note" size="small" fullWidth multiline minRows={3}
             value={form.note} onChange={(e) => upd('note', e.target.value)}
             placeholder="Add a note about this lead — shared with the team in the General Note thread…" />
+          {form.note.trim() && <ChannelPicker value={form.noteChannel} onChange={(v) => upd('noteChannel', v)} required size="small" />}
 
           {/* Photo Evidence — e.g. SNS conversation screenshots. Stored privately; shown in the lead's Photo Evidence tab. */}
           <Divider textAlign="left"><Typography variant="caption">Photo report</Typography></Divider>

@@ -965,6 +965,15 @@ model Task {
   // Who may see it (owner, 2026-12-08). Null: every manager, as always. Set: only this EMPLOYEE, the
   // person they report to, and the people on the task. See task/task-private.rules.ts.
   privateOwnerId     String?      @map("private_owner_id")
+  // The department the work is for (owner, 2026-12-15, #30: "filter by department"). A Department of
+  // People → Master; set when the task is made, from the lead person's department when they have one.
+  // A plain id, like dealId above. Null on every task made before it, and on tasks other code makes:
+  // the filter then reads the lead person's department (task/task-department.rules.ts).
+  departmentId       String?      @map("department_id")
+  // How the work was done with the customer or agency (owner, 2026-12-15, #29): message | call | meet.
+  // Asked in the report; null on every task reported before it, shown as "not recorded".
+  // See task/task-channel.rules.ts.
+  channel            String?
   createdAt          DateTime     @default(now()) @map("created_at")
   updatedAt          DateTime     @updatedAt @map("updated_at")
 
@@ -980,6 +989,7 @@ model Task {
   @@index([customerLeadId])
   @@index([depositId])
   @@index([onboardingId])
+  @@index([departmentId])
   @@unique([sourceType, sourceId])
   @@map("tasks")
 }
@@ -5216,6 +5226,7 @@ model TrainingCourse {
   questions   TrainingQuestion[]
   attempts    TrainingAttempt[]
   assignments TrainingAssignment[]
+  stages      TrainingStage[]
 
   @@map("training_courses")
 }
@@ -5267,6 +5278,55 @@ model TrainingAttempt {
   @@index([courseId, employeeId])
   @@index([employeeId])
   @@map("training_attempts")
+}
+
+// ════════════════════════════════════════════════════════════════
+// Training stages (owner, 2026-12-15, #30: "training stages")
+//
+// A course is learned in steps - read the SOP, shadow a seller, first visit alone, ... - and each
+// person goes through them one by one. The stages belong to the course; the progress to the person.
+// A stage that is taken off a course is set inactive, so what somebody already finished stays.
+// Additive: created by training-test/training-stages.migrations.ts.
+// ════════════════════════════════════════════════════════════════
+
+model TrainingStage {
+  id          String   @id @default(cuid())
+  courseId    String   @map("course_id")
+  title       String
+  description String?
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  course   TrainingCourse          @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  progress TrainingStageProgress[]
+
+  @@index([courseId, sortOrder])
+  @@map("training_stages")
+}
+
+/// One person on one stage. No row: not started. `in_progress` or `done`, with when and who set it.
+model TrainingStageProgress {
+  id          String    @id @default(cuid())
+  stageId     String    @map("stage_id")
+  courseId    String    @map("course_id") // the stage's course, so a course's progress is one read
+  employeeId  String    @map("employee_id")
+  status      String    @default("in_progress") // in_progress | done
+  note        String?
+  startedAt   DateTime? @map("started_at")
+  completedAt DateTime? @map("completed_at")
+  updatedById String?   @map("updated_by_id") // User id
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  stage TrainingStage @relation(fields: [stageId], references: [id], onDelete: Cascade)
+
+  @@unique([stageId, employeeId])
+  @@index([courseId, employeeId])
+  @@index([employeeId])
+  @@map("training_stage_progress")
 }
 
 // Internal / External promotion messages (Baseline v1.0 · module 6)

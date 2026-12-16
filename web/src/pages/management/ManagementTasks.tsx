@@ -11,6 +11,7 @@ import { businessToday } from '../../utils/today';
 import { useMgmtSearch } from './MgmtSearchBar';
 import StaffTasks from './StaffTasks';
 import { CalendarView, ListView, PipelineView, type Params, type ViewProps } from './TaskBoardViews';
+import DepartmentSelect from '../../components/DepartmentSelect';
 
 const FILTERS = [
   { k: 'all', l: 'All tasks' },
@@ -42,14 +43,17 @@ export default function ManagementTasks() {
   const employee = sp.get('employee') ?? '';
   const who = sp.get('who') ?? '';
   const picked = (sp.get('people') ?? '').split(',').filter(Boolean);
+  // a department from People → Master (#30): the task's own, else its lead person's
+  const department = sp.get('department') ?? '';
   const [open, setOpen] = useState(false);
   const [assigned, setAssigned] = useState(0);
 
   const params: Params = {
     filter, ...(search.q ? { q: search.q } : {}), ...(search.from ? { from: search.from } : {}), ...(search.to ? { to: search.to } : {}),
     ...(employee ? { employeeId: employee } : {}), ...(picked.length ? { people: picked.join(',') } : {}),
+    ...(department ? { department } : {}),
   };
-  const narrowed = on || filter !== 'all' || !!employee || picked.length > 0;
+  const narrowed = on || filter !== 'all' || !!employee || picked.length > 0 || !!department;
   const shared: ViewProps = {
     base: '/management/board', params, reload: assigned, picked, onPick: (ids) => set({ people: ids.join(',') }),
     empty: (
@@ -57,7 +61,7 @@ export default function ManagementTasks() {
         {narrowed
           ? (
             <EmptyState title="No matching tasks" message="Nothing matches this filter or search.">
-              <Button variant="outlined" sx={{ textTransform: 'none', fontWeight: 700 }} onClick={() => set({ q: null, from: null, to: null, filter: null, employee: null, who: null, people: null })}>Show all tasks</Button>
+              <Button variant="outlined" sx={{ textTransform: 'none', fontWeight: 700 }} onClick={() => set({ q: null, from: null, to: null, filter: null, employee: null, who: null, people: null, department: null })}>Show all tasks</Button>
             </EmptyState>
           )
           : <EmptyState title="No tasks yet" message="Assign a task to someone on your team to get started." createLabel="Assign a new task" onCreate={() => setOpen(true)} />}
@@ -94,6 +98,9 @@ export default function ManagementTasks() {
       </Box>
 
       {filter === 'sellers' ? <StaffTasks key={assigned} /> : (<>
+        <Box sx={{ mb: 2 }}>
+          <DepartmentSelect value={department} onChange={(d) => set({ department: d || null, page: null })} minWidth={240} />
+        </Box>
         {employee && (
           <Chip color="primary" sx={{ mb: 2, fontSize: 17, height: 40, px: 1 }} label={`Tasks of ${who || 'one person'}`} onDelete={() => set({ employee: null, who: null })} />
         )}

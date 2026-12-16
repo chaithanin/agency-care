@@ -1,4 +1,5 @@
 import { applyEventsMigrations } from '../events/events.migrations';
+import { applyTaskDepartmentTrainingMigrations } from '../task/task-department-training.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -3300,6 +3301,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // after the documents table: the tags hang off it
     await this.ensureDocumentTags();
     await this.ensureTargetList();
+    // #29 / #30 (owner, 2026-12-15): a task's department and channel, and training stages - additive only
+    await applyTaskDepartmentTrainingMigrations(this).catch((e) => this.logger.warn(String((e as Error).message ?? e)));
   }
 
   /**

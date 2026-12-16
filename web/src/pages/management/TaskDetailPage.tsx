@@ -15,6 +15,8 @@ import PageBreadcrumbs from '../../components/PageBreadcrumbs';
 import TaskComments from '../../components/TaskComments';
 import { TaskCustomerPanel, TaskHistory, TaskPeopleBanner, TaskQuickControls, type HubTask } from '../../components/task/TaskHubPanels';
 import Attachments, { type AttachEntity } from '../../components/Attachments';
+import { ChannelPicker } from '../../components/ActivityChannel';
+import { channelText, isActivityChannel } from '../../utils/activityChannel';
 import { ADMIN_ROLES, can, isAboveSales } from '../../auth/roleAccess';
 
 interface Detail extends Pick<TaskRow, 'firstDue' | 'lastWritten' | 'theirLast'> {
@@ -35,6 +37,10 @@ interface Detail extends Pick<TaskRow, 'firstDue' | 'lastWritten' | 'theirLast'>
   /** 'private': seen only by `privateTo` and the people on it (components/task/TaskVisibility.tsx). */
   visibility?: string; privateTo?: string[]; canSetVisibility?: boolean;
   report?: Rpt | null;
+  /** How it was done: message | call | meet, asked in the report (#29); null on an older one. */
+  channel?: string | null;
+  /** The department it is for: its own, else its lead person's (#30). */
+  department?: { id: string; name: string; fromLead: boolean } | null;
   /** FR10 - the record this task was raised from, decided on the server. */
   origin?: { kind: string; id: string; path: string; label: string } | null;
   /** The help request this task was opened for (owner, 2026-11-30). */
@@ -96,8 +102,11 @@ export default function TaskDetailPage() {
   const [reassignTo, setReassignTo] = useState('');
   const [addWho, setAddWho] = useState('');
   const [rpt, setRpt] = useState<Rpt>({});
+  // the channel is the task's own field, sent with the report (owner, 2026-12-15, #29: required when reporting)
+  const [channel, setChannel] = useState('');
   const [uploading, setUploading] = useState(false);
   useEffect(() => { if (t?.report) setRpt(t.report); }, [t?.report]);
+  useEffect(() => { if (t?.channel) setChannel(t.channel); }, [t?.channel]);
   const uploadPhotos = async (files: FileList | null) => {
     if (!files?.length) return;
     setUploading(true); setErr('');
@@ -111,10 +120,10 @@ export default function TaskDetailPage() {
       setRpt((r) => ({ ...r, photos: [...(r.photos ?? []), ...added] }));
     } catch (e) { setErr(errMsg(e)); } finally { setUploading(false); }
   };
-  const rptDone = !!(rpt.discussionSummary?.trim() && rpt.customerFeedback?.trim() && rpt.visitResult?.trim() && rpt.nextFollowUpDate && (rpt.tags?.length ?? 0) > 0);
+  const rptDone = !!(rpt.discussionSummary?.trim() && rpt.customerFeedback?.trim() && rpt.visitResult?.trim() && rpt.nextFollowUpDate && (rpt.tags?.length ?? 0) > 0 && isActivityChannel(channel));
   const submitReport = async () => {
     setBusy(true); setErr('');
-    try { await api.patch(`/management/tasks/${id}/report`, rpt); await api.post(`/management/tasks/${id}/submit`, {}); setOk('Sent for review.'); load(); }
+    try { await api.patch(`/management/tasks/${id}/report`, { ...rpt, channel }); await api.post(`/management/tasks/${id}/submit`, {}); setOk('Sent for review.'); load(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
@@ -214,6 +223,8 @@ export default function TaskDetailPage() {
             ['Created', t.createdAt ? formatDateTime(t.createdAt) : '—'],
             ...(t.isRecurring ? [['Repeats', `${repeatText(t.recurringFreq)}${t.recurringUntil ? ` until ${formatDate(t.recurringUntil)}` : ''}`]] : []),
             ['Priority', PRIORITY[t.priority]?.label ?? 'Normal'],
+            ...(t.department ? [['Department', `${t.department.name}${t.department.fromLead ? ' (of the person responsible)' : ''}`]] : []),
+            ...(t.channel ? [['Channel', channelText(t.channel)]] : []),
             ['Who can see it', t.visibility === 'private' ? `Only ${[...(t.privateTo ?? []), 'the people on it'].join(', ')}` : 'All managers'],
             ['Project', t.projectName ?? '—'],
             ['Unit / Room', t.unitNo ?? '—'],
@@ -349,6 +360,7 @@ export default function TaskDetailPage() {
               <Paper ref={reportRef} id="report" variant="outlined" sx={{ p: 2, scrollMarginTop: 72 }}>
                 <Typography fontWeight={800} sx={{ mb: 1.5 }}>Report (required before submit)</Typography>
                 <Stack spacing={1.5}>
+                  <ChannelPicker value={channel} onChange={setChannel} required />
                   <TextField label="Discussion Summary *" value={rpt.discussionSummary ?? ''} onChange={(e) => setRpt((r) => ({ ...r, discussionSummary: e.target.value }))} multiline minRows={2} fullWidth />
                   <TextField label="Customer Feedback *" value={rpt.customerFeedback ?? ''} onChange={(e) => setRpt((r) => ({ ...r, customerFeedback: e.target.value }))} multiline minRows={2} fullWidth />
                   <TextField label="Visit Result *" value={rpt.visitResult ?? ''} onChange={(e) => setRpt((r) => ({ ...r, visitResult: e.target.value }))} fullWidth />
@@ -382,7 +394,7 @@ export default function TaskDetailPage() {
                 </Stack>
               </Paper>
               <Button fullWidth variant="contained" sx={bigBtn} disabled={busy || !rptDone} onClick={submitReport}>Send for review</Button>
-              {!rptDone && <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>Fill in everything (Discussion / Feedback / Result / Next Follow-up + at least 1 Tag) before sending</Typography>}
+              {!rptDone && <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>Fill in everything (Channel / Discussion / Feedback / Result / Next Follow-up + at least 1 Tag) before sending</Typography>}
               {t.status !== 'waiting' && (
                 <Button fullWidth variant="outlined" sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }} disabled={busy}
                   onClick={() => act('waiting', {}, 'Marked as waiting for information.')}>I am waiting for information</Button>
@@ -394,6 +406,7 @@ export default function TaskDetailPage() {
             <Paper variant="outlined" sx={{ p: 2 }}>
               <Typography fontWeight={800} sx={{ mb: 1 }}>Submitted Report</Typography>
               <Stack spacing={1} sx={{ fontSize: 17, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
+                <div><b>Channel:</b> {channelText(t.channel)}</div>
                 <div><b>Discussion:</b> {t.report.discussionSummary ?? '—'}</div>
                 <div><b>Feedback:</b> {t.report.customerFeedback ?? '—'}</div>
                 <div><b>Result:</b> {t.report.visitResult ?? '—'}</div>

@@ -16,6 +16,8 @@ import LoadError from './LoadError';
 import PersonChip from './PersonChip';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import TaskActivityActions from './task/TaskActivityActions';
+import { ChannelChip } from './ActivityChannel';
+import { channelOfPlan } from '../utils/activityChannel';
 
 // "pending" on an activity means the plan hasn't been made yet — keep that wording.
 const activityStatusLabel = (s: string) => (s === 'pending' ? 'Pending Plan' : s === 'pending_checkin' ? 'Pending Check-in' : statusLabel(s));
@@ -59,6 +61,8 @@ export default function ActivityDetailDialog({ activityId, onClose, onChanged }:
   const agency = data?.agency ?? {};
   const checkin = data?.checkin ?? {};
   const status = data?.status ?? '';
+  // how it was done (owner, 2026-12-15, #29): a task's own, a plan's from its kind, an appointment is a meeting
+  const channel = kind === 'task' ? data?.channel : kind === 'visit' ? channelOfPlan(data) : kind === 'appointment' ? 'meet' : null;
 
   return (
     <Drawer anchor="right" open={open} onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 380 } } }}>
@@ -75,7 +79,10 @@ export default function ActivityDetailDialog({ activityId, onClose, onChanged }:
               <Typography variant="body2" color="text.secondary">{agency.name ?? data.agencyName ?? ''}</Typography>
               {agency.code && <Typography variant="caption" color="primary">{agency.code}</Typography>}
             </Stack>
-            {status && <Chip size="small" color={statusColor(status)} label={activityStatusLabel(status)} sx={{ mt: 1 }} />}
+            <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>
+              {status && <Chip size="small" color={statusColor(status)} label={activityStatusLabel(status)} />}
+              <ChannelChip channel={channel} showNone />
+            </Stack>
             {ownScreen && (
               <Box sx={{ mt: 1.5 }}>
                 <Button size="small" variant="outlined" component={RouterLink} to={ownScreen.to} endIcon={<OpenInNewIcon fontSize="small" />} sx={{ textTransform: 'none', fontWeight: 700 }}>

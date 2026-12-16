@@ -46,6 +46,28 @@ export interface TAttendee {
 }
 export interface TAttendees { rows: TAttendee[]; summary: { total: number; passed: number; failed: number; notTaken: number } }
 
+/** Training stages (owner, 2026-12-15, #30): the steps of a course, and where each person is on them. */
+export type TStageStatus = 'not_started' | 'in_progress' | 'done';
+export interface TStage { id: string; courseId: string; title: string; description: string | null; sortOrder: number }
+export interface TStanding { done: number; total: number; current: TStage | null; finished: boolean }
+export interface TMyStage extends TStage { status: TStageStatus; completedAt: string | null; note: string | null }
+export interface TStageProgressRow {
+  employeeId: string; name: string; code: string; team: string | null;
+  marks: Record<string, { status: TStageStatus; completedAt: string | null }>;
+  done: number; total: number; current: string | null; finished: boolean;
+}
+export interface TMyCourseStages { courseId: string; title: string; done: number; total: number; current: string | null; finished: boolean }
+
+export const trainingStages = {
+  of: (courseId: string) => api.get<{ stages: TMyStage[]; standing: TStanding }>(`/training-test/courses/${courseId}/stages`).then((r) => r.data),
+  add: (courseId: string, b: { title: string; description?: string }) => api.post<TStage>(`/training-test/courses/${courseId}/stages`, b).then((r) => r.data),
+  update: (stageId: string, b: { title?: string; description?: string; isActive?: boolean }) => api.patch<TStage>(`/training-test/stages/${stageId}`, b).then((r) => r.data),
+  reorder: (courseId: string, ids: string[]) => api.put<TStage[]>(`/training-test/courses/${courseId}/stages/order`, { ids }).then((r) => r.data),
+  progress: (courseId: string) => api.get<{ stages: TStage[]; rows: TStageProgressRow[] }>(`/training-test/courses/${courseId}/stage-progress`).then((r) => r.data),
+  mark: (stageId: string, employeeId: string, status: TStageStatus) => api.post(`/training-test/stages/${stageId}/progress`, { employeeId, status }).then((r) => r.data),
+  mine: () => api.get<TMyCourseStages[]>('/training-test/my-stages').then((r) => r.data),
+};
+
 export const trainingTest = {
   attendees: (id: string) => api.get<TAttendees>(`/training-test/courses/${id}/attendees`).then((r) => r.data),
   /** Each person is notified (course_assigned); re-assigning only moves the due date. */

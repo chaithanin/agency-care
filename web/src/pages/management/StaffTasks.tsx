@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Avatar, Box, Chip, Grid, Link, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  Avatar, Box, Button, Chip, Grid, Link, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
+import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import { api, errMsg } from '../../api/client';
+import DepartmentSelect from '../../components/DepartmentSelect';
 import DrillDown from '../../components/DrillDown';
 import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
@@ -11,6 +13,7 @@ import SearchField, { NoMatchRow, useTextFilter } from '../../components/SearchF
 import { ListSkeleton } from '../../components/Skeletons';
 import TablePager from '../../components/TablePager';
 import { usePagination } from '../../hooks/usePagination';
+import { exportCsv } from '../../utils/csvExport';
 import { formatDate } from '../../utils/format';
 import { textMatches } from '../../utils/textMatch';
 import { businessMonth, businessToday } from '../../utils/today';
@@ -19,6 +22,7 @@ import { staffRange } from './mgmtSearch';
 import { useMgmtSearch } from './MgmtSearchBar';
 import TaskCard from './TaskCard';
 import TaskQuick from './TaskQuick';
+import StaffTasksTeams, { type TeamTasks } from './StaffTasksTeams';
 
 /**
  * Sellers' tasks (owner, 2026-12-08: "search they name and see how many total they have ... how many
@@ -32,8 +36,19 @@ import TaskQuick from './TaskQuick';
  */
 type Figure = 'total' | 'pending' | 'overdue' | 'completed';
 type Counts = Record<Figure, number>;
-interface Person extends Counts { employeeId: string; name: string; nickname?: string | null; code?: string | null; position?: string | null; photoUrl?: string | null }
-interface Summary { from: string; to: string; all: Counts; people: Person[] }
+interface Person extends Counts {
+  employeeId: string; name: string; nickname?: string | null; code?: string | null; position?: string | null; photoUrl?: string | null;
+  /** #30: their team and department; of the completed, how many were finished by the day they were first due */
+  team?: string | null; department?: string | null; onTime?: number; doneLate?: number;
+}
+interface Summary { from: string; to: string; all: Counts; people: Person[]; punctuality?: { onTime: number; late: number }; teams?: TeamTasks[] }
+
+const GROUPS = [['sellers', 'Sellers'], ['management', 'Managers'], ['all', 'Everyone']] as const;
+type Group = (typeof GROUPS)[number][0];
+const onTimeText = (p: { onTime?: number; doneLate?: number }) => {
+  const done = (p.onTime ?? 0) + (p.doneLate ?? 0);
+  return done ? `${p.onTime ?? 0} of ${done}` : '';
+};
 
 const FIGURES: { key: Figure; label: string; color: string }[] = [
   { key: 'total', label: 'Total', color: '#2563EB' },
@@ -43,13 +58,15 @@ const FIGURES: { key: Figure; label: string; color: string }[] = [
 ];
 const PERIODS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['this_week', 'This week'], ['this_month', 'This month']] as const;
 const NO_TASKS: TaskRow[] = [];
-const personFields = (p: Person) => [p.name, p.nickname, p.code];
+const personFields = (p: Person) => [p.name, p.nickname, p.code, p.team, p.department];
 const dayText = (d: string) => formatDate(d, { day: 'numeric', month: 'long', year: 'numeric' });
 
 export default function StaffTasks() {
   const { sp, search, set } = useMgmtSearch();
   const query = search.q;
-  const group = sp.get('group') === 'management' ? 'management' : 'sellers';
+  const group: Group = GROUPS.find(([k]) => k === sp.get('group'))?.[0] ?? 'sellers';
+  // a department from People → Master (#30): only its people are counted
+  const department = sp.get('department') ?? '';
   const personId = sp.get('person') ?? '';
   const figure = FIGURES.find((f) => f.key === sp.get('show'))?.key ?? null;
   // a period is worked out again each time, so a page left open overnight does not keep yesterday
@@ -62,11 +79,11 @@ export default function StaffTasks() {
   useEffect(() => {
     let live = true;
     setData(null); setError('');
-    api.get<Summary>('/management/staff-tasks', { params: { group, from: f, to: t } })
+    api.get<Summary>('/management/staff-tasks', { params: { group, from: f, to: t, ...(department ? { department } : {}) } })
       .then((r) => { if (live) setData(r.data); })
       .catch((e) => { if (live) setError(errMsg(e)); });
     return () => { live = false; };
-  }, [group, f, t, reload]);
+  }, [group, department, f, t, reload]);
 
   const people = (data?.people ?? []).filter((p) => textMatches(personFields(p), query));
   // one name left by the search is that person: their figures show without another click
@@ -82,11 +99,11 @@ export default function StaffTasks() {
     if (!ready || !show) { setList(null); return undefined; }
     let live = true;
     setList(null); setListError('');
-    api.get<{ total: number; rows: TaskRow[] }>('/management/staff-tasks/list', { params: { group, from: f, to: t, list: show, ...(listOf ? { employeeId: listOf } : {}) } })
+    api.get<{ total: number; rows: TaskRow[] }>('/management/staff-tasks/list', { params: { group, from: f, to: t, list: show, ...(listOf ? { employeeId: listOf } : {}), ...(department ? { department } : {}) } })
       .then((r) => { if (live) setList(r.data); })
       .catch((e) => { if (live) setListError(errMsg(e)); });
     return () => { live = false; };
-  }, [ready, show, listOf, group, f, t]);
+  }, [ready, show, listOf, group, department, f, t]);
   const shown = list ? found.filter(list.rows) : NO_TASKS;
   const pg = usePagination(shown, 'management.staffTasks');
 
@@ -96,10 +113,17 @@ export default function StaffTasks() {
     requestAnimationFrame(() => listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   };
 
-  const who = group === 'sellers' ? 'sellers' : 'managers';
+  const who = group === 'sellers' ? 'sellers' : group === 'management' ? 'managers' : 'people';
   const days = f === t ? dayText(f) : `${dayText(f)} to ${dayText(t)}`;
   const counts = person ?? data?.all;
+  const onTime = onTimeText(person ?? { onTime: data?.punctuality?.onTime, doneLate: data?.punctuality?.late });
   const chip = { fontWeight: 700, fontSize: 16, height: 42, px: 0.75 };
+  /** The per-person report as a sheet: the rows on screen, with the days in the file name. */
+  const download = () => exportCsv(
+    ['Name', 'Code', 'Position', 'Team', 'Department', ...FIGURES.map((x) => x.label), 'Completed on time', 'Completed late'],
+    people.map((p) => [p.name, p.code ?? '', p.position ?? '', p.team ?? '', p.department ?? '', ...FIGURES.map((x) => p[x.key]), p.onTime ?? 0, p.doneLate ?? 0]),
+    `tasks-per-person-${f}${f === t ? '' : `-to-${t}`}.csv`,
+  );
 
   return (
     <Stack spacing={2.5}>
@@ -120,9 +144,9 @@ export default function StaffTasks() {
         <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap alignItems="center" sx={{ mt: 2 }}>
           <ToggleButtonGroup exclusive size="small" value={group} aria-label="Whose tasks"
             onChange={(_, v) => v && set({ group: v === 'sellers' ? null : v, person: null })}>
-            <ToggleButton value="sellers" sx={{ textTransform: 'none', fontSize: 16, fontWeight: 700, px: 2 }}>Sellers</ToggleButton>
-            <ToggleButton value="management" sx={{ textTransform: 'none', fontSize: 16, fontWeight: 700, px: 2 }}>Managers</ToggleButton>
+            {GROUPS.map(([k, l]) => <ToggleButton key={k} value={k} sx={{ textTransform: 'none', fontSize: 16, fontWeight: 700, px: 2 }}>{l}</ToggleButton>)}
           </ToggleButtonGroup>
+          <DepartmentSelect value={department} onChange={(d) => set({ department: d || null, person: null })} minWidth={220} />
         </Stack>
       </Paper>
 
@@ -149,20 +173,27 @@ export default function StaffTasks() {
             <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
               Completed: finished in these days. Pending: not finished, and due in these days or late since before them. Overdue is part of pending.
               {!person && ' A task two people share counts for each of them, and once in the total.'}
+              {onTime ? ` Completed on time (by the day each was first due): ${onTime}.` : ''}
             </Typography>
           </Box>
 
+          {!person && <StaffTasksTeams teams={data.teams ?? []} days={days} />}
+
+          <Stack direction="row" justifyContent="flex-end" sx={{ mb: -1 }}>
+            <Button size="small" startIcon={<FileDownloadOutlinedIcon />} disabled={people.length === 0} onClick={download} sx={{ textTransform: 'none', fontWeight: 700 }}>Download the per-person report (CSV)</Button>
+          </Stack>
           <TableContainer component={Paper} sx={{ borderRadius: 2 }}>
             <Table>
               <TableHead>
                 <TableRow>
-                  <TableCell sx={{ fontSize: 16, fontWeight: 800 }}>{group === 'sellers' ? 'Seller' : 'Manager'}</TableCell>
+                  <TableCell sx={{ fontSize: 16, fontWeight: 800 }}>{group === 'sellers' ? 'Seller' : group === 'management' ? 'Manager' : 'Person'}</TableCell>
                   {FIGURES.map((x) => <TableCell key={x.key} align="right" sx={{ fontSize: 16, fontWeight: 800 }}>{x.label}</TableCell>)}
+                  <TableCell align="right" sx={{ fontSize: 16, fontWeight: 800 }} title="Of the completed, finished by the day each was first due">On time</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {data.people.length === 0 && <TableRow><TableCell colSpan={5}><EmptyState title={`No ${who} to show`} message="Nobody active is in this group, or on your team." /></TableCell></TableRow>}
-                {data.people.length > 0 && people.length === 0 && <NoMatchRow query={query} cols={5} what="name" onClear={() => set({ q: null })} />}
+                {data.people.length === 0 && <TableRow><TableCell colSpan={6}><EmptyState title={`No ${who} to show`} message={department ? 'Nobody active of this department is in this group, or on your team.' : 'Nobody active is in this group, or on your team.'} /></TableCell></TableRow>}
+                {data.people.length > 0 && people.length === 0 && <NoMatchRow query={query} cols={6} what="name" onClear={() => set({ q: null })} />}
                 {people.map((p) => (
                   <TableRow key={p.employeeId} hover selected={p.employeeId === listOf}>
                     <TableCell>
@@ -170,7 +201,7 @@ export default function StaffTasks() {
                         <Avatar src={p.photoUrl || undefined} sx={{ width: 40, height: 40 }}>{p.name.slice(0, 2).toUpperCase()}</Avatar>
                         <Box>
                           <Link component="button" onClick={() => open(p.employeeId, 'total')} sx={{ fontSize: 17, fontWeight: 700, textAlign: 'left' }}>{p.name}</Link>
-                          <Typography variant="body2" color="text.secondary">{p.position?.replace(/_/g, ' ') ?? ''}</Typography>
+                          <Typography variant="body2" color="text.secondary">{[p.position?.replace(/_/g, ' '), p.team, p.department].filter(Boolean).join(' · ')}</Typography>
                         </Box>
                       </Stack>
                     </TableCell>
@@ -181,6 +212,7 @@ export default function StaffTasks() {
                           : <Box component="span" sx={{ color: 'text.disabled' }}>0</Box>}
                       </TableCell>
                     ))}
+                    <TableCell align="right" sx={{ fontSize: 16, fontWeight: 700, whiteSpace: 'nowrap' }}>{onTimeText(p) || <Box component="span" sx={{ color: 'text.disabled' }}>-</Box>}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
