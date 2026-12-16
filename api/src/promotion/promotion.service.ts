@@ -11,6 +11,7 @@ import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { userGrants } from '../auth/guards';
 import { CatchCron } from '../common/catch-cron';
+import { dayRangeFilter } from '../common/day-range';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -43,6 +44,27 @@ interface PromoDto {
 /** วันนี้ตามเวลาไทย — โปรฯ หมดอายุตามวันบ้านเรา ไม่ใช่ UTC */
 const bkkToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
 const dayUtc = (d: string) => new Date(`${d}T00:00:00.000Z`);
+
+/**
+ * The promotions running on any day From–To, as conditions to AND into the feed's `where` (#40,
+ * 2026-12-16: the Promotion page's From–To). Either end may be left open.
+ *
+ * Running means it starts on or before the last day and has not ended before the first. One with no
+ * end date runs on, so it is running on every day after its start; the feed used to read
+ * `endDate >= from`, which no row with a null end date passes, and left exactly those out.
+ *
+ * Both columns are `@db.Date`, so the day keys are compared as they are, with no Bangkok instants.
+ * A day that is not real, or a range that runs backwards, is a 400 (`dayRangeFilter`): before, a
+ * bad day was handed to `new Date` and 30 February quietly became 2 March.
+ */
+export function runningOnDays(from?: string, to?: string): Record<string, unknown>[] {
+  const days = dayRangeFilter(from, to, 'The promotion dates');
+  if (!days) return [];
+  return [
+    ...(days.gte ? [{ OR: [{ endDate: null }, { endDate: { gte: days.gte } }] }] : []),
+    ...(days.lt ? [{ startDate: { lt: days.lt } }] : []),
+  ];
+}
 const daysBetween = (a: string, b: string) =>
   Math.round((dayUtc(b).getTime() - dayUtc(a).getTime()) / 86400000);
 
@@ -296,9 +318,9 @@ export class PromotionService {
         { description: { contains: q.search, mode: 'insensitive' } },
       ];
     }
-    // กรองตามช่วงโปรฯ ที่ทับกับช่วงที่ค้น
-    if (q.from) where.endDate = { gte: dayUtc(q.from) };
-    if (q.to) where.startDate = { lte: dayUtc(q.to) };
+    // กรองตามช่วงโปรฯ ที่ทับกับช่วงที่ค้น - running on any of the days asked for (runningOnDays)
+    const running = runningOnDays(q.from, q.to);
+    if (running.length) where.AND = running;
 
     const rows = await this.prisma.promotion.findMany({
       where, orderBy: [{ isPinned: 'desc' }, { startDate: 'desc' }], take: Math.min(Number(q.limit ?? 100), 200),

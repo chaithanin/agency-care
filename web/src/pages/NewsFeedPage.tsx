@@ -27,8 +27,10 @@ import { useRealtime } from '../realtime/realtime';
 import { statusColor } from '../utils/status';
 import { formatDateTime } from '../utils/format';
 import EmptyState from '../components/EmptyState';
+import FromToDates from '../components/FromToDates';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
+import { chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
 import StaffName from '../components/StaffName';
 import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
@@ -111,16 +113,26 @@ export default function NewsFeedPage() {
   const bookmarked = sp.get('bookmarked') === 'true';
   // News, or the feed of meetings (owner, 2026-12-08)
   const meetings = sp.get('show') === 'meetings';
+  // #40: the day it was published, From–To, kept in the address like the rest. The feed is the newest
+  // 50, so the server narrows it.
+  const dates: FromTo = { from: sp.get('from') ?? '', to: sp.get('to') ?? '' };
+  const range = chosenDates(dates);
+  const daysKey = JSON.stringify(datesParams(range));
+  const setDates = (v: FromTo) => {
+    const n = new URLSearchParams(sp);
+    (['from', 'to'] as const).forEach((k) => (v[k] ? n.set(k, v[k]) : n.delete(k)));
+    setSp(n, { replace: true });
+  };
 
   const load = useCallback(() => {
     setLoading(true);
-    const params: Record<string, string> = {};
+    const params: Record<string, string> = { ...JSON.parse(daysKey) };
     if (category) params.category = category;
     if (search) params.search = search;
     if (bookmarked) params.bookmarked = 'true';
     api.get<Ann[]>('/announcements', { params })
       .then((r) => { setRows(r.data ?? []); setLoadErr(null); }).catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
-  }, [category, search, bookmarked]);
+  }, [category, search, bookmarked, daysKey]);
   useEffect(() => { load(); }, [load]);
   useRealtime(['announcements'], () => load());
 
@@ -189,6 +201,9 @@ export default function NewsFeedPage() {
           <ToggleButton value="bm" aria-label="Bookmarked only"><BookmarkIcon fontSize="small" /></ToggleButton>
         </ToggleButtonGroup>
       </Stack>
+      <Box sx={{ mb: 1.5 }}>
+        <FromToDates what="Published" value={dates} onChange={setDates} backwards={range === 'backwards'} />
+      </Box>
 
       {loadErr ? (
         <LoadError what="announcements" error={loadErr} onRetry={load} />
@@ -196,9 +211,9 @@ export default function NewsFeedPage() {
         <Paper><ListSkeleton rows={4} /></Paper>
       ) : rows.length === 0 ? (
         <Paper>
-          {category || search || bookmarked
+          {category || search || bookmarked || datesApply(range)
             ? <EmptyState icon={<CampaignIcon />} title="No matching announcements"
-                message={bookmarked ? 'You have no bookmarked announcements here. Switch to All or clear the search and category.' : 'Try a different search, or clear the category filter.'} />
+                message={bookmarked ? 'You have no bookmarked announcements here. Switch to All or clear the search and category.' : 'Try a different search or other dates, or clear the category filter.'} />
             : <EmptyState icon={<CampaignIcon />} title="No announcements yet"
                 message={canAuthor ? 'Publish an announcement to share news with the team.' : 'Company news will show up here when it is published.'}
                 onCreate={canAuthor ? () => setCreateOpen(true) : undefined} createLabel="New Announcement" />}

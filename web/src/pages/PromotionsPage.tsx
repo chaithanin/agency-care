@@ -18,7 +18,9 @@ import { useAuth } from '../auth/AuthContext';
 import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
+import FromToDates from '../components/FromToDates';
 import { CardSkeleton } from '../components/Skeletons';
+import { chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 
@@ -120,23 +122,40 @@ export default function PromotionsPage() {
     v ? n.set(k, v) : n.delete(k);
     setSp(n, { replace: true });
   };
+  // #40: the days a promotion runs, From–To (one running on any of those days is listed), and the
+  // project it is for. Kept in the address like the rest, and asked of the server, which reads at
+  // most 200. A promotion for every project shows under each project.
+  const dates: FromTo = { from: sp.get('from') ?? '', to: sp.get('to') ?? '' };
+  const range = chosenDates(dates);
+  const daysKey = JSON.stringify(datesParams(range));
+  const projectId = sp.get('project') ?? '';
+  const setDates = (v: FromTo) => {
+    const n = new URLSearchParams(sp);
+    (['from', 'to'] as const).forEach((k) => (v[k] ? n.set(k, v[k]) : n.delete(k)));
+    setSp(n, { replace: true });
+  };
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => { api.get('/projects').then((r) => setProjects(Array.isArray(r.data) ? r.data : [])).catch(() => {}); }, []);
+  const narrowed = !!(status || category || search || projectId || datesApply(range));
+
   // ต้องล้างทีเดียว — เรียก setParam ทีละตัวจะอ่าน sp ค่าเดิมทั้งสามครั้ง ตัวสุดท้ายทับหมด
   const clearFilters = () => {
     const n = new URLSearchParams(sp);
-    ['status', 'category', 'search'].forEach((k) => n.delete(k));
+    ['status', 'category', 'search', 'from', 'to', 'project'].forEach((k) => n.delete(k));
     setSp(n, { replace: true });
   };
 
   const load = useCallback(() => {
     setLoading(true);
-    const params: Record<string, string> = {};
+    const params: Record<string, string> = { ...JSON.parse(daysKey) };
     if (status) params.status = status;
     if (category) params.category = category;
     if (search) params.search = search;
+    if (projectId) params.projectId = projectId;
     api.get<Promo[]>('/promotions', { params })
       .then((r) => { setRows(r.data ?? []); setLoadErr(null); }).catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
     api.get('/promotions/dashboard').then((r) => setDash(r.data)).catch(() => {});
-  }, [status, category, search]);
+  }, [status, category, search, projectId, daysKey]);
   useEffect(() => { load(); }, [load]);
 
   // เปิดจากลิงก์ในแจ้งเตือน (/promotions?id=...)
@@ -216,6 +235,13 @@ export default function PromotionsPage() {
             <ToggleButton value="scheduled">Upcoming</ToggleButton>
             <ToggleButton value="expired">Expired</ToggleButton>
           </ToggleButtonGroup>
+          <TextField select size="small" label="Project" value={projectId}
+            onChange={(e) => setParam('project', e.target.value)} sx={{ minWidth: 170 }}>
+            <MenuItem value="">All</MenuItem>
+            {projectId && !projects.some((p) => p.id === projectId) && <MenuItem value={projectId}>Selected project</MenuItem>}
+            {projects.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+          </TextField>
+          <FromToDates what="Running" value={dates} onChange={setDates} backwards={range === 'backwards'} />
         </Stack>
       </Paper>
 
@@ -223,14 +249,14 @@ export default function PromotionsPage() {
         <Paper variant="outlined" sx={{ p: 6, textAlign: 'center', borderRadius: 2, borderStyle: 'dashed' }}>
           <CampaignIcon sx={{ fontSize: 42, color: 'text.disabled', mb: 1 }} />
           <Typography fontWeight={700} sx={{ mb: 0.5 }}>
-            {status || category || search ? 'Nothing matches these filters' : 'No promotions yet'}
+            {narrowed ? 'Nothing matches these filters' : 'No promotions yet'}
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            {status || category || search
+            {narrowed
               ? 'Try clearing the filters to see everything.'
               : canAuthor ? 'Create the first one to share it with the team.' : 'Check back later.'}
           </Typography>
-          {(status || category || search) && (
+          {narrowed && (
             <Button sx={{ mt: 1.5 }} onClick={clearFilters}>Clear filters</Button>
           )}
         </Paper>

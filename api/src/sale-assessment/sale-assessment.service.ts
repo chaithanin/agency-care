@@ -6,7 +6,7 @@ import { businessDayStart, parseDayUTC, endOfDayExclusive } from '../common/day-
 import {
   AssessmentStatus, CategoryRow, DEFAULT_CATEGORIES, SubjectType, averageByCategory,
   averageBySubject, averageRating, canManageCategories, canReview, categoriesFor, dashboardTotals,
-  editError, isSubjectType, saveError, submitError, visibilityFilter,
+  editError, isSubjectType, saveError, sellersWhere, submitError, visibilityFilter,
 } from './sale-assessment.rules';
 import { CustomerSightService, agencySightWhere, leadSightWhere } from '../common/customer-sight';
 import { sightService } from '../common/sight-ids';
@@ -135,8 +135,8 @@ export class SaleAssessmentService {
         ...visibilityFilter({ userId: user.id, role: this.actorRole(user) }),
         ...(q.subjectType ? { subjectType: q.subjectType } : {}),
         ...(q.subjectId ? { subjectId: q.subjectId } : {}),
-        // a reviewer may narrow to one seller; a seller is already narrowed to themselves above
-        ...(q.saleOwnerId && canReview(this.actorRole(user)) ? { saleOwnerId: q.saleOwnerId } : {}),
+        // a reviewer may narrow to one seller or several (#40); a seller is already narrowed to themselves above
+        ...(q.saleOwnerId && canReview(this.actorRole(user)) ? sellersWhere(q.saleOwnerId) : {}),
         ...(q.category ? { category: q.category } : {}),
         ...(q.status ? { status: q.status } : {}),
         ...(from || to ? { assessedAt: { ...(from ? { gte: businessDayStart(from) } : {}), ...(to ? { lt: businessDayStart(to) } : {}) } } : {}), // a timestamp: Bangkok days
@@ -295,7 +295,7 @@ export class SaleAssessmentService {
       where: {
         ...visibilityFilter({ userId: user.id, role: this.actorRole(user) }),
         ...(q.subjectType ? { subjectType: q.subjectType } : {}),
-        ...(q.saleOwnerId && canReview(this.actorRole(user)) ? { saleOwnerId: q.saleOwnerId } : {}),
+        ...(q.saleOwnerId && canReview(this.actorRole(user)) ? sellersWhere(q.saleOwnerId) : {}),
         ...(q.category ? { category: q.category } : {}),
         ...(from || to ? { assessedAt: { ...(from ? { gte: businessDayStart(from) } : {}), ...(to ? { lt: businessDayStart(to) } : {}) } } : {}), // a timestamp: Bangkok days
       },
