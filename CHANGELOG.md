@@ -5,6 +5,14 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Fixes from the 15 Dec feedback: the AI plan month, a seller shown as an id, files on a new promotion, a Booking System button
+
+- **Assignments → Generate New AI Plan** offered month `2026-13` in December: the default was this month + 2 with no roll into the next year, and the dialog accepted month 13. It now offers next month (`2027-01` in December) and asks for a month from 01 to 12. The API also refuses month 13: before, a plan was saved as "2026-13" while quietly holding this month's days.
+- **Onboarding** showed "Assigned Seller: cmuslhka20070qy2so63wi5e8" as the last activity. When the automatic start filled an empty seat it logged the seller's employee id instead of the name. It now logs the name, and events already saved are shown with the name.
+- **Create Promotion** could not take a file ("Save as a draft first"), and a promotion issued to several agencies never reached a page with Files at all. Photos and files can now be picked on the new form; they are sent once it is saved. Issued to several agencies, each file is uploaded once and copied to every promotion made (300 at a time; the audience limit is 500). A file that does not make it is named.
+- **Booking** has a big **Booking System** button that opens the booking and quotation system (booking.chaithanin.com) in a new tab.
+- No schema change.
+
 ## Unreleased — Cloud Run: 1 GiB of memory for the live service
 
 - The live service ran out of its 512 MiB 5 times from 2 to 15 December 2026, on five different revisions. On 15 December it was back in about 18 seconds. It runs as one instance, so everybody is disconnected at once.

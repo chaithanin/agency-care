@@ -1,10 +1,11 @@
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Box, Stack, Tab, Tabs, Typography } from '@mui/material';
+import { Box, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import BookingPage from './BookingPage';
 import HoldingUnitsPage from './HoldingUnitsPage';
 import ClosedDealsPage from './ClosedDealsPage';
 import BoardHoldingPanel from '../components/BoardHoldingPanel';
-import { BOOKING_TABS, BookingTab, pathForBookingTab, bookingTabForPath } from '../utils/bookingTabs';
+import { BOOKING_SYSTEM_URL, BOOKING_TABS, BookingTab, pathForBookingTab, bookingTabForPath } from '../utils/bookingTabs';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import { ManagementOnly } from '../auth/managementAccess';
 
@@ -45,7 +46,14 @@ export default function BookingHubPage() {
       <Box sx={{ p: { xs: 1.5, md: 3 } }}>
         <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
           <Typography variant="h5" fontWeight={800}>Booking</Typography>
-          <PageHistoryButton />
+          <Stack direction="row" alignItems="center" gap={1}>
+            {/* The booking and quotation system, one click away (owner, 2026-12-15). */}
+            <Button variant="contained" size="large" endIcon={<OpenInNewIcon />}
+              href={BOOKING_SYSTEM_URL} target="_blank" rel="noopener noreferrer">
+              Booking System
+            </Button>
+            <PageHistoryButton />
+          </Stack>
         </Stack>
         <Typography variant="body2" color="text.secondary" mb={1}>
           All deals by stage, units on hold, and deals sold.

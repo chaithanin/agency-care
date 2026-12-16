@@ -65,11 +65,14 @@ describe('the form says where the files are', () => {
     expect(FORM).toContain('{isEdit && id ? (');
   });
 
-  it('a new one says to save first, instead of offering a button that cannot work', () => {
-    // A file needs a record to hang off. The precedent is the offers template page, which says the
-    // same thing in the same situation.
-    expect(FORM).toContain('Save as a draft first.');
-    expect(FORM).toContain('The saved promotion opens with its Files section');
+  it('a new one takes files before it is saved, and sends them once it is (owner, 2026-12-15)', () => {
+    // "Save as a draft first" read as "cannot attach file", and a promotion issued to several
+    // agencies never reached a page with Files at all. The files wait in the shared
+    // PendingAttachments picker and go through the same shared attachments route afterwards -
+    // still one way to attach a file (see promotion-files.spec.ts in test/web).
+    expect(FORM).not.toContain('Save as a draft first.');
+    expect(FORM).toContain("import PendingAttachments, { uploadPending } from '../components/PendingAttachments';");
+    expect(FORM).toContain("uploadPending('agency_promotion', data.id, pendingFiles)");
   });
 
   it('and saving a new one really does land on the page that has them', () => {
