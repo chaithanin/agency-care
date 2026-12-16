@@ -65,7 +65,8 @@ export interface MaterialRequestBody {
 
 export const materialRequestsApi = {
   options: () => api.get<MaterialOptions>('/material-requests/options').then((r) => r.data),
-  list: () => api.get<MaterialListRow[]>('/material-requests').then((r) => r.data ?? []),
+  /** `from`/`to`: the day the request was made, either end open (#40). */
+  list: (days: { from?: string; to?: string } = {}) => api.get<MaterialListRow[]>('/material-requests', { params: days }).then((r) => r.data ?? []),
   get: (id: string) => api.get<MaterialRequest>(`/material-requests/${id}`).then((r) => r.data),
   create: (body: MaterialRequestBody) => api.post<{ id: string }>('/material-requests', body).then((r) => r.data),
   update: (id: string, body: Partial<MaterialRequestBody>) => api.patch<MaterialRequest>(`/material-requests/${id}`, body).then((r) => r.data),

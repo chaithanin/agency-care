@@ -11,6 +11,7 @@ import { LineService } from '../notification/line.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CatchCron } from '../common/catch-cron';
 import { can } from '../common/role-access';
+import { businessInstants, dayRangeFilter } from '../common/day-range';
 import { HelpTaskLinkService } from './help-task-link.service';
 import { OPEN_REQUEST } from './help-task-link.rules';
 import {
@@ -37,6 +38,15 @@ export const HELP_STATUSES = ['pending', 'accepted', 'in_progress', 'waiting', '
 // SLA response time per priority (minutes)
 const SLA_MINUTES: Record<string, number> = { low: 24 * 60, normal: 8 * 60, high: 2 * 60, urgent: 30 };
 const PRIORITY_COLOR: Record<string, string> = { low: '#6B7280', normal: '#0369A1', high: '#F59E0B', urgent: '#EF4444' };
+
+/**
+ * The days a request was made, From–To, as the filter on `createdAt` (#40). Bangkok days, since
+ * `createdAt` is a timestamp; either end may be left open. A day that is not real, or a range that
+ * runs backwards, is a 400 from `dayRangeFilter`, never a list quietly wider or emptier than asked.
+ */
+export function helpRequestDays(from?: string, to?: string): { gte?: Date; lt?: Date } | undefined {
+  return businessInstants(dayRangeFilter(from, to, 'The request dates'));
+}
 
 interface CreateDto {
   category: string; priority?: string;
@@ -258,8 +268,12 @@ export class HelpRequestService {
   }
 
   // ── list (role scoped) ────────────────────────────────────────────────────
-  async list(user: RequestUser, q: { status?: string; mine?: string; agencyId?: string; limit?: string; category?: string }) {
+  async list(user: RequestUser, q: { status?: string; mine?: string; agencyId?: string; from?: string; to?: string; limit?: string; category?: string }) {
     const where: any = {};
+    // The day a request was made, From–To (#40). The list reads at most 200, newest first, so the
+    // dates are asked of the database: narrowing the rows already read would miss the older ones.
+    const made = helpRequestDays(q.from, q.to);
+    if (made) where.createdAt = made;
     if (q.status) where.status = { in: q.status.split(',') };
     if (q.agencyId) where.agencyId = q.agencyId;
     // Complaint Management is this page filtered to one category (FRS 2026-10-19 §2). The page was
@@ -488,9 +502,12 @@ export class HelpRequestService {
    * 2026-10-19, deliberately NOT on the rating dashboard, so an overdue complaint is never read
    * next to a star average.
    */
-  async dashboard(user: RequestUser, category?: string) {
+  async dashboard(user: RequestUser, category?: string, days: { from?: string; to?: string } = {}) {
     const scope: any = this.isHandler(user) ? {} : { requesterId: user.id };
     if (category && HELP_CATEGORIES.includes(category as never)) scope.category = category;
+    // the counters count the requests the list shows, in the same dates (#40)
+    const made = helpRequestDays(days.from, days.to);
+    if (made) scope.createdAt = made;
     const OPEN = ['pending', 'accepted', 'in_progress', 'waiting'];
     const [pending, inProgress, completed, urgent, overdue, undecided] = await Promise.all([
       this.prisma.helpRequest.count({ where: { ...scope, status: 'pending' } }),

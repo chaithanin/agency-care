@@ -6,6 +6,7 @@ import { NotificationService } from '../notification/notification.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { ADMIN_ROLES, can } from '../common/role-access';
+import { businessInstants, dayRangeFilter } from '../common/day-range';
 
 /**
  * ขอโอน/ดึง agency จากคนอื่น (Pull Agency) — Sales ขอ, Manager อนุมัติ
@@ -76,9 +77,13 @@ export class AgencyTransferService {
   }
 
   /** รายการคำขอ — manager เห็นทั้งหมด, คนอื่นเห็นเฉพาะที่ตัวเองเกี่ยว */
-  async list(user: RequestUser, status?: string) {
+  async list(user: RequestUser, status?: string, days: { from?: string; to?: string } = {}) {
     const where: any = {};
     if (status) where.status = status;
+    // The day a request was made, From–To (#40), asked of the database since the list reads the
+    // newest 200. Bangkok days on a timestamp; a day that is not real, or backwards, is a 400.
+    const made = businessInstants(dayRangeFilter(days.from, days.to, 'The request dates'));
+    if (made) where.createdAt = made;
     if (!this.isManager(user)) {
       const emp = await this.myEmployeeId(user);
       where.OR = [{ requestedById: user.id }, { toEmployeeId: emp ?? '__none__' }, { fromEmployeeId: emp ?? '__none__' }];

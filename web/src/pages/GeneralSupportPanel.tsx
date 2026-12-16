@@ -12,6 +12,7 @@ import {
 import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
+import FromToDates from '../components/FromToDates';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
@@ -19,6 +20,7 @@ import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchFiel
 import StaffName from '../components/StaffName';
 import RequestHelpDialog from '../components/RequestHelpDialog';
 import { useRealtime } from '../realtime/realtime';
+import { NO_DATES, chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
 
 /**
  * Agency Requests -> General Request Support (owner, 2026-12-05: "Add another topic data here as
@@ -47,13 +49,17 @@ export default function GeneralSupportPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [asking, setAsking] = useState(false);
+  // #40: the day a request was opened, From–To, asked of the server: the list is the newest SUPPORT_CAP
+  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const range = chosenDates(dates);
+  const daysKey = JSON.stringify(datesParams(range));
 
   const load = useCallback(() => {
-    api.get<SupportListRow[]>('/help-requests', { params: { category: SUPPORT_CATEGORY, limit: SUPPORT_CAP } })
+    api.get<SupportListRow[]>('/help-requests', { params: { category: SUPPORT_CATEGORY, limit: SUPPORT_CAP, ...JSON.parse(daysKey) } })
       .then((r) => { setRows(Array.isArray(r.data) ? r.data : []); setError(''); })
       .catch((e) => setError(errMsg(e)))
       .finally(() => setLoading(false));
-  }, []);
+  }, [daysKey]);
   useEffect(() => { load(); }, [load]);
   useRealtime(['help_requests'], () => load());
 
@@ -75,6 +81,7 @@ export default function GeneralSupportPanel() {
       )}
       <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
         <SearchField value={query} onChange={setQuery} placeholder="Search request no., agency, request or person" width={340} />
+        <FromToDates what="Opened" value={dates} onChange={setDates} backwards={range === 'backwards'} />
         <Typography variant="caption" color="text.secondary">
           {searching
             ? `${shown.length} of ${rows.length}`
@@ -92,8 +99,12 @@ export default function GeneralSupportPanel() {
             {loading && <TableSkeleton rows={5} cols={COLS.length} />}
             {!loading && rows.length === 0 && !error && (
               <TableRow><TableCell colSpan={COLS.length} sx={{ p: 0 }}>
-                <EmptyState icon={<SupportAgentRoundedIcon />} title="No general support requests yet"
-                  message="Anything an agency needs that is not advertising or marketing materials. Press New request to ask for it." />
+                {datesApply(range)
+                  ? <EmptyState icon={<SupportAgentRoundedIcon />} title="No general support requests on these dates"
+                      message="None was opened between these dates. Choose other dates or clear them."
+                      onCreate={() => setDates(NO_DATES)} createLabel="Clear the dates" />
+                  : <EmptyState icon={<SupportAgentRoundedIcon />} title="No general support requests yet"
+                      message="Anything an agency needs that is not advertising or marketing materials. Press New request to ask for it." />}
               </TableCell></TableRow>
             )}
             {!loading && rows.length > 0 && shown.length === 0 && (

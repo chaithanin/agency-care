@@ -281,7 +281,8 @@ describe('the route is fenced', () => {
  */
 describe('the over-SLA count lives on the complaint page', () => {
   it('the counters can be scoped to one category', () => {
-    expect(SERVICE).toContain('async dashboard(user: RequestUser, category?: string)');
+    // #40 (2026-12-16) added the From–To days after the category; the category is still the second argument
+    expect(SERVICE).toContain('async dashboard(user: RequestUser, category?: string, days: { from?: string; to?: string } = {})');
     expect(SERVICE).toContain('if (category && HELP_CATEGORIES.includes(category as never)) scope.category = category');
     expect(CONTROLLER).toContain("@Query('category') category?: string");
   });
@@ -314,7 +315,8 @@ describe('the over-SLA count lives on the complaint page', () => {
   });
 
   it('the counters follow the view, so Complaint Management counts complaints', () => {
-    expect(PAGE).toContain("params: categoryFilter ? { category: categoryFilter } : {}");
+    // #40: the dates chosen ride along with the category
+    expect(PAGE).toContain("params: { ...days, ...(categoryFilter ? { category: categoryFilter } : {}) }");
   });
 });
 
@@ -335,7 +337,8 @@ describe('Complaint Management lists complaints, not everything', () => {
 
   it('the route passes it through', () => {
     expect(CONTROLLER).toContain("@Query('category') category?: string,");
-    expect(CONTROLLER).toContain('return this.svc.list(user, { status, mine, agencyId, limit, category });');
+    // #40 passes the From–To days through beside it
+    expect(CONTROLLER).toContain('return this.svc.list(user, { status, mine, agencyId, limit, category, from, to });');
   });
 
   it('an unknown category is ignored rather than returning an empty page', () => {

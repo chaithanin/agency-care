@@ -54,8 +54,13 @@ export class HelpRequestController {
 
   /** widget: pending / in progress / completed / urgent */
   @Get('dashboard')
-  dashboard(@CurrentUser() user: RequestUser, @Query('category') category?: string) {
-    return this.svc.dashboard(user, category);
+  dashboard(
+    @CurrentUser() user: RequestUser,
+    @Query('category') category?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.svc.dashboard(user, category, { from, to });
   }
 
   @Get()
@@ -66,8 +71,10 @@ export class HelpRequestController {
     @Query('agencyId') agencyId?: string,
     @Query('limit') limit?: string,
     @Query('category') category?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
-    return this.svc.list(user, { status, mine, agencyId, limit, category });
+    return this.svc.list(user, { status, mine, agencyId, limit, category, from, to });
   }
 
   @Get(':id')

@@ -27,8 +27,9 @@ export class MaterialRequestController {
   async list(
     @CurrentUser() user: RequestUser,
     @Query('stage') stage?: string, @Query('scope') scope?: string, @Query('agencyId') agencyId?: string,
+    @Query('from') from?: string, @Query('to') to?: string,
   ) {
-    return this.svc.list(await this.svc.actorOf(user), { stage, scope, agencyId });
+    return this.svc.list(await this.svc.actorOf(user), { stage, scope, agencyId, from, to });
   }
 
   @Get(':id')

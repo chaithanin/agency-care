@@ -59,7 +59,8 @@ describe('General Request Support on Agency Requests', () => {
     expect(page).toContain("{tab === 'support' && <GeneralSupportPanel />}");
     expect(page).toContain('agencyRequestsApi.list({ status, q: q || undefined, from: from || undefined, to: to || undefined })');
     const panel = WEB('pages', 'GeneralSupportPanel.tsx');
-    expect(panel).toContain("api.get<SupportListRow[]>('/help-requests', { params: { category: SUPPORT_CATEGORY, limit: SUPPORT_CAP } })");
+    // #40 (2026-12-16): the From–To days chosen on the panel go with the same request
+    expect(panel).toContain("api.get<SupportListRow[]>('/help-requests', { params: { category: SUPPORT_CATEGORY, limit: SUPPORT_CAP, ...JSON.parse(daysKey) } })");
     expect(panel).toMatch(/<RequestHelpDialog[\s\S]{0,200}defaultCategory=\{SUPPORT_CATEGORY\} pickAgency/);
     // the request form sends the agency picked in it
     expect(WEB('components', 'RequestHelpDialog.tsx')).toContain('...(pickAgency && !context.agencyId && agency ? { agencyId: agency.id } : {}),');

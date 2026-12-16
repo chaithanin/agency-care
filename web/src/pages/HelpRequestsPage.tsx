@@ -24,6 +24,7 @@ import { statusColor } from '../utils/status';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { formatDate, formatDateTime } from '../utils/format';
 import EmptyState from '../components/EmptyState';
+import FromToDates from '../components/FromToDates';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
@@ -34,6 +35,7 @@ import { toast } from '../components/toast';
 import StaffName from '../components/StaffName';
 import { telHref } from '../utils/agencyRequests';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import { NO_DATES, chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
 
 interface HelpEvent { id: string; type: string; message?: string; actorId?: string | null; actorName?: string; createdAt: string }
 interface HelpAttachment { path: string; name: string; type?: string | null; size?: number | null }
@@ -124,21 +126,28 @@ export default function HelpRequestsPage() {
   const [rejectReason, setRejectReason] = useState('');
   const statusFilter = sp.get('status') ?? '';
 
+  // #40: the day a request was made, From–To. The list is the newest 200 at most, so the dates are
+  // asked of the server, and the counters above count the same dates.
+  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const range = chosenDates(dates);
+  const daysKey = JSON.stringify(datesParams(range));
+
   const load = useCallback(() => {
     setLoading(true); setLoadError('');
-    const params: Record<string, string> = {};
+    const days = JSON.parse(daysKey) as Record<string, string>;
+    const params: Record<string, string> = { ...days };
     if (statusFilter) params.status = statusFilter;
     // FRS 2026-10-19 §2: the three menu entries may share one page, filtered by type. Complaint
     // Management is this page with ?category=complaint.
     if (categoryFilter) params.category = categoryFilter;
     // dashboard counters are secondary — a failure there must not blank the list
-    api.get('/help-requests/dashboard', { params: categoryFilter ? { category: categoryFilter } : {} })
+    api.get('/help-requests/dashboard', { params: { ...days, ...(categoryFilter ? { category: categoryFilter } : {}) } })
       .then((r) => setCounts(r.data)).catch(() => {});
     api.get<HelpRequest[]>('/help-requests', { params })
       .then((r) => setRows(r.data ?? []))
       .catch((e) => setLoadError(errMsg(e)))
       .finally(() => setLoading(false));
-  }, [statusFilter, categoryFilter]);
+  }, [statusFilter, categoryFilter, daysKey]);
   useEffect(() => { load(); }, [load]);
   useRealtime(['help_requests'], () => load());
   // The status chips narrow by status; this narrows by text, and it runs before paging so it looks
@@ -257,6 +266,7 @@ export default function HelpRequestsPage() {
             onClick={() => { const n = new URLSearchParams(sp); if (s) n.set('status', s); else n.delete('status'); setSp(n, { replace: true }); }} />
         ))}
         <Box flexGrow={1} />
+        <FromToDates what="Made" value={dates} onChange={setDates} backwards={range === 'backwards'} />
         <SearchField value={query} onChange={setQuery}
           placeholder="Search no., subject, requester or agency" width={320} />
         {searching && (
@@ -275,7 +285,11 @@ export default function HelpRequestsPage() {
             <Table size="small"><TableBody><TableSkeleton cols={8} rows={6} /></TableBody></Table>
           )
         ) : rows.length === 0 ? (
-          statusFilter ? (
+          datesApply(range) ? (
+            <EmptyState title="No help requests on these dates" message="No request was made between these dates. Choose other dates or clear them.">
+              <Button size="small" sx={{ mt: 1 }} onClick={() => setDates(NO_DATES)}>Clear the dates</Button>
+            </EmptyState>
+          ) : statusFilter ? (
             <EmptyState title="No matching help requests" message="No requests have this status. Clear the filter to see all requests.">
               <Button size="small" sx={{ mt: 1 }} onClick={clearStatusFilter}>Clear filter</Button>
             </EmptyState>
