@@ -144,7 +144,9 @@ describe('the New Customers Registered list draws it', () => {
 
   it('in the Type column, above the date', () => {
     expect(page).toMatch(/<TableCell><SourceCell s=\{leadSourceOf\(r\)\} \/><Typography[^>]*>\{formatDate\(r\.registered\)\}/);
-    expect(page).toMatch(/<LeadSourceIcon source=\{s\.key\} title="Came from" \/>/);
+    // the cell moved to its own file (2026-12-15) so Lead Registration draws it the same way
+    expect(page).toMatch(/import SourceCell from '\.\.\/LeadSourceCell';/);
+    expect(WEB('components', 'LeadSourceCell.tsx')).toMatch(/<LeadSourceIcon source=\{s\.key\} title="Came from" \/>/);
   });
 
   it('the search box finds a customer by where they came from', () => {

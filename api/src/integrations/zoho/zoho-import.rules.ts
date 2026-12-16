@@ -282,7 +282,7 @@ export function customerFromZoho(module: ZohoModule, d: Raw, o: {
   const first = str(d, 'First_Name');
   const last = str(d, 'Last_Name');
   const email = emailKey(str(d, 'Email')) ? str(d, 'Email') : emailKey(str(d, 'Email_FB_Profile')) ? str(d, 'Email_FB_Profile') : null;
-  const phone = str(d, 'Phone') ?? str(d, 'Phone_FB_Profile') ?? str(d, 'Whatsapp_Number');
+  const { phone = null, mobile = null } = phonesToKeep({}, d);
   const name = str(d, 'Full_Name') ?? ([first, last].filter(Boolean).join(' ') || email || `Zoho ${module === 'Leads' ? 'lead' : 'contact'} ${String(d.id).slice(-6)}`);
   const created = str(d, 'Created_Time');
   return {
@@ -291,7 +291,7 @@ export function customerFromZoho(module: ZohoModule, d: Raw, o: {
     lastName: last,
     email: email ? email.toLowerCase() : null,
     phone,
-    mobile: str(d, 'Mobile'),
+    mobile,
     leadType: 'online',
     onlineChannel: channelOf(str(d, 'Lead_Source')),
     source: str(d, 'Lead_Source'),
@@ -413,13 +413,50 @@ export function placeShown(rows: { kind: string; data: unknown }[]): { city: str
   return at || page ? { city: at?.city ?? null, country: at?.country ?? null, page } : null;
 }
 
-/** Fields an existing customer is missing that a linked Zoho record can fill. Never overwrites. */
+/**
+ * The numbers a Zoho record gives a customer's two phone columns (owner, 2026-12-15: "phone missing").
+ * Zoho has four - Phone, Mobile, the Facebook form's phone and the WhatsApp number - and only the
+ * first of Phone / Facebook / WhatsApp used to be kept, so a lead with a Phone lost its WhatsApp
+ * number. Telephone takes Phone, else the Facebook form's, else WhatsApp's; Mobile takes Mobile,
+ * else the next of the Facebook form's and WhatsApp's that is a different number. Zoho's Phone never
+ * goes into Mobile: a customer whose Telephone differs from it may have had it changed by a seller.
+ * Only blank columns are given a number; a number the customer already has is not given twice.
+ */
+export function phonesToKeep(existing: { phone?: string | null; mobile?: string | null }, d: Raw): { phone?: string; mobile?: string } {
+  const seen = new Set<string>();
+  const texts = new Set<string>();
+  const note = (v: string | null | undefined) => {
+    if (!v?.trim()) return;
+    texts.add(v.trim());
+    for (const k of phoneKeysOf([v])) seen.add(k);
+  };
+  const fresh = (v: string | null): v is string => !!v && !texts.has(v) && !phoneKeysOf([v]).some((k) => seen.has(k));
+  note(existing.phone);
+  note(existing.mobile);
+  const out: { phone?: string; mobile?: string } = {};
+  const fb = str(d, 'Phone_FB_Profile');
+  const wa = str(d, 'Whatsapp_Number');
+  if (!existing.phone) {
+    const p = [str(d, 'Phone'), fb, wa].find(fresh);
+    if (p) { out.phone = p; note(p); }
+  }
+  if (!existing.mobile) {
+    const m = str(d, 'Mobile') ?? [fb, wa].find(fresh);
+    if (m) out.mobile = m;
+  }
+  return out;
+}
+
+/**
+ * Fields an existing customer is missing that a linked Zoho record can fill. Never overwrites.
+ * Zoho's Country is not one of them: it is where the lead said they are, kept in the `zoho_place`
+ * record and shown as a country beside the empty nationality (lead-details.rules.ts countryHintOf).
+ */
 export function blanksToFill(existing: { email?: string | null; phone?: string | null; mobile?: string | null }, d: Raw): Record<string, string> {
   const fill: Record<string, string> = {};
-  const email = str(d, 'Email') ?? str(d, 'Email_FB_Profile');
-  if (!existing.email && emailKey(email)) fill.email = email!.toLowerCase();
-  const phone = str(d, 'Phone') ?? str(d, 'Phone_FB_Profile') ?? str(d, 'Whatsapp_Number');
-  if (!existing.phone && phone) fill.phone = phone;
-  if (!existing.mobile && str(d, 'Mobile')) fill.mobile = str(d, 'Mobile')!;
+  // the first that IS an email: a Zoho Email holding junk no longer hides the Facebook form's
+  const email = [str(d, 'Email'), str(d, 'Email_FB_Profile')].find((e) => emailKey(e));
+  if (!existing.email && email) fill.email = email.toLowerCase();
+  Object.assign(fill, phonesToKeep(existing, d));
   return fill;
 }

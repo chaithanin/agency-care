@@ -3,7 +3,7 @@ import { canSeeRequest, canAttachToRequest } from '../approvals/approval-request
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import {
-  type AttachActor, type Attachable, countError, deleteError, isAttachManager, safeName, sizeError,
+  type AttachActor, type Attachable, countError, deleteError, isAttachManager, onTaskForFiles, safeName, sizeError,
 } from './attachments.rules';
 import {
   CUSTOMER_DOCUMENT_ENTITIES, RETENTION_YEARS, daysUntilDue, isPastRetention, retentionDueAt,
@@ -43,8 +43,12 @@ const MGMT_RECORD_ENTITIES: readonly string[] = ['company_document', 'meeting'];
  */
 export const FILES_IN_RECORD_HISTORY: readonly string[] = ['company_document', 'meeting'];
 /** The kinds whose files may be copied to other records of the same kind (see `copyTo`). */
-export const COPYABLE: readonly string[] = ['visit_plan'];
-/** One "Create Visit Plans" request makes at most 300 plans (plan-spread.rules MAX_SPREAD_AGENCIES). */
+export const COPYABLE: readonly string[] = ['visit_plan', 'agency_promotion'];
+/**
+ * One "Create Visit Plans" request makes at most 300 plans (plan-spread.rules MAX_SPREAD_AGENCIES).
+ * A promotion issued to many agencies (up to 500, audience.rules AUDIENCE_CAP) has its file copied
+ * in parts of this size by the page (owner, 2026-12-15: "cannot attach file" on Create Promotion).
+ */
 export const MAX_COPY_TARGETS = 300;
 /** Management for those kinds - the same three roles AdvertisingService and the material request rules use. */
 const REQUEST_MANAGERS: readonly string[] = ['manager', 'super_admin', 'admin'];
@@ -167,13 +171,9 @@ export class AttachmentsService {
         where: { id: entityId }, select: { assignedToId: true, assigneeIds: true, createdById: true },
       });
       if (!task) throw new NotFoundException('Task not found');
-      // Assignees are compared by EMPLOYEE id. The creator is a USER id (Task.createdById): a
-      // non-manager assigner - Agency Support - creates a task with files and must be able to
-      // attach them and read them back (2026-11-30).
-      const assignee = !!actor.employeeId
-        && (task.assignedToId === actor.employeeId || (task.assigneeIds ?? []).includes(actor.employeeId));
-      const creator = !!task.createdById && task.createdById === actor.userId;
-      if (!assignee && !creator) throw new ForbiddenException('This task is not yours');
+      // Assignees are compared by EMPLOYEE id, the creator by USER id: the one rule, shared with the
+      // Attach button on the task lists (attachments.rules.ts `onTaskForFiles`).
+      if (!onTaskForFiles(actor, task)) throw new ForbiddenException('This task is not yours');
       return;
     }
     if (entity === 'conversation_log') {

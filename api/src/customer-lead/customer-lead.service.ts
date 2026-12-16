@@ -27,11 +27,11 @@ import type { CreateTaskDto } from '../task/dto/task.dto';
 import { TaskService } from '../task/task.service';
 import { WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
 import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight, leadSightWhere, type Sight } from '../common/customer-sight';
-import { READS_EVERYTHING, readAssigned, readLeadBriefs, type LeadAssigned } from '../common/lead-brief';
+import { READS_EVERYTHING, readAssigned, readLeadBriefs, type LeadAssigned, type LeadBrief, type LeadReader } from '../common/lead-brief';
 import { respondIoHidden } from '../common/feature-flags';
 import { readLastContacts } from '../online-sale/last-contact';
 import { seenBy } from '../task/task-private.rules';
-import { contactFallbacksOf, countryHintOf, formPlatformOf, leadAdIdsOf, waIdsOf, type ContactFallback } from './lead-details.rules';
+import { readLeadGaps } from './lead-details.reader';
 import { sightIds } from '../common/sight-ids';
 import { WorkVisibilityService } from '../common/work-visibility';
 
@@ -156,6 +156,8 @@ export class CustomerLeadService {
      * deals they are on. Absent or `all` = no limit (managers, and internal callers).
      */
     sight?: Sight;
+    /** The signed-in person, for the private tasks a brief may name (set by the controller). */
+    viewerId?: string;
   }) {
     const where: Prisma.CustomerLeadWhereInput = {};
     if (params.primaryType && params.primaryType !== 'all') where.primaryType = params.primaryType;
@@ -391,16 +393,44 @@ export class CustomerLeadService {
       this.logger?.warn(`How the sellers were given not read: ${describeError(e)}`);
       return new Map<string, LeadAssigned>();
     });
+    // The phone, email and country found elsewhere, and the brief (the seller's report, the deal and
+    // its stage, the next step) - the customer page's, for each lead on this page (owner, 2026-12-15:
+    // "phone, email and nationality missing", "a seller report", "sold or holding", "the stage").
+    // Each is left out when it cannot be read: the row then shows the customer's own fields, as before.
+    const [gaps, briefs] = await Promise.all([
+      readLeadGaps(this.prisma, full, { onError: (what, e) => this.logger?.warn(`Lead list: ${what} not read: ${describeError(e)}`) }),
+      this.listBriefs(full.map((f) => f.id), params.sight, params.viewerId),
+    ]);
     const withPhotos = items.map((r: { id: string }) => {
       const a = assigned.get(r.id);
+      const lead = fullById.has(r.id);
       return {
         ...r, photoCount: photoCounts.get(r.id) ?? 0,
         ...(a ? { assignedHow: a.how, assignedByName: a.by, assignedAt: a.at, assignedRule: a.rule ?? null } : {}),
+        ...(lead && gaps.contactFallbacks ? { contactFallbacks: gaps.contactFallbacks.get(r.id) ?? [] } : {}),
+        ...(lead && gaps.countryHints ? { countryHint: gaps.countryHints.get(r.id) ?? null } : {}),
+        ...(lead && briefs ? { brief: briefs.get(r.id) ?? null } : {}),
       };
     });
 
     // `truncated` means there is at least one more lead than `total` counts — never how many.
     return { total, page, limit, counts, items: withPhotos, truncated: read.truncated, cap: LIST_CAP.leads };
+  }
+
+  /**
+   * The brief of each lead on a page of the list. The rows are already the viewer's sight, and the
+   * brief keeps back what that same sight may not read (common/lead-brief.ts mayReadLead); a private
+   * task is the next step of its own people only. Null when it cannot be read.
+   */
+  private async listBriefs(ids: string[], sight?: Sight, viewerId?: string): Promise<Map<string, LeadBrief> | null> {
+    if (!ids.length) return new Map();
+    try {
+      const reader: LeadReader = sight ? { everything: !!sight.all, sight } : READS_EVERYTHING;
+      return await readLeadBriefs(this.prisma, ids, { seenTasks: await seenBy(this.prisma, viewerId), reader });
+    } catch (e) {
+      this.logger?.warn(`Lead list: the briefs not read: ${describeError(e)}`);
+      return null;
+    }
   }
 
   async get(id: string, user?: EditUser) {
@@ -461,42 +491,14 @@ export class CustomerLeadService {
   ) {
     const showRespondIo = !respondIoHidden();
     const soft = <T>(what: string, p: Promise<T>) => p.catch((e) => { this.logger?.warn(`Customer ${lead.id}: ${what} not read: ${describeError(e)}`); return null; });
-    const need = { phone: !lead.phone?.trim() && !lead.mobile?.trim(), email: !lead.email?.trim() };
-    // the respond.io contact: a phone / email when the customer's are blank, its country when no nationality is
-    const respondIo = showRespondIo && (need.phone || need.email || !lead.nationality?.trim())
-      ? Promise.resolve().then(() => this.prisma.respondIoContactLink.findMany({
-        where: { customerLeadId: lead.id }, select: { contact: { select: { phone: true, email: true, countryCode: true } } },
-      })).then((rows) => rows.map((r) => r.contact)).catch(() => [] as { phone: string | null; email: string | null; countryCode: string | null }[])
-      : Promise.resolve([] as { phone: string | null; email: string | null; countryCode: string | null }[]);
+    // the phone / email found elsewhere and the country somebody knows: the one reader the list uses too
+    const gaps = readLeadGaps(this.prisma, [lead], {
+      zohoCountry: new Map([[lead.id, zohoCountry]]),
+      onError: (what, e) => this.logger?.warn(`Customer ${lead.id}: ${what} not read: ${describeError(e)}`),
+    });
     const [contactFallbacks, countryHint, lastContact, brief] = await Promise.all([
-      soft('the phone and email found elsewhere', (async () => {
-        if (!need.phone && !need.email) return [] as ContactFallback[];
-        const records = await this.prisma.customerRecord.findMany({
-          where: { customerLeadId: lead.id, kind: { in: ['attribution', 'meta_lead'] } }, select: { kind: true, data: true },
-        });
-        const adIds = leadAdIdsOf(records);
-        const [events, wa, linked] = await Promise.all([
-          this.prisma.metaLeadEvent.findMany({
-            where: { OR: [{ customerLeadId: lead.id }, ...(adIds.length ? [{ leadgenId: { in: adIds } }] : [])] },
-            orderBy: { createdAt: 'desc' }, take: 20, select: { answers: true, platform: true },
-          }),
-          this.prisma.waMessage.findFirst({ where: { customerLeadId: lead.id }, orderBy: { sentAt: 'desc' }, select: { waId: true } }),
-          respondIo,
-        ]);
-        const platform = formPlatformOf(records);
-        return contactFallbacksOf({
-          need,
-          forms: [
-            ...events.map((e) => ({ answers: e.answers, platform: e.platform })),
-            ...records.filter((r) => r.kind === 'meta_lead').map((r) => ({ answers: (r.data as Record<string, unknown> | null)?.answers, platform })),
-          ],
-          respondIo: linked,
-          waIds: [...waIdsOf(records), ...(wa?.waId ? [wa.waId] : [])],
-        });
-      })()),
-      soft('the country', respondIo.then((linked) => countryHintOf({
-        nationality: lead.nationality, zohoCountry, respondIoCountryCodes: linked.map((c) => c.countryCode),
-      }))),
+      gaps.then((g) => g.contactFallbacks?.get(lead.id) ?? (g.contactFallbacks ? [] : null)),
+      gaps.then((g) => (g.countryHints ? g.countryHints.get(lead.id) ?? null : null)),
       soft('the last contact', readLastContacts(this.prisma, [lead], [], new Date(), showRespondIo)
         .then((m) => m.get(lead.id)?.contact ?? null)),
       soft('whether the customer was contacted', (async () => (await readLeadBriefs(this.prisma, [lead.id], {

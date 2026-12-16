@@ -34,7 +34,7 @@ const HOLDING_WHERE = { deletedAt: null, OR: [{ status: MERGED_STAGE, subStatus:
 const ACTIVE_AGENCY_WHERE = { status: 'active' as const };
 
 const AGENCY_ROW_SELECT = {
-  id: true, code: true, name: true, level: true, zone: true, province: true, status: true, lastVisitAt: true,
+  id: true, code: true, name: true, level: true, tier: true, zone: true, province: true, status: true, lastVisitAt: true,
 } as const;
 
 /** A reader's sight when it is limited - anybody but a manager (common/customer-sight.ts). */
@@ -458,7 +458,8 @@ export class DashboardService {
       : [...found.values()];
     return list
       .map((a) => ({
-        id: a.id, code: a.code, name: a.name, level: a.level ?? null, zone: a.zone ?? null, province: a.province ?? null,
+        // the agency's Tier (platinum / gold / silver / bronze / new), which the dialog filters by (owner, 2026-12-15)
+        id: a.id, code: a.code, name: a.name, level: a.level ?? null, tier: a.tier ?? null, zone: a.zone ?? null, province: a.province ?? null,
         status: a.status, lastVisitAt: a.lastVisitAt ? a.lastVisitAt.toISOString() : null,
         sellers: [...(sellers.get(a.id) ?? [])].filter(Boolean).sort(),
       }))

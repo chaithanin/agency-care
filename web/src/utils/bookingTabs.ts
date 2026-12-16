@@ -23,3 +23,9 @@ export function bookingTabForPath(pathname: string): BookingTab {
   if (path === PATH.sold) return 'sold';
   return 'bookings';
 }
+
+/**
+ * The booking and quotation system itself (owner, 2026-12-15: "a big Booking System button").
+ * The same address the API's CTN_APP_URL defaults to; staff sign in there with their own account.
+ */
+export const BOOKING_SYSTEM_URL = 'https://booking.chaithanin.com';

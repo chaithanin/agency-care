@@ -63,6 +63,7 @@ import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight,
 import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
 import { can } from '../common/role-access';
 import { assertDealInSight, assertMayAttach, dealSightWhere } from './deal-sight';
+import { bookingPageSightWhere } from '../booking/booking-list.rules';
 import { followUpOwner, nextFollowUpProblem, sameMinute } from '../task/task-due.rules';
 import { startPlans } from './online-follow-up.plans';
 
@@ -1783,8 +1784,11 @@ export class DealsService {
     // The start date does not apply: a sale made is a sale made, whenever its customer arrived.
     const where: any = { deletedAt: null, dataScope: { not: 'legacy' }, status: { in: statusKeys.length ? statusKeys : ['completed'] } };
     const and: any[] = [];
-    // the deals in this person's sight (deals/deal-sight.ts); nothing for a manager
-    const inSight = await this.dealsInSight(user);
+    // This is the Sold tab of the Booking page, which the sales team may open since 2026-12-15 (#15):
+    // a seller sees the deals they are on, as seller or closer, and a team leader the team's
+    // (booking/booking-list.rules.ts `bookingPageSightWhere`); management every deal.
+    const sight = await this.sight.sightFor(user, { deals: false });
+    const inSight = bookingPageSightWhere(sight);
     if (inSight) and.push(inSight);
     if (f.owner) and.push({ OR: await this.ownerOr(f.owner) });
     if (f.agencyId) where.agencyId = f.agencyId;
@@ -1890,16 +1894,20 @@ export class DealsService {
     // made while this app holds the ones it was asked to track, so that list would be hundreds of
     // ordinary direct sales under a heading that reads as an accusation.
     const rec = reconcile(items, mango.rows, mango.health, windowOf(items.map((i) => i.closedAt)));
+    // "In Mango with no deal here" is every Mango sale of the period that the deals ON THIS PAGE do
+    // not claim - the company's sales, with their buyers and sellers. Against one seller's own deals
+    // that is everybody else's sales, so it is management's alone (#15).
+    const mangoOnly = sight.all ? rec.mangoOnly : [];
 
     return {
       items: rec.items,
       stats,
       mango: {
         ...mango.health,
-        summary: rec.summary,
+        summary: { ...rec.summary, mangoOnly: mangoOnly.length },
         // Sold in Mango with no deal here to claim it — the same shape as an unmatched booking
         // event: money taken with nobody credited.
-        only: rec.mangoOnly.slice(0, 200).map((r) => ({
+        only: mangoOnly.slice(0, 200).map((r) => ({
           maincode: r.maincode, docno: r.docno,
           contractNumber: r.contractNumber ?? r.bookNumber ?? null,
           projectName: r.projectName ?? null, room: r.room ?? r.unitCode ?? null,
@@ -1907,7 +1915,7 @@ export class DealsService {
           netAmount: r.netAmount ?? null,
           contractDate: r.contractDate ?? null, transferDate: r.transferDate ?? null,
         })),
-        onlyTruncated: rec.mangoOnly.length > 200,
+        onlyTruncated: mangoOnly.length > 200,
         basis: MANGO_MATCH_BASIS,
         onlyBasis: MANGO_ONLY_BASIS,
       },

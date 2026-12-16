@@ -76,8 +76,11 @@ describe('the server side', () => {
   });
 
   it('caps the Mango-only list and says when it did', () => {
-    expect(closedDeals).toMatch(/rec\.mangoOnly\.slice\(0, 200\)/);
-    expect(closedDeals).toMatch(/onlyTruncated: rec\.mangoOnly\.length > 200/);
+    // #15 (2026-12-15): the list is management's alone (`mangoOnly`), since a seller now reads this tab
+    // for their own deals; booking/booking-seller-sight.spec.ts holds that a seller gets none of it.
+    expect(closedDeals).toMatch(/const mangoOnly = sight\.all \? rec\.mangoOnly : \[\];/);
+    expect(closedDeals).toMatch(/mangoOnly\.slice\(0, 200\)/);
+    expect(closedDeals).toMatch(/onlyTruncated: mangoOnly\.length > 200/);
   });
 });
 

@@ -72,6 +72,14 @@ export function rowsToItems(rows: SpreadRow[]): { agencyId: string; planDate: st
   }));
 }
 
+/**
+ * Rows without a category. The server refuses a plan without one (owner, 2026-12-15: "category must be
+ * required"), every row of the request included, so Create stays off while any exist.
+ */
+export function rowsMissingCategory(rows: SpreadRow[]): SpreadRow[] {
+  return rows.filter((r) => !r.category);
+}
+
 /** Call / Text rows that would be created without saying call or text. Create stays off while any exist. */
 export function rowsMissingCallOrText(rows: SpreadRow[]): SpreadRow[] {
   return rows.filter((r) => !r.duplicate && r.category === CALL_TEXT_TEMPLATE && !r.callOrText);
@@ -125,16 +133,22 @@ export function activityDefaults(activity: PlanActivity): { category: string; ca
 
 type Post = <T>(url: string, body: unknown) => Promise<{ data: T }>;
 
+/** At most this many records per copy request (attachments.service MAX_COPY_TARGETS). */
+export const COPY_BATCH = 300;
+
 /**
- * The chosen files, on every plan one request made.
+ * The chosen files, on every record one request made: the plans one "Create Visit Plans" made, or
+ * the promotions one bulk issue made (owner, 2026-12-15).
  *
- * Each file is sent ONCE, to the first plan, and the server is asked to put the same stored file on
- * the rest (`POST /attachments/file/:id/copy`) - sixty plans do not mean sixty uploads of one
- * brochure. Never throws: the plans exist already, so a file that did not make it is named and can
- * be attached again from the plan.
+ * Each file is sent ONCE, to the first record, and the server is asked to put the same stored file
+ * on the rest (`POST /attachments/file/:id/copy`, up to COPY_BATCH at a time) - sixty plans do not
+ * mean sixty uploads of one brochure. Never throws: the records exist already, so a file that did
+ * not make it is named and can be attached again from the record.
  */
-export async function attachFilesToPlans(post: Post, planIds: string[], files: File[]): Promise<{ sent: number; failed: string[] }> {
-  const [first, ...rest] = planIds;
+export async function attachFilesToMany(
+  post: Post, entity: 'visit_plan' | 'agency_promotion', ids: string[], files: File[], noun = 'records',
+): Promise<{ sent: number; failed: string[] }> {
+  const [first, ...rest] = ids;
   if (!first || !files.length) return { sent: 0, failed: [] };
   let sent = 0;
   const failed: string[] = [];
@@ -143,13 +157,20 @@ export async function attachFilesToPlans(post: Post, planIds: string[], files: F
     try {
       const fd = new FormData();
       fd.append('file', f);
-      const { data } = await post<{ id: string }>(`/attachments/visit_plan/${first}`, fd);
-      if (rest.length) {
-        const { data: copy } = await post<{ copied: number; failed: { entityId: string; reason: string }[] }>(`/attachments/file/${data.id}/copy`, { entityIds: rest });
-        if (copy.failed?.length) {
-          failed.push(`${f.name} (missing from ${copy.failed.length} of ${planIds.length} plans: ${copy.failed[0].reason})`);
-          continue;
+      const { data } = await post<{ id: string }>(`/attachments/${entity}/${first}`, fd);
+      const missed: { entityId: string; reason: string }[] = [];
+      for (let i = 0; i < rest.length; i += COPY_BATCH) {
+        const part = rest.slice(i, i + COPY_BATCH);
+        try {
+          const { data: copy } = await post<{ copied: number; failed: { entityId: string; reason: string }[] }>(`/attachments/file/${data.id}/copy`, { entityIds: part });
+          missed.push(...(copy.failed ?? []));
+        } catch (e) {
+          missed.push(...part.map((entityId) => ({ entityId, reason: why(e) })));
         }
+      }
+      if (missed.length) {
+        failed.push(`${f.name} (missing from ${missed.length} of ${ids.length} ${noun}: ${missed[0].reason})`);
+        continue;
       }
       sent++;
     } catch (e) {
@@ -157,4 +178,9 @@ export async function attachFilesToPlans(post: Post, planIds: string[], files: F
     }
   }
   return { sent, failed };
+}
+
+/** The chosen files, on every plan one "Create Visit Plans" request made. */
+export function attachFilesToPlans(post: Post, planIds: string[], files: File[]): Promise<{ sent: number; failed: string[] }> {
+  return attachFilesToMany(post, 'visit_plan', planIds, files, 'plans');
 }

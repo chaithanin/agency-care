@@ -43,8 +43,10 @@ describe('the Booking page is management\'s', () => {
     ['advance', 'POST'], ['revert', 'POST'], ['cancel', 'POST'],
   ];
 
-  it('its list, its counts and every write on it refuse sales and closers', () => {
-    for (const [m, verb] of REGISTER) {
+  // #15 (owner, 2026-12-15): the list, the counts and the Sold tab are open to the sales team again,
+  // each seller to the deals they are on (booking/booking-seller-sight.spec.ts). The writes are not.
+  it('every write on it refuses sales and closers; the reads are the sales team\'s too since 2026-12-15', () => {
+    for (const [m, verb] of REGISTER.filter(([, v]) => v !== 'GET')) {
       for (const role of ['sales', 'closer', 'staff', 'marketing', 'hr']) {
         expect([m, role, allowed(BookingController, m, role, verb)]).toEqual([m, role, false]);
       }
@@ -52,14 +54,18 @@ describe('the Booking page is management\'s', () => {
         expect([m, role, allowed(BookingController, m, role, verb)]).toEqual([m, role, true]);
       }
     }
+    for (const [m] of REGISTER.filter(([, v]) => v === 'GET')) {
+      for (const role of ['sales', 'closer', 'staff']) expect([m, role, allowed(BookingController, m, role)]).toEqual([m, role, true]);
+      for (const role of ['marketing', 'hr']) expect([m, role, allowed(BookingController, m, role)]).toEqual([m, role, false]);
+    }
   });
 
-  it('the Sold tab and its Restore follow the same rule', () => {
-    for (const m of ['closed', 'restore']) {
-      expect(allowed(DealsController, m, 'sales')).toBe(false);
-      expect(allowed(DealsController, m, 'closer')).toBe(false);
-      expect(allowed(DealsController, m, 'manager')).toBe(true);
-    }
+  it('the Sold tab is read by the sales team too; its Restore stays management\'s', () => {
+    expect(allowed(DealsController, 'closed', 'sales')).toBe(true);
+    expect(allowed(DealsController, 'closed', 'closer')).toBe(true);
+    expect(allowed(DealsController, 'restore', 'sales', 'POST')).toBe(false);
+    expect(allowed(DealsController, 'restore', 'closer', 'POST')).toBe(false);
+    for (const m of ['closed', 'restore']) expect(allowed(DealsController, m, 'manager')).toBe(true);
   });
 
   it('what the Price List and the deal window read stays open to everybody signed in', () => {

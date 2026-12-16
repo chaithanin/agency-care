@@ -193,7 +193,7 @@ describe('the page', () => {
     expect(PAGE).toContain('Agency brought customers, not sold');
     expect(PAGE).toContain('onClick={() => setOnlyUnsold((v) => !v)}');
     expect(CTL).toContain("@Query('sold') sold?: string");
-    expect(CTL).toContain('this.service.performance(years, project, q, sold, sellerId)');
+    expect(CTL).toContain('this.service.performance(years, project, q, sold, sellerId, sellerRole)');
   });
 
   it('a No. column, numbering agencies only, and the count beside the Grand Total', () => {

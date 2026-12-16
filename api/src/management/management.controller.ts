@@ -3,12 +3,17 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { ManagementService } from './management.service';
 import { TaskExtrasService } from './task-extras.service';
+import { TaskBoardService } from './task-board.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 @Controller('management')
 export class ManagementController {
-  constructor(private readonly svc: ManagementService, private readonly extras: TaskExtrasService) {}
+  constructor(
+    private readonly svc: ManagementService, private readonly extras: TaskExtrasService,
+    /** The buttons on each card (owner, 2026-12-15): Home's urgent tasks and My task plan carry them too. */
+    private readonly board: TaskBoardService,
+  ) {}
 
   @Get('categories')
   categories() { return this.svc.categories(); }
@@ -17,7 +22,7 @@ export class ManagementController {
   @Roles('admin', 'manager', 'super_admin', 'closer')
   async dashboard(@CurrentUser() user: RequestUser) {
     const d = await this.svc.dashboard(user);
-    return { ...d, urgent: await this.extras.add(d.urgent) };
+    return { ...d, urgent: await this.board.quickFor(user, await this.extras.add(d.urgent)) };
   }
 
   @Get('team')
@@ -30,7 +35,7 @@ export class ManagementController {
   }
 
   @Get('my-tasks')
-  async myTasks(@CurrentUser() user: RequestUser) { return this.extras.add(await this.svc.myTasks(user)); }
+  async myTasks(@CurrentUser() user: RequestUser) { return this.board.quickFor(user, await this.extras.add(await this.svc.myTasks(user))); }
 
   @Get('tasks/:id')
   async get(@CurrentUser() user: RequestUser, @Param('id') id: string) {

@@ -13,6 +13,7 @@ import { BIG, taskTexts, type TaskRow } from './mgmt';
 import { inDates } from './mgmtSearch';
 import { useMgmtSearch } from './MgmtSearchBar';
 import TaskCard from './TaskCard';
+import TaskQuick from './TaskQuick';
 import { planGroups } from './taskPlan';
 
 /** ปุ่มดำเนินการหลัก "ปุ่มเดียว" ตามสถานะ */
@@ -77,7 +78,7 @@ export default function MyTasksPage() {
                     {g.label} ({g.tasks.length})
                   </Typography>
                   <Stack spacing={1.5}>
-                    {g.tasks.map((t) => <TaskCard key={t.id} t={t} query={search.q} action={mainAction(t.status)} />)}
+                    {g.tasks.map((t) => <TaskCard key={t.id} t={t} query={search.q} action={mainAction(t.status)} extra={<TaskQuick t={t} onChanged={load} />} />)}
                   </Stack>
                 </Box>
               ))}

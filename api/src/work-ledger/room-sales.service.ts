@@ -7,7 +7,7 @@ import { SellerLinkService } from '../deals/seller-link.service';
 import { BookingUnitsService, type BookingRead } from '../integrations/booking/booking-units.service';
 import { BookingWebhookService } from '../integrations/booking/booking-webhook.service';
 import { latestPerRoom, roomFinder, type BookingMove, type BookingRoom } from '../integrations/booking/booking-units.rules';
-import { indexMango, matchDeal } from '../integrations/mango-re/deal-match.rules';
+import { indexMango, matchDeal, type MangoRowToMatch } from '../integrations/mango-re/deal-match.rules';
 import { mangoConnected } from '../integrations/mango-re/mango-re.client';
 import { cancelledIn, sellerKeyOf, soldIn, type MangoSaleRow } from '../integrations/mango-re/mango-sales.rules';
 import { mangoSellerUsers } from '../manager-report/manager-report.rules';
@@ -145,44 +145,59 @@ export class RoomSalesService {
     };
   }
 
-  /**
-   * Our own deal on each of these Mango rooms, by the rule of the Mango comparison (deal-match.rules).
-   * Sold and cancelled rows are matched apart: a room that was cancelled and sold again is two rows,
-   * and looked up together neither would be the only one.
-   */
-  private async dealsOf(mango: MangoSaleRow[], listed: MangoSaleRow[], reads: ReadTally) {
-    const out = new Map<string, { id: string; agencyId: string | null; agency: string | null; closerId: string | null }>();
-    if (!listed.length) return out;
-    const [stored, projects] = await Promise.all([this.prisma.booking.findMany({
-      where: { deletedAt: null, dataScope: { not: 'legacy' } },
-      select: {
-        id: true, bookingNo: true, projectName: true, projectId: true, interestedProjects: true, unit: true, customerName: true, agencyId: true, agentName: true,
-        closerId: true, dealType: true, sellingPrice: true, discount: true, rentMonthly: true, rentMonths: true,
-      },
-      take: READ_GUARD,
-    }).catch(reads.emptyOn('the deals of the rooms sold')),
-    this.prisma.project.findMany({ select: { id: true, name: true } }).catch(reads.emptyOn('the project names'))]);
-    // the project typed on the deal, or the one picked from the list, as Sold Deals reads it
-    const projectName = new Map(projects.map((p) => [p.id, p.name]));
-    const deals = dealsNear(stored.map((d) => ({ ...d, projectName: d.projectName || (d.projectId ? projectName.get(d.projectId) ?? null : null) || d.interestedProjects?.[0] || null })), listed);
-    if (!deals.length) return out;
-    const ids = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
-    const names = new Map((ids.length
-      ? await this.prisma.agency.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }).catch(reads.emptyOn('deal agencies'))
-      : []).map((a) => [a.id, a.name]));
-    for (const rows of [mango.filter((r) => !r.cancelled), listed.filter((r) => r.cancelled)]) {
-      if (!rows.length) continue;
-      const index = indexMango(rows);
-      for (const d of deals) {
-        const m = matchDeal(
-          { id: d.id, bookingNo: d.bookingNo, projectName: d.projectName, unit: d.unit, customerName: d.customerName, value: contractValueOf(d as never) },
-          index, { connected: true, rows: rows.length },
-        );
-        if (!m.docno) continue;
-        const key = `${m.maincode}|${m.docno}`;
-        if (!out.get(key)?.agencyId) out.set(key, { id: d.id, agencyId: d.agencyId, agency: d.agencyId ? names.get(d.agencyId) ?? d.agentName : null, closerId: d.closerId ?? null });
+  /** Our own deal on each of these Mango rooms - see `dealsOfMangoRooms`. */
+  private dealsOf(mango: MangoSaleRow[], listed: MangoSaleRow[], reads: ReadTally) {
+    return dealsOfMangoRooms(this.prisma, mango, listed, reads);
+  }
+}
+
+/** Our deal on a Mango room, as `dealsOfMangoRooms` finds it. */
+export interface DealOfRoom { id: string; agencyId: string | null; agency: string | null; closerId: string | null; leadId: string | null }
+
+/**
+ * Our own deal on each of these Mango rooms, by the rule of the Mango comparison (deal-match.rules),
+ * keyed `maincode|docno`. `mango` is every Mango row (a unit alone matches only when exactly one row
+ * anywhere carries it); `listed` is the rooms asked about. Sold and cancelled rows are matched apart:
+ * a room that was cancelled and sold again is two rows, and looked up together neither would be the
+ * only one. A function, so the Manager Report's rooms and the Sold tab's sales report
+ * (deals/sold-report.service.ts) find the same deal for the same room.
+ */
+export async function dealsOfMangoRooms(
+  prisma: PrismaService, mango: readonly MangoRowToMatch[], listed: readonly MangoRowToMatch[], reads: ReadTally,
+): Promise<Map<string, DealOfRoom>> {
+  const out = new Map<string, DealOfRoom>();
+  if (!listed.length) return out;
+  const [stored, projects] = await Promise.all([prisma.booking.findMany({
+    where: { deletedAt: null, dataScope: { not: 'legacy' } },
+    select: {
+      id: true, bookingNo: true, projectName: true, projectId: true, interestedProjects: true, unit: true, customerName: true, agencyId: true, agentName: true,
+      closerId: true, dealType: true, sellingPrice: true, discount: true, rentMonthly: true, rentMonths: true, leadId: true,
+    },
+    take: READ_GUARD,
+  }).catch(reads.emptyOn('the deals of the rooms sold')),
+  prisma.project.findMany({ select: { id: true, name: true } }).catch(reads.emptyOn('the project names'))]);
+  // the project typed on the deal, or the one picked from the list, as Sold Deals reads it
+  const projectName = new Map(projects.map((p) => [p.id, p.name]));
+  const deals = dealsNear(stored.map((d) => ({ ...d, projectName: d.projectName || (d.projectId ? projectName.get(d.projectId) ?? null : null) || d.interestedProjects?.[0] || null })), listed);
+  if (!deals.length) return out;
+  const ids = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
+  const names = new Map((ids.length
+    ? await prisma.agency.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }).catch(reads.emptyOn('deal agencies'))
+    : []).map((a) => [a.id, a.name]));
+  for (const rows of [mango.filter((r) => !r.cancelled), listed.filter((r) => r.cancelled)]) {
+    if (!rows.length) continue;
+    const index = indexMango(rows);
+    for (const d of deals) {
+      const m = matchDeal(
+        { id: d.id, bookingNo: d.bookingNo, projectName: d.projectName, unit: d.unit, customerName: d.customerName, value: contractValueOf(d as never) },
+        index, { connected: true, rows: rows.length },
+      );
+      if (!m.docno) continue;
+      const key = `${m.maincode}|${m.docno}`;
+      if (!out.get(key)?.agencyId) {
+        out.set(key, { id: d.id, agencyId: d.agencyId, agency: d.agencyId ? names.get(d.agencyId) ?? d.agentName : null, closerId: d.closerId ?? null, leadId: d.leadId ?? null });
       }
     }
-    return out;
   }
+  return out;
 }

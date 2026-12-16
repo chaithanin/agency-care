@@ -14,7 +14,9 @@ import { statusLabel } from '../../utils/status';
 import { stickyTools } from '../../utils/stickyTools';
 import LeadBriefView, { LeadContacted, LeadDiscussed, LeadNext, LeadPipeline } from '../LeadBriefView';
 import LeadSourceIcon from '../LeadSourceIcon';
-import { leadSourceOf, leadSourceText, type LeadSource } from '../../utils/leadSource';
+// Where the customer came from (owner, 2026-12-12), with its icon: shared with Lead Registration
+import SourceCell from '../LeadSourceCell';
+import { leadSourceOf, leadSourceText } from '../../utils/leadSource';
 import { AuthPhoto } from '../LeadPhotosTab';
 import SearchField, { NoMatchRow, useTextFilter } from '../SearchField';
 import TablePager from '../TablePager';
@@ -37,33 +39,6 @@ const fields = (r: NewLeadRow) => [
   r.name, r.type, leadSourceText(leadSourceOf(r)), r.phone, r.email, r.sales, r.agency, r.status && statusLabel(r.status), r.interestedProject, formatDate(r.registered),
   ...leadBriefText(r.brief),
 ];
-/**
- * Where the customer came from (owner, 2026-12-12: "add icon ... this leads coming from, from facebook
- * leads, whatsapp or instagram ads, or anything else"): the source's icon - the same one the Manager
- * Report draws - its name, then the kind and the system in between ("Online · via Zoho"), then the
- * source's own words when they say more, such as which Facebook form.
- */
-function SourceCell({ s }: { s: LeadSource }) {
-  const sub = [s.kind !== s.label ? s.kind : null, s.via].filter(Boolean).join(' · ');
-  return (
-    <Stack direction="row" gap={0.75} alignItems="flex-start">
-      <Box component="span" sx={{ pt: '2px', display: 'inline-flex', flexShrink: 0 }}><LeadSourceIcon source={s.key} title="Came from" /></Box>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography variant="body2" fontWeight={600}>{s.label}</Typography>
-        {sub && <Typography variant="caption" color="text.secondary" display="block">{sub}</Typography>}
-        {s.detail && (
-          <Tooltip title={s.detail}>
-            <Typography variant="caption" color="text.secondary"
-              sx={{ overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflowWrap: 'anywhere' }}>
-              {s.detail}
-            </Typography>
-          </Tooltip>
-        )}
-      </Box>
-    </Stack>
-  );
-}
-
 const notContacted = (r: NewLeadRow) => !!r.brief && !r.brief.restricted && !r.brief.contact?.contacted;
 
 /**

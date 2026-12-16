@@ -254,7 +254,8 @@ function visitService(prisma: any, planned = jest.fn().mockResolvedValue(1)) {
   const svc = new VisitService(prisma, { get: (_k: string, d: any) => d } as any, {} as any, { emitChange: jest.fn() } as any, undefined, { planned } as any);
   return { svc, planned };
 }
-const BASE = { agencyId: 'ag-1', employeeId: 'emp-1', planDate: '2026-12-24' };
+// a plan says its category since 2026-12-15 (visit/plan-category.rules.ts)
+const BASE = { agencyId: 'ag-1', employeeId: 'emp-1', planDate: '2026-12-24', workflowTemplate: 'routine_visit' };
 
 describe('VisitService: Activity Plan, My Day and Add Visit (createPlan) and bulk', () => {
   it('one plan: who entered it is stored, and one notice is asked for, after the write', async () => {
@@ -285,7 +286,11 @@ describe('VisitService: Activity Plan, My Day and Add Visit (createPlan) and bul
     const { svc, planned } = visitService(prisma);
     await svc.bulkCreate({
       agencyIds: [], employeeId: 'emp-1', planDate: '',
-      items: [{ agencyId: 'a1', planDate: '2026-12-15' }, { agencyId: 'a2', planDate: '2026-12-16' }, { agencyId: 'a3', planDate: '2026-12-16' }],
+      items: [
+        { agencyId: 'a1', planDate: '2026-12-15', workflowTemplate: 'routine_visit' },
+        { agencyId: 'a2', planDate: '2026-12-16', workflowTemplate: 'routine_visit' },
+        { agencyId: 'a3', planDate: '2026-12-16', workflowTemplate: 'call_appointment', plannedCommunicationType: 'text' },
+      ],
     }, 'u-mgr', 'Nina');
     expect(prisma.visitPlan.createMany.mock.calls[0][0].data.every((r: any) => r.createdById === 'u-mgr')).toBe(true);
     expect(planned).toHaveBeenCalledTimes(1);
@@ -294,13 +299,15 @@ describe('VisitService: Activity Plan, My Day and Add Visit (createPlan) and bul
     expect(planned.mock.calls[0][2]).toEqual({ via: 'bulk', total: 3 });
   });
 
-  it('bulk on one day (the older form): ONE notice too', async () => {
+  // Changed 2026-12-15: the older one-day form has no category, so it is refused and nothing is
+  // written or announced (it used to make the plans and send ONE notice). No screen sends it.
+  it('bulk on one day (the older form, no category): refused, nothing written, no notice', async () => {
     const prisma = visitPrisma();
     const { svc, planned } = visitService(prisma);
-    await svc.bulkCreate({ agencyIds: ['a1', 'a2'], employeeId: 'emp-1', planDate: '2026-12-15' }, 'u-mgr', 'Nina');
-    expect(prisma.visitPlan.createMany.mock.calls[0][0].data.map((r: any) => r.createdById)).toEqual(['u-mgr', 'u-mgr']);
-    expect(planned).toHaveBeenCalledTimes(1);
-    expect(planned.mock.calls[0][2]).toEqual({ via: 'bulk', total: 2 });
+    await expect(svc.bulkCreate({ agencyIds: ['a1', 'a2'], employeeId: 'emp-1', planDate: '2026-12-15' }, 'u-mgr', 'Nina'))
+      .rejects.toThrow('Choose the category of the plan');
+    expect(prisma.visitPlan.createMany).not.toHaveBeenCalled();
+    expect(planned).not.toHaveBeenCalled();
   });
 
   it('the plan does not wait for the notice (a slow push never slows the save)', async () => {

@@ -6,10 +6,12 @@ import { RequestUser } from '../common/current-user.decorator';
 import { assertCanSeeDeal, assertInternal, visibleDealWhere } from '../common/deal-visibility';
 import {
   BuiltRow,
+  DealPaymentStatus,
   PlanItem,
   ScheduleStatus,
   bangkokToday,
   buildSchedule,
+  dealPaymentStatusOf,
   dayStart,
   fmtMoney,
   netPaid,
@@ -269,18 +271,12 @@ export class PaymentsService {
     return round2((deal.sellingPrice ?? 0) - (deal.discount ?? 0));
   }
 
-  /** One word for the whole deal, derived from the rows — never stored. */
+  /** One word for the whole deal, derived from the rows — never stored (payment.rules `dealPaymentStatusOf`). */
   private dealPaymentStatus(
     schedule: { status: ScheduleStatus }[],
     summary: { total: number; paid: number; outstanding: number; overdue: number },
-  ): ScheduleStatus | 'none' {
-    const live = schedule.filter((r) => r.status !== 'cancelled');
-    if (!live.length) return 'none';
-    if (live.every((r) => r.status === 'refunded')) return 'refunded';
-    if (summary.total > 0 && summary.outstanding === 0) return 'paid';
-    if (summary.overdue > 0) return 'overdue';
-    if (summary.paid > 0) return 'partial';
-    return 'pending';
+  ): DealPaymentStatus {
+    return dealPaymentStatusOf(schedule, summary);
   }
 
   /** The masters a deal can choose from — its own project first, then anything else still active. */

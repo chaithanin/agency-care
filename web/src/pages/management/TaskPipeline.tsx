@@ -6,6 +6,7 @@ import { formatDate } from '../../utils/format';
 import { LATE_TEXT, dueLine, isLate, statusOf, type TaskRow } from './mgmt';
 import { personColor } from './personColor';
 import { DelayMark, Face, aboutTask, peopleOf } from './TaskCard';
+import TaskQuick from './TaskQuick';
 
 export interface PipelineColumn { key: string; label: string; total: number; late: number; rows: TaskRow[] }
 
@@ -14,8 +15,9 @@ export interface PipelineColumn { key: string; label: string; total: number; lat
  * report filled, closing it needs a manager's approval, and a task that belongs to a request is closed
  * by the decision on that request. A card dropped on "Completed" would jump all three.
  */
-export default function TaskPipeline({ columns, query, onMore, focus = [] }: {
+export default function TaskPipeline({ columns, query, onMore, onChanged, focus = [] }: {
   columns: PipelineColumn[]; query: string;
+  /** After a quick button on a card changed its task (TaskQuick): ask for the columns again. */ onChanged?: () => void;
   /** None: the server sends no more of a column than this. */ onMore?: () => void;
   /** The people picked or searched for: each card shows them first, in their colour. */ focus?: string[];
 }) {
@@ -33,7 +35,7 @@ export default function TaskPipeline({ columns, query, onMore, focus = [] }: {
                   <Typography sx={{ fontSize: 15, fontWeight: c.late ? 800 : 400, color: c.late ? LATE_TEXT : 'text.secondary' }}>{c.late ? `${c.late} delayed` : 'None delayed'}</Typography>
                 </Box>
                 <Stack spacing={1}>
-                  {c.rows.map((t) => <PipelineTask key={t.id} t={t} query={query} focus={focus} />)}
+                  {c.rows.map((t) => <PipelineTask key={t.id} t={t} query={query} focus={focus} onChanged={onChanged} />)}
                   {c.total === 0 && <Typography sx={{ p: 1.5, fontSize: 16 }} color="text.secondary">No tasks here.</Typography>}
                   {c.total > c.rows.length && !onMore && <Typography sx={{ p: 1, fontSize: 15 }} color="text.secondary">{c.total - c.rows.length} more: search, or choose a person, to see them.</Typography>}
                   {c.total > c.rows.length && onMore && (
@@ -49,7 +51,7 @@ export default function TaskPipeline({ columns, query, onMore, focus = [] }: {
   );
 }
 
-function PipelineTask({ t, query, focus }: { t: TaskRow; query: string; focus: string[] }) {
+function PipelineTask({ t, query, focus, onChanged }: { t: TaskRow; query: string; focus: string[]; onChanged?: () => void }) {
   const nav = useNavigate();
   const to = `/management/tasks/${t.id}`;
   const people = peopleOf(t, focus);
@@ -81,6 +83,7 @@ function PipelineTask({ t, query, focus }: { t: TaskRow; query: string; focus: s
       <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
         {t.createdAt ? `Created ${formatDate(t.createdAt)}` : ''}{t.assignedBy ? ` by ${t.assignedBy}` : ''}
       </Typography>
+      {onChanged && <TaskQuick t={t} onChanged={onChanged} />}
     </Paper>
   );
 }

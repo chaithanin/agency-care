@@ -55,7 +55,7 @@ import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
 import {
   PLAN_ACTIVITY_OPTIONS, type PlanActivity, type SpreadLayout, type SpreadRow,
-  activityDefaults, attachFilesToPlans, layoutToRows, perDayFor, rowsMissingCallOrText, rowsToItems,
+  activityDefaults, attachFilesToPlans, layoutToRows, perDayFor, rowsMissingCallOrText, rowsMissingCategory, rowsToItems,
 } from '../api/planSpread';
 import PlanSpreadReview from '../components/PlanSpreadReview';
 import PendingAttachments from '../components/PendingAttachments';
@@ -985,6 +985,7 @@ export default function AgenciesPage() {
 
   const createBulkPlans = async () => {
     if (!bulkRows?.length) return;
+    if (rowsMissingCategory(bulkRows).length) { setBulkMsg('Choose the category of every plan'); return; }
     if (rowsMissingCallOrText(bulkRows).length) { setBulkMsg('Choose Call or Text for every Call / Text plan'); return; }
     setBulkCreating(true); setBulkMsg('');
     try {
@@ -1702,7 +1703,7 @@ export default function AgenciesPage() {
           {bulkRows ? (<>
             <Button onClick={() => { setBulkRows(null); setBulkLayout(null); setBulkMsg(''); }} disabled={bulkCreating}>Back</Button>
             <Button variant="contained" onClick={createBulkPlans}
-              disabled={bulkCreating || !bulkRows.some((r) => !r.duplicate) || rowsMissingCallOrText(bulkRows).length > 0}>
+              disabled={bulkCreating || !bulkRows.some((r) => !r.duplicate) || rowsMissingCategory(bulkRows).length > 0 || rowsMissingCallOrText(bulkRows).length > 0}>
               {t('ag.createPlansBtn')} ({bulkRows.filter((r) => !r.duplicate).length})
             </Button>
           </>) : (

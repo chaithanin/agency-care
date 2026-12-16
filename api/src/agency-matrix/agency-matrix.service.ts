@@ -8,14 +8,17 @@ import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { bangkokToday, requireDayUTC } from '../common/day-range';
-import { checkCallOrText } from '../common/call-or-text';
+import { CALL_TEXT_TEMPLATE_KEY, checkCallOrText } from '../common/call-or-text';
+import { NO_CALL_OR_TEXT } from '../visit/plan-category.rules';
 import { REPORT_ONLY_KEYS, REPORT_ONLY_TYPES, reportOnlyType } from '../common/report-types';
 import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
-import { APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE, apptTypeToMatrix } from './matrix-letters.rules';
+import {
+  ACTIVITY_META, ACTIVITY_TYPES, APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE, type ActivityType, apptTypeToMatrix, planActionLetter,
+} from './matrix-letters.rules';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { PlanCreatedService } from '../plan-created/plan-created.service';
 import {
@@ -53,20 +56,10 @@ const AGENCY_ROW = {
   id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true, officeType: true,
 } as const;
 
-export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
-export type ActivityType = (typeof ACTIVITY_TYPES)[number];
-
-// P/C/L/V/U/B/E/O — ตรงกับ template Excel + saleMark() ใน scheduling
-export const ACTIVITY_META: Record<ActivityType, { code: string; label: string; color: string }> = {
-  plan:           { code: 'P', label: 'Plan',           color: '#4472C4' }, // ฟ้า
-  call:           { code: 'C', label: 'Call',           color: '#7030A0' }, // ม่วง
-  line:           { code: 'L', label: 'LINE',           color: '#06C755' }, // เขียว LINE
-  visit:          { code: 'V', label: 'Visit Agency',   color: '#70AD47' }, // เขียว
-  visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' }, // เหลือง
-  bring_customer: { code: 'B', label: 'Bring Customer', color: '#E91E63' }, // ชมพู
-  event:          { code: 'E', label: 'Event',          color: '#FF7043' }, // ส้ม
-  other:          { code: 'O', label: 'Other',          color: '#8892A0' }, // เทา
-};
+// P/C/L/V/U/B/E/O — ตรงกับ template Excel + saleMark() ใน scheduling. The table lives in
+// matrix-letters.rules.ts so the Activity Calendar paints with the same colours; re-exported here.
+export { ACTIVITY_TYPES, ACTIVITY_META };
+export type { ActivityType };
 
 function ymd(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -698,11 +691,14 @@ export class AgencyMatrixService {
     if (!ACTIVITY_TYPES.includes(body.activityType as ActivityType)) {
       throw new BadRequestException('Invalid activityType');
     }
-    // Call or text (owner, 2026-11-30). Optional — the mobile app and an old page send nothing and
-    // get the plan they always did — but a value that is sent must be 'call' | 'text' and must come
+    // Call or text (owner, 2026-11-30). A value that is sent must be 'call' | 'text' and must come
     // with the Call / Text template. Checked before the mark is written, so a refusal leaves nothing.
     const callOrText = checkCallOrText(body.plannedCommunicationType, body.workflowTemplate);
     if (callOrText.error) throw new BadRequestException(callOrText.error);
+    // A plan made with the Call / Text template says which of the two (owner, 2026-12-15): the
+    // Matrix's template selector always asks, so only a caller that skips it is refused. A mark
+    // without a template - a letter, which is its own kind - is not (plan-category.rules.ts).
+    if (body.workflowTemplate?.trim() === CALL_TEXT_TEMPLATE_KEY && !callOrText.value) throw new BadRequestException(NO_CALL_OR_TEXT);
     // The day is part of `agencyId_employeeId_date_activityType`, so an unreal day does not fail —
     // it lands the mark on a DIFFERENT day's cell and leaves the clicked one empty. `2026-11-31`
     // was stored as 1 December. Refused here, before the row exists.
@@ -1002,10 +998,9 @@ export class AgencyMatrixService {
   }
 
   // VisitPlan.actionType → matrix activity type (ย้อนกลับ เพื่อให้ synthetic mark ลงคอลัมน์ที่ถูก + dedup ได้)
+  // the rule itself is in matrix-letters.rules.ts (planActionLetter), shared with the Activity Calendar
   private visitActionToMatrix(actionType: string | null | undefined, status: string): string {
-    if (actionType === 'call') return 'call';
-    if (actionType === 'visit_us' || actionType === 'bring_customer' || actionType === 'other') return actionType;
-    return status === 'done' ? 'visit' : 'plan';
+    return planActionLetter(actionType, status);
   }
 
   // ── Fix (#PHASE2x-matrix-sync-dedup) ──────────────────────────────────────────

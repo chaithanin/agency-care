@@ -16,6 +16,9 @@ import DescriptionIcon from '@mui/icons-material/Description';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { api, errMsg } from '../api/client';
 import Attachments from '../components/Attachments';
+import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
+import { attachFilesToMany } from '../api/planSpread';
+import { toast } from '../components/toast';
 import PromotionLetter from '../components/promotion/PromotionLetter';
 import {
   type AgencyPromotion, type DocumentBranding, type PromotionOffer,
@@ -92,6 +95,8 @@ export default function AgencyPromotionFormPage() {
   const [defaultTerms, setDefaultTerms] = useState('');
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
+  // Files picked on a NEW promotion, sent once it is saved (owner, 2026-12-15: "cannot attach file").
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [err, setErr] = useState('');
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
@@ -318,6 +323,14 @@ export default function AgencyPromotionFormPage() {
         });
         dirty.current = false;
         draft.clear();
+        // The promotions exist now: the files go on every one of them, uploaded once and copied.
+        // A file that does not make it is named and never undoes the issue.
+        const ids = ((data.promotions ?? []) as { id: string }[]).map((p) => p.id);
+        if (pendingFiles.length && ids.length) {
+          const files = await attachFilesToMany((url, b) => api.post(url, b), 'agency_promotion', ids, pendingFiles, 'promotions');
+          if (files.sent) toast.success(`${files.sent} ${files.sent === 1 ? 'file' : 'files'} attached to ${ids.length} ${ids.length === 1 ? 'promotion' : 'promotions'}`);
+          if (files.failed.length) toast.error(`Not attached: ${files.failed.join(', ')}. Attach again from the promotion.`);
+        }
         // Straight to the list: there is no single record to open, and the list is where the N new
         // ones are. The count comes from the server's own tally, not from what was asked for.
         navigate(`/agency-care/promotions?issued=${data.created}`);
@@ -328,6 +341,7 @@ export default function AgencyPromotionFormPage() {
         : await api.post('/agency-promotions', body);
       dirty.current = false;
       if (!isEdit) draft.clear();
+      if (!isEdit && pendingFiles.length && data?.id) await uploadPending('agency_promotion', data.id, pendingFiles);
       navigate(`/agency-care/promotions/${data.id}`);
     } catch (e) {
       setErr(errMsg(e));
@@ -744,10 +758,10 @@ export default function AgencyPromotionFormPage() {
             {isEdit && id ? (
               <Attachments entity="agency_promotion" id={id} label="Files" dense />
             ) : (
-              <Typography variant="body2" color="text.secondary">
-                Save as a draft first. The saved promotion opens with its Files section, where the
-                artwork, the signed page or a screenshot of what was sent can be attached.
-              </Typography>
+              // A new promotion has no id yet: the files wait here and are sent once it is saved -
+              // to every promotion when it is issued to several agencies (owner, 2026-12-15).
+              <PendingAttachments files={pendingFiles} onChange={setPendingFiles}
+                label={isBulk ? 'Photos and files (attached to every promotion issued)' : 'Photos and files'} />
             )}
           </Section>
 

@@ -31,7 +31,7 @@ import { VISIT_STATUS_NAMES, VISIT_TILES, VISIT_TILE_LABEL, visitTileMatches, ty
 import { statusColor, statusLabel } from '../utils/status';
 import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import { tasksForSellers } from '../api/planTasks';
-import { PLAN_CATEGORY_OPTIONS, SpreadLayout, SpreadRow, layoutToRows, perDayFor, rowsMissingCallOrText, rowsToItems } from '../api/planSpread';
+import { PLAN_CATEGORY_OPTIONS, SpreadLayout, SpreadRow, layoutToRows, perDayFor, rowsMissingCallOrText, rowsMissingCategory, rowsToItems } from '../api/planSpread';
 import CallOrTextChoice from '../components/CallOrTextChoice';
 import { CALL_TEXT_TEMPLATE, type CallOrText } from '../utils/callOrText';
 import PlanSpreadReview from '../components/PlanSpreadReview';
@@ -57,6 +57,8 @@ import { textMatches } from '../utils/textMatch';
 
 const blankPlanForm = () => ({
   agencyId: '', employeeId: '', date: todayStr(), time: '', note: '',
+  /** The category: a key of REPORT_TYPES (utils/reportTypes.ts), Call Agency and Text Agency included. Required (2026-12-15). */
+  category: '',
   actionType: '', customerType: '', requestDetails: '', priority: 'medium',
   isRecurring: false, recurringFreq: 'monthly', recurringUntil: '',
 });
@@ -311,6 +313,7 @@ export default function PlansPage() {
     if (!bulkForm.employeeId) { setBulkMsg('Choose the seller for these plans'); return; }
     if (!bulkForm.date) { setBulkMsg('Choose the first day of the plan'); return; }
     if (!bulkSelected.length) { setBulkMsg('Select at least one agency'); return; }
+    if (!bulkPlan.category) { setBulkMsg('Choose the category of these plans'); return; }
     if (bulkPlan.category === CALL_TEXT_TEMPLATE && !bulkPlan.callOrText) { setBulkMsg('Choose Call or Text for these Call / Text plans'); return; }
     const perDay = perDayFor(bulkPlan.perDay, bulkSelected.length);
     if (perDay === null) { setBulkMsg('Agencies per day must be a whole number, 1 or more'); return; }
@@ -331,6 +334,7 @@ export default function PlansPage() {
 
   const doBulkCreate = async () => {
     if (!bulkRows?.length) return;
+    if (rowsMissingCategory(bulkRows).length) { setBulkMsg('Choose the category of every plan'); return; }
     if (rowsMissingCallOrText(bulkRows).length) { setBulkMsg('Choose Call or Text for every Call / Text plan'); return; }
     setBulkLoading(true); setBulkMsg('');
     try {
@@ -489,6 +493,10 @@ export default function PlansPage() {
     if (!form.agencyId) { setError('Choose the agency to visit'); return; }
     if (!form.employeeId) { setError('Choose the seller for this plan'); return; }
     if (!form.date) { setError('Choose the plan date'); return; }
+    // Every plan says what it is (owner, 2026-12-15: "category must be required"; the report showed
+    // "Call or text not chosen"). Call Agency and Text Agency are the Call / Text plan with its choice.
+    const category = reportTypeByKey(form.category);
+    if (!category) { setError('Choose the category of the plan'); return; }
     if (form.isRecurring && !form.recurringUntil) { setError(t('pl.recurringUntilRequired') || 'Please select recurring until date'); return; }
 
     setCreateLoading(true);
@@ -500,6 +508,8 @@ export default function PlansPage() {
         planTime: form.time || undefined,
         note: form.note || undefined,
         actionType: form.actionType || undefined,
+        workflowTemplate: category.template,
+        ...(category.callOrText ? { plannedCommunicationType: category.callOrText } : {}),
         customerType: form.customerType || undefined,
         requestDetails: form.requestDetails || undefined,
         priority: form.priority,
@@ -602,6 +612,16 @@ export default function PlansPage() {
 
   const applyReplacement = async (agencyId: string) => {
     if (!suggestFor) return;
+    // The replacement is the same kind of activity as the plan it replaces: every plan says what it
+    // is (owner, 2026-12-15). An older plan with no category is a visit, as the workflow reads it,
+    // unless it was a call - which then has to be given its category first.
+    const template = suggestFor.workflowTemplate || (suggestFor.actionType === 'call' ? '' : 'routine_visit');
+    const oneOfTwo = (v?: string | null) => (v === 'call' || v === 'text' ? v : '');
+    const callOrText = template === CALL_TEXT_TEMPLATE ? oneOfTwo(suggestFor.plannedCommunicationType) || oneOfTwo(suggestFor.communicationType) : '';
+    if (!template || (template === CALL_TEXT_TEMPLATE && !callOrText)) {
+      toast.error(template ? 'Choose Call or Text on this plan first, then choose its replacement' : 'Choose the category of this plan first, then choose its replacement');
+      return;
+    }
     setApplyingId(agencyId);
     try {
       await api.post('/visits/plans', {
@@ -609,6 +629,9 @@ export default function PlansPage() {
         employeeId: suggestFor.employee.id,
         planDate: suggestPlanDate,
         note: `${t('pl2.replaceNotePrefix')} ${suggestFor.agency.code} ${t('pl2.replaceNoteSuffix')}`,
+        workflowTemplate: template,
+        ...(callOrText ? { plannedCommunicationType: callOrText } : {}),
+        ...(suggestFor.actionType ? { actionType: suggestFor.actionType } : {}),
       });
       setSuggestFor(null);
       loadPlans();
@@ -1159,10 +1182,11 @@ export default function PlansPage() {
               <FormControlLabel sx={{ mt: 0.25 }} disabled={!bulkPlan.perDay.trim()}
                 control={<Checkbox size="small" checked={bulkPlan.skipWeekends} onChange={(e) => setBulkPlan({ ...bulkPlan, skipWeekends: e.target.checked })} />}
                 label="Skip weekends" />
-              <TextField select size="small" label="Category" value={bulkPlan.category}
+              {/* required (owner, 2026-12-15): no "Not set" */}
+              <TextField select size="small" label="Category" required value={bulkPlan.category}
                 onChange={(e) => setBulkPlan({ ...bulkPlan, category: e.target.value })} sx={{ width: 170 }}
+                error={!!bulkMsg && !bulkPlan.category}
                 helperText="For every agency - change one on review">
-                <MenuItem value=""><em>Not set</em></MenuItem>
                 {PLAN_CATEGORY_OPTIONS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
               </TextField>
               {bulkPlan.category === CALL_TEXT_TEMPLATE && (
@@ -1213,7 +1237,7 @@ export default function PlansPage() {
           {bulkRows ? (
             <>
               <Button onClick={() => { setBulkRows(null); setBulkLayout(null); }} disabled={bulkLoading}>Back</Button>
-              <Button variant="contained" onClick={doBulkCreate} disabled={bulkLoading || !bulkRows.some((r) => !r.duplicate) || rowsMissingCallOrText(bulkRows).length > 0}>
+              <Button variant="contained" onClick={doBulkCreate} disabled={bulkLoading || !bulkRows.some((r) => !r.duplicate) || rowsMissingCategory(bulkRows).length > 0 || rowsMissingCallOrText(bulkRows).length > 0}>
                 {bulkLoading ? <CircularProgress size={18} /> : `Create ${bulkRows.filter((r) => !r.duplicate).length} Plans`}
               </Button>
             </>
@@ -1233,7 +1257,7 @@ export default function PlansPage() {
             {!planDraftHandled && !!planDraft.saved && (
               <Alert severity="info"
                 action={<>
-                  <Button color="inherit" size="small" onClick={() => { if (planDraft.saved) { const d = planDraft.saved; const ag = agencies.find((a) => a.id === d.agencyId); setForm(d); setAgencySearch(ag ? `${ag.code} — ${ag.name}` : ''); } setPlanDraftHandled(true); }}>Restore</Button>
+                  <Button color="inherit" size="small" onClick={() => { if (planDraft.saved) { const d = planDraft.saved; const ag = agencies.find((a) => a.id === d.agencyId); setForm({ ...blankPlanForm(), ...d }); setAgencySearch(ag ? `${ag.code} — ${ag.name}` : ''); } setPlanDraftHandled(true); }}>Restore</Button>
                   <Button color="inherit" size="small" onClick={() => { planDraft.clear(); setPlanDraftHandled(true); }}>Discard</Button>
                 </>}>
                 You have an unsaved visit plan draft from before.
@@ -1283,6 +1307,12 @@ export default function PlansPage() {
                 {PRIORITIES.map((p) => <MenuItem key={p.value} value={p.value}>{p.label}</MenuItem>)}
               </TextField>
             </Stack>
+            {/* required (owner, 2026-12-15): the category the report prints; Call Agency / Text Agency say which of the two */}
+            <TextField select required label="Category" value={form.category}
+              onChange={(e) => setForm({ ...form, category: e.target.value })} size="small" fullWidth
+              error={!!error && !form.category}>
+              {REPORT_TYPES.map((ty) => <MenuItem key={ty.key} value={ty.key}>{ty.label}</MenuItem>)}
+            </TextField>
             <TextField select label="Purpose of Visit" value={form.actionType}
               onChange={(e) => setForm({ ...form, actionType: e.target.value })} size="small" fullWidth>
               <MenuItem value=""><em>— Select purpose —</em></MenuItem>

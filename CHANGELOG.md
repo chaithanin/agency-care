@@ -5,6 +5,14 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Fixes from the 15 Dec feedback: the AI plan month, a seller shown as an id, files on a new promotion, a Booking System button
+
+- **Assignments → Generate New AI Plan** offered month `2026-13` in December: the default was this month + 2 with no roll into the next year, and the dialog accepted month 13. It now offers next month (`2027-01` in December) and asks for a month from 01 to 12. The API also refuses month 13: before, a plan was saved as "2026-13" while quietly holding this month's days.
+- **Onboarding** showed "Assigned Seller: cmuslhka20070qy2so63wi5e8" as the last activity. When the automatic start filled an empty seat it logged the seller's employee id instead of the name. It now logs the name, and events already saved are shown with the name.
+- **Create Promotion** could not take a file ("Save as a draft first"), and a promotion issued to several agencies never reached a page with Files at all. Photos and files can now be picked on the new form; they are sent once it is saved. Issued to several agencies, each file is uploaded once and copied to every promotion made (300 at a time; the audience limit is 500). A file that does not make it is named.
+- **Booking** has a big **Booking System** button that opens the booking and quotation system (booking.chaithanin.com) in a new tab.
+- No schema change.
+
 ## Unreleased — Cloud Run: 1 GiB of memory for the live service
 
 - The live service ran out of its 512 MiB 5 times from 2 to 15 December 2026, on five different revisions. On 15 December it was back in about 18 seconds. It runs as one instance, so everybody is disconnected at once.
@@ -28,6 +36,16 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   - The files panel still counts a closer as management. `test/visit/visit-access.spec.ts` pins this difference, and it was reported to the owner earlier; this change neither widens nor closes it.
   - The Visits records list needed no change: outside management, a person sees only their own plans there.
 - No new tables or columns.
+
+
+## Unreleased — Activity Calendar: search the Sales filter, and "All Sales" in its list
+
+- The Sales filter on the Activity Calendar (Overview and Calendar tabs) was a plain list of names. It now has a search box at the top of its list: type part of a name and the list narrows to the sellers whose name has every word typed, in any order, as every other search box does.
+- The first line of the list is **All Sales**. It is ticked while nobody is picked, and clicking it goes back to every seller in one click. Before, the only way back was to untick each seller, or press Clear, which also cleared the days, the category and the status.
+- A search only narrows what the list shows: sellers picked before stay picked while another name is searched, so several sellers can be picked one search at a time. Escape closes the list; the search empties when it closes.
+- The Overview Closer filter, which lists the whole roster, has the same search box and an **All Closers** line.
+- One shared component, `web/src/components/PeopleFilterSelect.tsx`; its rules are in `web/src/utils/peopleFilter.ts`, tested in `api/test/web/people-filter.spec.ts`.
+- **Unchanged:** nobody picked still sends no seller filter at all, the same as today; the server, the figures and the list are as before. No new tables or columns.
 
 ## Unreleased — New Customers Registered: an icon for where each customer came from
 

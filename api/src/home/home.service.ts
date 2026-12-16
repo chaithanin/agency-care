@@ -18,9 +18,24 @@ import { overdueTaskWhere } from '../task/task-overdue.rules';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { PRIVATE_TASK_SELECT, maySeeTask, seenBy, taskViewer } from '../task/task-private.rules';
 import { CustomerSightService, NOT_YOUR_AGENCY, NOT_YOUR_CUSTOMER } from '../common/customer-sight';
+import { AssignSource, AssignedBy, Face, assignPeopleIds, assignedByOf, plansNeedingHistory } from './feed-assigned.rules';
 import { dealSightWhere, officeVisitSightWhere, sightIds, sightService } from '../common/sight-ids';
+import { respondIoHidden } from '../common/feature-flags';
+import { workVisibility } from '../common/work-visibility';
+import { LeadForm, ONLINE_DEFAULT_DAYS, OnlineRow, onlineCard, onlineFeedSql, onlineSourcesFor } from './feed-online.rules';
 
 const DAY = 86400000;
+
+/** "Assigned by" in a detail dialog: the person, "Themselves", "Automatically" or "AI"; nothing when unknown. */
+const assignedLine = (by: AssignedBy | null): Record<string, string> => {
+  if (!by) return {};
+  const said: Record<AssignedBy['how'], string> = { person: by.name ?? '', self: 'Themselves', auto: 'Automatically', ai: 'AI' };
+  return said[by.how] ? { 'Assigned by': said[by.how] } : {};
+};
+
+/** A plan's facts for "who assigned it" on its report, check-in and History cards (feed-assigned.rules.ts). */
+const planAssign = (p: { id: string; createdById?: string | null; note?: string | null }, ownerUserId?: string | null): AssignSource =>
+  ({ kind: 'plan', planId: p.id, createdById: p.createdById ?? null, note: p.note ?? null, ownerUserId: ownerUserId ?? null });
 
 /** Who is reading the feed: enough of the signed-in account to know their sight. */
 export type FeedViewer = Pick<RequestUser, 'id'> & Partial<Pick<RequestUser, 'role' | 'activeRole' | 'employeeId' | 'name'>>;
@@ -155,11 +170,9 @@ export class HomeService {
   }
 
   /** Unified activity feed — aggregates recent events from customer records + tasks + visit reports. */
-  async feed(viewer: FeedViewer, params: { type?: string; scope?: string; limit?: string; from?: string; to?: string; person?: string }) {
+  async feed(viewer: FeedViewer, params: { type?: string; scope?: string; limit?: string; from?: string; to?: string; person?: string; source?: string }) {
     const userId = viewer.id;
     const emp = await this.resolveEmployee(userId);
-    // the viewer's sight, applied inside each source's query (null = a manager, everything)
-    const fs = await this.feedSight(viewer);
     const limit = Math.min(500, Number(params.limit ?? 40));
     const type = params.type && params.type !== 'all' ? params.type : undefined;
     const posts: any[] = [];
@@ -176,6 +189,12 @@ export class HomeService {
     const askedRange = businessInstants(dayRangeFilter(params.from, params.to, 'The feed date range'));
     const fromTs = askedRange?.gte?.getTime() ?? null;
     const toTsExcl = askedRange?.lt?.getTime() ?? null;
+
+    // "Online leads" is its own view, never part of "All" (feed-online.rules.ts)
+    if (type === 'online') return this.onlineFeed(viewer, { source: params.source, limit, range: askedRange, who });
+
+    // the viewer's sight, applied inside each source's query (null = a manager, everything)
+    const fs = await this.feedSight(viewer);
 
     // customer sub-records (conversation/deal/task/case/expense/quotation/...)
     if (!type || (FEED_RECORD_KINDS as readonly string[]).includes(type)) {
@@ -221,7 +240,7 @@ export class HomeService {
         include: {
           agency: { select: { name: true } },
           // Employee ไม่มีรูป ต้องดึงผ่าน user ที่ผูกไว้
-          assignedTo: { select: { name: true, user: { select: { photoUrl: true } } } },
+          assignedTo: { select: { name: true, userId: true, user: { select: { photoUrl: true } } } },
         },
       });
       for (const t of tasks) {
@@ -234,6 +253,8 @@ export class HomeService {
           customerName: t.agency?.name ?? t.customerName ?? '',
           description: t.description ?? '',
           status: t.status,
+          // who handed it out, answered for the cards shown (feed-assigned.rules.ts)
+          assign: { kind: 'task', type: t.type, createdById: t.createdById, assignedToId: t.assignedToId, assigneeUserId: t.assignedTo?.userId ?? null } satisfies AssignSource,
         });
       }
     }
@@ -247,7 +268,7 @@ export class HomeService {
           visitPlan: {
             include: {
               agency: { select: { name: true } },
-              employee: { select: { name: true, user: { select: { photoUrl: true } } } },
+              employee: { select: { name: true, userId: true, user: { select: { photoUrl: true } } } },
             },
           },
         },
@@ -266,6 +287,7 @@ export class HomeService {
           title: reportHeadline(r.visitPlan),
           customerName: r.visitPlan?.agency?.name ?? '',
           description: [recipient ? `Spoke with ${recipient}` : null, r.summary].filter(Boolean).join(' · '),
+          ...(r.visitPlan ? { assign: planAssign(r.visitPlan, r.visitPlan.employee?.userId) } : {}),
         });
       }
     }
@@ -379,6 +401,8 @@ export class HomeService {
           id: true, planDate: true, workflowTemplate: true, actionType: true,
           communicationType: true, plannedCommunicationType: true, communicationPlatform: true, communicationPlatformOther: true,
           agency: { select: { name: true } },
+          // who made it (feed-assigned.rules.ts)
+          createdById: true, note: true, employee: { select: { userId: true } },
         },
       }).catch(() => [] as any[]) : [];
       const planMap = new Map((plans as any[]).map((p) => [p.id, p]));
@@ -435,6 +459,7 @@ export class HomeService {
             ...(a.action === 'update' && a.entityId
               ? { foldKey: `plan|${a.userId ?? ''}|${a.entityId}|${bangkokDay(a.createdAt)}`, changeKey: change.key, foldNoun: noun }
               : {}),
+            ...(plan ? { assign: planAssign(plan, plan.employee?.userId) } : {}),
           });
           continue;
         }
@@ -474,7 +499,7 @@ export class HomeService {
         orderBy: { checkinAt: 'desc' }, take: 60,
         include: {
           employee: { select: { name: true, user: { select: { photoUrl: true } } } },
-          visitPlan: { include: { agency: { select: { name: true } } } },
+          visitPlan: { include: { agency: { select: { name: true } }, employee: { select: { userId: true } } } },
           photos: { select: { url: true }, orderBy: { takenAt: 'asc' } },
         },
       }).catch(() => [] as any[]);
@@ -491,6 +516,7 @@ export class HomeService {
           status: 'done',
           photos,
           photoCount: photos.length,
+          ...(c.visitPlan ? { assign: planAssign(c.visitPlan, c.visitPlan.employee?.userId) } : {}),
         });
       }
     }
@@ -544,12 +570,89 @@ export class HomeService {
     const kinded = type === 'call' || type === 'text' ? inRange.filter((p) => p.kind === type) : inRange;
     // Fold BEFORE the limit, so 40 cards means 40 things that happened, not 40 checklist ticks.
     const folded = foldFeed(kinded, (head: any, n) => `${n} updates to the ${head.foldNoun ?? 'record'}`);
-    return folded.slice(0, limit).map((p: any) => {
+    const shown = folded.slice(0, limit);
+    // Who handed out each task and activity shown, in at most three reads (feed-assigned.rules.ts).
+    const assigned = await this.assignedFor(shown.map((p: any) => p.assign).filter(Boolean));
+    return shown.map((p: any) => {
       // folding bookkeeping, not something the page shows
       const out = { ...p };
-      for (const k of ['foldKey', 'changeKey', 'foldNoun', 'line']) delete out[k];
+      for (const k of ['foldKey', 'changeKey', 'foldNoun', 'line', 'assign']) delete out[k];
+      if (p.assign) out.assignedBy = assigned(p.assign);
       return out;
     });
+  }
+
+  /**
+   * Who assigned the work, for many cards at once: the History "create" rows of the plans that name
+   * no maker, then the makers as users and as employees (a task keeps either id). Any of these reads
+   * failing leaves the cards without the line, never the feed without its cards.
+   */
+  private async assignedFor(sources: AssignSource[]): Promise<(s: AssignSource) => AssignedBy | null> {
+    const history = new Map<string, string>();
+    const who = new Map<string, Face>();
+    if (!sources.length) return () => null;
+    try {
+      const planIds = plansNeedingHistory(sources);
+      if (planIds.length) {
+        const rows = await this.prisma.auditLog.findMany({
+          where: { entity: 'visit_plan', action: 'create', entityId: { in: planIds }, userId: { not: null } },
+          select: { entityId: true, userId: true },
+          orderBy: { createdAt: 'asc' },
+        });
+        for (const r of rows) if (r.entityId && r.userId && !history.has(r.entityId)) history.set(r.entityId, r.userId);
+      }
+      const ids = assignPeopleIds(sources, history);
+      if (ids.length) {
+        const [users, employees] = await Promise.all([
+          this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, photoUrl: true } }),
+          this.prisma.employee.findMany({
+            where: { id: { in: ids } },
+            select: { id: true, name: true, photoUrl: true, user: { select: { photoUrl: true } } },
+          }),
+        ]);
+        for (const u of users) who.set(u.id, { name: u.name, photoUrl: u.photoUrl ?? null });
+        for (const e of employees) who.set(e.id, { name: e.name, photoUrl: e.photoUrl || e.user?.photoUrl || null });
+      }
+    } catch {
+      return () => null;
+    }
+    return (s) => assignedByOf(s, history, who);
+  }
+
+  /**
+   * The online leads' Zoho, respond.io, Facebook, WhatsApp and Instagram activity, from the tables the
+   * syncs and the inbox already fill: one statement, then the Lead Ads forms of the new leads shown.
+   * Only the leads in the viewer's sight; respond.io for a manager only, and not while it is hidden.
+   */
+  private async onlineFeed(
+    viewer: FeedViewer,
+    q: { source?: string; limit: number; range: { gte?: Date; lt?: Date } | null | undefined; who: { employeeId: string; userId: string } | null },
+  ) {
+    const sources = onlineSourcesFor(q.source, { respondIo: workVisibility(viewer) === 'company' && !respondIoHidden() });
+    if (!sources) throw new BadRequestException('Choose Zoho, Facebook, Instagram, WhatsApp or respond.io');
+    const ids = await sightIds(this.prisma, await this.sight.sightFor(viewer));
+    const to = q.range?.lt ?? new Date();
+    const from = q.range?.gte ?? new Date(to.getTime() - ONLINE_DEFAULT_DAYS * DAY);
+    const asked = onlineFeedSql({ from, to, leadIds: ids.all ? null : ids.leadIds, person: q.who, sources, take: q.limit });
+    if (!asked) return [];
+    const rows = await this.prisma.$queryRawUnsafe<OnlineRow[]>(asked.sql, ...asked.params);
+    const fromForms = [...new Set(rows.filter((r) => r.src === 'arrived' && r.a === 'meta_lead_ads').map((r) => r.lead_id))];
+    const forms = new Map<string, LeadForm>();
+    if (fromForms.length) {
+      const events = await this.prisma.metaLeadEvent.findMany({
+        where: { customerLeadId: { in: fromForms } },
+        select: { customerLeadId: true, formName: true, campaignName: true },
+        orderBy: { createdAt: 'asc' },
+      });
+      // the first form a customer filled is the one that brought them
+      for (const e of events) if (e.customerLeadId && !forms.has(e.customerLeadId)) forms.set(e.customerLeadId, { formName: e.formName, campaignName: e.campaignName });
+    }
+    return rows.map((r) => onlineCard(r, forms.get(r.lead_id)));
+  }
+
+  /** The same answer for one item, for its detail dialog. */
+  private async assignedOne(s: AssignSource): Promise<AssignedBy | null> {
+    return (await this.assignedFor([s]))(s);
   }
 
   /** Summary stat cards. */
@@ -1044,13 +1147,16 @@ export class HomeService {
       task: async () => {
         const t = await this.prisma.task.findUnique({
           where: { id },
-          select: { title: true, description: true, status: true, dueDate: true, createdAt: true, ...PRIVATE_TASK_SELECT,
-            agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
+          select: { title: true, description: true, status: true, dueDate: true, createdAt: true, type: true, ...PRIVATE_TASK_SELECT,
+            agency: { select: { name: true } }, assignedTo: { select: { name: true, userId: true } } },
         });
         if (t?.privateOwnerId && !maySeeTask(await taskViewer(this.prisma, viewerId), t)) return null;
-        return t && { kind: 'task', title: t.title, occurredAt: t.createdAt, link: `/management/tasks/${id}`,
+        if (!t) return null;
+        const by = await this.assignedOne({ kind: 'task', type: t.type, createdById: t.createdById, assignedToId: t.assignedToId, assigneeUserId: t.assignedTo?.userId ?? null });
+        return { kind: 'task', title: t.title, occurredAt: t.createdAt, link: `/management/tasks/${id}`,
           context: { Status: t.status ?? '—', Due: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : '—',
             Agency: t.agency?.name ?? '—', 'Assigned to': t.assignedTo?.name ?? '—',
+            ...assignedLine(by),
             ...(t.description ? { Details: t.description } : {}) } };
       },
       ann: async () => {
@@ -1111,10 +1217,12 @@ export class HomeService {
             contactName: true, contactPosition: true, contactPhone: true,
             employee: { select: { name: true, user: { select: { photoUrl: true } } } },
             visitPlan: { select: { id: true, planDate: true, status: true, actionType: true,
+              createdById: true, note: true, employee: { select: { userId: true } },
               agency: { select: { name: true, code: true } } } },
             photos: { select: { url: true }, orderBy: { takenAt: 'asc' } } },
         });
         if (!c) return null;
+        const ciBy = c.visitPlan ? await this.assignedOne(planAssign(c.visitPlan, c.visitPlan.employee?.userId)) : null;
         return {
           kind: 'checkin',
           photos: photoUrls(c.photos),
@@ -1127,6 +1235,7 @@ export class HomeService {
             Agency: c.visitPlan?.agency?.name ?? '—',
             ...(c.visitPlan?.agency?.code ? { 'Agency code': c.visitPlan.agency.code } : {}),
             'Checked in by': c.employee?.name ?? '—',
+            ...assignedLine(ciBy),
             GPS: checkinGpsLabel(c.gpsStatus, c.withinRadius),
             Distance: c.distanceMeters == null ? '—' : `${c.distanceMeters} m`,
             ...(c.isMockGps ? { Warning: 'Mock GPS was detected on this check-in' } : {}),
@@ -1148,10 +1257,12 @@ export class HomeService {
             purposes: true, visitType: true,
             visitPlan: { select: { id: true, planDate: true, status: true, workflowTemplate: true, actionType: true,
               communicationType: true, plannedCommunicationType: true, communicationPlatform: true, communicationPlatformOther: true,
+              createdById: true, note: true,
               agency: { select: { name: true, code: true } },
-              employee: { select: { name: true, user: { select: { photoUrl: true } } } } } } },
+              employee: { select: { name: true, userId: true, user: { select: { photoUrl: true } } } } } } },
         });
         if (!r) return null;
+        const vrBy = r.visitPlan ? await this.assignedOne(planAssign(r.visitPlan, r.visitPlan.employee?.userId)) : null;
         const purposes = Array.isArray(r.purposes) ? r.purposes.filter(Boolean).join(' · ') : '';
         return {
           kind: 'visit_report',
@@ -1165,6 +1276,7 @@ export class HomeService {
             Agency: r.visitPlan?.agency?.name ?? '—',
             ...(r.visitPlan?.agency?.code ? { 'Agency code': r.visitPlan.agency.code } : {}),
             Reported: r.visitPlan?.employee?.name ?? '—',
+            ...assignedLine(vrBy),
             ...(r.visitPlan?.planDate ? { 'Plan date': r.visitPlan.planDate.toISOString().slice(0, 10) } : {}),
             ...(r.visitType ? { Type: r.visitType } : {}),
             ...(purposes ? { Purposes: purposes } : {}),

@@ -1,4 +1,4 @@
-import { useEffect, useState, Fragment } from 'react';
+import { useEffect, useState, Fragment, type ReactNode } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Tabs, Tab, Chip, TextField, InputAdornment, ToggleButtonGroup,
@@ -23,9 +23,6 @@ import TruncatedNotice from '../components/TruncatedNotice';
 import { useTagVocabulary } from '../hooks/useTags';
 import { useAuth } from '../auth/AuthContext';
 import SearchIcon from '@mui/icons-material/Search';
-import PhoneIcon from '@mui/icons-material/Phone';
-import SmartphoneIcon from '@mui/icons-material/Smartphone';
-import EmailIcon from '@mui/icons-material/Email';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import PeopleAltIcon from '@mui/icons-material/PeopleAlt';
 import { api, errMsg } from '../api/client';
@@ -46,8 +43,13 @@ import { formatDateTime } from '../utils/format';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import StaffName from '../components/StaffName';
 import { ORIGINS, ORIGIN_LABEL, arrivalOf } from '../utils/origin';
-import { assignedChip, type LeadBrief } from '../utils/leadBrief';
-import { officeVisitPrefillOf, type VisitPrefill } from '../utils/leadDetails';
+import { assignedChip, talksText, type LeadBrief } from '../utils/leadBrief';
+import { countryHintText, fallbacksFor, officeVisitPrefillOf, type ContactFallback, type CountryHint, type VisitPrefill } from '../utils/leadDetails';
+import { leadSourceOf, leadSourceText } from '../utils/leadSource';
+import LeadContactCell from '../components/LeadContactCell';
+import LeadNationality from '../components/LeadNationality';
+import LeadSourceCell from '../components/LeadSourceCell';
+import { LeadAppointments, LeadDiscussed, LeadNext, LeadPipeline } from '../components/LeadBriefView';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface Row {
@@ -64,6 +66,11 @@ interface Row {
   originalCreatedAt?: string | null; dataSource?: string | null; onlineChannel?: string | null;
   /** How the seller was given (lead-brief.ts assignedOf); absent when it could not be read. */
   assignedHow?: LeadBrief['assigned']['how']; assignedByName?: string | null; assignedAt?: string | null; assignedRule?: string | null;
+  nationality?: string | null;
+  /** The phone / email found elsewhere and the country somebody knows (2026-12-15); null = not read, absent on an agency row. */
+  contactFallbacks?: ContactFallback[] | null; countryHint?: CountryHint | null;
+  /** The seller's reports, the deal and its stage, the next step, yesterday's and today's appointments; null = not read. */
+  brief?: LeadBrief | null;
 }
 interface ListResp {
   total: number; page: number; limit: number; counts: Record<string, number>; items: Row[];
@@ -92,6 +99,30 @@ const AGE_SHORTCUTS = [
   { l: '6-12 months', min: '6', max: '12' }, { l: '1-2 years', min: '12', max: '24' },
   { l: '2-5 years', min: '24', max: '60' }, { l: '> 5 years', min: '60', max: '' },
 ];
+/** Where the lead came from (utils/leadSource.ts): the list keeps Zoho's Lead_Source in `source`. */
+const sourceOf = (r: Row) => leadSourceOf({ leadType: r.leadType, onlineChannel: r.onlineChannel, dataSource: r.dataSource, leadSource: r.source });
+/** A row's own brief, or nothing for an agency row and when it could not be read. */
+const briefOf = (r: Row) => (r.id.startsWith('ag:') ? null : r.brief ?? null);
+/** The cell for a part of the brief; a quiet dash when the brief is missing. */
+const briefCell = (r: Row, part: (b: LeadBrief) => ReactNode) => {
+  const b = briefOf(r);
+  return b ? part(b) : <Typography variant="caption" color="text.disabled">—</Typography>;
+};
+/**
+ * Auto, Manual or Registered beside the seller, a Manual or Registered one naming who entered it
+ * ("Manual · Nina", owner 2026-12-15) from the customer's History; nothing without a seller or an entry.
+ */
+function assignedMark(r: Row) {
+  const mark = r.ownerName && r.assignedHow
+    ? assignedChip({ how: r.assignedHow, by: r.assignedByName ?? null, at: r.assignedAt ?? null, rule: r.assignedRule ?? undefined })
+    : null;
+  return mark && (
+    <Tooltip title={mark.hint}>
+      <Chip size="small" variant="outlined" label={mark.label} color={mark.label === 'Auto' ? 'info' : 'default'}
+        sx={{ mt: 0.4, height: 18, fontSize: 10, maxWidth: 170 }} />
+    </Tooltip>
+  );
+}
 const langColor = (t?: string): any => ({ Eng: 'info', Tha: 'success', Rus: 'error', Ind: 'warning', Chi: 'secondary' }[t ?? ''] ?? 'default');
 const LOST_REASONS = ['Lost Price', 'Lost Competitor', 'No Budget', 'Not Interested', 'Duplicate'];
 
@@ -302,10 +333,17 @@ export default function CustomerManagementPage() {
       const rowsOut = all.filter((l) => !String(l.id).startsWith('ag:'));
       const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
       const d = (s?: string) => (s ? new Date(s).toLocaleDateString('en-GB') : '');
-      const head = ['Name', 'Phone', 'Mobile', 'Email', 'Lead Type', 'Source', 'Owner', 'National ID', 'Type', 'Status', 'Agency', 'Photos', 'Created Date', 'Last Updated'];
+      const head = ['Name', 'Phone', 'Mobile', 'Email', 'Found elsewhere', 'Nationality', 'Lead Type', 'Source', 'Came from', 'Owner', 'National ID', 'Type', 'Status', 'Agency', 'Deal', 'Seller report', 'Photos', 'Created Date', 'Last Updated'];
       const lines = rowsOut.map((l) => [
-        l.name, l.phone, l.mobile, l.email, l.leadType, l.source, l.ownerName, l.nationalId,
-        l.primaryType, l.status, l.agencyName, l.photoCount ?? 0, d(arrivalOf(l).at), d(l.updatedAt),
+        l.name, l.phone, l.mobile, l.email,
+        // a phone / email the record does not have, with where it was found (2026-12-15)
+        [...fallbacksFor(l, 'phone'), ...fallbacksFor(l, 'email')].map((f) => `${f.value} (from ${f.from})`).join('; '),
+        l.nationality || (l.countryHint ? countryHintText(l.countryHint) : ''),
+        l.leadType, l.source, leadSourceText(sourceOf(l)), l.ownerName, l.nationalId,
+        l.primaryType, l.status, l.agencyName,
+        l.brief && !l.brief.restricted && l.brief.deal ? `${l.brief.deal.stage} ${l.brief.deal.bookingNo}` : '',
+        l.brief && !l.brief.restricted ? talksText(l.brief) : '',
+        l.photoCount ?? 0, d(arrivalOf(l).at), d(l.updatedAt),
       ].map(esc).join(','));
       const csv = '﻿' + [head.join(','), ...lines].join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
@@ -569,10 +607,9 @@ export default function CustomerManagementPage() {
                     </Stack>
                   </Stack>
 
-                  <Stack direction="row" spacing={0.5} mt={0.5}>
-                    <IconButton size="small" aria-label={r.phone ? `Call ${r.phone}` : 'No phone number'} disabled={!r.phone} onClick={() => { if (r.phone) window.location.href = `tel:${r.phone}`; }}><PhoneIcon sx={{ fontSize: 17 }} color={r.phone ? 'primary' : 'disabled'} /></IconButton>
-                    <IconButton size="small" aria-label={r.mobile ? `Send SMS to ${r.mobile}` : 'No mobile number'} disabled={!r.mobile} onClick={() => { if (r.mobile) window.location.href = `sms:${r.mobile}`; }}><SmartphoneIcon sx={{ fontSize: 17 }} color={r.mobile ? 'primary' : 'disabled'} /></IconButton>
-                    <IconButton size="small" aria-label={r.email ? `Email ${r.email}` : 'No email address'} disabled={!r.email} onClick={() => { if (r.email) window.location.href = `mailto:${r.email}`; }}><EmailIcon sx={{ fontSize: 17 }} color={r.email ? 'primary' : 'disabled'} /></IconButton>
+                  <Stack direction="row" spacing={0.5} mt={0.5} alignItems="flex-start">
+                    {/* the numbers and the email written out, and those found elsewhere (2026-12-15) */}
+                    <Box sx={{ minWidth: 0 }}><LeadContactCell c={r} /></Box>
                     <Box flex={1} />
                     {!isAgencyRow(r) && (
                       <IconButton size="small" aria-label={expanded === r.id ? 'Hide company contacts' : 'Show company contacts'} aria-expanded={expanded === r.id} onClick={() => setExpanded(expanded === r.id ? null : r.id)}>
@@ -587,8 +624,28 @@ export default function CustomerManagementPage() {
                     </Stack>
                   )}
 
+                  {!isAgencyRow(r) && (
+                    <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap mt={0.75} alignItems="center">
+                      <Box sx={{ minWidth: 0 }}><LeadSourceCell s={sourceOf(r)} /></Box>
+                      {(r.nationality || r.countryHint) && (
+                        <Typography variant="caption" color="text.secondary">Nationality: <LeadNationality nationality={r.nationality} countryHint={r.countryHint} /></Typography>
+                      )}
+                    </Stack>
+                  )}
+                  {(() => {
+                    const b = briefOf(r);
+                    return b && !b.restricted && (b.deal || b.discussed.length > 0 || !!b.appointments?.length) && (
+                      <Stack spacing={0.5} mt={0.75} onClick={(e) => e.stopPropagation()}>
+                        {b.deal && <Box><Typography variant="caption" color="text.secondary">Deal</Typography><LeadPipeline brief={b} /></Box>}
+                        {!!b.appointments?.length && <LeadAppointments brief={b} />}
+                        {b.discussed.length > 0 && <LeadDiscussed brief={b} lines={3} />}
+                      </Stack>
+                    );
+                  })()}
+
                   <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap mt={0.75} alignItems="center">
                     {r.ownerName && <Typography variant="caption" color="text.secondary" component="span"><OwnerNames names={r.ownerName} ids={r.ownerIds} inline /></Typography>}
+                    {assignedMark(r)}
                     {r.interestedIn && <Typography variant="caption" color="text.secondary">🎯 {r.interestedIn}</Typography>}
                     <Typography variant="caption" color="text.secondary">💬{r.conversationsThisYear} 📅{r.appointmentsThisYear}</Typography>
                     {r.satisfactionScore != null && <Typography variant="caption" color="text.secondary">⭐{r.satisfactionScore}</Typography>}
@@ -610,6 +667,11 @@ export default function CustomerManagementPage() {
               <TableRow sx={{ '& th': { fontWeight: 700, fontSize: 12, whiteSpace: 'nowrap' } }}>
                 <TableCell><TableSortLabel active={sort === 'name'} direction={sort === 'name' ? (dir as any) : 'asc'} onClick={() => toggleSort('name')}>Name</TableSortLabel></TableCell>
                 {show('contact') && <TableCell>Contact</TableCell>}
+                {show('nationality') && <TableCell>Nationality</TableCell>}
+                {show('source') && <TableCell>Source</TableCell>}
+                {show('report') && <TableCell sx={{ minWidth: 220 }}>Seller report</TableCell>}
+                {show('deal') && <TableCell>Deal</TableCell>}
+                {show('appointments') && <TableCell sx={{ minWidth: 180 }}>Appointments</TableCell>}
                 {show('dealStage') && <TableCell>Deal Stage</TableCell>}
                 {show('interestedIn') && <TableCell>Interested In</TableCell>}
                 {show('owner') && <TableCell>Owner</TableCell>}
@@ -655,13 +717,39 @@ export default function CustomerManagementPage() {
                       </Stack>
                       {r.agencyName && <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', maxWidth: 180 }}>{r.agencyName}</Typography>}
                     </TableCell>
-                    {show('contact') && <TableCell>
-                      <Stack direction="row" spacing={0.3} onClick={(e) => e.stopPropagation()}>
-                        <IconButton size="small" aria-label={r.phone ? `Call ${r.phone}` : 'No phone number'} disabled={!r.phone} onClick={() => { if (r.phone) window.location.href = `tel:${r.phone}`; }}><PhoneIcon sx={{ fontSize: 15 }} color={r.phone ? 'primary' : 'disabled'} /></IconButton>
-                        <IconButton size="small" aria-label={r.mobile ? `Send SMS to ${r.mobile}` : 'No mobile number'} disabled={!r.mobile} onClick={() => { if (r.mobile) window.location.href = `sms:${r.mobile}`; }}><SmartphoneIcon sx={{ fontSize: 15 }} color={r.mobile ? 'primary' : 'disabled'} /></IconButton>
-                        <IconButton size="small" aria-label={r.email ? `Email ${r.email}` : 'No email address'} disabled={!r.email} onClick={() => { if (r.email) window.location.href = `mailto:${r.email}`; }}><EmailIcon sx={{ fontSize: 15 }} color={r.email ? 'primary' : 'disabled'} /></IconButton>
-                      </Stack>
+                    {/* the numbers and the email written out, and those found elsewhere (owner, 2026-12-15) */}
+                    {show('contact') && <TableCell onClick={(e) => e.stopPropagation()}><LeadContactCell c={r} /></TableCell>}
+                    {show('nationality') && <TableCell>
+                      <Typography variant="caption">
+                        {isAgencyRow(r) ? '—' : (r.nationality || r.countryHint ? <LeadNationality nationality={r.nationality} countryHint={r.countryHint} /> : '—')}
+                      </Typography>
                     </TableCell>}
+                    {show('source') && <TableCell sx={{ maxWidth: 200 }}>
+                      {isAgencyRow(r) ? <Typography variant="caption" color="text.disabled">—</Typography> : <LeadSourceCell s={sourceOf(r)} />}
+                    </TableCell>}
+                    {/* the newest reports, and a way to correct them: the General Note tab edits a note (owner, 2026-12-15) */}
+                    {show('report') && <TableCell sx={{ maxWidth: 300 }}>
+                      {briefCell(r, (b) => (
+                        <Box>
+                          <LeadDiscussed brief={b} lines={3} />
+                          {!b.restricted && (
+                            <Button size="small" sx={{ p: 0, minWidth: 0, fontSize: 11 }}
+                              onClick={(e) => { e.stopPropagation(); navigate(`/customers/${r.id}?tab=${encodeURIComponent('General Note')}`); }}>
+                              {b.discussed.length ? 'Open or edit the notes' : 'Write a note'}
+                            </Button>
+                          )}
+                        </Box>
+                      ))}
+                    </TableCell>}
+                    {/* sold, holding or open: the newest deal and its stage (owner, 2026-12-15) */}
+                    {show('deal') && <TableCell>{briefCell(r, (b) => <LeadPipeline brief={b} />)}</TableCell>}
+                    {/* yesterday's and today's appointments, then the next planned step (owner, 2026-12-15) */}
+                    {show('appointments') && <TableCell>{briefCell(r, (b) => (
+                      <Stack spacing={0.5}>
+                        <LeadAppointments brief={b} />
+                        {!b.restricted && <Box><Typography variant="caption" color="text.secondary">Next</Typography><LeadNext brief={b} /></Box>}
+                      </Stack>
+                    ))}</TableCell>}
                     {show('dealStage') && <TableCell>
                       <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap sx={{ maxWidth: 160 }}>
                         {r.dealStages.length ? r.dealStages.map((s) => <Chip key={s} size="small" variant="outlined" label={s} sx={{ height: 18, fontSize: 10 }} />) : <span>-</span>}
@@ -672,18 +760,8 @@ export default function CustomerManagementPage() {
                       {r.ownerName
                         ? <OwnerNames names={r.ownerName} ids={r.ownerIds} />
                         : <Chip size="small" label="Unassigned" color="warning" variant="outlined" sx={{ height: 20, fontSize: 10 }} />}
-                      {/* Auto / Manual / Registered: how the seller was given (Nina, 2026-12-12) */}
-                      {(() => {
-                        const mark = r.ownerName && r.assignedHow
-                          ? assignedChip({ how: r.assignedHow, by: r.assignedByName ?? null, at: r.assignedAt ?? null, rule: r.assignedRule ?? undefined })
-                          : null;
-                        return mark && (
-                          <Tooltip title={mark.hint}>
-                            <Chip size="small" variant="outlined" label={mark.label} color={mark.label === 'Auto' ? 'info' : 'default'}
-                              sx={{ mt: 0.4, height: 18, fontSize: 10 }} />
-                          </Tooltip>
-                        );
-                      })()}
+                      {/* Auto / Manual / Registered: how the seller was given (Nina, 2026-12-12), and by whom (2026-12-15) */}
+                      {assignedMark(r)}
                     </TableCell>}
                     {show('ongoing') && <TableCell align="center"><Typography variant="caption">{r.ongoingAppointments > 0 ? `📅${r.ongoingAppointments}` : ''} {r.ongoingDealsClosed > 0 ? `🤝${r.ongoingDealsClosed}` : (r.ongoingAppointments === 0 ? '-' : '')}</Typography></TableCell>}
                     {show('thisYear') && <TableCell align="center"><Typography variant="caption">💬{r.conversationsThisYear} 📅{r.appointmentsThisYear}</Typography></TableCell>}
@@ -914,7 +992,9 @@ function MultiFilterSelect({ label, value, options, onChange, labels }: { label:
 }
 
 const COLUMNS: { k: string; l: string }[] = [
-  { k: 'contact', l: 'Contact' }, { k: 'dealStage', l: 'Deal Stage' }, { k: 'interestedIn', l: 'Interested In' },
+  { k: 'contact', l: 'Contact' }, { k: 'nationality', l: 'Nationality' }, { k: 'source', l: 'Source' },
+  { k: 'report', l: 'Seller report' }, { k: 'deal', l: 'Deal' }, { k: 'appointments', l: 'Appointments' },
+  { k: 'dealStage', l: 'Deal Stage' }, { k: 'interestedIn', l: 'Interested In' },
   { k: 'owner', l: 'Owner' }, { k: 'ongoing', l: 'Ongoing' }, { k: 'thisYear', l: 'This Year' },
   { k: 'nextFollowUp', l: 'Next Follow-up' }, { k: 'satisfaction', l: 'Satisfaction' }, { k: 'age', l: 'Age' },
   { k: 'created', l: 'Created Date' },

@@ -292,7 +292,32 @@ export interface LeadBrief {
   discussedTotal: number;
   next: LeadNextStep | null;
   deal: LeadDeal | null;
+  /** The customer's appointments of yesterday and today, whatever became of them; oldest first. */
+  appointments: LeadAppointment[];
 }
+
+/** An appointment of yesterday or today (owner, 2026-12-15: "today's and yesterday's appointments"). */
+export interface LeadAppointment { id: string; date: string; time: string | null; status: string; what: string; who: string | null }
+
+/** The day before a yyyy-mm-dd day. */
+export const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+
+/** Yesterday's and today's appointments, oldest first. */
+export function appointmentsAround(
+  appts: Array<{ id: string; apptDate: Date; startTime: Date | null; status: string; meetingMode?: string | null; sale?: { name: string } | null }>,
+  today: string,
+): LeadAppointment[] {
+  const days = new Set([dayBefore(today), today]);
+  return appts
+    .map((a) => ({
+      id: a.id, date: a.apptDate.toISOString().slice(0, 10), time: a.startTime ? clock.format(a.startTime) : null, status: a.status,
+      what: appointmentWhat(a.meetingMode), who: a.sale?.name ?? null,
+    }))
+    .filter((a) => days.has(a.date))
+    .sort((a, b) => `${a.date} ${a.time ?? ''}`.localeCompare(`${b.date} ${b.time ?? ''}`));
+}
+
+const appointmentWhat = (mode?: string | null) => `Appointment${mode ? `: ${(MEETING_MODE_LABELS as Record<string, string>)[mode] ?? mode}` : ''}`;
 
 export type LeadBriefDb = Pick<PrismaClient,
   'customerLead' | 'customerRecord' | 'conversationLog' | 'officeVisit' | 'callHistory' | 'waMessage' | 'appointment'
@@ -443,7 +468,7 @@ async function readChunk(
         buyOrRent: clean(data('zoho_interest')[0]?.d.buyOrRent),
       }),
       assigned: assignedOfLead(l, employee, data('zoho_owner')[0]?.d.name, of('audit'), who),
-      restricted: true, contact: null, discussed: [], discussedTotal: 0, next: null, deal: null,
+      restricted: true, contact: null, discussed: [], discussedTotal: 0, next: null, deal: null, appointments: [],
     };
     out.set(l.id, brief);
     if (!mayReadLead(reader, l, of('deals'))) continue;
@@ -485,6 +510,7 @@ async function readChunk(
     brief.discussed = talks.slice(0, LEAD_TALKS_MAX);
     brief.discussedTotal = talks.length;
     brief.deal = dealOf(of('deals'), stage);
+    brief.appointments = appointmentsAround(of('appts'), today);
 
     const followUp = (kind: NextStepKind, id: string | null, at: Date, what: string, person: string | null): StepInput =>
       ({ kind, id, date: bangkokToday(at), time: stepClock(at), what, who: person });
@@ -493,7 +519,7 @@ async function readChunk(
       ...of('tasks').map((t) => ({ kind: 'task' as const, id: t.id, date: t.dueDate!.toISOString().slice(0, 10), time: t.dueTime, what: t.title, who: t.assignedTo?.name ?? null })),
       ...of('appts').filter((a) => OPEN_APPOINTMENT.includes(a.status)).map((a) => ({
         kind: 'appointment' as const, id: a.id, date: a.apptDate.toISOString().slice(0, 10), time: clock.format(a.startTime),
-        what: `Appointment${a.meetingMode ? `: ${(MEETING_MODE_LABELS as Record<string, string>)[a.meetingMode] ?? a.meetingMode}` : ''}`, who: a.sale?.name ?? null,
+        what: appointmentWhat(a.meetingMode), who: a.sale?.name ?? null,
       })),
       ...of('visits').filter((v) => v.nextVisitDate && nextPlanOnCalendar(v) && v.nextPlanStatus !== 'done').map((v) => ({
         kind: 'visit' as const, id: v.id, date: v.nextVisitDate!.toISOString().slice(0, 10), time: null, what: clean(v.nextAction) || 'Next plan of the office visit', who: who(v.saleId),
