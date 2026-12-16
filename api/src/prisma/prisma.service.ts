@@ -1,4 +1,5 @@
 import { applyEventsMigrations } from '../events/events.migrations';
+import { applyOnboardingChecklistMigrations } from '../agency-onboarding/onboarding-checklist.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -3300,6 +3301,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // after the documents table: the tags hang off it
     await this.ensureDocumentTags();
     await this.ensureTargetList();
+    // Onboarding checklist topics (owner, 2026-12-15, #44): additive, seeded from the fixed list; the page uses that list until this has run.
+    await applyOnboardingChecklistMigrations(this, this.logger).catch((e) => this.logger.warn(`Onboarding checklist topics NOT ready: ${(e as Error).message}`));
   }
 
   /**

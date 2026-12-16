@@ -35,6 +35,37 @@ export interface OnbCaps {
   editVisit: boolean;
   editActivity: boolean;
   complete: boolean;
+  /** Add, rename, reorder and retire the checklist topics (managers and admins, 2026-12-15). */
+  editChecklist?: boolean;
+}
+
+/** A checklist topic as the editor lists it (GET /onboarding-checklist). */
+export interface OnbTopic {
+  id: string;
+  key: string;
+  label: string;
+  phase: number;
+  section: string | null;
+  mandatory: boolean;
+  sortOrder: number;
+  retired: boolean;
+}
+
+export interface OnbTopicList {
+  topics: OnbTopic[];
+  phases: { no: number; name: string }[];
+  can: { edit: boolean };
+}
+
+/** The agency's chats in the Inbox (GET /agency-onboarding/:agencyId/chats). */
+export interface OnbInboxChat {
+  id: string;
+  channel: string;
+  name: string | null;
+  lastAt: string;
+  group: boolean;
+  space: 'agency' | 'online';
+  path: string;
 }
 
 /** Someone as a card shows them: their login (for the face) and name. */

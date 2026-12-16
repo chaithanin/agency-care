@@ -5077,6 +5077,33 @@ model AgencyOnboardingActivity {
   @@map("agency_onboarding_activities")
 }
 
+/// The Onboarding checklist topics (owner, 2026-12-15, #44): managers add, rename, reorder and retire them.
+///
+/// Seeded once from the fixed list (onboarding-catalogue.ts CHECKLIST_ITEMS) with the SAME keys, so the
+/// progress already ticked on AgencyOnboardingPhase.checklist ({ key: { done, at, by } }) maps to these
+/// rows by `key` and is never rewritten. A topic is retired, never deleted: its ticks stay where they are.
+/// SQL in agency-onboarding/onboarding-checklist.migrations.ts; the two change together.
+model OnboardingChecklistTopic {
+  id          String    @id @default(cuid())
+  /// The key a tick is stored under on agency_onboarding_phases.checklist. Never changes.
+  key         String    @unique
+  label       String
+  phase       Int
+  section     String?
+  /// Counts in the onboarding's mandatory items (the progress divisor).
+  mandatory   Boolean   @default(false)
+  sortOrder   Int       @default(0) @map("sort_order")
+  retiredAt   DateTime? @map("retired_at")
+  retiredById String?   @map("retired_by_id") // User
+  createdById String?   @map("created_by_id") // User
+  updatedById String?   @map("updated_by_id") // User
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([phase, sortOrder])
+  @@map("onboarding_checklist_topics")
+}
+
 // ════════════════════════════════════════════════════════════════
 // Omnichannel Overview — ตารางสรุปรายวัน
 //

@@ -18,6 +18,8 @@ import VisibilityIcon from '@mui/icons-material/Visibility';
 import LockIcon from '@mui/icons-material/Lock';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import AddTaskIcon from '@mui/icons-material/AddTask';
+import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import AddTaskDialog from '../AddTaskDialog';
 import { api, errMsg } from '../../api/client';
 import { toast } from '../toast';
@@ -29,6 +31,9 @@ import StaffName from '../StaffName';
 import ReasonDialog from '../ReasonDialog';
 import { errText } from './OnboardingDashboard';
 import OnboardingParticipants from './OnboardingParticipants';
+import OnboardingSellerDialog from './OnboardingSellerDialog';
+import ChecklistTopicsDialog from './ChecklistTopicsDialog';
+import OnboardingAgencyPanel, { GiveMaterialsPanel, OnboardingChatLinks } from './OnboardingAgencyPanel';
 import {
   ACTIVITY_TYPES, AGREEMENT_STAGES, OnbActivity,
   OnbAuditRow, OnbChecklistItem, OnbDetail, statusBarColor, statusTextColor,
@@ -39,10 +44,13 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
   const [loading, setLoading] = useState(true);
   const [phase, setPhase] = useState(1);
   const { hash } = useLocation();
-  // 0 = phases, 1 = audit log, 2 = mandatory items, 3 = chat (a notification's link ends in #chat)
+  // 0 = phases, 1 = audit log, 2 = mandatory items, 3 = chat (a notification's link ends in #chat),
+  // 4 = the agency: its info and activities (2026-12-15)
   const [tab, setTab] = useState(hash === '#chat' ? 3 : 0);
   const { user } = useAuth();
   const [planOpen, setPlanOpen] = useState(false);
+  const [sellerOpen, setSellerOpen] = useState(false);
+  const [topicsOpen, setTopicsOpen] = useState(false);
   const [audit, setAudit] = useState<OnbAuditRow[]>([]);
   const [activities, setActivities] = useState<OnbActivity[]>([]);
   const [error, setError] = useState('');
@@ -78,6 +86,9 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
       setError(errText(e));
     } finally { setBusy(false); }
   };
+  const refreshAudit = () => {
+    api.get<OnbAuditRow[]>(`/agency-onboarding/${agencyId}/audit`).then((x) => setAudit(x.data ?? [])).catch(() => {});
+  };
 
   if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
   if (!d) return error
@@ -103,9 +114,17 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
           {/* The seller and whoever put them there, with their faces, and the last thing that happened
               and by whom (owner, 2026-12-10). `seller` is an EMPLOYEE id; the others are logins. */}
           <Stack direction="row" spacing={2} rowGap={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-            <Box sx={{ minWidth: 150 }}>
+            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 150 }}>
               <StaffName name={d.seller?.name ?? null} employeeId={d.seller?.id} size={36} bold sub="Seller" />
-            </Box>
+              {/* Managers only, the same `reassign` the server checks; kept in the History as Assigned Seller (2026-12-15). */}
+              {d.can?.reassign && !d.completedAt && (
+                <Tooltip title={d.seller ? 'Give this onboarding to another seller' : 'Give this onboarding a seller'}>
+                  <Button size="small" startIcon={<SwapHorizRoundedIcon />} onClick={() => setSellerOpen(true)}>
+                    {d.seller ? 'Reassign' : 'Assign'}
+                  </Button>
+                </Tooltip>
+              )}
+            </Stack>
             {d.assignedBy && (
               <Box sx={{ minWidth: 150 }}>
                 <StaffName name={d.assignedBy.name} userId={d.assignedBy.userId} size={36} bold
@@ -132,6 +151,8 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
             canEdit={!!d.can?.reassign}
             onSaved={load}
           />
+          {/* the agency's LINE, WhatsApp and Inbox chats, one click each (2026-12-15) */}
+          <OnboardingChatLinks agencyId={agencyId} d={d} />
         </Box>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
           <Chip color={statusColor(d.status)} label={statusLabel(d.status)} />
@@ -180,11 +201,13 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
         <Tab label="Audit Log" />
         <Tab label="Mandatory Items" />
         <Tab label={d.openQuestions ? `Chat (${d.openQuestions} waiting)` : 'Chat'} />
+        <Tab label="Agency" />
       </Tabs>
 
       {tab === 0 && (
         <PhasePanel d={d} phase={phase} busy={busy} act={act} activities={activities}
-          onActivities={setActivities} agencyId={agencyId} />
+          onActivities={setActivities} agencyId={agencyId}
+          onEditTopics={d.can?.editChecklist ? () => setTopicsOpen(true) : undefined} />
       )}
       {tab === 1 && <AuditPanel rows={audit} />}
       {tab === 2 && <MandatoryPanel d={d} />}
@@ -192,6 +215,14 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
         // a message from anybody but the seller is a task of the seller until they answer it here
         <RecordChat type="agency_onboarding" id={agencyId} to={d.seller?.name ?? null} onChanged={refresh} />
       )}
+      {tab === 4 && <OnboardingAgencyPanel d={d} />}
+      {sellerOpen && (
+        <OnboardingSellerDialog agencyId={agencyId} agencyName={agencyName} current={d.seller}
+          onClose={() => setSellerOpen(false)}
+          onSaved={(next) => { setSellerOpen(false); setD(next); refreshAudit(); toast.success(`${next.seller?.name ?? 'The seller'} now has this onboarding`); }} />
+      )}
+      <ChecklistTopicsDialog open={topicsOpen} startPhase={phase}
+        onClose={(changed) => { setTopicsOpen(false); if (changed) refresh(); }} />
       {planOpen && d.seller && (
         <AddToPlanDialog agencyId={agencyId} agencyName={agencyName} d={d} onClose={() => setPlanOpen(false)} />
       )}
@@ -324,21 +355,33 @@ function PhasePanel(props: {
   d: OnbDetail; phase: number; busy: boolean; agencyId: string;
   act: (fn: () => Promise<{ data: OnbDetail }>) => Promise<void>;
   activities: OnbActivity[]; onActivities: (a: OnbActivity[]) => void;
+  /** Managers: the checklist topics editor (2026-12-15). */
+  onEditTopics?: () => void;
 }) {
-  const { d, phase, busy, act, agencyId, activities, onActivities } = props;
+  const { d, phase, busy, act, agencyId, activities, onActivities, onEditTopics } = props;
   const locked = !!d.completedAt;
 
   const toggle = (key: string, done: boolean) =>
     act(() => api.patch<OnbDetail>(`/agency-onboarding/${agencyId}/checklist`, { key, done }));
 
+  // the topics managers keep: phases 2-6 always show theirs, 1 and 7 when a manager gave them some
   const items = d.checklist.filter((i) => i.phase === phase);
+  const showChecklist = (phase >= 2 && phase <= 6) || items.length > 0;
 
   return (
     <Stack spacing={2}>
       {phase === 1 && <Phase1 d={d} busy={busy} act={act} agencyId={agencyId} />}
-      {phase >= 2 && phase <= 6 && (
+      {onEditTopics && (
+        <Stack direction="row" justifyContent="flex-end">
+          <Button size="small" startIcon={<TuneRoundedIcon />} onClick={onEditTopics}>Edit checklist topics</Button>
+        </Stack>
+      )}
+      {showChecklist && (
         <ChecklistSections items={items} disabled={busy || locked} onToggle={toggle} />
       )}
+      {/* Giving the agency its marketing package (Phase 4) and sales materials (Phase 6): the existing request flow. */}
+      {phase === 4 && <GiveMaterialsPanel d={d} purpose="Onboarding: marketing package" />}
+      {phase === 6 && <GiveMaterialsPanel d={d} purpose="Onboarding: sales materials" />}
       {phase === 2 && <PhaseForm d={d} phase={2} busy={busy} act={act} agencyId={agencyId}
         fields={[['groupName', 'Group Name'], ['groupLink', 'LINE Group Link'], ['createdDate', 'Created Date']]} />}
       {phase === 3 && <PhaseForm d={d} phase={3} busy={busy} act={act} agencyId={agencyId}
@@ -598,6 +641,9 @@ function ChecklistSections({ items, disabled, onToggle }: {
     return [...m.entries()];
   }, [items]);
 
+  if (!items.length) {
+    return <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>No checklist topics on this phase.</Typography>;
+  }
   return (
     <>
       {sections.map(([section, list]) => {
@@ -951,9 +997,9 @@ function MandatoryPanel({ d }: { d: OnbDetail }) {
   return (
     <Stack spacing={2}>
       <Alert severity="info">
-        The divisor is not fixed — it is calculated per agency, between 34 and 41 items.
-        New Agency removes 3, a Non-Physical office removes 2, &quot;No Have&quot; relationship removes 1,
-        and a company bank account removes 1. This agency needs <b>{d.mandatory.total}</b>.
+        The divisor is not fixed — it is calculated per agency, from its profile, its documents and the
+        required checklist topics managers keep. New Agency removes 3, a Non-Physical office removes 2,
+        &quot;No Have&quot; relationship removes 1, and a company bank account removes 1. This agency needs <b>{d.mandatory.total}</b>.
       </Alert>
       {groups.map(([group, list]) => (
         <Paper key={group} sx={{ p: 2, borderRadius: 3, overflowX: 'auto' }}>

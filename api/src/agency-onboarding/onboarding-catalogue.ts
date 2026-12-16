@@ -190,6 +190,11 @@ export interface MandatoryInput {
   bank: { accountType?: string | null; accountNumber?: string | null } | null;
   /** itemKey → done */
   checklist: Record<string, boolean>;
+  /**
+   * The checklist topics as managers keep them (onboarding-checklist.rules.ts `activeTopics`, 2026-12-15).
+   * Absent = the fixed list below, which is also what the table is seeded from.
+   */
+  topics?: ChecklistItem[];
 }
 
 const filled = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== '';
@@ -247,14 +252,17 @@ export function buildMandatory(input: MandatoryInput): MandatorySummary {
     verified('authorization_letter'), 'Only when Owner Personal Account is selected');
 
   // ── C–G. Checklist เฟส 2–6 — 19 ข้อบังคับเสมอ ──────────────────
+  // Since 2026-12-15 managers keep the topics (any of the seven phases); the fixed list is the default.
   const GROUP_BY_PHASE: Record<number, string> = {
+    1: 'Checklist (Phase 1)',
     2: 'C. Communication (Phase 2)',
     3: 'D. System Entry (Phase 3)',
     4: 'E. First Communication (Phase 4)',
     5: 'F. Agreement (Phase 5)',
     6: 'G. Post-Onboarding (Phase 6)',
+    7: 'Checklist (Phase 7)',
   };
-  for (const it of CHECKLIST_ITEMS) {
+  for (const it of input.topics ?? CHECKLIST_ITEMS) {
     if (!it.mandatory) continue;
     add(it.key, it.label, GROUP_BY_PHASE[it.phase] ?? `Phase ${it.phase}`, it.phase, true, !!checklist[it.key]);
   }
