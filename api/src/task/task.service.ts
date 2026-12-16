@@ -33,6 +33,7 @@ import type {
 import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
 import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 import { canSeeTask, taskScopeFor, taskScopeWhere } from './task-sight';
+import { TASK_KINDS, taskKind } from '../management/task-category.rules';
 import { ADMIN_ROLES, can, isAboveSales } from '../common/role-access';
 import {
   TaskActor, allowedStatuses, canChangeTask, fieldRefusal, managedIn, mayOpenTask, statusChangeRefusal,
@@ -501,7 +502,8 @@ export class TaskService {
       include: {
         assignedTo: { select: { id: true, name: true, code: true, teamId: true } },
         agency: { select: { id: true, name: true } },
-        visitPlan: { select: { id: true, planDate: true } },
+        // the activity's kind is part of the task's category (task-category.rules.ts)
+        visitPlan: { select: { id: true, planDate: true, workflowTemplate: true, actionType: true, customerType: true } },
       },
     });
     // Each row says what this person may do with it, by the same rule PATCH /tasks/:id enforces
@@ -510,10 +512,32 @@ export class TaskService {
     // Tasks opened for a record this person may decide (for an approval request: its approver), so
     // only they are offered Done / Cancelled on it.
     const decides = (await this.linked?.closableBy(rows, user).catch(() => null)) ?? new Set<string>();
+    const sold = await this.soldDeals(rows);
     return rows.map((t) => {
       const canEdit = canChangeTask(user, me, t);
-      return { ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t, { mayDecide: decides.has(t.id), manager: can(user, ADMIN_ROLES) }) : [], managedIn: managedIn(t), teamRequest: isTeamRequestTask(t), visibility: visibilityOf(t) };
+      // the word the task calendar shows, so the Tasks tab can be filtered by it (owner, 2026-12-15)
+      const kind = taskKind({ ...t, dealWon: !!t.dealId && sold.has(t.dealId), plan: t.visitPlan });
+      return {
+        ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t, { mayDecide: decides.has(t.id), manager: can(user, ADMIN_ROLES) }) : [], managedIn: managedIn(t), teamRequest: isTeamRequestTask(t), visibility: visibilityOf(t),
+        category: { key: kind, label: TASK_KINDS[kind] },
+      };
     });
+  }
+
+  /** The deals of these tasks that stand at a won stage, in two reads for the whole list. A failed read is "not sold". */
+  private async soldDeals(rows: { dealId?: string | null }[]): Promise<Set<string>> {
+    const ids = [...new Set(rows.map((t) => t.dealId).filter((v): v is string => !!v))];
+    if (!ids.length) return new Set();
+    try {
+      const [deals, won] = await Promise.all([
+        this.prisma.booking.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } }),
+        this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }),
+      ]);
+      const wonKeys = new Set(won.map((s) => s.key));
+      return new Set(deals.filter((d) => wonKeys.has(d.status)).map((d) => d.id));
+    } catch {
+      return new Set();
+    }
   }
 
   /**

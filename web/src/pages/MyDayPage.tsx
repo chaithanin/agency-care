@@ -13,6 +13,13 @@ import {
   ButtonBase,
   TextField,
   Autocomplete,
+  MenuItem,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  Link,
 } from '@mui/material';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useNavigate } from 'react-router-dom';
@@ -33,6 +40,12 @@ import MyDayManagement, { type MyDayManagementWork } from '../components/MyDayMa
 import StaffName from '../components/StaffName';
 import { callTextState } from '../utils/callOrText';
 import { isReportOnly } from '../utils/reportTypes';
+import { ACTIVITY_CATEGORIES, activityCategoryLabel } from '../utils/activityCategory';
+import {
+  ALL_SELLERS, type DayWorkFigure, categoryCounts, dayWorkFigures, isAllSellers, matchesAll, searchWordsOf, workCount,
+} from '../utils/myDayWork';
+import { WorkListDialog, type WorkListOpen } from '../components/WorkList';
+import SearchField from '../components/SearchField';
 
 interface UserOpt { id: string; name: string }
 
@@ -48,6 +61,8 @@ interface Visit {
   workflowTemplate?: string | null;
   communicationType?: string | null;
   plannedCommunicationType?: string | null;
+  /** The Activity Calendar's category (api appointment/activity-category.ts planCategory). */
+  category?: string | null;
 }
 interface OfficeVisitTask {
   id: string;
@@ -77,6 +92,13 @@ interface MyDay {
 }
 
 const dayShift = (n: number) => shiftYmd(businessToday(), n);
+
+/** `GET /work-ledger/sellers`: the work of the people this reader may see (api work-ledger.service.ts). */
+interface WorkSellers {
+  totals: { counts: Record<string, number> };
+  sellers: { employeeId: string; name: string; team: string | null; counts: Record<string, number> }[];
+  sees: 'company' | 'team' | 'self';
+}
 
 /**
  * One figure on the day. Every figure opens what it counts (owner, 2026-12-04: "ตัวเลขทั้งหมด ต้อง
@@ -120,7 +142,18 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
   const [editVisit, setEditVisit] = useState<OfficeVisit | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [apptCount, setApptCount] = useState<number | null>(null);
+  // the work ledger's figures for the person on screen, or for All sellers (utils/myDayWork.ts)
+  const [work, setWork] = useState<WorkSellers | null>(null);
+  const [workError, setWorkError] = useState('');
+  const [workOpen, setWorkOpen] = useState<WorkListOpen | null>(null);
+  const [sellerQuery, setSellerQuery] = useState('');
+  // the visits list: one category, and words anywhere on the row
+  const [visitCat, setVisitCat] = useState('');
+  const [visitQuery, setVisitQuery] = useState('');
   const nav = useNavigate();
+  // "All sellers": everyone this person may see - the ledger answers for exactly those, and a day's
+  // plans belong to one person, so this view has the figures and a row for each seller
+  const allView = isAllSellers(saleId);
 
   useEffect(() => {
     if (!canViewOthers) return;
@@ -137,6 +170,7 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
 
   const load = () => {
     setLoadError(null);
+    if (allView) return Promise.resolve();
     return api.get('/scheduling/my-day', { params: { from, to, ...(saleId ? { saleId: saleId.id } : {}) } })
       .then((r) => setData(r.data))
       .catch((e) => setLoadError(errMsg(e)));
@@ -146,6 +180,126 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
     load();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to, saleId, refreshKey]);
+
+  // whose work the figures count: the person whose day this is, or everyone (the ledger's own scope)
+  const workFor = allView ? ALL_SELLERS.id : data?.employee?.id ?? null;
+  useEffect(() => {
+    setWork(null);
+    setWorkError('');
+    if (!workFor) return;
+    const params = { from, to, ...(workFor !== ALL_SELLERS.id ? { employeeId: workFor } : {}) };
+    api.get<WorkSellers>('/work-ledger/sellers', { params })
+      .then((r) => setWork(r.data))
+      .catch((e) => setWorkError(errMsg(e)));
+  }, [workFor, from, to, refreshKey]);
+
+  const span = from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`;
+  /** A work figure opens the records it counted, for the same people and days. */
+  const openWork = (f: DayWorkFigure, employeeId?: string, who?: string) => setWorkOpen({
+    title: `${f.label} · ${who ?? (allView ? ALL_SELLERS.name : data?.employee.name ?? '')} · ${span}`,
+    hint: f.hint,
+    filter: { from, to, kind: f.kinds.join(','), ...(employeeId ? { employeeId } : {}) },
+  });
+  const workStats = dayWorkFigures(work?.totals.counts).map((f) => ({
+    label: f.label,
+    value: work ? workCount(work.totals.counts, f.kinds) : workError ? '—' : '…',
+    onClick: () => openWork(f, allView ? undefined : data?.employee.id),
+  }));
+  const workGrid = (
+    <Box mb={2}>
+      <Typography variant="caption" color="text.secondary" component="div" mb={0.5}>
+        Work in these dates · the same count as Seller Report Performance
+      </Typography>
+      {workError && <Alert severity="warning" sx={{ mb: 1 }}>{workError}</Alert>}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(4, minmax(0, 1fr))', md: 'repeat(7, minmax(0, 1fr))' }, gap: 1.5 }}>
+        {workStats.map((s) => <Stat key={s.label} {...s} />)}
+      </Box>
+    </Box>
+  );
+  const workDialog = workOpen && <WorkListDialog open={workOpen} onClose={() => setWorkOpen(null)} />;
+
+  const controls = (
+    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+      {canViewOthers && (
+        <Autocomplete
+          options={[ALL_SELLERS, ...userOpts]}
+          value={saleId}
+          onChange={(_, v) => setSaleId(v)}
+          getOptionLabel={(o) => o.name}
+          isOptionEqualToValue={(o, v) => o.id === v.id}
+          sx={{ minWidth: 200 }}
+          renderInput={(p) => <TextField {...p} size="small" label="View salesperson" placeholder="Me" />}
+        />
+      )}
+      <TextField type="date" size="small" label="From" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+      <TextField type="date" size="small" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+    </Stack>
+  );
+
+  if (allView) {
+    const figures = dayWorkFigures(work?.totals.counts);
+    const sellerWords = searchWordsOf(sellerQuery);
+    const sellers = (work?.sellers ?? []).filter((r) => matchesAll(sellerWords, [r.name, r.team]));
+    return (
+      <Box>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
+          <Box>
+            {!embedded && <Typography variant="h5" fontWeight={700}>{t('page.myDay')}</Typography>}
+            <Typography variant="caption" color="text.secondary">
+              {work?.sees === 'team' ? 'All sellers in your team' : 'All sellers'} · {span}
+            </Typography>
+          </Box>
+          {controls}
+        </Stack>
+        {workGrid}
+        <Paper>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, pb: 1 }} gap={1} flexWrap="wrap">
+            <Typography variant="subtitle1" fontWeight={700}>Each seller ({sellers.length})</Typography>
+            <SearchField value={sellerQuery} onChange={setSellerQuery} placeholder="Search seller or team" width="min(280px, 100%)" />
+          </Stack>
+          {!work && !workError ? <LinearProgress /> : (
+            <Box sx={{ overflowX: 'auto' }}>
+              <Table size="small">
+                <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                  <TableCell>Seller</TableCell>
+                  {figures.map((f) => <TableCell key={f.label} align="right">{f.label}</TableCell>)}
+                </TableRow></TableHead>
+                <TableBody>
+                  {sellers.map((r) => (
+                    <TableRow key={r.employeeId} hover>
+                      <TableCell>
+                        {r.name}
+                        {r.team && <Typography variant="caption" color="text.secondary" component="div">{r.team}</Typography>}
+                      </TableCell>
+                      {figures.map((f) => {
+                        const n = workCount(r.counts, f.kinds);
+                        return (
+                          <TableCell key={f.label} align="right">
+                            {n > 0
+                              ? <Link component="button" type="button" underline="hover" onClick={() => openWork(f, r.employeeId, r.name)}>{n}</Link>
+                              : <Typography variant="body2" color="text.disabled" component="span">0</Typography>}
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                  ))}
+                  {work && sellers.length === 0 && (
+                    <TableRow><TableCell colSpan={figures.length + 1}>
+                      <Typography variant="body2" color="text.secondary">{sellerQuery ? 'No seller matches.' : 'Nobody to show.'}</Typography>
+                    </TableCell></TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </Box>
+          )}
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ p: 2, pt: 1 }}>
+            Choose one person to see their plans, appointments and office visit reports.
+          </Typography>
+        </Paper>
+        {workDialog}
+      </Box>
+    );
+  }
 
   const openOfficeVisit = async (id: string) => {
     try { setEditVisit(await officeVisitsApi.get(id)); } catch (e) { toast.error(errMsg(e)); }
@@ -185,6 +339,10 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
   const mgmtTasks = data.management?.tasks ?? null;
   const lateTasks = mgmtTasks?.filter((x) => x.overdueDays > 0).length ?? 0;
   const viewedUserId = saleId?.id ?? user?.id;
+  const visitCats = categoryCounts(data.visits, (v) => v.category, ACTIVITY_CATEGORIES);
+  const visitWords = searchWordsOf(visitQuery);
+  const shownVisits = data.visits.filter((v) => (!visitCat || (v.category || 'other') === visitCat)
+    && matchesAll(visitWords, [v.agencyName, v.zone, v.phone, v.planDate && formatDate(v.planDate), activityCategoryLabel(v.category), visitStatus(v).l]));
   const month = monthRange(businessToday());
   const stats: { label: string; value: number | string; target?: number; onClick: () => void }[] = [
     { label: 'Visits & calls done', value: visitsDone, target: data.visits.length, onClick: () => showList('my-day-table') },
@@ -211,21 +369,7 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
             <StaffName name={data.employee.name} employeeId={data.employee.id} inline variant="caption" size={18} /> · {data.management ? 'Management' : data.employee.position === 'closer' ? 'Closer' : 'Sales'}
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          {canViewOthers && (
-            <Autocomplete
-              options={userOpts}
-              value={saleId}
-              onChange={(_, v) => setSaleId(v)}
-              getOptionLabel={(o) => o.name}
-              isOptionEqualToValue={(o, v) => o.id === v.id}
-              sx={{ minWidth: 200 }}
-              renderInput={(p) => <TextField {...p} size="small" label="View salesperson" placeholder="Me" />}
-            />
-          )}
-          <TextField type="date" size="small" label="From" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <TextField type="date" size="small" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
-        </Stack>
+        {controls}
       </Stack>
 
       {/* The picked salesperson was refused — this is your own day, and it must not look like theirs. */}
@@ -239,6 +383,7 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
         {stats.map((s) => <Stat key={s.label} {...s} />)}
       </Box>
+      {workGrid}
 
       {data.inOffice && (
         <Alert severity="info" sx={{ mb: 2 }}>{t('my.office')}</Alert>
@@ -257,11 +402,23 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
           </Typography>
           <ExportPdfButton tableId="my-day-table" filename="my-day" title="My Day" size="small" />
         </Stack>
+        {data.visits.length > 0 && (
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ px: 2, pb: 1 }}>
+            <TextField select size="small" label="Category" value={visitCat} onChange={(e) => setVisitCat(e.target.value)} sx={{ minWidth: 190 }}>
+              <MenuItem value="">All categories ({data.visits.length})</MenuItem>
+              {visitCats.map((c) => <MenuItem key={c.key} value={c.key}>{c.label} ({c.count})</MenuItem>)}
+            </TextField>
+            <SearchField value={visitQuery} onChange={setVisitQuery} placeholder="Search agency, zone, phone or status" width="min(320px, 100%)" />
+            {(visitCat || visitQuery) && <Typography variant="body2" color="text.secondary" role="status">{shownVisits.length} of {data.visits.length}</Typography>}
+          </Stack>
+        )}
         {data.visits.length === 0 ? (
           <EmptyState title={t('my.noAppt')} message="Routine visits and calls planned for this date range will appear here." />
+        ) : shownVisits.length === 0 ? (
+          <EmptyState title="No visit or call matches" message="Try another category or other words." />
         ) : (
           <List>
-            {data.visits.map((v) => {
+            {shownVisits.map((v) => {
               const st = visitStatus(v);
               return (
                 <ListItemButton key={v.visitPlanId} divider onClick={() => nav(`/visits/${v.visitPlanId}`)}>
@@ -304,6 +461,7 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
         )}
       </Paper>
 
+      {workDialog}
       {editVisit && (
         <OfficeVisitDialog
           open

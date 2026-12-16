@@ -37,6 +37,7 @@ import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { TASK_TYPES, taskTypeLabel } from '../utils/taskTypes';
+import { TASK_CATEGORIES, categoryCounts, matchesAll, searchWordsOf } from '../utils/myDayWork';
 import { taskDaysOverdue } from '../utils/taskOverdue';
 import { businessToday } from '../utils/today';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
@@ -79,6 +80,8 @@ interface Task {
   isRecurring?: boolean;
   assignedTo: { id: string; name: string; code: string };
   agency?: { id: string; name: string } | null;
+  /** What kind of work it is (api management/task-category.rules.ts), stamped by GET /tasks. */
+  category?: { key: string; label: string } | null;
 }
 
 interface FollowUp {
@@ -209,6 +212,9 @@ export default function TasksPage() {
   const [filterFrom, setFilterFrom] = useState('');
   const [filterTo, setFilterTo] = useState('');
   const [filterAgency, setFilterAgency] = useState('');
+  // One category of work, and words anywhere on the task (owner, 2026-12-15)
+  const [filterCategory, setFilterCategory] = useState('');
+  const [filterWords, setFilterWords] = useState('');
   // Agency requests only (owner, 2026-12-08). One without a due date is at the end of a long list.
   const [filterRequests, setFilterRequests] = useState(false);
 
@@ -289,13 +295,21 @@ export default function TasksPage() {
   // Done and Cancelled rows filled the first pages and the 795 Pending tasks sat behind them. The
   // sort is stable: inside each group the server's due-date order is kept.
   const requestCount = tasks.filter((tk) => tk.teamRequest && isOpen(tk.status)).length;
-  const filtered = tasks.filter((tk) => {
+  const words = searchWordsOf(filterWords);
+  const beforeCategory = tasks.filter((tk) => {
     if (filterRequests && !tk.teamRequest) return false;
     if (filterAgency && !tk.agency?.name.toLowerCase().includes(filterAgency.toLowerCase())) return false;
-    return true;
-  }).sort((a, b) => Number(!isOpen(a.status)) - Number(!isOpen(b.status)));
-  const hasFilters = !!(filterAgency || filterCustomer || filterEmployee || filterTag || filterFrom || filterTo || filterStatus || filterRequests);
+    return matchesAll(words, [
+      tk.title, tk.description, tk.agency?.name, tk.customerName, tk.assignedTo?.name, tk.tag && taskTypeLabel(tk.tag), tk.category?.label, tk.status.replace(/_/g, ' '),
+    ]);
+  });
+  // the counts follow the other filters, so each is what choosing it would show
+  const categories = categoryCounts(beforeCategory, (tk) => tk.category?.key, TASK_CATEGORIES);
+  const filtered = beforeCategory.filter((tk) => !filterCategory || (tk.category?.key ?? 'other') === filterCategory)
+    .sort((a, b) => Number(!isOpen(a.status)) - Number(!isOpen(b.status)));
+  const hasFilters = !!(filterAgency || filterCustomer || filterEmployee || filterTag || filterFrom || filterTo || filterStatus || filterRequests || filterCategory || filterWords);
   const clearFilters = () => {
+    setFilterCategory(''); setFilterWords('');
     setFilterAgency(''); setFilterCustomer(''); setFilterEmployee('');
     setFilterTag(''); setFilterFrom(''); setFilterTo(''); setFilterStatus(''); setFilterRequests(false);
   };
@@ -544,6 +558,17 @@ export default function TasksPage() {
           {/* Search filters */}
           <Paper sx={{ p: 2, mb: 2 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
+              <TextField size="small" label="Search" placeholder="Title, details, agency, customer, person" value={filterWords}
+                onChange={(e) => setFilterWords(e.target.value)}
+                InputProps={{ startAdornment: <SearchIcon sx={{ mr: 0.5, color: 'text.disabled', fontSize: 18 }} /> }}
+                sx={{ minWidth: 220 }} />
+              <TextField select size="small" label="Category" value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)} sx={{ minWidth: 170 }}>
+                <MenuItem value="">All categories ({beforeCategory.length})</MenuItem>
+                {categories.map((c) => <MenuItem key={c.key} value={c.key}>{c.label} ({c.count})</MenuItem>)}
+                {filterCategory && !categories.some((c) => c.key === filterCategory) && (
+                  <MenuItem value={filterCategory}>{TASK_CATEGORIES.find((c) => c.key === filterCategory)?.label ?? filterCategory} (0)</MenuItem>
+                )}
+              </TextField>
               <TextField size="small" label={t('task.searchAgency')} value={filterAgency}
                 onChange={(e) => setFilterAgency(e.target.value)}
                 InputProps={{ startAdornment: <SearchIcon sx={{ mr: 0.5, color: 'text.disabled', fontSize: 18 }} /> }}

@@ -10,6 +10,7 @@ import { parseDayUTC, requireDayUTC } from '../common/day-range';
 import { businessDay, businessDayStart, businessInstantRange, businessInstants } from '../common/day-range';
 import { appointmentKeys, officeVisitKeys, planKeys, taskKeys } from './sale-plan-keys.rules';
 import { activityScope } from '../office-visit/activity-scope';
+import { planCategory } from '../appointment/activity-category';
 import { bangkokDay } from '../home/feed-describe.rules';
 import { seenBy } from '../task/task-private.rules';
 
@@ -415,6 +416,8 @@ export class SchedulingService {
       // Call / Text plan "Called" or "Texted" from these, not "Called" for both.
       communicationType: p.communicationType ?? null,
       plannedCommunicationType: p.plannedCommunicationType ?? null,
+      // the Activity Calendar's category (appointment/activity-category.ts), so the list can be filtered by it
+      category: planCategory(p),
     }));
     return {
       employee: { id: emp.id, name: emp.name, code: emp.code, position: emp.position },
