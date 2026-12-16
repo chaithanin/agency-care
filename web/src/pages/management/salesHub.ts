@@ -10,11 +10,13 @@
  *   everyone      the page is mounted for every signed-in person (App.tsx, both route trees)
  *   above_sales   the page is mounted in the manager route tree only (App.tsx `isAboveSales`),
  *                 so a seller is never shown a list they cannot open
- *   management    the page is management's own (auth/managementAccess.tsx: can(user, ADMIN_ROLES))
+ *   sales_team    management or the sales team, as the Booking page itself lets them in
+ *                 (roleAccess.ts `seesBookings`; owner, 2026-12-16: sellers see Booking here too).
+ *                 Whose bookings they read is the server's rule: a seller's own deals only.
  *
  * Plain functions, no React: the API's jest specs run them (api/test/web/sales-hub-sections.spec.ts).
  */
-import { ADMIN_ROLES, can, isAboveSales, type RoleHolder } from '../../auth/roleAccess';
+import { isAboveSales, seesBookings, type RoleHolder } from '../../auth/roleAccess';
 import { shiftYmd } from '../../utils/today';
 
 export type HubKey =
@@ -26,7 +28,7 @@ export interface HubSection {
   /** the page it opens, and that page's name in the menu */
   to: string;
   page: string;
-  who: 'everyone' | 'above_sales' | 'management';
+  who: 'everyone' | 'above_sales' | 'sales_team';
   /** what the rows are, in a line */
   blurb: string;
 }
@@ -36,8 +38,8 @@ export const HUB_SECTIONS: readonly HubSection[] = [
     blurb: 'The newest company documents and their files.' },
   { key: 'memo-sop', label: 'Memo SOP', to: '/regulations', page: 'Rules & Regulations', who: 'everyone',
     blurb: 'The newest memos, policies and SOPs addressed to you.' },
-  { key: 'booking', label: 'Booking', to: '/bookings', page: 'Booking', who: 'management',
-    blurb: 'The newest bookings of the last 90 days.' },
+  { key: 'booking', label: 'Booking', to: '/bookings', page: 'Booking', who: 'sales_team',
+    blurb: 'The newest bookings of the last 90 days: every booking for management, the deals you are on for the sales team.' },
   { key: 'marketing-materials', label: 'Marketing materials', to: '/inventory', page: 'Marketing Materials', who: 'above_sales',
     blurb: 'Marketing materials in stock, the ones running low first.' },
   { key: 'meetings', label: 'Meetings', to: '/management/meetings', page: 'Meetings', who: 'everyone',
@@ -55,7 +57,7 @@ export function sectionsFor(user: RoleHolder | null | undefined): HubSection[] {
   if (!user) return [];
   return HUB_SECTIONS.filter((s) => s.who === 'everyone'
     || (s.who === 'above_sales' && isAboveSales(user))
-    || (s.who === 'management' && can(user, ADMIN_ROLES)));
+    || (s.who === 'sales_team' && seesBookings(user)));
 }
 
 /** The section a `?section=` names, if this person may open it. */
