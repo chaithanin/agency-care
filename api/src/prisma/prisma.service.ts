@@ -1,4 +1,5 @@
 import { applyEventsMigrations } from '../events/events.migrations';
+import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journey.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -3300,6 +3301,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // after the documents table: the tags hang off it
     await this.ensureDocumentTags();
     await this.ensureTargetList();
+    // After-viewing journey (owner, 2026-12-15, #32): two new tables; the undo is in the file.
+    await applyViewingJourneyMigrations(this).then(() => this.logger.log('Viewing journey tables ready')).catch((e) => this.logger.error(`Viewing journey tables: ${(e as Error).message}`));
   }
 
   /**

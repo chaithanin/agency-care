@@ -90,6 +90,7 @@ import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
 import { DealsModule } from './deals/deals.module';
 import { OnlineFollowUpModule } from './deals/online-follow-up.module';
+import { ViewingJourneyModule } from './viewing-journey/viewing-journey.module';
 import { UnitHoldModule } from './deals/unit-hold.module';
 import { Crm360Module } from './crm360/crm360.module';
 import { ManagerReportModule } from './manager-report/manager-report.module';
@@ -252,6 +253,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     UnitHoldModule,
     DealsModule,
     OnlineFollowUpModule,
+    ViewingJourneyModule, // after-viewing journey + per-seller / per-agency pipeline (owner, 2026-12-15, #32)
     Crm360Module,
     ManagerReportModule,
     WorkLedgerModule,

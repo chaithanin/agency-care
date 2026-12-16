@@ -7253,3 +7253,67 @@ model EvtNotificationLog {
   @@index([eventId, outcome])
   @@map("evt_notification_logs")
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// After-viewing journey (owner, 2026-12-15, #32 Pipelines; schema approved the same day).
+// Additive only: two new tables, created by viewing-journey/viewing-journey.migrations.ts. Other
+// records are named by plain id (no FK/relation), so no existing model changes.
+// ════════════════════════════════════════════════════════════════════════════
+
+/// One customer's follow-up after one viewing: 1 hour, 1 day, 2 days and 1 week after it, then monthly,
+/// until the journey ends. One viewing makes one journey (unique on the office visit that recorded it).
+/// The rules are in viewing-journey/viewing-journey.rules.ts.
+model ViewingJourney {
+  id           String    @id @default(cuid())
+  visitId      String    @map("visit_id") // the office visit that recorded the viewing (OfficeVisit)
+  viewedAt     DateTime  @map("viewed_at") // the visit's visitAt
+  leadId       String    @map("lead_id") // the customer (CustomerLead)
+  dealId       String?   @map("deal_id") // the deal the visit names (Booking), if any
+  agencyId     String?   @map("agency_id")
+  employeeId   String?   @map("employee_id") // the seller who follows up
+  userId       String?   @map("user_id") // their login
+  customerName String    @map("customer_name")
+  status       String    @default("open") // open | ended
+  outcome      String? // why it ended: bought | not_interested | lost_contact | other | replaced | customer_closed
+  note         String?
+  endedAt      DateTime? @map("ended_at")
+  endedById    String?   @map("ended_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  steps ViewingJourneyStep[]
+
+  @@unique([visitId])
+  @@index([leadId])
+  @@index([userId, status])
+  @@index([agencyId])
+  @@index([status, viewedAt])
+  @@map("viewing_journeys")
+}
+
+/// One step of a journey: when it is due, who follows up, and what came of it. A step gets its task and
+/// its ring (a `seller_follow_ups` row, origin `journey_step`) a day before it is due.
+model ViewingJourneyStep {
+  id          String         @id @default(cuid())
+  journeyId   String         @map("journey_id")
+  journey     ViewingJourney @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+  seq         Int // 1 hour, 1 day, 2 days, 1 week = 1-4; month n = 4 + n
+  kind        String // 1h | 1d | 2d | 1w | 1m, 2m, ...
+  dueAt       DateTime       @map("due_at") // inside 08:00-20:00 Bangkok, like every ring
+  employeeId  String?        @map("employee_id") // the seller
+  userId      String?        @map("user_id")
+  taskId      String?        @map("task_id")
+  activatedAt DateTime?      @map("activated_at") // its task and ring were made
+  doneAt      DateTime?      @map("done_at")
+  doneById    String?        @map("done_by_id")
+  outcome     String? // reached | no_answer | interested | not_interested | new_viewing | reserved | other | missed | journey_ended
+  note        String?
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+
+  @@unique([journeyId, seq])
+  @@index([dueAt])
+  @@index([userId, doneAt])
+  @@index([taskId])
+  @@map("viewing_journey_steps")
+}

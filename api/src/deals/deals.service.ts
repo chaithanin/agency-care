@@ -296,6 +296,8 @@ export class DealsService {
   async report(user: RequestUser, f: {
     period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string; pipeline?: string;
     q?: string; row?: string; col?: string;
+    /** `seller`: one row per seller instead of per Sales x Closer team (owner, 2026-12-15, #32 Pipelines). */
+    by?: string;
   }) {
     const where: any = { deletedAt: null };
     const and: any[] = [];
@@ -393,6 +395,7 @@ export class DealsService {
       cells: { deal: (typeof deals)[number]; col: ReportBucket }[];
     }
     const rows = new Map<string, Row>();
+    const bySeller = f.by === 'seller';
     for (const d of deals) {
       const team = d.leadId ? teamByLead.get(d.leadId) : undefined;
       // Canonicalize every member so ownerIds (Employee ids) and the saleId fallback (User id) collapse
@@ -404,15 +407,18 @@ export class DealsService {
       // references to the same person collapse into one identity.
       const salesTeam = [...new Set([...(team?.ownerIds ?? []), ...(d.saleId ? [d.saleId] : [])].map(canon))];
       const closerTeam = [...new Set([...(team?.closerIds ?? []), ...(d.closerId ? [d.closerId] : [])].map(canon))];
-      const key = `${[...salesTeam].sort().join(',')}|${[...closerTeam].sort().join(',')}`;
+      // By seller, a deal is still counted once: in the row of its own seller, else of the customer's first
+      // seller, so the rows still add up to the total ('-' = nobody; '' is the Total line's key).
+      const seller = bySeller ? (d.saleId ? canon(d.saleId) : salesTeam[0] ?? null) : null;
+      const key = bySeller ? seller ?? '-' : `${[...salesTeam].sort().join(',')}|${[...closerTeam].sort().join(',')}`;
       let r = rows.get(key);
       if (!r) {
         r = {
           key,
-          saleId: salesTeam[0] ?? null,
-          salesName: salesTeam.length ? salesTeam.map(nameOf).join(' · ') : 'Unassigned',
-          closerId: closerTeam[0] ?? null,
-          closerName: closerTeam.length ? closerTeam.map(nameOf).join(' · ') : '—',
+          saleId: bySeller ? seller : salesTeam[0] ?? null,
+          salesName: bySeller ? (seller ? nameOf(seller) : 'Unassigned') : salesTeam.length ? salesTeam.map(nameOf).join(' · ') : 'Unassigned',
+          closerId: bySeller ? null : closerTeam[0] ?? null,
+          closerName: !bySeller && closerTeam.length ? closerTeam.map(nameOf).join(' · ') : '—',
           customerKeys: new Set(), holding: 0, reservation: 0, open: 0,
           followUp1: 0, followUp2: 0, followUp3: 0, followUp4: 0, missed: 0, closedDeals: 0, cancelled: 0,
           cells: [],
