@@ -29,6 +29,13 @@ export const SUBTASK_PRIORITIES = ['urgent', 'high', 'medium', 'follow_up', 'low
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/**
+ * Acting as sales, a person gives sub-tasks only to themselves (owner, 2026-12-16) - the rule of every
+ * task, `assignsOthersAsSales` in task/task-people.rules.ts. Managers, admins, super admins and
+ * closers may give them to anyone, as they may any task. A workflow run step by step is not affected.
+ */
+export const SUBTASKS_SELF_ONLY = 'Sales can only give sub-tasks to themselves. Choose yourself as the person of every sub-task.';
+
 /** The step fields only a sub-task has. */
 export const SUBTASK_FIELDS = ['dueDate', 'dueTime', 'assigneeId'] as const;
 

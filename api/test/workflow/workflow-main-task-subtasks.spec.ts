@@ -1,13 +1,15 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { WorkflowService } from '../../src/workflow/workflow.service';
+import { TaskService } from '../../src/task/task.service';
+import { SALES_SELF_ONLY, assignsOthersAsSales } from '../../src/task/task-people.rules';
 import {
-  SUBTASK_MAX, isSubtaskPlan, readSubtasks, subtaskNoticeBody, subtaskProgress, subtasksAsTemplateSteps, withoutSubtaskFields,
+  SUBTASKS_SELF_ONLY, SUBTASK_MAX, isSubtaskPlan, readSubtasks, subtaskNoticeBody, subtaskProgress, subtasksAsTemplateSteps, withoutSubtaskFields,
 } from '../../src/workflow/workflow-subtasks.rules';
 import { TASK_TEXT } from '../../src/task/task-texts';
 import {
-  EMPTY_START, EMPTY_SUBTASK, isMainTask, mainTaskPayload, subtaskProblem, subtaskRowsFromSteps,
+  EMPTY_START, EMPTY_SUBTASK, isMainTask, mainTaskPayload, rowsToSend, subtaskProblem, subtaskRowsFromSteps, subtasksSelfOnly,
 } from '../../../web/src/utils/workflowStart';
 
 /**
@@ -52,7 +54,10 @@ function make() {
       findFirst: jest.fn(async ({ where }: Row) => tasks.find((t) => t.workflowInstanceId === where.workflowInstanceId && t.workflowStep === where.workflowStep) ?? null),
     },
     employee: {
-      findUnique: jest.fn(async ({ where, select }: Row) => { const e = STAFF.find((s) => s.id === where.id); return e ? pick(e, select) : null; }),
+      findUnique: jest.fn(async ({ where, select }: Row) => {
+        const e = STAFF.find((s) => (where.id !== undefined ? s.id === where.id : s.userId === where.userId));
+        return e ? pick(e, select) : null;
+      }),
       findMany: jest.fn(async ({ where, select }: Row) => STAFF.filter((s) => !where?.id?.in || where.id.in.includes(s.id)).map((r) => pick(r, select))),
     },
     agency: { findUnique: jest.fn(async ({ where, select }: Row) => (where.id.startsWith('ag-') ? pick({ id: where.id, name: 'Sunrise', lineUserId: null }, select) : null)) },
@@ -316,10 +321,117 @@ describe('the web side (utils/workflowStart.ts, WorkflowsPage)', () => {
     const page = readFileSync(join(__dirname, '../../../web/src/pages/WorkflowsPage.tsx'), 'utf8');
     expect(page).toContain('<Button variant="contained" startIcon={<PlaylistAddCheckIcon />} onClick={openMainTask}>New main task</Button>');
     expect(page).not.toMatch(/canManageTemplates && \([^)]*openMainTask/);
-    expect(page).toContain("await api.post('/workflows/instances', mainTaskPayload(mainForm, mainRows));");
-    expect(page).toContain('{ templateId: runTpl.id, ...mainTaskPayload(form, runRows) }');
-    expect(page).toContain('<SubtaskRowsEditor rows={mainRows} onChange={setMainRows} employees={employees} today={today} />');
+    expect(page).toContain('const sent = rowsToSend(mainRows, selfOnly, me);');
+    expect(page).toContain("await api.post('/workflows/instances', mainTaskPayload(mainForm, sent));");
+    expect(page).toContain('const runSent = rowsToSend(runRows, selfOnly, me);');
+    expect(page).toContain('{ templateId: runTpl.id, ...mainTaskPayload(form, runSent) }');
+    expect(page).toContain('<SubtaskRowsEditor rows={mainRows} onChange={setMainRows} employees={employees} today={today} fixedPerson={fixedPerson} />');
     // a sub-task's chip says its date, time and person
     expect(page).toMatch(/main \? `\$\{\(tk\.workflowStep \?\? 0\) \+ 1\}\. \$\{tk\.title\} · \$\{when \|\| '—'\} · \$\{empName\(tk\.assignedToId\)\}`/);
+  });
+});
+
+describe('a seller gives sub-tasks only to themselves - the rule of every task (owner, 2026-12-16)', () => {
+  const SELLER = { activeRole: 'sales' };
+  const mine = SUBTASKS.map((st) => ({ ...st, assigneeId: 'e-ann' }));
+
+  it('is ONE rule, task-people.rules.ts: acting as sales, only yourself; any other role, anyone', () => {
+    expect(assignsOthersAsSales(SELLER, 'e-ann', ['e-ann', 'e-ann'])).toBe(false);
+    expect(assignsOthersAsSales(SELLER, 'e-ann', ['e-ann', 'e-bob'])).toBe(true);
+    expect(assignsOthersAsSales(SELLER, null, ['e-ann'])).toBe(true); // no staff record: nobody
+    for (const activeRole of ['manager', 'admin', 'super_admin', 'closer']) {
+      expect(assignsOthersAsSales({ activeRole }, 'e-max', ['e-ann', 'e-bob'])).toBe(false);
+    }
+    expect(SALES_SELF_ONLY).toBe('Sales can only create tasks for themselves');
+  });
+
+  it('ordinary task creation reads the same rule, with the same words as before', async () => {
+    const svc = Object.create(TaskService.prototype) as TaskService;
+    (svc as unknown as { prisma: unknown }).prisma = { employee: { findUnique: async () => ({ id: 'e-ann' }) } };
+    const seller = { id: 'u-ann', role: 'sales', activeRole: 'sales' } as never;
+    for (const dto of [{ title: 'x', assignedToId: 'e-bob' }, { title: 'x', assigneeIds: ['e-bob'] }]) {
+      const err = await svc.create(seller, dto as never).catch((e) => e);
+      expect(err).toBeInstanceOf(ForbiddenException);
+      expect(err.message).toBe(SALES_SELF_ONLY);
+    }
+    const src = readFileSync(join(__dirname, '../../src/task/task.service.ts'), 'utf8');
+    expect(src).toContain('if (assignsOthersAsSales(user, callerEmp.id, [assignedToId])) {');
+    expect(src).toContain('if (assignsOthersAsSales(user, callerEmp.id, assigneeIds)) {');
+    expect(src).not.toContain("user.activeRole === 'sales' && assign");
+  });
+
+  it('a seller giving a sub-task to somebody else is refused (403), and nothing is written', async () => {
+    const { svc, tasks, instances, bell } = make();
+    const err = await svc.createInstance('u-ann', { name: 'Party', subtasks: SUBTASKS }, SELLER).catch((e) => e);
+    expect(err).toBeInstanceOf(ForbiddenException);
+    expect(err.message).toBe(SUBTASKS_SELF_ONLY);
+    expect([tasks.length, instances.length, bell.length]).toEqual([0, 0, 0]);
+  });
+
+  it('a seller with every sub-task their own starts it; followers are not sub-tasks and stay as for any workflow', async () => {
+    const { svc, tasks, instances } = make();
+    await svc.createInstance('u-ann', { name: 'My week', subtasks: mine, assigneeIds: ['e-max'] }, SELLER);
+    expect(tasks.map((t) => t.assignedToId)).toEqual(['e-ann', 'e-ann', 'e-ann']);
+    expect(instances[0].assigneeIds).toEqual(['e-max', 'e-ann']);
+  });
+
+  it('a seller with no staff record gives sub-tasks to nobody', async () => {
+    const { svc, tasks } = make();
+    const err = await svc.createInstance('u-nobody', { name: 'X', subtasks: mine }, SELLER).catch((e) => e);
+    expect(err).toBeInstanceOf(ForbiddenException);
+    expect(tasks).toHaveLength(0);
+  });
+
+  it('a manager, an admin, a super admin, a closer - or a manager viewing as manager - may give them to anyone', async () => {
+    for (const activeRole of ['manager', 'admin', 'super_admin', 'closer']) {
+      const { svc, tasks } = make();
+      await svc.createInstance('u-max', { name: 'Party', subtasks: SUBTASKS }, { activeRole });
+      expect(tasks.map((t) => t.assignedToId)).toEqual(['e-ann', 'e-bob', 'e-ann']);
+    }
+  });
+
+  it('a manager acting as sales is a seller here too, exactly as for an ordinary task', async () => {
+    const { svc, tasks } = make();
+    const err = await svc.createInstance('u-max', { name: 'Party', subtasks: SUBTASKS }, { activeRole: 'sales' }).catch((e) => e);
+    expect(err).toBeInstanceOf(ForbiddenException);
+    expect(tasks).toHaveLength(0);
+  });
+
+  it('a step-by-step workflow started by a seller is unchanged: it still tags anyone', async () => {
+    const { svc, tasks } = make();
+    await svc.createInstance('u-ann', { steps: [{ title: 'Call', offsetDays: 0 }], assigneeIds: ['e-bob'] }, SELLER);
+    expect(tasks[0]).toMatchObject({ title: 'Call', assignedToId: 'e-bob' });
+  });
+
+  it('the controller passes the signed-in account along', () => {
+    const ctl = readFileSync(join(__dirname, '../../src/workflow/workflow.controller.ts'), 'utf8');
+    expect(ctl).toContain('return this.svc.createInstance(req.user.id, dto, req.user);');
+  });
+
+  describe('the web dialog', () => {
+    const ann = { id: 'e-ann', name: 'Ann Lee' };
+    it('a seller - by the active role, else the permanent one - has every row\'s person fixed to themselves', () => {
+      expect(subtasksSelfOnly({ role: 'sales', activeRole: 'sales' })).toBe(true);
+      expect(subtasksSelfOnly({ role: 'manager', activeRole: 'sales' })).toBe(true);
+      expect(subtasksSelfOnly({ role: 'sales', activeRole: null })).toBe(true);
+      for (const role of ['manager', 'admin', 'super_admin', 'closer']) expect(subtasksSelfOnly({ role, activeRole: role })).toBe(false);
+      expect(subtasksSelfOnly({ role: 'sales', activeRole: 'manager' })).toBe(false);
+      const rows = [{ ...EMPTY_SUBTASK, title: 'A', dueDate: '2099-12-20', person: { id: 'e-bob', name: 'Bob' } }, { ...EMPTY_SUBTASK, title: 'B', dueDate: '2099-12-21' }];
+      expect(rowsToSend(rows, true, ann).map((r) => r.person)).toEqual([ann, ann]);
+      expect(rowsToSend(rows, false, ann)).toBe(rows);
+      // what a seller sends passes the server's rule
+      const body = mainTaskPayload({ ...EMPTY_START, name: 'Mine' }, rowsToSend(rows, true, ann));
+      expect(assignsOthersAsSales({ activeRole: 'sales' }, 'e-ann', body.subtasks.map((x) => x.assigneeId))).toBe(false);
+    });
+
+    it('the person picker is fixed and cannot be changed; new rows are theirs too', () => {
+      const ed = readFileSync(join(__dirname, '../../../web/src/components/workflow/SubtaskRowsEditor.tsx'), 'utf8');
+      expect(ed).toContain('value={fixed ? fixedPerson : r.person} disabled={fixed}');
+      expect(ed).toContain("person: fixed ? fixedPerson : null }])}");
+      const page = readFileSync(join(__dirname, '../../../web/src/pages/WorkflowsPage.tsx'), 'utf8');
+      expect(page).toContain('const selfOnly = subtasksSelfOnly(user);');
+      expect(page).toContain('const fixedPerson = selfOnly ? me : undefined;');
+      expect(page).toContain('<SubtaskRowsEditor rows={runRows} onChange={setRunRows} employees={employees} today={today} fixedPerson={fixedPerson} />');
+    });
   });
 });

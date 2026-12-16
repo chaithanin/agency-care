@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { auditChanges, auditQuietly, readBefore } from '../audit/audit-changes';
 import { TASK_TEXT } from '../task/task-texts';
@@ -8,8 +8,9 @@ import { PushService } from '../push/push.service';
 import { LineService } from '../notification/line.service';
 import { stripSystemFields } from '../common/sanitize';
 import { cleanStepOwner, holdsRole, pickStepOwners, stepRole } from './workflow-step-owner.rules';
+import { assignsOthersAsSales } from '../task/task-people.rules';
 import {
-  SubtaskStep, isSubtaskPlan, isSubtaskStep, readSubtasks, subtaskNoticeBody, subtaskProgress, subtasksAsTemplateSteps,
+  SUBTASKS_SELF_ONLY, SubtaskStep, isSubtaskPlan, isSubtaskStep, readSubtasks, subtaskNoticeBody, subtaskProgress, subtasksAsTemplateSteps,
   withoutSubtaskFields,
 } from './workflow-subtasks.rules';
 import { bangkokToday } from '../common/day-range';
@@ -254,8 +255,8 @@ export class WorkflowService {
    * The staff tagged here (assignedToId + assigneeIds, Employee ids) are who "the tagged staff" means
    * for this run — the template names nobody, so the same template runs under different staff.
    */
-  async createInstance(userId: string, dto: StartWorkflowDto) {
-    if (dto.subtasks !== undefined && dto.subtasks !== null) return this.createMainTask(userId, dto);
+  async createInstance(userId: string, dto: StartWorkflowDto, actor?: { activeRole?: string | null }) {
+    if (dto.subtasks !== undefined && dto.subtasks !== null) return this.createMainTask(userId, dto, actor);
     // เจ้าของหลักต้องอยู่ในรายชื่อผู้ร่วมทำเสมอ ไม่งั้น task ที่ spawn ออกมาจะไม่ถึงเขา
     const tagged = [...new Set([dto.assignedToId, ...(dto.assigneeIds ?? [])].filter((x): x is string => !!x && typeof x === 'string'))];
     if (!tagged.length) throw new BadRequestException('Tag at least one staff member to follow this workflow');
@@ -323,12 +324,21 @@ export class WorkflowService {
    *
    * The staff tagged on it (optional here) follow the whole main task; each sub-task's person is
    * added to them, so "this person's workflows" finds it. The first tagged is the main owner, or the
-   * first sub-task's person when nobody was tagged. Who may start one: whoever may start a workflow.
+   * first sub-task's person when nobody was tagged. Who may start one: whoever may start a workflow;
+   * who may be given a sub-task: the rule of every task - acting as sales, only yourself (`actor` is
+   * the signed-in account, as the controller passes it).
    */
-  private async createMainTask(userId: string, dto: StartWorkflowDto) {
+  private async createMainTask(userId: string, dto: StartWorkflowDto, actor?: { activeRole?: string | null }) {
     const read = readSubtasks(dto.subtasks, bangkokToday());
     if (read.error !== undefined) throw new BadRequestException(read.error);
     const steps = read.steps;
+    if (actor) {
+      // only a seller's own employee id is needed to decide; nobody else is asked for one
+      const me = actor.activeRole === 'sales'
+        ? await this.prisma.employee.findUnique({ where: { userId }, select: { id: true } })
+        : null;
+      if (assignsOthersAsSales(actor, me?.id, steps.map((st) => st.assigneeId))) throw new ForbiddenException(SUBTASKS_SELF_ONLY);
+    }
     let name = typeof dto.name === 'string' ? dto.name.trim() : '';
     if (dto.templateId) {
       const tpl = await this.prisma.workflowTemplate.findUnique({ where: { id: dto.templateId } });

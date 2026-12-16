@@ -12,14 +12,24 @@ import { EMPTY_SUBTASK, SUBTASK_MAX, type StaffOption, type SubtaskRow } from '.
  * each. Every one becomes a real task for that person when the main task starts, so it is in their
  * My Day, calendars and reminders. The rule and its words: utils/workflowStart.ts (subtaskProblem)
  * and, deciding, api/src/workflow/workflow-subtasks.rules.ts.
+ *
+ * `fixedPerson`: a seller gives sub-tasks only to themselves (owner, 2026-12-16), so every row's person
+ * is them and cannot be changed (null: they have no staff record, and the server will refuse).
  */
-export default function SubtaskRowsEditor({ rows, onChange, employees, today }: {
+export default function SubtaskRowsEditor({ rows, onChange, employees, today, fixedPerson }: {
   rows: SubtaskRow[]; onChange: (rows: SubtaskRow[]) => void; employees: StaffOption[]; today: string;
+  fixedPerson?: StaffOption | null;
 }) {
+  const fixed = fixedPerson !== undefined;
   const staff = employees.filter((e) => e.isActive !== false);
   const set = (i: number, patch: Partial<SubtaskRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   return (
     <Stack spacing={1.25}>
+      {fixed && (
+        <Typography variant="caption" color="text.secondary">
+          As a seller you give sub-tasks only to yourself, as with every task.
+        </Typography>
+      )}
       {rows.map((r, i) => (
         <Paper key={i} variant="outlined" sx={{ p: 1.25 }}>
           <Stack spacing={1}>
@@ -42,7 +52,7 @@ export default function SubtaskRowsEditor({ rows, onChange, employees, today }: 
                 onChange={(e) => set(i, { dueTime: e.target.value })}
                 InputLabelProps={{ shrink: true }} sx={{ width: { sm: 130 } }} />
               <Autocomplete
-                size="small" options={staff} value={r.person} sx={{ flex: 1, minWidth: 0 }}
+                size="small" options={staff} value={fixed ? fixedPerson : r.person} disabled={fixed} sx={{ flex: 1, minWidth: 0 }}
                 getOptionLabel={(o) => (o.code ? `${o.name} (${o.code})` : o.name)}
                 isOptionEqualToValue={(a, b) => a.id === b.id}
                 onChange={(_, v) => set(i, { person: v })}
@@ -64,7 +74,7 @@ export default function SubtaskRowsEditor({ rows, onChange, employees, today }: 
       ))}
       <Box>
         <Button size="small" startIcon={<AddIcon />} disabled={rows.length >= SUBTASK_MAX}
-          onClick={() => onChange([...rows, { ...EMPTY_SUBTASK, dueDate: rows[rows.length - 1]?.dueDate || today }])}>
+          onClick={() => onChange([...rows, { ...EMPTY_SUBTASK, dueDate: rows[rows.length - 1]?.dueDate || today, person: fixed ? fixedPerson : null }])}>
           Add sub-task
         </Button>
       </Box>

@@ -143,3 +143,17 @@ export function isMainTask(steps: unknown): boolean {
   return Array.isArray(steps) && steps.length > 0
     && steps.every((s) => !!s && typeof (s as { assigneeId?: unknown }).assigneeId === 'string' && realDay(String((s as { dueDate?: unknown }).dueDate ?? '')));
 }
+
+/**
+ * Acting as sales, a person gives sub-tasks only to themselves (owner, 2026-12-16): the rule of every
+ * task, decided on the server (api/src/task/task-people.rules.ts assignsOthersAsSales, which reads the
+ * active role - the server falls back to the permanent one when none is set, as this does).
+ */
+export function subtasksSelfOnly(user: { role?: string | null; activeRole?: string | null } | null | undefined): boolean {
+  return (user?.activeRole || user?.role) === 'sales';
+}
+
+/** The rows as they are sent: a seller's are all their own, whoever the rows say. */
+export function rowsToSend(rows: SubtaskRow[], selfOnly: boolean, me: StaffOption | null): SubtaskRow[] {
+  return selfOnly ? rows.map((r) => ({ ...r, person: me })) : rows;
+}

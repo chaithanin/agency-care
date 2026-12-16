@@ -8,6 +8,21 @@
  * lead's calendar and nobody else's. These are the one way to ask.
  */
 
+/**
+ * Who a person may put on a task. Acting as sales, only themselves; every other role, anyone. The one
+ * rule of TaskService.create, also used for a main task's sub-tasks (owner, 2026-12-16: "a seller may
+ * give main-task sub-tasks only to themselves, the same rule as ordinary tasks").
+ *
+ * `people` and `callerEmployeeId` are EMPLOYEE ids; a caller with no employee record has none, and
+ * then acting as sales they may put nobody on a task.
+ */
+export const SALES_SELF_ONLY = 'Sales can only create tasks for themselves';
+export function assignsOthersAsSales(
+  user: { activeRole?: string | null }, callerEmployeeId: string | null | undefined, people: (string | null | undefined)[],
+): boolean {
+  return user.activeRole === 'sales' && people.some((id) => !callerEmployeeId || id !== callerEmployeeId);
+}
+
 /** Prisma `where` for the tasks a person is on. */
 export function onTaskWhere(employeeId: string) {
   return { OR: [{ assignedToId: employeeId }, { assigneeIds: { has: employeeId } }] };

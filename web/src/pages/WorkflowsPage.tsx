@@ -25,7 +25,8 @@ import StaffName from '../components/StaffName';
 import WorkflowStartFields, { EMPTY_START, SUBJECT_LABEL, StartForm, startPayload } from '../components/workflow/WorkflowStartFields';
 import SubtaskRowsEditor from '../components/workflow/SubtaskRowsEditor';
 import {
-  EMPTY_SUBTASK, SubtaskRow, isMainTask, mainTaskPayload, subtaskProblem, subtaskRowsFromSteps,
+  EMPTY_SUBTASK, StaffOption, SubtaskRow, isMainTask, mainTaskPayload, rowsToSend, subtaskProblem, subtaskRowsFromSteps,
+  subtasksSelfOnly,
 } from '../utils/workflowStart';
 import { businessToday } from '../utils/today';
 import { useAuth } from '../auth/AuthContext';
@@ -95,6 +96,11 @@ export default function WorkflowsPage() {
   // A main task with titled sub-tasks (owner, 2026-12-15): each on its own date for its own person,
   // all created at once. Started by whoever may start a workflow; the server checks every sub-task.
   const today = businessToday();
+  // a seller gives sub-tasks only to themselves (owner, 2026-12-16); the server decides
+  const selfOnly = subtasksSelfOnly(user);
+  const meId = user?.employee?.id ?? null;
+  const me: StaffOption | null = meId ? (employees.find((e) => e.id === meId) ?? { id: meId, name: user?.name ?? 'Me' }) : null;
+  const fixedPerson = selfOnly ? me : undefined;
   const firstRow = (): SubtaskRow[] => [{ ...EMPTY_SUBTASK, dueDate: businessToday() }];
   const [mainOpen, setMainOpen] = useState(false);
   const [mainForm, setMainForm] = useState<StartForm>({ ...EMPTY_START });
@@ -175,15 +181,16 @@ export default function WorkflowsPage() {
 
   const runWorkflow = async () => {
     if (!runTpl || saving) return;
+    const runSent = rowsToSend(runRows, selfOnly, me);
     if (runAsSubtasks) {
-      const why = subtaskProblem(runRows, businessToday());
+      const why = subtaskProblem(runSent, businessToday());
       if (why) { setDialogError(why); return; }
     } else if (!runForm.staff.length) return;
     setSaving(true); setDialogError('');
     try {
       const form = { ...runForm, name: runForm.name || runTpl.name };
       await api.post('/workflows/instances', runAsSubtasks
-        ? { templateId: runTpl.id, ...mainTaskPayload(form, runRows) }
+        ? { templateId: runTpl.id, ...mainTaskPayload(form, runSent) }
         : { templateId: runTpl.id, ...startPayload(form) });
       setRunOpen(false);
       setTab(1);
@@ -199,11 +206,12 @@ export default function WorkflowsPage() {
   const startMainTask = async () => {
     if (saving) return;
     if (!mainForm.name.trim()) { setDialogError('Give the main task a title'); return; }
-    const why = subtaskProblem(mainRows, businessToday());
+    const sent = rowsToSend(mainRows, selfOnly, me);
+    const why = subtaskProblem(sent, businessToday());
     if (why) { setDialogError(why); return; }
     setSaving(true); setDialogError('');
     try {
-      await api.post('/workflows/instances', mainTaskPayload(mainForm, mainRows));
+      await api.post('/workflows/instances', mainTaskPayload(mainForm, sent));
       setMainOpen(false);
       setTab(1);
       load();
@@ -482,7 +490,7 @@ export default function WorkflowsPage() {
             <FormControlLabel control={<Switch checked={runAsSubtasks} onChange={e => { setRunAsSubtasks(e.target.checked); setDialogError(''); }} />}
               label="Give each step its own date and person, and create them all now (a main task with sub-tasks)" />
             {runAsSubtasks
-              ? <SubtaskRowsEditor rows={runRows} onChange={setRunRows} employees={employees} today={today} />
+              ? <SubtaskRowsEditor rows={runRows} onChange={setRunRows} employees={employees} today={today} fixedPerson={fixedPerson} />
               : <Alert severity="info">The first step is created immediately and the tagged staff are notified. Subsequent steps are created automatically once the previous one is completed.</Alert>}
           </Stack>
         </DialogContent>
@@ -506,7 +514,7 @@ export default function WorkflowsPage() {
             <Typography variant="caption" color="text.secondary" sx={{ mt: '4px !important' }}>
               Each sub-task is a task for its own person on its own date, created now. It shows in their My Day and calendars, they are notified, and the usual reminders apply.
             </Typography>
-            <SubtaskRowsEditor rows={mainRows} onChange={setMainRows} employees={employees} today={today} />
+            <SubtaskRowsEditor rows={mainRows} onChange={setMainRows} employees={employees} today={today} fixedPerson={fixedPerson} />
           </Stack>
         </DialogContent>
         <DialogActions>
