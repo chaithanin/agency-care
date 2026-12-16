@@ -151,6 +151,7 @@ describe('nothing is left on the loose validator', () => {
     const used = sources(SRC).filter((f) => /@IsRealDate\s*\(/.test(code(f)));
     expect(used.length).toBe(4);
     const total = used.reduce((n, f) => n + (code(f).match(/@IsRealDate\s*\(/g)?.length ?? 0), 0);
-    expect(total).toBe(22); // 3 agency + 8 promotion + 4 task + 7 visit
+    // (2026-12-15: + the Standard Terms' valid-from and valid-to, both on the strict validator)
+    expect(total).toBe(24); // 3 agency + 10 promotion + 4 task + 7 visit
   });
 });

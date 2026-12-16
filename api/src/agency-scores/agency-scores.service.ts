@@ -13,6 +13,8 @@ import {
   targetFor, type ActivityPart, type ActivityTag, type Grade, type PeriodActivity,
 } from './agency-score.rules';
 import { SELLER_BASIS, sellerPerformance, smartFindings, type ScoredAgency } from './agency-score-insights.rules';
+import { loadRecordHistory, type HistoryOf } from './record-history';
+import type { RequestUser } from '../common/current-user.decorator';
 
 /** An agency the master figures leave out did nothing that is counted: zeros, not unknown. */
 const NONE: MasterFigures = {
@@ -205,6 +207,21 @@ export class AgencyScoresService {
   /** The records behind one figure of one agency, over the same period (AgencyService.masterRecords). */
   records(agencyId: string, kind: MasterRecordKind, period: MasterPeriod | null) {
     return this.agencies.masterRecords(agencyId, kind, period);
+  }
+
+  /**
+   * The records behind one of the totals at the top of the page: every agency's, or only those in the
+   * caller's sight (`scope`, as in `overview`), so the list holds what the total counted.
+   */
+  async allRecords(kind: MasterRecordKind, period: MasterPeriod | null, scope: Prisma.AgencyWhereInput | null = null) {
+    if (!scope) return this.agencies.masterRecords({ not: null }, kind, period);
+    const mine = await this.db.agency.findMany({ where: scope, select: { id: true } });
+    return this.agencies.masterRecords({ in: mine.map((a) => a.id) }, kind, period);
+  }
+
+  /** What happened with a customer or on a deal, and who did it as seller or closer (record-history.ts). */
+  history(user: RequestUser, of: HistoryOf) {
+    return loadRecordHistory(this.db, user, of);
   }
 
   /**

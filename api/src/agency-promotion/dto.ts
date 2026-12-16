@@ -5,6 +5,7 @@ import {
 import { IsRealDate } from '../common/is-real-date';
 import { Transform, Type } from 'class-transformer';
 import { OFFER_UNITS, PROMOTION_TYPES } from './promotion.constants';
+import type { AudienceKind } from './audience.rules';
 
 export class OfferDto {
   @IsString() @IsIn([...PROMOTION_TYPES])
@@ -126,12 +127,15 @@ export class CancelPromotionDto {
  * `audience` is a WORD, not a list. `all` carries no ids at all, so the server resolves it from the
  * master list and a client cannot turn "all" into "the page I had loaded" - which, with a picker
  * that stops at 50 rows, is what would otherwise happen.
+ *
+ * `online` and `freelance` (owner, 2026-12-15) are words in the same way: groups of the master
+ * list, resolved by the server, with no ids (audience.rules.ts AUDIENCE_KINDS).
  */
 export class AudienceDto {
-  @IsString() @IsIn(['all', 'selected'], { message: "Audience must be 'all' or 'selected'" })
-  audience!: 'all' | 'selected';
+  @IsString() @IsIn(['all', 'online', 'freelance', 'selected'], { message: "Audience must be 'all', 'online', 'freelance' or 'selected'" })
+  audience!: AudienceKind;
 
-  /** Ignored when audience is 'all'; the server never trusts a client-built list for that. */
+  /** Only read for 'selected'; the server never trusts a client-built list for a group or for all. */
   @IsOptional() @IsArray() @IsString({ each: true })
   agencyIds?: string[];
 }
@@ -268,6 +272,17 @@ export class TermsTemplateDto {
 
   @IsOptional() @IsBoolean()
   isActive?: boolean;
+
+  /**
+   * The days the terms are valid (owner, 2026-12-15), `yyyy-mm-dd`. Left out = unchanged, so the
+   * list's Default / Archive / Restore buttons, which send only the four fields above, keep them;
+   * null or '' = cleared.
+   */
+  @IsOptional() @Transform(({ value }) => (value === '' ? null : value)) @IsRealDate({ message: 'Invalid valid-from date' })
+  validFrom?: string | null;
+
+  @IsOptional() @Transform(({ value }) => (value === '' ? null : value)) @IsRealDate({ message: 'Invalid valid-to date' })
+  validTo?: string | null;
 }
 
 /** ช่องกรองที่ยังไม่ได้เลือกจะถูกส่งมาเป็นค่าว่าง — แปลงเป็น undefined ก่อนตรวจ */

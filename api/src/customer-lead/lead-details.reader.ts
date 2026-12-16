@@ -4,6 +4,8 @@ import { placeShown } from '../integrations/zoho/zoho-import.rules';
 import {
   contactFallbacksOf, countryHintOf, formPlatformOf, leadAdIdsOf, waIdsOf, type ContactFallback,
 } from './lead-details.rules';
+import { readStoredPhones } from './customer-phones.store';
+import type { StoredPhone } from './customer-phones.rules';
 
 /**
  * The phone, email and country found elsewhere for leads whose own are blank (owner, 2026-12-15:
@@ -14,16 +16,19 @@ import {
  *
  *   contactFallbacks  per lead: the Lead Ads form's, then respond.io's, then WhatsApp's phone / email
  *   countryHints      per lead: the country Zoho or respond.io knows, when no nationality is recorded
+ *   phones            per lead: their further numbers (`customer_phones`, owner 2026-12-15 #11), primary
+ *                     first. A number stored there is the customer's own, so it is not also "found elsewhere".
  *
- * Each of the two is `null` when it could not be read; the caller then shows the customer's own fields.
+ * Each is `null` when it could not be read; the caller then shows the customer's own fields.
  */
 
-export type LeadDetailsDb = Pick<PrismaClient, 'customerRecord' | 'metaLeadEvent' | 'waMessage' | 'respondIoContactLink'>;
+export type LeadDetailsDb = Pick<PrismaClient, 'customerRecord' | 'metaLeadEvent' | 'waMessage' | 'respondIoContactLink' | 'customerPhone'>;
 export interface LeadGapRow { id: string; phone: string | null; mobile: string | null; email: string | null; nationality: string | null }
 export type CountryHint = { country: string; from: string } | null;
 export interface LeadGaps {
   contactFallbacks: Map<string, ContactFallback[]> | null;
   countryHints: Map<string, CountryHint> | null;
+  phones: Map<string, StoredPhone[]> | null;
 }
 
 /** The newest lead forms read for each lead, as the customer page always did. */
@@ -63,10 +68,14 @@ export async function readLeadGaps(
       .catch(() => new Map<string, RespondIoContact[]>())
     : Promise.resolve(new Map<string, RespondIoContact[]>());
 
-  const [contactFallbacks, countryHints] = await Promise.all([
+  // the further numbers of every lead asked about (a lead with a Telephone may still have more)
+  const phones = readStoredPhones(db, leads.map((l) => l.id), (e) => opts.onError?.('the further numbers', e));
+
+  const [contactFallbacks, countryHints, stored] = await Promise.all([
     soft('the phone and email found elsewhere', (async () => {
       const out = new Map<string, ContactFallback[]>(leads.map((l) => [l.id, []]));
       if (!wantsContact.length) return out;
+      const kept = await phones;
       const records = await db.customerRecord.findMany({
         where: { customerLeadId: { in: wantsContact }, kind: { in: ['attribution', 'meta_lead'] } },
         select: { customerLeadId: true, kind: true, data: true },
@@ -105,6 +114,7 @@ export async function readLeadGaps(
           ],
           respondIo: linked.get(id) ?? [],
           waIds: [...waIdsOf(recs), ...(waOf.get(id) ?? []).filter((w): w is string => !!w)],
+          known: (kept?.get(id) ?? []).map((p) => p.number),
         }));
       }
       return out;
@@ -121,8 +131,9 @@ export async function readLeadGaps(
       }
       return out;
     })()),
+    phones,
   ]);
-  return { contactFallbacks, countryHints };
+  return { contactFallbacks, countryHints, phones: stored };
 }
 
 /** The country each lead's Zoho record gave (city and country of one record, never mixed: placeShown). */

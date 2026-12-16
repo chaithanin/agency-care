@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Box, Paper, Typography, Stack, Chip, TextField, MenuItem, InputAdornment,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel,
-  Button, IconButton, Tooltip, useMediaQuery, useTheme,
+  Button, Checkbox, IconButton, Tooltip, useMediaQuery, useTheme,
 } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
@@ -24,6 +24,10 @@ import { RowNoCell, RowNoHead, RowNoText } from '../components/RowNo';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import AgencyQuickActions from '../components/agency/AgencyQuickActions';
+import AgencyBulkActions from '../components/agency/AgencyBulkActions';
+import { inListOrder, mayActOnAgencies } from '../utils/agencyBulk';
+import { useRowSelection } from '../hooks/useRowSelection';
+import { useAuth } from '../auth/AuthContext';
 
 /**
  * Salesperson Agency List (Items 1g–1h).
@@ -214,6 +218,14 @@ export default function SalesAgencyListPage() {
   const pg = usePagination(sorted, 'sales-agency-list');
   const firstNo = pg.pager.page * pg.pager.rowsPerPage + 1;
 
+  // Tick agencies to plan visits / calls / texts for them, as on All Agencies (owner, 15 Dec #8).
+  // "Select all" takes every agency the filters show, over all pages.
+  const { user } = useAuth();
+  const canAct = mayActOnAgencies(user);
+  const sortedIds = useMemo(() => sorted.map((a) => a.id), [sorted]);
+  const sel = useRowSelection(sortedIds);
+  const selectedAgencies = useMemo(() => inListOrder(sorted, rows, sel.selected), [sorted, rows, sel.selected]);
+
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     else { setSortKey(key); setSortDir('asc'); }
@@ -327,6 +339,7 @@ export default function SalesAgencyListPage() {
             <Paper key={a.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1}>
                 <RowNoText n={firstNo + i} />
+                {canAct && <Checkbox size="small" sx={{ p: 0.25 }} checked={sel.has(a.id)} onChange={() => sel.toggle(a.id)} inputProps={{ 'aria-label': `Select ${a.name}` }} />}
                 <Box sx={{ minWidth: 0, flex: 1 }}>
                   <Typography fontWeight={700} noWrap sx={{ cursor: 'pointer', color: 'primary.main' }} onClick={() => setEditFor(a)}>{a.name}</Typography>
                   <Typography variant="caption" color="text.secondary">{a.code}{a.province ? ` · ${a.province}` : ''}</Typography>
@@ -368,6 +381,12 @@ export default function SalesAgencyListPage() {
             <TableHead>
               <TableRow>
                 <RowNoHead />
+                {canAct && (
+                  <TableCell padding="checkbox">
+                    <Checkbox size="small" checked={sel.allSelected} indeterminate={sel.someSelected} onChange={sel.toggleAll}
+                      inputProps={{ 'aria-label': 'Select every agency shown' }} />
+                  </TableCell>
+                )}
                 <TableCell sortDirection={sortKey === 'code' ? sortDir : false}>
                   <TableSortLabel active={sortKey === 'code'} direction={sortKey === 'code' ? sortDir : 'asc'} onClick={() => toggleSort('code')}>Code</TableSortLabel>
                 </TableCell>
@@ -400,8 +419,13 @@ export default function SalesAgencyListPage() {
             </TableHead>
             <TableBody>
               {pg.pageRows.map((a, i) => (
-                <TableRow key={a.id} hover>
+                <TableRow key={a.id} hover selected={sel.has(a.id)}>
                   <RowNoCell n={firstNo + i} />
+                  {canAct && (
+                    <TableCell padding="checkbox">
+                      <Checkbox size="small" checked={sel.has(a.id)} onChange={() => sel.toggle(a.id)} inputProps={{ 'aria-label': `Select ${a.name}` }} />
+                    </TableCell>
+                  )}
                   <TableCell>{a.code}</TableCell>
                   <TableCell>
                     <Typography variant="body2" fontWeight={700} noWrap sx={{ cursor: 'pointer', color: 'primary.main' }} onClick={() => setEditFor(a)}>{a.name}</Typography>
@@ -462,6 +486,9 @@ export default function SalesAgencyListPage() {
           <TablePager {...pg.pager} />
         </TableContainer>
       )}
+
+      {/* the ticked agencies: Create Visit Plans; Assign seller for managers (AgencyBulkActions) */}
+      {canAct && <AgencyBulkActions selected={selectedAgencies} onClear={sel.clear} onRemove={sel.toggle} onDone={load} />}
 
       {/* edit — reuse the existing AddAgencyDialog (no new edit form, no new backend detail API) */}
       <AddAgencyDialog open={!!editFor} editFor={editFor} onClose={() => setEditFor(null)} onSaved={() => { setEditFor(null); load(); }} />

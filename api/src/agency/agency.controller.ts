@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res, UseInterceptors, UploadedFile, BadRequestException, Optional } from '@nestjs/common';
 import { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
@@ -11,6 +11,8 @@ import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { StorageService } from '../storage/storage.service';
 import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from './agency-approval.rules';
 import { readMasterPeriod } from './master-period.rules';
+import { UNKNOWN_FIGURE, isRelationshipFigure } from './relationship-records.rules';
+import { AgencyLogoService } from './agency-logo.service';
 
 @Controller('agencies')
 export class AgencyController {
@@ -19,6 +21,9 @@ export class AgencyController {
     private agencyScoreService: AgencyScoreService,
     private storage: StorageService,
     private customersBrought: CustomersBroughtService,
+    // Logos from agencies' own websites (owner, 15 Dec #6). Optional so specs that build the
+    // controller with a few fakes keep working.
+    @Optional() private logos?: AgencyLogoService,
   ) {}
 
   // อัพโหลดเอกสารสัญญาของ agency → เก็บใน private bucket (คืน object path ไม่ใช่ public URL)
@@ -67,6 +72,18 @@ export class AgencyController {
     if (!file) throw new BadRequestException('Please attach a JPG, JPEG, PNG or WEBP image');
     const url = await this.storage.save(file, 'agency-photos');
     return { url, name: file.originalname };
+  }
+
+  /**
+   * "Fill missing logos" (owner, 15 Dec #6): agencies with a website and no logo get the logo from
+   * their own site, two at a time, a batch per request - `next` says where the page asks from next.
+   * Management only. A logo somebody uploaded is never replaced (AgencyLogoService).
+   */
+  @Roles('manager', 'super_admin', 'admin')
+  @Post('logos/fill-missing')
+  fillMissingLogos(@CurrentUser() user: RequestUser, @Body('after') after?: string) {
+    if (!this.logos) throw new BadRequestException('Logo lookup is not available');
+    return this.logos.fillMissing(user?.id, typeof after === 'string' && after ? after : undefined);
   }
 
   /** หัวข้อ 3-6 ครบหรือยัง — Matrix ใช้ตรวจก่อนให้วางแผน. Whoever may open the agency (2026-12-10). */
@@ -219,6 +236,17 @@ export class AgencyController {
     return this.service.performance(years, project, q, sold, sellerId, sellerRole);
   }
 
+  /**
+   * Agency performance per seller (owner, 2026-12-15, #30): each active seller's row of the same
+   * report, narrowed to them. Management only, like the report it is made from - widening either is
+   * an owner decision. Declared above `:id` for the same reason as `performance`.
+   */
+  @Roles('manager', 'super_admin', 'admin')
+  @Get('performance/sellers')
+  performanceBySeller(@Query('years') years?: string, @Query('project') project?: string) {
+    return this.service.performanceBySeller(years, project);
+  }
+
   /** The deals behind one row of the performance report. Declared above `:id` for the same reason. */
   @Roles('manager', 'super_admin', 'admin')
   @Get('performance/deals')
@@ -304,6 +332,17 @@ export class AgencyController {
   @Get(':id/relationship')
   relationship(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.service.relationship(user, id);
+  }
+
+  /**
+   * The records behind one "History with us" figure, with what was written on each (owner, 15 Dec).
+   * `?figure=` won | open | customers | visitedUs | visits | calls | chats. For whoever may open the
+   * agency, like the figures; another seller's customer is listed without its link or its words.
+   */
+  @Get(':id/relationship/records')
+  relationshipRecords(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('figure') figure?: string) {
+    if (!isRelationshipFigure(figure)) throw new BadRequestException(UNKNOWN_FIGURE);
+    return this.service.relationshipRecords(user, id, figure);
   }
 
   @Get(':id/timeline')
@@ -414,8 +453,11 @@ export class AgencyController {
 
   @Roles('admin', 'closer')
   @Post()
-  create(@CurrentUser() user: RequestUser, @Body() dto: CreateAgencyDto) {
-    return this.service.create(dto, user.id, user);
+  async create(@CurrentUser() user: RequestUser, @Body() dto: CreateAgencyDto) {
+    const agency = await this.service.create(dto, user.id, user);
+    // its logo from its website, in the background: the save neither waits nor fails for it (#6)
+    if (agency?.website?.trim() && !agency.logo?.trim()) this.logos?.afterWebsiteSaved(agency.id, user?.id);
+    return agency;
   }
 
   @Roles('manager', 'super_admin', 'admin')
@@ -427,8 +469,11 @@ export class AgencyController {
   // Whoever may open the agency may edit it - the shared sight, checked in the service (2026-12-10)
   @Roles('admin', 'super_admin', 'manager', 'closer', 'sales', 'staff')
   @Patch(':id')
-  update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdateAgencyDto) {
-    return this.service.update(id, dto, user.id, user);
+  async update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdateAgencyDto) {
+    const after = await this.service.update(id, dto, user.id, user);
+    // a website saved on an agency with no logo: its logo looked up in the background (#6)
+    if (dto.website !== undefined && after?.website?.trim() && !after.logo?.trim()) this.logos?.afterWebsiteSaved(id, user?.id);
+    return after;
   }
 
   // ─── Commission / Bonus ────────────────────────────────────────────────────

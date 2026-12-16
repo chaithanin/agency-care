@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, MenuItem, Paper, Stack,
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, MenuItem, Paper, Stack,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -16,6 +16,7 @@ import LoadError from '../components/LoadError';
 import { RowNoCell, RowNoHead } from '../components/RowNo';
 import EmptyState from '../components/EmptyState';
 import SearchField from '../components/SearchField';
+import { useDebounced } from '../hooks/useDebounced';
 import { toast } from '../components/toast';
 import { confirmAction } from '../components/confirm';
 import { exportCsv } from '../utils/csvExport';
@@ -24,6 +25,11 @@ import SyncIcon from '@mui/icons-material/Sync';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt';
 import MangoCustomerDialog from '../components/MangoCustomerDialog';
 import MangoLinkDialog from '../components/MangoLinkDialog';
+import AgencyBulkActions from '../components/agency/AgencyBulkActions';
+import { inListOrder, mayActOnAgencies } from '../utils/agencyBulk';
+import type { BulkAgency } from '../components/agency/BulkPlansDialog';
+import { useRowSelection } from '../hooks/useRowSelection';
+import { useAuth } from '../auth/AuthContext';
 
 interface RegisterPreview {
   linkedAgencies: number;
@@ -59,6 +65,8 @@ interface Line {
 interface Imported { id: string; project: string; fileName: string; rows: number; units: number; uploadedAt: string; uploadedByName: string | null }
 interface Summary {
   definition: string;
+  /** Set when the page searched: what it reads, and how many bookings there were before it. */
+  search: { q: string; basis: string; of: number } | null;
   imports: Imported[];
   years: number[];
   totals: { agencies: number; units: number; bookings: number; cancelled: number; value: number };
@@ -87,9 +95,9 @@ const day = (ymd: string | null) => {
 };
 
 /**
- * A figure, and the way to the rows behind it: every tile opens the agency table it totals, with
- * any search cleared, because the tiles cover every agency and a filtered table would not add up
- * to them.
+ * A figure, and the way to the rows behind it: every tile opens the agency table it totals. The
+ * search is the server's and narrows the bookings themselves (owner, 15 Dec #42), so the tiles,
+ * the table and each line's bookings are the same found rows - the search stays on.
  */
 function Stat({ label, value, hint, onClick }: { label: string; value: string; hint?: string; onClick: () => void }) {
   return (
@@ -170,15 +178,18 @@ export default function AgencySalesPage() {
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
   const tableRef = useRef<HTMLDivElement>(null);
-  const showTable = () => { setQ(''); tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const showTable = () => { tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 
+  // By agency or by seller, on the server (owner, 15 Dec #42), so the tiles follow the search.
+  const query = useDebounced(q.trim(), 350);
   const params = useMemo(() => {
     const p = new URLSearchParams();
     if (project) p.set('project', project);
     if (from) p.set('from', from);
     if (to) p.set('to', to);
+    if (query) p.set('q', query);
     return p;
-  }, [project, from, to]);
+  }, [project, from, to, query]);
 
   const load = useCallback(() => {
     setError(null);
@@ -255,12 +266,25 @@ export default function AgencySalesPage() {
     }
   };
 
-  const lines = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    if (!data || !t) return data?.lines ?? [];
-    return data.lines.filter((l) => l.name.toLowerCase().includes(t) || l.agentCode.toLowerCase().includes(t)
-      || (l.link?.status === 'linked' && l.link.agency.code.toLowerCase().includes(t)));
-  }, [data, q]);
+  const lines = data?.lines ?? [];
+
+  /**
+   * Tick agencies to plan visits / calls / texts for them, or assign them a seller (owner, 15 Dec
+   * #8). Only a line linked to an Agency Care agency can be ticked - the others are Mango names with
+   * no agency to plan for; two Mango lines linked to one agency are one tick.
+   */
+  const { user } = useAuth();
+  const canAct = mayActOnAgencies(user);
+  const linkedAgencies = useMemo<BulkAgency[]>(() => {
+    const seen = new Map<string, BulkAgency>();
+    for (const l of lines) if (l.link?.status === 'linked' && !seen.has(l.link.agency.id)) seen.set(l.link.agency.id, l.link.agency);
+    return [...seen.values()];
+  }, [lines]);
+  const linkedIds = useMemo(() => linkedAgencies.map((a) => a.id), [linkedAgencies]);
+  const sel = useRowSelection(linkedIds);
+  const selectedAgencies = useMemo(() => inListOrder(linkedAgencies, linkedAgencies, sel.selected), [linkedAgencies, sel.selected]);
+  // Before the search: the register and customer actions read every booking showing, not the found ones.
+  const anyBookings = data ? (data.search ? data.search.of > 0 : data.totals.bookings > 0) : false;
 
   const exportLines = () => {
     if (!data) return;
@@ -299,8 +323,8 @@ export default function AgencySalesPage() {
           Open report in Mango
         </Button>
         <Button size="small" startIcon={<HistoryIcon />} onClick={openHistory}>Uploads</Button>
-        <Button size="small" startIcon={<SyncIcon />} onClick={openRegister} disabled={!data?.totals.bookings}>Update agency register</Button>
-        <Button size="small" startIcon={<PersonAddIcon />} onClick={openCustomers} disabled={!data?.totals.bookings}>Add to Customers</Button>
+        <Button size="small" startIcon={<SyncIcon />} onClick={openRegister} disabled={!anyBookings}>Update agency register</Button>
+        <Button size="small" startIcon={<PersonAddIcon />} onClick={openCustomers} disabled={!anyBookings}>Add to Customers</Button>
         <Button size="small" startIcon={<DownloadIcon />} onClick={exportLines} disabled={!lines.length}>Export agencies</Button>
         <Button size="small" startIcon={<DownloadIcon />} onClick={exportBookings} disabled={!data?.totals.bookings}>Export bookings</Button>
       </Stack>
@@ -335,7 +359,7 @@ export default function AgencySalesPage() {
           ))}
           {filtered && <Button size="small" onClick={() => { setProject(''); setFrom(''); setTo(''); }}>Clear</Button>}
           <Box flex={1} />
-          <SearchField value={q} onChange={setQ} placeholder="Search agency or code" />
+          <SearchField value={q} onChange={setQ} placeholder="Search agency or seller" />
         </Stack>
       )}
 
@@ -353,20 +377,28 @@ export default function AgencySalesPage() {
               <Stat label="Contract value (THB)" value={money(data.totals.value)} onClick={showTable} />
             </Stack>
 
-            {q && lines.length !== data.lines.length && (
+            {data.search && (
               <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-                Showing {n(lines.length)} of {n(data.lines.length)} agencies. The figures above cover all of them.
+                “{data.search.q}”: {n(data.totals.bookings)} of {n(data.search.of)} bookings found. The figures above count only these. {data.search.basis}
               </Typography>
             )}
 
             {!data.lines.length ? (
-              <EmptyState title="No bookings in this range" message="Choose another project or dates, or clear the filters." />
+              data.search
+                ? <EmptyState title="Nothing found" message="No booking's agency or seller matches the search. Try another name or code, or clear the search." />
+                : <EmptyState title="No bookings in this range" message="Choose another project or dates, or clear the filters." />
             ) : (
               <TableContainer ref={tableRef} component={Paper} variant="outlined" sx={{ maxHeight: 680, scrollMarginTop: 80 }}>
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper', whiteSpace: 'nowrap' } }}>
                       <RowNoHead />
+                      {canAct && (
+                        <TableCell padding="checkbox">
+                          <Checkbox size="small" checked={sel.allSelected} indeterminate={sel.someSelected} onChange={sel.toggleAll}
+                            disabled={!linkedIds.length} inputProps={{ 'aria-label': 'Select every linked agency shown' }} />
+                        </TableCell>
+                      )}
                       <TableCell padding="checkbox" />
                       <TableCell>Agency</TableCell>
                       <TableCell>Projects</TableCell>
@@ -384,6 +416,14 @@ export default function AgencySalesPage() {
                         <Fragment key={l.agentCode || '(none)'}>
                           <TableRow hover onClick={() => toggle(l.agentCode)} sx={{ cursor: 'pointer', '& td': { fontVariantNumeric: 'tabular-nums' } }}>
                             <RowNoCell n={i + 1} />
+                            {canAct && (
+                              <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
+                                {l.link?.status === 'linked' && (
+                                  <Checkbox size="small" checked={sel.has(l.link.agency.id)} onChange={() => l.link?.status === 'linked' && sel.toggle(l.link.agency.id)}
+                                    inputProps={{ 'aria-label': `Select ${l.link.agency.name}` }} />
+                                )}
+                              </TableCell>
+                            )}
                             <TableCell padding="checkbox">
                               <IconButton size="small" aria-label={open === l.agentCode ? `Hide bookings of ${l.name}` : `Show bookings of ${l.name}`}>
                                 {open === l.agentCode ? <KeyboardArrowDown fontSize="small" /> : <KeyboardArrowRight fontSize="small" />}
@@ -425,7 +465,7 @@ export default function AgencySalesPage() {
                           </TableRow>
                           {open === l.agentCode && (
                             <TableRow>
-                              <TableCell colSpan={9} sx={{ bgcolor: 'action.hover', p: 1.5 }}>
+                              <TableCell colSpan={canAct ? 10 : 9} sx={{ bgcolor: 'action.hover', p: 1.5 }}>
                                 {b === 'loading' || !b ? <TableSkeletonBlock rows={3} />
                                   : 'error' in b ? <Alert severity="error">{b.error}</Alert>
                                   : (
@@ -478,6 +518,9 @@ export default function AgencySalesPage() {
             )}
           </>
         )}
+
+      {/* the ticked agencies: Create Visit Plans; Assign seller (AgencyBulkActions) */}
+      {canAct && <AgencyBulkActions selected={selectedAgencies} onClear={sel.clear} onRemove={sel.toggle} />}
 
       {/* Asks before replacing what a project shows. A report exported with a narrower date
           filter than last time would otherwise quietly shrink that project's history. */}

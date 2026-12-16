@@ -18,7 +18,6 @@ import {
   LinearProgress,
   MenuItem,
   Paper,
-  Slide,
   Stack,
   Table,
   TableBody,
@@ -34,14 +33,12 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Autocomplete,
-  FormControlLabel,
 } from '@mui/material';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import SearchIcon from '@mui/icons-material/Search';
 import ClearIcon from '@mui/icons-material/Clear';
-import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import HistoryIcon from '@mui/icons-material/History';
 import AddCircleOutlineIcon from '@mui/icons-material/AddCircleOutline';
 import EditNoteIcon from '@mui/icons-material/EditNote';
@@ -52,14 +49,11 @@ import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
+import ImageSearchIcon from '@mui/icons-material/ImageSearch';
 import { api, errMsg } from '../api/client';
-import {
-  PLAN_ACTIVITY_OPTIONS, type PlanActivity, type SpreadLayout, type SpreadRow,
-  activityDefaults, attachFilesToPlans, layoutToRows, perDayFor, rowsMissingCallOrText, rowsMissingCategory, rowsToItems,
-} from '../api/planSpread';
-import PlanSpreadReview from '../components/PlanSpreadReview';
-import PendingAttachments from '../components/PendingAttachments';
+import AgencyBulkActions from '../components/agency/AgencyBulkActions';
 import { coordsFrom } from '../utils/coords';
+import { AGENCY_TYPE_FILTERS, matchesAgencyType } from '../utils/agencyTypeFilter';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -232,6 +226,9 @@ interface Agency {
   agreementActive?: boolean | null;
   agreementExpiry?: string | null;
   agreementStartDate?: string | null;
+  /** company | freelance, unset until someone sets it; `isOnline` is its own flag beside it. */
+  agencyType?: string | null;
+  isOnline?: boolean;
   lastVisitDate?: string | null;
   completedVisits?: number;
   callCount?: number;
@@ -749,16 +746,18 @@ export default function AgenciesPage() {
   const [filterStage, setFilterStage] = useState(() => new URLSearchParams(window.location.search).get('stage') ?? '');
   // What the agency's most recent activity was, or how long it has been quiet (2026-12-12)
   const [filterLast, setFilterLast] = useState('');
+  // Company / Freelance / Online / not set (2026-12-15) - utils/agencyTypeFilter.ts
+  const [filterType, setFilterType] = useState('');
 
   const clearFilters = () => {
     setFilterQ(''); setFilterGrade(''); setFilterOffice(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage('');
-    setFilterLast('');
+    setFilterLast(''); setFilterType('');
   };
-  const selectFilterCount = [filterStatus, filterOffice, filterGrade, filterClassification, filterSeller, filterStage, filterLast].filter(Boolean).length;
+  const selectFilterCount = [filterStatus, filterOffice, filterGrade, filterClassification, filterSeller, filterStage, filterLast, filterType].filter(Boolean).length;
   const clearSelectFilters = () => {
-    setFilterStatus(''); setFilterOffice(''); setFilterGrade(''); setFilterClassification(''); setFilterSeller(''); setFilterStage(''); setFilterLast('');
+    setFilterStatus(''); setFilterOffice(''); setFilterGrade(''); setFilterClassification(''); setFilterSeller(''); setFilterStage(''); setFilterLast(''); setFilterType('');
   };
-  const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage || filterLast);
+  const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage || filterLast || filterType);
 
   // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
   const [sortKey, setSortKey] = useState<SortKey | ''>('');
@@ -855,9 +854,10 @@ export default function AgenciesPage() {
       if (filterStage && (a.pipelineStage ?? 'active') !== filterStage) return false;
       // only once the figures are in: before that every agency would read as "never"
       if (filterLast && stats && !matchesLastActivity((stats[a.id] ?? NO_FIGURES).lastActivity, filterLast, today)) return false;
+      if (!matchesAgencyType(a, filterType)) return false;
       return true;
     });
-  }, [rows, ownerScope, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage, filterLast, stats, today]);
+  }, [rows, ownerScope, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage, filterLast, filterType, stats, today]);
 
   const sorted = useMemo(() => {
     if (!sortKey) return filtered;
@@ -878,24 +878,10 @@ export default function AgenciesPage() {
   }, [filtered, sortKey, sortDir, stats, notes]);
   // ─────────────────────────────────────────────────────────────────────────
 
-  // ── Multi-select & Bulk Plan ───────────────────────────────────────────────
+  // ── Multi-select & bulk actions ─────────────────────────────────────────────
+  // What can be done with them - Create Visit Plans, and for managers Assign seller - is the one
+  // AgencyBulkActions every agency list uses (owner, 15 Dec #8).
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkDate, setBulkDate] = useState('');
-  const [bulkSeller, setBulkSeller] = useState('');
-  const [bulkCreating, setBulkCreating] = useState(false);
-  const [bulkMsg, setBulkMsg] = useState('');
-  // Owner, 2026-12-12, on this dialog: how many a day, what to talk about, visit / call / text, files,
-  // and somebody else who gets the same plans. `bulkRows` is the layout once it has been asked for:
-  // null while the person is still choosing, an array while they review it.
-  const [bulkPerDay, setBulkPerDay] = useState('');
-  const [bulkSkipWeekends, setBulkSkipWeekends] = useState(true);
-  const [bulkActivity, setBulkActivity] = useState<PlanActivity>('visit');
-  const [bulkGuidance, setBulkGuidance] = useState('');
-  const [bulkAlong, setBulkAlong] = useState<string[]>([]);
-  const [bulkFiles, setBulkFiles] = useState<File[]>([]);
-  const [bulkLayout, setBulkLayout] = useState<SpreadLayout | null>(null);
-  const [bulkRows, setBulkRows] = useState<SpreadRow[] | null>(null);
 
   const toggleSelect = (id: string) =>
     setSelectedIds((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -911,6 +897,37 @@ export default function AgenciesPage() {
   );
   /** The running number of the first row on this page; numbers go on over the pages. */
   const firstNo = pageSize === 'all' ? 1 : page * pageSize + 1;
+
+  /**
+   * "Fill missing logos" (owner, 15 Dec #6): each agency with a website and no logo gets the logo
+   * from its own site. The server does a batch per request, two sites at a time, and says where to
+   * go on from; a logo somebody uploaded is never replaced. Management only, like this page.
+   */
+  const [logosChecked, setLogosChecked] = useState<number | null>(null);
+  const fillMissingLogos = async () => {
+    const ok = await confirmAction({
+      title: 'Fill missing logos from agency websites?',
+      message: 'Every agency with a website and no logo has its logo looked up on its own website, two at a time. A logo someone uploaded is never replaced. This can take a few minutes.',
+      confirmLabel: 'Fill missing logos',
+    });
+    if (!ok) return;
+    let after: string | null = null;
+    let checked = 0;
+    let found = 0;
+    setLogosChecked(0);
+    try {
+      do {
+        const res: { data: { checked: number; found: number; next: string | null } } =
+          await api.post('/agencies/logos/fill-missing', after ? { after } : {});
+        checked += res.data.checked; found += res.data.found; after = res.data.next;
+        setLogosChecked(checked);
+      } while (after);
+      if (!checked) toast.success('Every agency with a website already has a logo');
+      else toast.success(`Found ${found} ${found === 1 ? 'logo' : 'logos'} for ${checked} ${checked === 1 ? 'agency' : 'agencies'} checked`);
+      if (found) load();
+    } catch (e) { toast.error(errMsg(e)); }
+    finally { setLogosChecked(null); }
+  };
 
   const handleExportPdf = () => {
     exportAgencyListPdf(
@@ -951,63 +968,6 @@ export default function AgenciesPage() {
     for (const a of [...sorted, ...rows]) if (selectedIds.has(a.id) && !seen.has(a.id)) { seen.add(a.id); out.push(a); }
     return out;
   }, [sorted, rows, selectedIds]);
-
-  const openBulk = () => {
-    // A salesperson plans for themselves (or the team they lead): start from their own name. The
-    // server decides on the permanent role, so the same one is asked here.
-    const mine = !(ADMIN_ROLES as readonly string[]).includes(user?.role ?? '') ? (user?.employee?.id ?? '') : '';
-    setBulkDate(businessToday()); setBulkSeller(mine); setBulkMsg('');
-    setBulkPerDay(''); setBulkSkipWeekends(true); setBulkActivity('visit'); setBulkGuidance('');
-    setBulkAlong([]); setBulkFiles([]); setBulkLayout(null); setBulkRows(null);
-    setBulkOpen(true);
-  };
-
-  /** Ask the server how the chosen agencies fall over the days - it knows the seller's days off. Nothing is created. */
-  const reviewBulkPlans = async () => {
-    if (!bulkSeller) { setBulkMsg('Choose the seller for these plans'); return; }
-    if (!bulkDate) { setBulkMsg('Choose the first day of the plan'); return; }
-    if (!selectedAgencies.length) { setBulkMsg('Select at least one agency'); return; }
-    const perDay = perDayFor(bulkPerDay, selectedAgencies.length);
-    if (perDay === null) { setBulkMsg('Agencies per day must be a whole number, 1 or more'); return; }
-    setBulkCreating(true); setBulkMsg('');
-    try {
-      const { data } = await api.post<SpreadLayout>('/visits/plans/bulk/preview', {
-        employeeId: bulkSeller, startDate: bulkDate, perDay,
-        agencyIds: selectedAgencies.map((a) => a.id),
-        // only when the plan runs over several days: one chosen date is the person's own choice
-        skipWeekends: bulkPerDay.trim() !== '' && bulkSkipWeekends,
-      });
-      setBulkLayout(data);
-      setBulkRows(layoutToRows(data, activityDefaults(bulkActivity)));
-    } catch (e) { setBulkMsg(errMsg(e)); }
-    finally { setBulkCreating(false); }
-  };
-
-  const createBulkPlans = async () => {
-    if (!bulkRows?.length) return;
-    if (rowsMissingCategory(bulkRows).length) { setBulkMsg('Choose the category of every plan'); return; }
-    if (rowsMissingCallOrText(bulkRows).length) { setBulkMsg('Choose Call or Text for every Call / Text plan'); return; }
-    setBulkCreating(true); setBulkMsg('');
-    try {
-      const { data } = await api.post<{ created: number; skippedExisting?: number; planIds?: string[] }>('/visits/plans/bulk', {
-        employeeId: bulkSeller,
-        // each row carries its own day, category and content; rows already planned are skipped and counted
-        items: rowsToItems(bulkRows),
-        ...(bulkGuidance.trim() ? { requestDetails: bulkGuidance.trim() } : {}),
-        ...(bulkAlong.length ? { attendeeIds: bulkAlong } : {}),
-      });
-      // the plans exist now: a file that does not make it is named, never undoes them
-      const files = bulkFiles.length && data.planIds?.length
-        ? await attachFilesToPlans((url, body) => api.post(url, body), data.planIds, bulkFiles)
-        : { sent: 0, failed: [] as string[] };
-      const skipped = data.skippedExisting ? ` (${data.skippedExisting} already planned, skipped)` : '';
-      const attached = files.sent ? `, with ${files.sent} ${files.sent === 1 ? 'file' : 'files'}` : '';
-      toast.success(`Created ${data.created} ${data.created === 1 ? 'plan' : 'plans'}${attached}${skipped}`);
-      if (files.failed.length) toast.error(`Not attached: ${files.failed.join(', ')}. Attach again from the plan.`);
-      setSelectedIds(new Set()); setBulkOpen(false); load();
-    } catch (e) { setBulkMsg(errMsg(e)); }
-    finally { setBulkCreating(false); }
-  };
   // ──────────────────────────────────────────────────────────────────────────
 
   // ── CSV / Excel Import ───────────────────────────────────────────────────
@@ -1136,6 +1096,11 @@ export default function AgenciesPage() {
               Export PDF
             </Button>
           )}
+          {seesMaster && (
+            <Button variant="outlined" size="small" startIcon={<ImageSearchIcon />} onClick={fillMissingLogos} disabled={logosChecked !== null}>
+              {logosChecked === null ? 'Fill missing logos' : `Looking up logos… ${logosChecked} checked`}
+            </Button>
+          )}
           <Button variant="contained" onClick={openCreate}>{t('ag.add')}</Button>
         </Stack>
       </Stack>
@@ -1180,6 +1145,12 @@ export default function AgenciesPage() {
             onChange={(e) => setFilterOffice(e.target.value)} sx={{ minWidth: 130 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
             {OFFICE_FILTERS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+          </TextField>
+          {/* company / freelance / online (2026-12-15) - the groups a promotion can go to */}
+          <TextField select size="small" label="Type" value={filterType}
+            onChange={(e) => setFilterType(e.target.value)} sx={{ minWidth: 130 }}>
+            <MenuItem value="">{t('c.all')}</MenuItem>
+            {AGENCY_TYPE_FILTERS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
           </TextField>
           <TextField select size="small" label={t('ag.filterGrade')} value={filterGrade}
             onChange={(e) => setFilterGrade(e.target.value)} sx={{ minWidth: 130 }}>
@@ -1602,118 +1573,9 @@ export default function AgenciesPage() {
         )}
       </Paper>
 
-      {/* ── Bulk Plan Floating Bar ── */}
-      <Slide direction="up" in={selectedIds.size > 0} mountOnEnter unmountOnExit>
-        <Paper elevation={8} sx={{
-          position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)',
-          px: 3, py: 1.5, zIndex: 1300, borderRadius: 3, minWidth: 320,
-        }}>
-          <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography fontWeight={700} color="primary.main">
-              ✓ {selectedIds.size} {t('ag.selected')}
-            </Typography>
-            <Button size="small" variant="contained" startIcon={<CalendarMonthIcon />}
-              onClick={openBulk}>
-              {t('ag.createPlans')}
-            </Button>
-            <Button size="small" variant="outlined" color="inherit"
-              onClick={() => setSelectedIds(new Set())}>
-              {t('ag.clearSel')}
-            </Button>
-          </Stack>
-        </Paper>
-      </Slide>
-
-      {/* ── Bulk Plan Dialog ── */}
-      <Dialog open={bulkOpen} onClose={() => !bulkCreating && setBulkOpen(false)} fullWidth maxWidth="md">
-        <DialogTitle>{t('ag.createPlans')} ({selectedAgencies.length} {t('c.agencies')})</DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} mt={1}>
-            {bulkMsg && <Alert severity="error">{bulkMsg}</Alert>}
-            {bulkCreating && <LinearProgress />}
-            {/* Step two: the days, before anything exists. Each agency's category and content can still change. */}
-            {bulkRows && bulkLayout && (<>
-              <PlanSpreadReview
-                rows={bulkRows} layout={bulkLayout} onChange={setBulkRows}
-                agencyName={(aid) => { const a = rows.find((x) => x.id === aid); return a ? `${a.code} ${a.name}` : aid; }}
-              />
-              <Typography variant="body2" color="text.secondary">
-                For {employees.find((e) => e.id === bulkSeller)?.name ?? 'the seller'}
-                {bulkAlong.length ? ` and ${bulkAlong.map((id) => employees.find((e) => e.id === id)?.name ?? id).join(', ')}` : ''}
-                {bulkGuidance.trim() ? ' · with guidance' : ''}
-                {bulkFiles.length ? ` · ${bulkFiles.length} ${bulkFiles.length === 1 ? 'file' : 'files'} on every plan` : ''}
-              </Typography>
-            </>)}
-            {/* Step one: who, from when, how many a day, what kind, what to say, and which files. */}
-            {!bulkRows && (<>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                <TextField select required label={t('c.seller')} value={bulkSeller} size="small" sx={{ flex: 1 }}
-                  onChange={(e) => { setBulkSeller(e.target.value); setBulkAlong((prev) => prev.filter((id) => id !== e.target.value)); }}>
-                  {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
-                </TextField>
-                <TextField type="date" required label={bulkPerDay.trim() ? 'First day' : t('ag.planDate')} value={bulkDate}
-                  onChange={(e) => setBulkDate(e.target.value)} InputLabelProps={{ shrink: true }} size="small" sx={{ flex: 1 }} />
-              </Stack>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'flex-start' }}>
-                <TextField type="number" size="small" label="Agencies per day" value={bulkPerDay}
-                  onChange={(e) => setBulkPerDay(e.target.value)} inputProps={{ min: 1, max: 50 }} sx={{ width: { sm: 200 } }}
-                  helperText={bulkPerDay.trim()
-                    ? `${bulkPerDay.trim()} a day from the first day`
-                    : 'Blank = all on this date'} />
-                <FormControlLabel sx={{ mt: { sm: 0.5 } }} disabled={!bulkPerDay.trim()}
-                  control={<Checkbox size="small" checked={bulkSkipWeekends} onChange={(e) => setBulkSkipWeekends(e.target.checked)} />}
-                  label="Skip weekends" />
-              </Stack>
-              <Box>
-                <Typography variant="caption" color="text.secondary" fontWeight={600} display="block" mb={0.5}>Type of activity</Typography>
-                <ToggleButtonGroup exclusive size="small" color="primary" value={bulkActivity}
-                  onChange={(_e, v: PlanActivity | null) => { if (v) setBulkActivity(v); }}>
-                  {PLAN_ACTIVITY_OPTIONS.map((o) => <ToggleButton key={o.value} value={o.value} sx={{ textTransform: 'none' }}>{o.label}</ToggleButton>)}
-                </ToggleButtonGroup>
-              </Box>
-              <Autocomplete multiple size="small"
-                options={employees.filter((e) => e.id !== bulkSeller)}
-                getOptionLabel={(e) => `${e.name} (${e.code})`}
-                isOptionEqualToValue={(a, b) => a.id === b.id}
-                value={employees.filter((e) => bulkAlong.includes(e.id))}
-                onChange={(_e, v) => setBulkAlong(v.map((x) => x.id))}
-                renderInput={(params) => (
-                  <TextField {...params} label="Also give these plans to"
-                    helperText="They see the same plans in their own list - one visit by two people, not two visits" />
-                )} />
-              <TextField multiline minRows={2} maxRows={6} size="small" label="Guidance for the seller"
-                placeholder="What to talk about on these visits" value={bulkGuidance}
-                onChange={(e) => setBulkGuidance(e.target.value)} inputProps={{ maxLength: 4000 }}
-                helperText="Shown on every plan as its task details" />
-              <PendingAttachments files={bulkFiles} onChange={setBulkFiles} label="Files for the seller" />
-              <Box>
-                <Typography variant="caption" color="text.secondary" fontWeight={600}>{t('ag.selectedList')}:</Typography>
-                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap mt={0.5}>
-                  {selectedAgencies.map((a) => (
-                    <Chip key={a.id} size="small" label={`${a.code} ${a.name}`}
-                      onDelete={() => toggleSelect(a.id)} />
-                  ))}
-                </Stack>
-              </Box>
-            </>)}
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setBulkOpen(false)} disabled={bulkCreating}>{t('common.cancel')}</Button>
-          {bulkRows ? (<>
-            <Button onClick={() => { setBulkRows(null); setBulkLayout(null); setBulkMsg(''); }} disabled={bulkCreating}>Back</Button>
-            <Button variant="contained" onClick={createBulkPlans}
-              disabled={bulkCreating || !bulkRows.some((r) => !r.duplicate) || rowsMissingCategory(bulkRows).length > 0 || rowsMissingCallOrText(bulkRows).length > 0}>
-              {t('ag.createPlansBtn')} ({bulkRows.filter((r) => !r.duplicate).length})
-            </Button>
-          </>) : (
-            <Button variant="contained" onClick={reviewBulkPlans}
-              disabled={!bulkDate || !bulkSeller || !selectedAgencies.length || bulkCreating}>
-              Review {selectedAgencies.length} {selectedAgencies.length === 1 ? 'plan' : 'plans'}
-            </Button>
-          )}
-        </DialogActions>
-      </Dialog>
+      {/* ── Bulk actions: Create Visit Plans, Assign seller (managers) ── */}
+      <AgencyBulkActions selected={selectedAgencies} onClear={() => setSelectedIds(new Set())} onRemove={toggleSelect}
+        onDone={load} employees={employees} />
 
       {/* ─── Add / Edit Agency Dialog (comprehensive 7-section form) ───────── */}
       <AddAgencyDialog

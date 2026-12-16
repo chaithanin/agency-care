@@ -19,7 +19,31 @@
  */
 export const AUDIENCE_CAP = 500;
 
-export type AudienceKind = 'all' | 'selected';
+/**
+ * `online` and `freelance` (owner, 2026-12-15: "all / online / freelance / a selected list") are
+ * words like `all`: a GROUP of the master list, resolved on the server with the same `status:
+ * 'active'` filter, never a list the client assembled. Same cap, same refusal over it.
+ */
+export const AUDIENCE_KINDS = ['all', 'online', 'freelance', 'selected'] as const;
+export type AudienceKind = (typeof AUDIENCE_KINDS)[number];
+export type AudienceGroup = Exclude<AudienceKind, 'all' | 'selected'>;
+
+export function isAudienceGroup(kind: unknown): kind is AudienceGroup {
+  return kind === 'online' || kind === 'freelance';
+}
+
+/**
+ * The master-list filter for a group, added to `status: 'active'`.
+ *
+ * Online is the agency's own flag (`isOnline`), set on the agency form. Freelance is its
+ * `agencyType`; an agency whose type was never set is in neither group - only in `all`.
+ */
+export function audienceGroupWhere(kind: AudienceGroup): { isOnline: true } | { agencyType: 'freelance' } {
+  return kind === 'online' ? { isOnline: true } : { agencyType: 'freelance' };
+}
+
+/** How each word reads in a sentence: "every active <online> agency". */
+const GROUP_WORD: Record<AudienceGroup, string> = { online: 'online', freelance: 'freelance' };
 
 export type AgencyRef = { id: string; code: string; name: string };
 
@@ -94,12 +118,17 @@ export function planAudience(kind: AudienceKind, agencies: AgencyRef[], missing:
  */
 export function describeAudience(plan: AudiencePlan): string {
   if (plan.count === 0) {
+    if (isAudienceGroup(plan.kind)) {
+      return `No active ${GROUP_WORD[plan.kind]} agencies in the master list, so there is nothing to issue.`;
+    }
     return plan.kind === 'all'
       ? 'No active agencies in the master list, so there is nothing to issue.'
       : 'No agencies selected, so there is nothing to issue.';
   }
   const noun = plan.count === 1 ? 'promotion' : 'promotions';
-  const head = plan.kind === 'all'
+  const head = isAudienceGroup(plan.kind)
+    ? `${plan.count} ${noun}, one for every active ${GROUP_WORD[plan.kind]} agency in the master list`
+    : plan.kind === 'all'
     ? `${plan.count} ${noun}, one for every active agency in the master list`
     : `${plan.count} ${noun}, one for each agency you selected`;
   const tail = plan.missing.length

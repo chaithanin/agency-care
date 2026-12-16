@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
+import { SELLING_POSITIONS } from '../common/positions';
 import { CustomerSightService, agencySightWhere, leadInSight, type Sight } from '../common/customer-sight';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import { seenBy } from '../task/task-private.rules';
@@ -13,7 +14,7 @@ import { seenBy } from '../task/task-private.rules';
  */
 export const AGENCY_PICKER_MAX = 2000;
 import { ConfigService } from '@nestjs/config';
-import { PLAN_WRITTEN_SELECT, planWritten } from '../common/written-report';
+import { OFFICE_VISIT_WRITTEN_SELECT, PLAN_WRITTEN_SELECT, planWritten, readPlanConversations } from '../common/written-report';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
@@ -40,14 +41,14 @@ import { RequestUser } from '../common/current-user.decorator';
 import { CtnOutboxService } from '../integration/ctn-outbox.service';
 import { toCtnAgencyData, isSuspendedStatus } from '../integration/ctn-mapping';
 import { agencyRateChanges, canSetAgencyRate, readAgencyRateInput, RateChangeRow } from '../commission/agency-rate.rules';
-import { splitValues } from '../deals/deal-kind';
+import { salesValueOf, splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
 import { AGENCY_AWAITING_APPROVAL, assertAwaitingDecision, withoutApprovalStatus } from './agency-approval.rules';
 import { callTextWhere, notReportOnlyWhere, physicalVisitWhere } from '../common/reporting-metrics';
 import { reportOnlyType } from '../common/report-types';
 import {
   ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, phoneCallsWeMadeWhere, theyVisitedUsCount,
-  unpricedOpenDeals,
+  unpricedOpenDeals, type AgencyIdFilter,
 } from './relationship.rules';
 import {
   MASTER_BASIS, MASTER_RECORDS_MAX, SALE_DATE_BASIS, STAFF_SALES_BASIS, agentNamedWhere, byAgency, countsByAgency,
@@ -65,6 +66,10 @@ import {
   type AgencyNoteRow, type CustomerNoteRow, type DealFollowUpRow, type DealRef, type MatrixMarkRow, type People, type PersonRef,
   type PhoneCallRow,
 } from './timeline-activity.rules';
+import {
+  RELATIONSHIP_RECORDS_BASIS, RELATIONSHIP_RECORDS_MAX, appointmentRecord, chatRecord, customerRecord, dealRecord, newestFirst,
+  officeVisitRecord, phoneCallRecord, planRecord, type RecordPerson, type RelationshipFigure, type RelationshipRecord,
+} from './relationship-records.rules';
 
 /**
  * What the "with us" figures read from a won deal - the agency page, the Master Agency list and the
@@ -191,6 +196,9 @@ export function performanceSellerSql(seller: PerformanceSeller | null, countAs: 
     )`;
   return countAs === 'closer' ? Prisma.sql`AND ${closed}` : Prisma.sql`AND (${sold} OR ${closed})`;
 }
+
+/** Sellers whose performance is asked at the same time: each is several queries on one small pool. */
+const PERFORMANCE_SELLERS_AT_ONCE = 3;
 
 @Injectable()
 export class AgencyService {
@@ -1324,10 +1332,22 @@ export class AgencyService {
    * calls together, for "visitedUs" the office visits and the attended appointments without one.
    * Each row names the people on it by the ids the record holds (employee or login), for their faces.
    * Capped at MASTER_RECORDS_MAX rows, newest first; `truncated` says when the cap bit.
+   *
+   * `{ not: null }` or `{ in: [...] }` lists the records of every agency, or of those (owner,
+   * 2026-12-15: the totals at the top of the Scores page open what they count). Each row then names
+   * its agency, and a row whose agency no longer exists is left out, as it is from the totals.
    */
-  async masterRecords(agencyId: string, kind: MasterRecordKind, period: MasterPeriod | null = null) {
+  async masterRecords(agencyId: AgencyIdFilter, kind: MasterRecordKind, period: MasterPeriod | null = null) {
     const w = masterWhere(agencyId, period);
     const take = MASTER_RECORDS_MAX + 1;
+    const many = typeof agencyId !== 'string';
+    let capped = false;
+    /** The agency a row is of, kept beside the row until the agencies are named. */
+    const ofAgency = new Map<MasterRecordRow, string | null>();
+    const mark = <T extends { agencyId?: string | null }>(from: T, row: MasterRecordRow): MasterRecordRow => {
+      if (many) ofAgency.set(row, from.agencyId ?? null);
+      return row;
+    };
     const person = { select: { id: true, name: true, userId: true } } as const;
     const empRef = (e: { id: string; name: string; userId: string | null } | null | undefined): MasterRecordPerson[] =>
       e ? [{ name: e.name, employeeId: e.id, userId: e.userId }] : [];
@@ -1337,7 +1357,7 @@ export class AgencyService {
       const plans = await this.prisma.visitPlan.findMany({
         where: kind === 'visits' ? w.visits : w.callText,
         select: {
-          id: true, planDate: true, planTime: true, workflowTemplate: true, actionType: true, purpose: true, outcome: true,
+          id: true, agencyId: true, planDate: true, planTime: true, workflowTemplate: true, actionType: true, purpose: true, outcome: true,
           communicationType: true, communicationPlatform: true,
           employee: person,
           attendees: { select: { employee: person } },
@@ -1346,7 +1366,8 @@ export class AgencyService {
         orderBy: [{ planDate: 'desc' }, { createdAt: 'desc' }],
         take,
       });
-      rows = plans.map((p) => ({
+      capped = plans.length >= take;
+      rows = plans.map((p) => mark(p, {
         id: p.id,
         source: 'plan',
         date: calendarDayOf(p.planDate),
@@ -1362,14 +1383,15 @@ export class AgencyService {
       if (kind === 'calls') {
         const calls = await this.prisma.callHistory.findMany({
           where: w.phone,
-          select: { id: true, employeeId: true, contactName: true, startedAt: true, createdAt: true, durationSec: true },
+          select: { id: true, agencyId: true, leadId: true, employeeId: true, contactName: true, startedAt: true, createdAt: true, durationSec: true },
           orderBy: { createdAt: 'desc' },
           take,
         });
+        capped ||= calls.length >= take;
         const emps = await this.employeesById(calls.map((c) => c.employeeId));
         rows.push(...calls.map((c): MasterRecordRow => {
           const at = c.startedAt ?? c.createdAt;
-          return {
+          return mark(c, {
             id: c.id,
             source: 'phone_call',
             date: bangkokDayOf(at),
@@ -1379,20 +1401,22 @@ export class AgencyService {
             title: c.contactName ? `Phone call to ${c.contactName}` : 'Phone call',
             detail: c.durationSec != null ? `${Math.floor(c.durationSec / 60)} min ${c.durationSec % 60} s` : null,
             outcome: null,
-          };
+            customerId: c.leadId ?? null,
+          });
         }));
       }
     } else if (kind === 'customers') {
       const leads = await this.prisma.customerLead.findMany({
         where: w.leads,
-        select: { id: true, name: true, createdAt: true, ownerIds: true, ownerName: true, primaryType: true, status: true, leadType: true },
+        select: { id: true, agencyId: true, name: true, createdAt: true, ownerIds: true, ownerName: true, primaryType: true, status: true, leadType: true },
         orderBy: { createdAt: 'desc' },
         take,
       });
+      capped = leads.length >= take;
       const emps = await this.employeesById(leads.flatMap((l) => l.ownerIds ?? []));
       rows = leads.map((l) => {
         const owners = (l.ownerIds ?? []).flatMap((id) => empRef(emps.get(id)));
-        return {
+        return mark(l, {
           id: l.id,
           source: 'customer',
           date: bangkokDayOf(l.createdAt),
@@ -1402,14 +1426,15 @@ export class AgencyService {
           title: l.name,
           detail: [l.primaryType, l.leadType].filter(Boolean).join(' · ') || null,
           outcome: l.status ?? null,
-        };
+          customerId: l.id,
+        });
       });
     } else if (kind === 'units') {
       const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
       const deals = wonKeys.length
         ? await this.prisma.booking.findMany({
             where: w.won(wonKeys),
-            select: { ...WON_DEAL_SELECT, id: true, bookingNo: true, saleId: true, customerName: true, agentName: true },
+            select: { ...WON_DEAL_SELECT, id: true, agencyId: true, leadId: true, bookingNo: true, saleId: true, customerName: true, agentName: true },
           })
         : [];
       const named = await this.withProjectNames(deals);
@@ -1417,7 +1442,7 @@ export class AgencyService {
       rows = named
         .map((d) => ({ d, on: saleDateOf(d) }))
         .filter(({ on }) => !period || dayInPeriod(on?.date, period))
-        .map(({ d, on }): MasterRecordRow => ({
+        .map(({ d, on }): MasterRecordRow => mark(d, {
           id: d.id,
           source: 'deal',
           date: on?.date ?? null,
@@ -1428,23 +1453,27 @@ export class AgencyService {
           detail: [d.bookingNo, d.customerName, d.agentName ? `agent ${d.agentName}` : null, on ? `dated by ${on.basis}` : 'no sale date recorded'].filter(Boolean).join(' · '),
           outcome: null,
           units: d.unitCount ?? 1,
+          value: salesValueOf(d),
+          customerId: d.leadId ?? null,
+          dealId: d.id,
         }))
         .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
     } else {
       const [visits, appts] = await Promise.all([
         this.prisma.officeVisit.findMany({
           where: w.office,
-          select: { id: true, visitAt: true, customerName: true, purpose: true, saleId: true, saleIds: true },
+          select: { id: true, agencyId: true, leadId: true, bookingId: true, visitAt: true, customerName: true, purpose: true, saleId: true, saleIds: true },
           orderBy: { visitAt: 'desc' },
           take,
         }),
         this.prisma.appointment.findMany({
           where: w.attended,
-          select: { id: true, apptDate: true, customerName: true, status: true, saleId: true },
+          select: { id: true, agencyId: true, leadId: true, apptDate: true, customerName: true, status: true, saleId: true },
           orderBy: { apptDate: 'desc' },
           take,
         }),
       ]);
+      capped = visits.length >= take || appts.length >= take;
       const linked = appts.length
         ? new Set((await this.prisma.officeVisit.findMany({
             where: { deletedAt: null, appointmentId: { in: appts.map((a) => a.id) } },
@@ -1455,24 +1484,32 @@ export class AgencyService {
       const userRefs = (ids: (string | null | undefined)[]): MasterRecordPerson[] =>
         [...new Set(ids.filter((x): x is string => !!x))].flatMap((id) => (users.get(id) ? [{ name: users.get(id) as string, userId: id }] : []));
       rows = [
-        ...visits.map((v): MasterRecordRow => ({
+        ...visits.map((v): MasterRecordRow => mark(v, {
           id: v.id, source: 'office_visit', date: bangkokDayOf(v.visitAt), time: null, type: 'Office visit',
           who: userRefs([v.saleId, ...(v.saleIds ?? [])]), title: v.customerName, detail: v.purpose ?? null, outcome: null,
+          customerId: v.leadId ?? null, dealId: v.bookingId ?? null,
         })),
         // an appointment whose arrival made an office visit is that visit, listed once (theyVisitedUsCount)
-        ...appts.filter((a) => !linked.has(a.id)).map((a): MasterRecordRow => ({
+        ...appts.filter((a) => !linked.has(a.id)).map((a): MasterRecordRow => mark(a, {
           id: a.id, source: 'appointment', date: calendarDayOf(a.apptDate), time: null, type: 'Appointment',
           who: userRefs([a.saleId]), title: a.customerName || 'Appointment', detail: null, outcome: a.status,
+          customerId: a.leadId ?? null,
         })),
       ].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
     }
 
+    if (many) {
+      const ids = [...new Set([...ofAgency.values()].filter((x): x is string => !!x))];
+      const named = ids.length ? await this.prisma.agency.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+      const agency = new Map(named.map((a) => [a.id, { id: a.id, name: a.name }]));
+      rows = rows.flatMap((r) => { const a = agency.get(ofAgency.get(r) ?? ''); return a ? [{ ...r, agency: a }] : []; });
+    }
     const sorted = rows.sort((a, b) => `${b.date ?? ''}${b.time ?? ''}`.localeCompare(`${a.date ?? ''}${a.time ?? ''}`));
     return {
-      agencyId,
+      agencyId: many ? null : agencyId,
       kind,
       period: period ? { label: period.label, windows: period.windows } : null,
-      truncated: sorted.length > MASTER_RECORDS_MAX,
+      truncated: capped || sorted.length > MASTER_RECORDS_MAX,
       rows: sorted.slice(0, MASTER_RECORDS_MAX),
       basis: MASTER_BASIS,
     };
@@ -1605,6 +1642,219 @@ export class AgencyService {
       data: { userId: user?.id ?? null, action: 'communication', entity: 'agency', entityId: id, metadata: { channel: ch, note: `Opened ${label[ch] ?? ch} chat` } },
     }).catch(() => {});
     return { ok: true, channel: ch };
+  }
+
+  /**
+   * The records behind one "History with us" figure (owner, 15 Dec: each card opens the list of what
+   * it counts, with the report text) - relationship-records.rules.ts.
+   *
+   * Read with the conditions `relationship` above counts with, figure by figure, so `total` is the
+   * card's number and the rows are those records, newest first (at most RELATIONSHIP_RECORDS_MAX).
+   * Whoever may open the agency may ask, as for `relationship`; what each row shows is the agency
+   * history's rule (timeline-sight.rules): another seller's customer keeps its row, name and date, and
+   * loses its link and the words written on it.
+   */
+  async relationshipRecords(user: RequestUser, id: string, figure: RelationshipFigure) {
+    await this.assertAgencyAccess(id, user);
+    const sight: Sight = user ? await this.sight.sightFor(user) : { all: true };
+    const take = RELATIONSHIP_RECORDS_MAX;
+    const person = { select: { id: true, name: true, userId: true } } as const;
+    const emp = (e: { id: string; name: string; userId?: string | null } | null | undefined): RecordPerson[] =>
+      e ? [{ name: e.name, employeeId: e.id, userId: e.userId ?? null }] : [];
+    const usersAs = (users: Map<string, string>, ids: (string | null | undefined)[]): RecordPerson[] =>
+      [...new Set(ids.filter((x): x is string => !!x))].flatMap((uid) => (users.get(uid) ? [{ name: users.get(uid) as string, userId: uid }] : []));
+    const soft = <T>(what: string) => (e: unknown): T[] => {
+      this.logger.warn(`relationshipRecords(${id}, ${figure}): ${what} unreadable: ${(e as Error).message}`);
+      return [];
+    };
+    // The customers among these this viewer may see: every one for a company viewer; unreadable = none.
+    const seenOf = async (leadIds: (string | null | undefined)[]): Promise<Set<string>> => {
+      const ids = [...new Set(leadIds.filter((x): x is string => !!x))];
+      if (sight.all || !ids.length) return new Set(ids);
+      const leads = await this.prisma.customerLead.findMany({
+        where: { id: { in: ids } }, select: { id: true, ownerIds: true, closerIds: true, teamId: true },
+      }).catch(soft<{ id: string; ownerIds: string[]; closerIds: string[]; teamId: string | null }>('customer sight'));
+      return new Set(leads.filter((l) => leadInSight(sight, l)).map((l) => l.id));
+    };
+
+    let rows: RelationshipRecord[] = [];
+    let total = 0;
+
+    if (figure === 'won' || figure === 'open') {
+      // won: Units sold, Sales value, Last sale. open: Open deals. The stage rule `relationship` uses.
+      const stages = figure === 'won' ? { isWon: true } : { isWon: false, isLost: false };
+      const keys = (await this.prisma.dealStage.findMany({ where: stages, select: { key: true } })).map((k) => k.key);
+      const deals = keys.length
+        ? await this.prisma.booking.findMany({
+            where: { agencyId: id, deletedAt: null, status: { in: keys } },
+            select: {
+              ...WON_DEAL_SELECT, id: true, bookingNo: true, customerName: true, status: true, createdAt: true,
+              leadId: true, saleId: true, closerId: true, createdById: true,
+            },
+            orderBy: { createdAt: 'desc' },
+          })
+        : [];
+      total = deals.length;
+      const named = await this.withProjectNames(deals);
+      const seen = await seenOf(named.map((d) => d.leadId));
+      const shown = new Set(named.filter((d) => dealInSight(sight, d, seen)).map((d) => d.id));
+      const [users, followUps] = await Promise.all([
+        this.usersById(named.map((d) => d.saleId)),
+        shown.size
+          ? this.prisma.dealFollowUp.findMany({
+              where: { bookingId: { in: [...shown] } }, select: { bookingId: true, note: true },
+              orderBy: { createdAt: 'desc' }, take: 2000,
+            }).catch(soft<{ bookingId: string; note: string }>('deal follow-ups'))
+          : Promise.resolve([] as { bookingId: string; note: string }[]),
+      ]);
+      const lastNote = new Map<string, string>();
+      for (const f of followUps) if (!lastNote.has(f.bookingId)) lastNote.set(f.bookingId, f.note);
+      rows = named.map((d) => dealRecord(d, {
+        kind: figure, seller: usersAs(users, [d.saleId])[0] ?? null, lastFollowUp: lastNote.get(d.id), shown: shown.has(d.id),
+      }));
+    } else if (figure === 'customers') {
+      const where = { agencyId: id };
+      const [count, leads] = await Promise.all([
+        this.prisma.customerLead.count({ where }),
+        this.prisma.customerLead.findMany({
+          where,
+          select: {
+            id: true, name: true, createdAt: true, primaryType: true, leadType: true, status: true,
+            ownerIds: true, ownerName: true, closerIds: true, teamId: true,
+          },
+          orderBy: { createdAt: 'desc' },
+          take,
+        }),
+      ]);
+      total = count;
+      const shown = new Set(leads.filter((l) => leadInSight(sight, l)).map((l) => l.id));
+      const [emps, notes] = await Promise.all([
+        this.employeesById(leads.flatMap((l) => l.ownerIds ?? [])),
+        shown.size
+          ? this.prisma.customerRecord.findMany({
+              where: { kind: { in: ['conversation', 'note'] }, customerLeadId: { in: [...shown] } },
+              select: { customerLeadId: true, data: true }, orderBy: { createdAt: 'desc' }, take: 2000,
+            }).catch(soft<{ customerLeadId: string; data: unknown }>('customer notes'))
+          : Promise.resolve([] as { customerLeadId: string; data: unknown }[]),
+      ]);
+      const lastNote = new Map<string, unknown>();
+      for (const n of notes) if (!lastNote.has(n.customerLeadId)) lastNote.set(n.customerLeadId, n.data);
+      rows = leads.map((l) => {
+        const owners = (l.ownerIds ?? []).flatMap((eid) => emp(emps.get(eid)));
+        return customerRecord(l, {
+          owners: owners.length ? owners : l.ownerName ? [{ name: l.ownerName }] : [],
+          lastNote: lastNote.get(l.id), shown: shown.has(l.id),
+        });
+      });
+    } else if (figure === 'visitedUs') {
+      const officeWhere = officeVisitsOfAgencyWhere(id);
+      const [officeCount, visits, attended] = await Promise.all([
+        this.prisma.officeVisit.count({ where: officeWhere }),
+        this.prisma.officeVisit.findMany({
+          where: officeWhere,
+          select: {
+            id: true, visitAt: true, customerName: true, purpose: true, status: true, leadId: true,
+            saleId: true, saleIds: true, createdById: true, ...OFFICE_VISIT_WRITTEN_SELECT,
+          },
+          orderBy: { visitAt: 'desc' },
+          take,
+        }),
+        this.prisma.appointment.findMany({
+          where: { agencyId: id, deletedAt: null, status: { in: [...ATTENDED_APPOINTMENT_STATUSES] } },
+          select: {
+            id: true, apptDate: true, customerName: true, status: true, purpose: true, notes: true, saleId: true, createdById: true,
+            report: { select: { purpose: true, result: true, nextAction: true, remarks: true } },
+          },
+          orderBy: { apptDate: 'desc' },
+        }),
+      ]);
+      // an appointment whose arrival made an office visit is that visit, listed once (theyVisitedUsCount)
+      const withVisit = attended.length
+        ? await this.prisma.officeVisit.findMany({
+            where: { deletedAt: null, appointmentId: { in: attended.map((a) => a.id) } }, select: { appointmentId: true },
+          })
+        : [];
+      const linked = new Set(withVisit.map((v) => v.appointmentId));
+      total = theyVisitedUsCount({
+        officeVisits: officeCount,
+        attendedAppointmentIds: attended.map((a) => a.id),
+        appointmentIdsWithOfficeVisit: withVisit.map((v) => v.appointmentId),
+      }).total;
+      const own = attended.filter((a) => !linked.has(a.id));
+      const [seen, users] = await Promise.all([
+        seenOf(visits.map((v) => v.leadId)),
+        this.usersById([...visits.flatMap((v) => [v.saleId, ...(v.saleIds ?? [])]), ...own.map((a) => a.saleId)]),
+      ]);
+      rows = [
+        ...visits.map((v) => officeVisitRecord(v, {
+          who: usersAs(users, [v.saleId, ...(v.saleIds ?? [])]), shown: officeVisitInSight(sight, v, seen),
+        })),
+        ...own.map((a) => appointmentRecord(a, { who: usersAs(users, [a.saleId]), report: a.report, shown: appointmentInSight(sight, a) })),
+      ];
+    } else if (figure === 'visits' || figure === 'calls') {
+      // The plans are the agency's own (the Activity tab shows them to whoever opens the agency).
+      const where: Prisma.VisitPlanWhereInput = { agencyId: id, ...(figure === 'visits' ? physicalVisitWhere() : callTextWhere()) };
+      const [count, plans] = await Promise.all([
+        this.prisma.visitPlan.count({ where }),
+        this.prisma.visitPlan.findMany({
+          where,
+          select: {
+            id: true, planDate: true, planTime: true, status: true, purpose: true, actionType: true, outcome: true,
+            communicationType: true, plannedCommunicationType: true, communicationPlatform: true,
+            ...PLAN_WRITTEN_SELECT,
+            employee: person,
+            attendees: { select: { employee: person } },
+          },
+          orderBy: [{ planDate: 'desc' }, { createdAt: 'desc' }],
+          take,
+        }),
+      ]);
+      total = count;
+      const talks = await readPlanConversations(this.prisma, plans.map((p) => p.id), (why) => { soft('conversation logs')(new Error(why)); });
+      rows = plans.map((p) => planRecord(p, {
+        kind: figure === 'visits' ? 'visit' : 'call',
+        who: [...emp(p.employee), ...(p.attendees ?? []).flatMap((a) => emp(a.employee))],
+        conversation: talks.get(p.id) ?? null,
+      }));
+      if (figure === 'calls') {
+        const callWhere = phoneCallsWeMadeWhere(id);
+        const [callCount, calls] = await Promise.all([
+          this.prisma.callHistory.count({ where: callWhere }),
+          this.prisma.callHistory.findMany({
+            where: callWhere,
+            select: { id: true, leadId: true, employeeId: true, startedAt: true, createdAt: true, durationSec: true, contactName: true, summary: true, followUp: true },
+            orderBy: { createdAt: 'desc' },
+            take,
+          }),
+        ]);
+        total += callCount;
+        const [seen, emps] = await Promise.all([seenOf(calls.map((c) => c.leadId)), this.employeesById(calls.map((c) => c.employeeId))]);
+        // a call about no customer is the agency's; one about a customer, the customer's (as on the timeline)
+        rows.push(...calls.map((c) => phoneCallRecord(c, {
+          who: emp(c.employeeId ? emps.get(c.employeeId) : null), shown: !c.leadId || seen.has(c.leadId),
+        })));
+      }
+    } else {
+      const where: Prisma.AuditLogWhereInput = { entity: 'agency', entityId: id, action: 'communication' };
+      const [count, logs] = await Promise.all([
+        this.prisma.auditLog.count({ where }),
+        this.prisma.auditLog.findMany({ where, select: { id: true, createdAt: true, metadata: true, userId: true }, orderBy: { createdAt: 'desc' }, take }),
+      ]);
+      total = count;
+      const users = await this.usersById(logs.map((l) => l.userId));
+      rows = logs.map((l) => chatRecord(l, usersAs(users, [l.userId])[0] ?? null));
+    }
+
+    const listed = newestFirst(rows).slice(0, RELATIONSHIP_RECORDS_MAX);
+    return {
+      agencyId: id,
+      figure,
+      basis: RELATIONSHIP_RECORDS_BASIS[figure],
+      /** How many the figure counted; `rows` carries the newest of them. */
+      total,
+      truncated: total > listed.length,
+      rows: listed,
+    };
   }
 
   /**
@@ -2981,6 +3231,47 @@ export class AgencyService {
         sellers: a.agencyId ? sellersBy.get(a.agencyId) ?? [] : [],
         sellerEmployees: a.agencyId ? sellerEmployeesBy.get(a.agencyId) ?? [] : [],
       })),
+    };
+  }
+
+  /**
+   * Agency performance per seller (owner, 2026-12-15, #30). Each active seller's row is the report
+   * itself narrowed to them - `performance()` with their `sellerId`, the same queries and the same
+   * rule of who sold a deal (`performanceSellerSql`) - so a row here and the report filtered to that
+   * seller can never show two numbers. Asked a few sellers at a time; the year columns are the whole
+   * report's, so every row has the same ones.
+   *
+   * A deal two people sold is in both rows, and a deal with nobody's name is in none: the rows do not
+   * add up to the report's Grand Total, and the page says so.
+   */
+  async performanceBySeller(years?: string, project?: string) {
+    const whole = await this.performance(years, project);
+    const columns = whole.years.length ? whole.years.join(',') : years;
+    const sellers = await this.prisma.employee.findMany({
+      where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
+      select: { id: true, name: true, code: true, position: true, team: { select: { name: true } } },
+      orderBy: { name: 'asc' },
+    });
+    const rows: Array<{
+      employeeId: string; name: string; code: string; position: string; team: string | null;
+      agencies: number; byYear: Record<number, number>; total: number; sold: { deals: number; units: number };
+    }> = [];
+    for (let i = 0; i < sellers.length; i += PERFORMANCE_SELLERS_AT_ONCE) {
+      const batch = sellers.slice(i, i + PERFORMANCE_SELLERS_AT_ONCE);
+      rows.push(...await Promise.all(batch.map(async (e) => {
+        const p = await this.performance(columns, project, undefined, undefined, e.id);
+        return {
+          employeeId: e.id, name: e.name, code: e.code, position: String(e.position), team: e.team?.name ?? null,
+          agencies: p.agencyCount, byYear: p.grandTotal.byYear, total: p.grandTotal.total, sold: p.soldTotal,
+        };
+      })));
+    }
+    const shown = rows.filter((r) => r.total > 0 || r.sold.deals > 0)
+      .sort((a, b) => b.total - a.total || b.sold.units - a.sold.units || a.name.localeCompare(b.name));
+    return {
+      years: whole.years, availableYears: whole.availableYears, projects: whole.projects,
+      project: whole.project, grandTotal: whole.grandTotal, soldTotal: whole.soldTotal,
+      sellers: shown, sellersWithNone: rows.length - shown.length,
     };
   }
 

@@ -161,10 +161,18 @@ export interface RecordRow {
   detail: string | null;
   outcome: string | null;
   units?: number;
+  /** What a sale adds to the sales value. */
+  value?: number;
+  /** The customer and the deal the record is about: what its history is read by (utils/recordHistory). */
+  customerId?: string | null;
+  dealId?: string | null;
+  /** Named when the records of every agency are listed together. */
+  agency?: { id: string; name: string };
 }
 
 export interface RecordsAnswer {
-  agencyId: string;
+  /** Null: the records of every agency. */
+  agencyId: string | null;
   kind: RecordKind;
   period: { label: string } | null;
   truncated: boolean;
@@ -172,8 +180,11 @@ export interface RecordsAnswer {
   basis: Record<string, string>;
 }
 
-/** Where a record opens; a phone call has no page of its own. */
-export function recordLink(r: Pick<RecordRow, 'source' | 'id'>): string | null {
+/**
+ * Where a record opens, to be updated or commented on. A phone call has no page of its own: it opens
+ * its customer, else the activities of its agency (the row's own, or the one whose list this is).
+ */
+export function recordLink(r: Pick<RecordRow, 'source' | 'id' | 'customerId' | 'agency'>, agencyId?: string | null): string | null {
   const id = encodeURIComponent(r.id);
   switch (r.source) {
     case 'plan': return `/visits/${id}`;
@@ -181,6 +192,11 @@ export function recordLink(r: Pick<RecordRow, 'source' | 'id'>): string | null {
     case 'deal': return `/deals?open=${id}`;
     case 'office_visit': return `/office-visits?open=${id}`;
     case 'appointment': return `/appointments?appointment=${id}`;
+    case 'phone_call': {
+      if (r.customerId) return `/customers/${encodeURIComponent(r.customerId)}`;
+      const agency = r.agency?.id ?? agencyId;
+      return agency ? `/agencies/${encodeURIComponent(agency)}?tab=Activity` : null;
+    }
     default: return null;
   }
 }

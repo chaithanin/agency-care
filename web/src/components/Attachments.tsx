@@ -42,7 +42,11 @@ export type AttachEntity =
   | 'creative_asset'
   // Company Documents and Meetings on the Management page (2026-11-30).
   | 'company_document'
-  | 'meeting';
+  | 'meeting'
+  // Materials inventory (#34, 2026-12-15): item photos, asset photos, damage photos.
+  | 'posm_item'
+  | 'inventory_asset'
+  | 'inventory_damage';
 
 interface AttachmentRow {
   id: string;

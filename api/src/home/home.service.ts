@@ -12,6 +12,7 @@ import {
 import { labelFromKey, prettyValue } from './pretty-value';
 import { bangkokDay, capitalise, feedKindOf, foldFeed, matrixFeedEntry, planChange, reportHeadline, shortDay } from './feed-describe.rules';
 import { SELLING_POSITIONS } from '../common/positions';
+import { CHANNEL_NOT_RECORDED, channelOfKind, channelOfRecord, channelText } from '../common/activity-channel';
 import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { NotificationService } from '../notification/notification.service';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
@@ -216,12 +217,17 @@ export class HomeService {
       for (const r of recs) {
         const d: any = r.data ?? {};
         const writer = r.createdById ? writerMap.get(r.createdById) : undefined;
+        // #29 (owner, 2026-12-15): a General Note says how it was done - "General Note · conversation"
+        // was the record's kind printed for a note written without one
+        const channel = r.kind === 'conversation' ? channelOfRecord(d) : null;
         posts.push({
           id: `cr-${r.id}`, type: r.kind,
           actor: writer?.name,
           actorPhoto: writer?.photoUrl ?? null,
           occurredAt: r.createdAt,
-          title: d.subject || d.dealName || d.conversationType || d.contractName || d.eventName || r.kind,
+          ...(r.kind === 'conversation' ? { channel } : {}),
+          title: r.kind === 'conversation' ? (channel ? channelText(channel) : d.subject || d.conversationType || `Channel ${CHANNEL_NOT_RECORDED.toLowerCase()}`)
+            : d.subject || d.dealName || d.conversationType || d.contractName || d.eventName || r.kind,
           customerName: leadMap.get(r.customerLeadId) ?? '',
           description: d.description || d.note || d.callOutcome || '',
           status: r.status ?? undefined,
@@ -247,6 +253,7 @@ export class HomeService {
         posts.push({
           id: `task-${t.id}`, type: t.status === 'done' ? 'task_completed' : 'assigned',
           occurredAt: t.doneAt ?? t.updatedAt,
+          channel: t.channel ?? null, // #29: null on a task reported before it was asked
           actor: t.assignedTo?.name,
           actorPhoto: t.assignedTo?.user?.photoUrl ?? null,
           title: t.title,
@@ -280,7 +287,7 @@ export class HomeService {
         const recipient = (r as { recipientName?: string | null }).recipientName?.trim();
         posts.push({
           id: `vr-${r.id}`, type: 'activity',
-          kind: kind.kind, kindLabel: kind.label,
+          kind: kind.kind, kindLabel: kind.label, channel: channelOfKind(kind.kind),
           occurredAt: r.createdAt,
           actor: r.visitPlan?.employee?.name,
           actorPhoto: r.visitPlan?.employee?.user?.photoUrl ?? null,
@@ -362,7 +369,7 @@ export class HomeService {
       for (const o of ovs as any[]) {
         const photos = photoUrls(o.photos);
         posts.push({
-          id: `ov-${o.id}`, type: 'office_visit', occurredAt: o.visitAt,
+          id: `ov-${o.id}`, type: 'office_visit', occurredAt: o.visitAt, channel: 'meet',
           actor: o.saleId ? saleMap.get(o.saleId) : undefined,
           actorPhoto: o.saleId ? salePhoto.get(o.saleId) ?? null : null,
           title: `Office visit · ${officeVisitPurposeLabel(o.purpose) || '—'}`,
@@ -507,7 +514,7 @@ export class HomeService {
         const photos = photoUrls(c.photos);
         const dist = typeof c.distanceMeters === 'number' ? `${Math.round(c.distanceMeters)} m from the agency` : null;
         posts.push({
-          id: `ci-${c.id}`, type: 'visit', kind: 'checkin', kindLabel: 'Check-in', occurredAt: c.checkinAt,
+          id: `ci-${c.id}`, type: 'visit', kind: 'checkin', kindLabel: 'Check-in', occurredAt: c.checkinAt, channel: 'meet',
           actor: c.employee?.name,
           actorPhoto: c.employee?.user?.photoUrl ?? null,
           title: `Checked in for a ${feedKindOf(c.visitPlan).noun}`,

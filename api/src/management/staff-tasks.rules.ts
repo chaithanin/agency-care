@@ -65,3 +65,24 @@ export const STAFF_TASK_LISTS = ['total', 'pending', 'overdue', 'completed'] as 
 export type StaffTaskList = (typeof STAFF_TASK_LISTS)[number];
 export const inList = (state: StaffTaskState, list: StaffTaskList) =>
   list === 'total' || state === list || (list === 'pending' && state === 'overdue');
+
+/**
+ * Finished on time (owner, 2026-12-15, #30: "a per-person task report"): on or before the day it was
+ * FIRST due - a late task's due date is moved onto each next day by the nightly job, so the date it
+ * carries is not the one it was given. Null when it cannot be said: not finished, no due date, or an
+ * old row closed without the moment.
+ */
+export function doneOnTime(t: StaffTask): boolean | null {
+  if (t.status !== 'done' || !t.doneAt || !t.dueDate) return null;
+  const first = keyOf(new Date(t.dueDate.getTime() - Math.max(0, t.carryCount ?? 0) * DAY));
+  return bangkokDay(t.doneAt) <= first;
+}
+
+/** Of the tasks finished in the days, how many on time and how many late (`doneOnTime`). */
+export interface Punctuality { onTime: number; late: number }
+export const noPunctuality = (): Punctuality => ({ onTime: 0, late: 0 });
+export function addPunctuality(p: Punctuality, t: StaffTask) {
+  const on = doneOnTime(t);
+  if (on === true) p.onTime += 1;
+  else if (on === false) p.late += 1;
+}

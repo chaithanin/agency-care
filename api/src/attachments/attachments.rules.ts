@@ -53,6 +53,12 @@ export const ATTACHABLE = [
   // - the one rule in common/mgmt-records-access.ts, shared with the records themselves.
   'company_document',
   'meeting',
+  // Materials inventory (#34, owner 2026-12-15: "photos"): an item of the media list, one asset of
+  // the asset register, and a damage write-off (its stock_transactions row). Everybody reads them
+  // as they read stock; changing them follows the record - see inventory/materials-inventory.rules.ts.
+  'posm_item',
+  'inventory_asset',
+  'inventory_damage',
   // NOT help_request: it already has its own uploader with an auth-checked download, and two ways
   // to attach a file to one record is worse than one. What it was missing - WHO attached the file
   // and WHEN (FR-05) - is now stamped on its own attachment entries instead.

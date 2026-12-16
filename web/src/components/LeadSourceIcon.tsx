@@ -28,6 +28,8 @@ const SOCIAL: Record<string, { channel: Channel; label: string }> = {
   whatsapp: { channel: 'whatsapp', label: 'WhatsApp' },
   tiktok: { channel: 'tiktok', label: 'TikTok' },
   telegram: { channel: 'telegram', label: 'Telegram' },
+  // a customer from respond.io's WeChat keeps the channel's name as its onlineChannel (2026-12-15)
+  wechat: { channel: 'wechat', label: 'WeChat' },
 };
 const OTHER: Record<string, { Icon: typeof PhoneRoundedIcon; label: string; color: string }> = {
   agency: { Icon: ApartmentRoundedIcon, label: 'Agency', color: '#2563eb' },

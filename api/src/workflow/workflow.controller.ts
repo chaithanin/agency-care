@@ -76,10 +76,12 @@ export class WorkflowController {
   /**
    * Start a workflow. `assigneeIds` are the staff tagged to follow it (Employee ids); `assignedToId`
    * is optional now and defaults to the first of them. Same guard as before: any signed-in user.
+   * The account goes along for a main task: acting as sales, its sub-tasks may only be your own
+   * (owner, 2026-12-16 - the rule of every task).
    */
   @Post('instances')
   createInstance(@Req() req: ReqUser, @Body() dto: StartWorkflowDto) {
-    return this.svc.createInstance(req.user.id, dto);
+    return this.svc.createInstance(req.user.id, dto, req.user);
   }
 
   /** Keep a workflow's steps (ad-hoc or from a template) as a new reusable template. Management only. */

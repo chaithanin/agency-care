@@ -3,7 +3,7 @@ import { CLOSED_LEAD_STATES } from '../customer-lead/lead-status';
 import { WORK_END_HOUR } from '../online-sale/online-sale.rules';
 import { businessDay, parseDayUTC } from '../common/day-range';
 import { respondIoHidden } from '../common/feature-flags';
-import { MAIN_LINE_ACCOUNT } from '../line-account/line-account.rules';
+import { LINE_SECTIONS, MAIN_LINE_ACCOUNT, SECTION_LABEL, isLineSection, sectionAccounts, sectionOf, type LineSection } from '../line-account/line-account.rules';
 import { isFieldVisitPosition } from '../common/positions';
 
 /**
@@ -16,12 +16,13 @@ import { isFieldVisitPosition } from '../common/positions';
  * given belongs to the customer's seller.
  */
 
-export const INBOX_CHANNELS = ['whatsapp', 'facebook', 'instagram', 'line', 'tiktok', 'telegram', 'webchat', 'other'] as const;
+/** WeChat and e-mail since 2026-12-15 (owner: "more channels: email, Telegram, WeChat"), both only through respond.io. */
+export const INBOX_CHANNELS = ['whatsapp', 'facebook', 'instagram', 'line', 'tiktok', 'telegram', 'wechat', 'webchat', 'other', 'email'] as const;
 export type InboxChannel = (typeof INBOX_CHANNELS)[number];
 export const isInboxChannel = (v: unknown): v is InboxChannel => INBOX_CHANNELS.includes(v as InboxChannel);
 
 export const CHANNEL_LABEL: Record<InboxChannel, string> = {
-  whatsapp: 'WhatsApp', facebook: 'Facebook', instagram: 'Instagram', line: 'LINE', tiktok: 'TikTok', telegram: 'Telegram', webchat: 'Website chat', other: 'Other',
+  whatsapp: 'WhatsApp', facebook: 'Facebook', instagram: 'Instagram', line: 'LINE', tiktok: 'TikTok', telegram: 'Telegram', wechat: 'WeChat', webchat: 'Website chat', other: 'Other', email: 'Email',
 };
 
 /**
@@ -191,6 +192,42 @@ export function phonePart(search: string): string | null {
 
 /** Text for a LIKE, where % and _ are ordinary characters. */
 export const likeText = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`;
+
+// ─── departments ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Departments (owner, 2026-12-15: "department categories for LINE groups and other conversations, with
+ * a filter"). The same list as the LINE accounts' sections (2026-12-10), so a group and its account use
+ * the same words. A manager puts a chat in one. Until then a chat on one of our own LINE accounts counts
+ * in its account's section, once an account other than the main one is connected: from then on the page
+ * shows sections. A department sorts the chats; it never changes who may see one.
+ */
+export const DEPARTMENTS = LINE_SECTIONS;
+export type Department = LineSection;
+export const DEPARTMENT_LABEL = SECTION_LABEL;
+export const isDepartment = isLineSection;
+
+/** What a manager chose, checked: a department, or null (or empty) to take it away. */
+export function cleanDepartment(v: unknown): Department | null | { error: string } {
+  if (v === null || v === '') return null;
+  return isDepartment(v) ? v : { error: 'Choose a department from the list' };
+}
+
+/**
+ * The chats of a department: put in it, or put in none and on a LINE account of that section.
+ * `lineAccounts` are the connected accounts other than the main one. Null for a department that does not exist.
+ */
+export function departmentWhere(department: unknown, lineAccounts: { id: string; section: string }[]): Where | null {
+  if (!isDepartment(department)) return null;
+  const accounts = lineAccounts.length ? sectionAccounts(department, lineAccounts) ?? [] : [];
+  return { OR: [{ department }, ...(accounts.length ? [{ department: null, channel: 'line', accountId: { in: accounts } }] : [])] };
+}
+
+/** A chat's department by the same rule: its own, else its LINE account's section. */
+export function departmentOf(chat: { department?: string | null; channel: string; accountId: string }, lineAccounts: { id: string; section: string }[]): Department | null {
+  if (isDepartment(chat.department)) return chat.department;
+  return chat.channel === 'line' && lineAccounts.length ? sectionOf(chat.accountId, lineAccounts) : null;
+}
 
 // ─── spaces ──────────────────────────────────────────────────────────────────────────────────
 

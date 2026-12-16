@@ -69,6 +69,13 @@ export class AgencyOnboardingController {
     return this.svc.activities(agencyId);
   }
 
+  /** The agency's chats in the Inbox, as links (2026-12-15, #44). Whoever may open this onboarding. */
+  @Get(':agencyId/chats')
+  async chats(@CurrentUser() user: RequestUser, @Param('agencyId') agencyId: string) {
+    await this.svc.assertSees(user, agencyId);
+    return this.svc.chats(agencyId);
+  }
+
   @Post(':agencyId/start')
   async start(
     @CurrentUser() user: RequestUser,

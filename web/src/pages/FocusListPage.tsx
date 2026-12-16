@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Box, Button, Paper, Stack, Typography, Table, TableHead, TableRow, TableCell, TableBody,
-  Chip, IconButton, MenuItem, TextField, Tooltip, useMediaQuery,
+  Checkbox, Chip, IconButton, MenuItem, TextField, Tooltip, useMediaQuery,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import StarIcon from '@mui/icons-material/Star';
@@ -19,6 +19,10 @@ import { RowNoCell, RowNoHead, RowNoText } from '../components/RowNo';
 import TablePager from '../components/TablePager';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { exportCsv } from '../utils/csvExport';
+import AgencyBulkActions from '../components/agency/AgencyBulkActions';
+import { inListOrder, mayActOnAgencies } from '../utils/agencyBulk';
+import { useRowSelection } from '../hooks/useRowSelection';
+import { useAuth } from '../auth/AuthContext';
 
 interface FocusRow {
   id: string; code: string; name: string; zone?: string; tier: string; grade?: string; nationality?: string | null;
@@ -82,6 +86,13 @@ export default function FocusListPage() {
 
   const pg = usePagination(filtered, 'focus-list');
   const firstNo = pg.pager.page * pg.pager.rowsPerPage + 1;
+
+  // Tick agencies to plan visits / calls / texts for them, as on All Agencies (owner, 15 Dec #8).
+  const { user } = useAuth();
+  const canAct = mayActOnAgencies(user);
+  const filteredIds = useMemo(() => filtered.map((r) => r.id), [filtered]);
+  const sel = useRowSelection(filteredIds);
+  const selectedAgencies = useMemo(() => inListOrder(filtered, rows, sel.selected), [filtered, rows, sel.selected]);
 
   const load = () => {
     setLoading(true); setError(null);
@@ -151,6 +162,7 @@ export default function FocusListPage() {
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
                       <RowNoText n={firstNo + i} />
+                      {canAct && <Checkbox size="small" sx={{ p: 0.25 }} checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} inputProps={{ 'aria-label': `Select ${r.name}` }} />}
                       <Tooltip title={r.isFocus ? 'Remove from focus' : 'Set as focus'}>
                         <IconButton size="small" aria-label={r.isFocus ? 'Remove from focus' : 'Set as focus'} color={r.isFocus ? 'warning' : 'default'} onClick={() => toggle(r)}>
                           {r.isFocus ? <StarIcon fontSize="small" /> : <StarBorderIcon fontSize="small" />}
@@ -179,13 +191,25 @@ export default function FocusListPage() {
           ) : (
             <Table size="small">
               <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                <RowNoHead /><TableCell align="center">Focus</TableCell><TableCell>Agency</TableCell><TableCell>Grade</TableCell>
+                <RowNoHead />
+                {canAct && (
+                  <TableCell padding="checkbox">
+                    <Checkbox size="small" checked={sel.allSelected} indeterminate={sel.someSelected} onChange={sel.toggleAll}
+                      inputProps={{ 'aria-label': 'Select every agency shown' }} />
+                  </TableCell>
+                )}
+                <TableCell align="center">Focus</TableCell><TableCell>Agency</TableCell><TableCell>Grade</TableCell>
                 <TableCell>Zone</TableCell><TableCell>Assigned To</TableCell><TableCell>Last Contact</TableCell><TableCell align="center">Overdue (days)</TableCell>
               </TableRow></TableHead>
               <TableBody>
                 {pg.pageRows.map((r, i) => (
-                  <TableRow key={r.id} hover sx={{ bgcolor: r.overdue ? 'action.hover' : 'transparent' }}>
+                  <TableRow key={r.id} hover selected={sel.has(r.id)} sx={{ bgcolor: r.overdue ? 'action.hover' : 'transparent' }}>
                     <RowNoCell n={firstNo + i} />
+                    {canAct && (
+                      <TableCell padding="checkbox">
+                        <Checkbox size="small" checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} inputProps={{ 'aria-label': `Select ${r.name}` }} />
+                      </TableCell>
+                    )}
                     <TableCell align="center">
                       <Tooltip title={r.isFocus ? 'Remove from focus' : 'Set as focus'}>
                         <IconButton size="small" aria-label={r.isFocus ? 'Remove from focus' : 'Set as focus'} color={r.isFocus ? 'warning' : 'default'} onClick={() => toggle(r)}>
@@ -210,6 +234,9 @@ export default function FocusListPage() {
           )}
         {!loading && !error && <TablePager {...pg.pager} />}
       </Paper>
+
+      {/* the ticked agencies: Create Visit Plans; Assign seller for managers (AgencyBulkActions) */}
+      {canAct && <AgencyBulkActions selected={selectedAgencies} onClear={sel.clear} onRemove={sel.toggle} onDone={load} />}
 
       <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} onSaved={load} />
     </Box>

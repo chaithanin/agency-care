@@ -12,6 +12,7 @@ import StaffName from '../../components/StaffName';
 import PendingAttachments, { uploadPending } from '../../components/PendingAttachments';
 import { useAuth } from '../../auth/AuthContext';
 import { TaskVisibilityField, type TaskVisibility } from '../../components/task/TaskVisibility';
+import DepartmentSelect from '../../components/DepartmentSelect';
 
 interface Category { key: string; label: string; checklist: string[] }
 interface Member {
@@ -46,6 +47,8 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
   const makeLead = (m: Member) => setPeople((cur) => [m, ...cur.filter((x) => x.employeeId !== m.employeeId)]);
   const [due, setDue] = useState<{ kind: string; date: string }>({ kind: '', date: '' });
   const [priority, setPriority] = useState('medium');
+  // its department (#30): empty = the lead person's, decided on the server
+  const [departmentId, setDepartmentId] = useState('');
   const [projectName, setProjectName] = useState('');
   const [unitNo, setUnitNo] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -62,7 +65,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
     if (!open) return;
     setStep(0); setErr(''); setOkId(null);
     setCategory(null); setTitle(''); setPeople([]); setDescription(''); setFiles([]); setDue({ kind: '', date: '' });
-    setPriority('medium'); setProjectName(''); setUnitNo(''); setCustomerName('');
+    setPriority('medium'); setDepartmentId(''); setProjectName(''); setUnitNo(''); setCustomerName('');
     setRepeat(''); setRepeatDays([]); setRepeatUntil(''); setDueTime(''); setVisibility('managers');
     // Without categories or team the wizard can't move past steps 1–2, so say so instead of showing an empty step.
     api.get<Category[]>('/management/categories').then((r) => setCats(r.data)).catch((e) => setErr(errMsg(e)));
@@ -110,7 +113,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
         assignedToId: assignee.employeeId, assigneeIds: people.slice(1).map((m) => m.employeeId),
         dueDate: finalDue || undefined,
         priority, projectName: projectName || undefined, unitNo: unitNo || undefined,
-        customerName: customerName || undefined,
+        customerName: customerName || undefined, departmentId: departmentId || undefined,
         dueTime: dueTime || undefined, visibility,
         repeat: repeat ? { freq: repeat, until: repeatUntil, ...(repeat === 'days' ? { days: repeatDays } : {}) } : undefined,
       });
@@ -342,6 +345,11 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
                   </Grid>
                 ))}
               </Grid>
+            </Box>
+            <Box>
+              <Typography sx={{ fontSize: BIG.body, fontWeight: 800, mb: 1.5 }}>Which department is it for?</Typography>
+              <DepartmentSelect value={departmentId} onChange={setDepartmentId} size="medium" minWidth={280} label="Department (optional)"
+                emptyLabel="The department of the person responsible" helperText="Used by the department filter of All tasks" />
             </Box>
             <TaskVisibilityField value={visibility} onChange={setVisibility} fontSize={BIG.body} />
             <Box>

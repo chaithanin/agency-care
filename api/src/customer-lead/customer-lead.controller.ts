@@ -141,6 +141,26 @@ export class CustomerLeadController {
     return this.svc.setMarketingConsent(id, body?.consent, req.user);
   }
 
+  /**
+   * The customer's further numbers (owner, 2026-12-15, #11): add, change (number, kind, label, primary)
+   * and remove. Whoever may edit the customer may (the rule of PATCH :id below); each answers with the
+   * customer's numbers as they now are. They are read with the customer (GET :id, `phones`).
+   */
+  @Post(':id/phones')
+  addPhone(@Req() req: ReqUser, @Param('id') id: string, @Body() body: unknown) {
+    return this.svc.addPhone(id, body, req.user);
+  }
+
+  @Patch(':id/phones/:phoneId')
+  updatePhone(@Req() req: ReqUser, @Param('id') id: string, @Param('phoneId') phoneId: string, @Body() body: unknown) {
+    return this.svc.updatePhone(id, phoneId, body, req.user);
+  }
+
+  @Delete(':id/phones/:phoneId')
+  removePhone(@Req() req: ReqUser, @Param('id') id: string, @Param('phoneId') phoneId: string) {
+    return this.svc.removePhone(id, phoneId, req.user);
+  }
+
   @Patch(':id')
   update(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: any) {
     return this.svc.update(id, dto, req.user);

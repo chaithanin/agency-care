@@ -9,6 +9,8 @@ import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import CloseIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
+import { agencyRequestsApi, type RequestType } from '../api/agencyRequests';
+import { SUPPORT_CATEGORY, activeTypes, agencyContactDefault } from '../utils/agencyRequests';
 
 // ไฟล์แนบใน state ระหว่างกรอกฟอร์ม
 interface Attachment {
@@ -86,6 +88,16 @@ export default function RequestHelpDialog({
   const [partyQ, setPartyQ] = useState('');
   const [party, setParty] = useState<{ id: string; name: string | null } | null>(null);
   const [partyFound, setPartyFound] = useState<{ id: string; name: string | null }[]>([]);
+  // General Request Support only (owner, 2026-12-15): a type a manager added, and who to contact
+  // at the agency - started from the agency record, changed freely. `contactEdited` stops a later
+  // agency pick from overwriting what the person typed.
+  const [types, setTypes] = useState<RequestType[]>([]);
+  const [requestTypeId, setRequestTypeId] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [contactEdited, setContactEdited] = useState(false);
+  const typed = category === SUPPORT_CATEGORY;
+  const contactAgencyId = context.agencyId ?? (pickAgency ? agency?.id : undefined);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -137,6 +149,37 @@ export default function RequestHelpDialog({
     return () => { stale = true; clearTimeout(t); };
   }, [open, pickAgency, context.agencyId, agencyQ]);
 
+  // the types a manager added; without them the form simply has no type to choose
+  useEffect(() => {
+    if (!open) return;
+    agencyRequestsApi.types().then((d) => setTypes(activeTypes(d.types ?? []))).catch(() => setTypes([]));
+  }, [open]);
+
+  // a contact typed for one agency is not kept for another: picking another agency starts again from its record
+  const contactAgencyWas = useRef(contactAgencyId);
+  useEffect(() => {
+    if (contactAgencyWas.current === contactAgencyId) return;
+    contactAgencyWas.current = contactAgencyId;
+    setContactEdited(false);
+  }, [contactAgencyId]);
+
+  // the contact starts from the agency record, until the person types their own
+  useEffect(() => {
+    if (!open || !typed || contactEdited) return;
+    // another agency's contact must never stay behind while this one's is read
+    setContactName(''); setContactPhone('');
+    if (!contactAgencyId) return;
+    let stale = false;
+    api.get(`/agencies/${encodeURIComponent(contactAgencyId)}`)
+      .then((r) => {
+        if (stale) return;
+        const c = agencyContactDefault(r.data);
+        setContactName(c.name); setContactPhone(c.phone);
+      })
+      .catch(() => { /* not one of theirs, or not reachable: the fields stay for them to fill */ });
+    return () => { stale = true; };
+  }, [open, typed, contactAgencyId, contactEdited]);
+
   useEffect(() => {
     if (!open) return;
     api.get<{ categories: string[] }>('/help-requests/options').then((r) => setCategories(r.data.categories ?? [])).catch(() => {});
@@ -157,6 +200,7 @@ export default function RequestHelpDialog({
     attachments.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
     setAttachments([]);
     setComplaintSubject('agency'); setIncidentDate(''); setParty(null); setPartyQ(''); setPartyFound([]);
+    setRequestTypeId(''); setContactName(''); setContactPhone(''); setContactEdited(false);
   };
 
   const uploading = attachments.some((a) => a.uploading);
@@ -175,6 +219,11 @@ export default function RequestHelpDialog({
         attachments: attachments.filter((a) => a.path).map((a) => ({ path: a.path, name: a.name, type: a.type, size: a.size })),
         ...context,
         ...(pickAgency && !context.agencyId && agency ? { agencyId: agency.id } : {}),
+        ...(typed ? {
+          requestTypeId: requestTypeId || undefined,
+          contactName: contactName.trim() || undefined,
+          contactPhone: contactPhone.trim() || undefined,
+        } : {}),
         ...(category === 'complaint' ? {
           complaintSubject,
           incidentDate: incidentDate || undefined,
@@ -229,6 +278,29 @@ export default function RequestHelpDialog({
               <MenuItem value="urgent">Urgent</MenuItem>
             </TextField>
           </Stack>
+
+          {typed && (
+            <Stack spacing={1}>
+              {types.length > 0 && (
+                <TextField select fullWidth size="small" label="Request type" value={requestTypeId} onChange={(e) => setRequestTypeId(e.target.value)}
+                  helperText="The types a manager added for General Request Support">
+                  <MenuItem value=""><em>General (no type)</em></MenuItem>
+                  {types.map((t) => <MenuItem key={t.id} value={t.id}>{t.name}</MenuItem>)}
+                </TextField>
+              )}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                <TextField fullWidth size="small" label="Contact person" value={contactName} inputProps={{ maxLength: 120 }}
+                  onChange={(e) => { setContactEdited(true); setContactName(e.target.value); }} />
+                <TextField fullWidth size="small" label="Contact phone" value={contactPhone} inputProps={{ maxLength: 40 }} type="tel"
+                  onChange={(e) => { setContactEdited(true); setContactPhone(e.target.value); }} />
+              </Stack>
+              <Typography variant="caption" color="text.secondary">
+                {contactAgencyId
+                  ? 'Taken from the agency record - change it if someone else should be called about this request.'
+                  : 'Who to call about this request.'}
+              </Typography>
+            </Stack>
+          )}
 
           {category === 'complaint' && (
             <Stack spacing={1} sx={{ p: 1.5, border: '1px dashed', borderColor: 'warning.light', borderRadius: 1 }}>
@@ -306,7 +378,7 @@ export default function RequestHelpDialog({
 
           <TextField fullWidth size="small" label="Subject *" value={subject} onChange={(e) => setSubject(e.target.value)}
             placeholder="Need assistance for customer meeting" />
-          <TextField fullWidth size="small" multiline minRows={3} label="Description" value={description}
+          <TextField fullWidth size="small" multiline minRows={3} label={typed ? 'Details' : 'Description'} value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Customer requests a special discount. Please join the meeting at 2:00 PM." />
 
