@@ -84,11 +84,14 @@ describe('the migration is additive and idempotent', () => {
     const svc = SRC('prisma', 'prisma.service.ts');
     expect(svc).toContain("import { applyOnboardingChecklistMigrations } from '../agency-onboarding/onboarding-checklist.migrations';");
     expect(svc.match(/applyOnboardingChecklistMigrations\(this/g)).toHaveLength(1);
-    // the last step of applyPendingMigrations, its error caught and logged
+    // a step of applyPendingMigrations after every older one, its error caught and logged. Several
+    // additive migrations of the 15 Dec feedback end that method; only such steps may follow this one.
     const body = svc.slice(svc.indexOf('private async applyPendingMigrations()'));
     const end = body.indexOf('\n  }\n');
-    const steps = body.slice(0, end).trim().split('\n');
-    expect(steps[steps.length - 1]).toMatch(/await applyOnboardingChecklistMigrations\(this, this\.logger\)\.catch\(\(e\) => this\.logger\.warn\(/);
+    const steps = body.slice(0, end).split('\n').filter((l) => /^\s+await /.test(l));
+    const at = steps.findIndex((l) => /await applyOnboardingChecklistMigrations\(this, this\.logger\)\.catch\(\(e\) => this\.logger\.warn\(/.test(l));
+    expect(at).toBeGreaterThan(steps.findIndex((l) => l.includes('await this.ensureTargetList();')));
+    for (const later of steps.slice(at + 1)) expect(later).toMatch(/^\s+await apply[A-Za-z]+Migrations\(this[^)]*\)[^;]*\.catch\(/);
   });
 });
 

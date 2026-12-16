@@ -95,14 +95,16 @@ describe('running them', () => {
     expect(logger.log).not.toHaveBeenCalled();
   });
 
-  it('called once, last, from the boot migrations - and a failure there is logged, not fatal', () => {
+  it('called once, after the older boot migrations - and a failure there is logged, not fatal', () => {
     const svc = readFileSync(join(ROOT, 'src', 'prisma', 'prisma.service.ts'), 'utf8');
     const call = "await applyAudienceTermsMigrations(this).catch((e) => this.logger.warn(`Promotion audience and terms NOT ready: ${(e as Error).message}`));";
     expect(svc.split('applyAudienceTermsMigrations(').length - 1).toBe(1);
     const at = svc.indexOf(call);
     expect(at).toBeGreaterThan(svc.indexOf('async applyPendingMigrations'));
     expect(at).toBeGreaterThan(svc.indexOf('await this.ensureTargetList();'));
-    // nothing else runs after it in that method
-    expect(svc.slice(at + call.length).trimStart().startsWith('}')).toBe(true);
+    // only other additive migrations of the 15 Dec feedback run after it in that method
+    const rest = svc.slice(at + call.length);
+    const later = rest.slice(0, rest.indexOf('\n  }\n')).split('\n').filter((l) => /^\s+await /.test(l));
+    for (const l of later) expect(l).toMatch(/^\s+await apply[A-Za-z]+Migrations\(this[^)]*\)[^;]*\.catch\(/);
   });
 });
