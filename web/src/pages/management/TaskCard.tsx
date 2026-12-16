@@ -3,6 +3,7 @@ import { Avatar, Box, Button, Grid, Link, Paper, Stack, Typography } from '@mui/
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { initialsOf } from '../../components/PersonChip';
 import { PrivateTaskChip } from '../../components/task/TaskVisibility';
+import { ChannelChip } from '../../components/ActivityChannel';
 import WrittenReport from '../../components/WrittenReport';
 import { formatDate, formatDateTime } from '../../utils/format';
 import { personColor } from './personColor';
@@ -109,6 +110,7 @@ export default function TaskCard({ t, query = '', action = 'Open', showAssigner 
             <ProgressMark status={t.status} />
             {(t.priority === 'high' || t.priority === 'urgent') && <Typography component="span" sx={{ fontSize: 15, fontWeight: 800, color: t.priority === 'urgent' ? LATE_TEXT : (th) => (th.palette.mode === 'dark' ? '#FDBA74' : '#9A3412') }}>{PRIORITY[t.priority].label}</Typography>}
             <PrivateTaskChip visibility={t.visibility} />
+            <ChannelChip channel={t.channel} />
           </Stack>
           {t.description
             ? <Box sx={{ mt: 1 }}><WrittenReport text={t.description} query={query} fontSize={17} /></Box>

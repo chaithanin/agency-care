@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
+import { SELLING_POSITIONS } from '../common/positions';
 import { CustomerSightService, agencySightWhere, leadInSight, type Sight } from '../common/customer-sight';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import { seenBy } from '../task/task-private.rules';
@@ -195,6 +196,9 @@ export function performanceSellerSql(seller: PerformanceSeller | null, countAs: 
     )`;
   return countAs === 'closer' ? Prisma.sql`AND ${closed}` : Prisma.sql`AND (${sold} OR ${closed})`;
 }
+
+/** Sellers whose performance is asked at the same time: each is several queries on one small pool. */
+const PERFORMANCE_SELLERS_AT_ONCE = 3;
 
 @Injectable()
 export class AgencyService {
@@ -3227,6 +3231,47 @@ export class AgencyService {
         sellers: a.agencyId ? sellersBy.get(a.agencyId) ?? [] : [],
         sellerEmployees: a.agencyId ? sellerEmployeesBy.get(a.agencyId) ?? [] : [],
       })),
+    };
+  }
+
+  /**
+   * Agency performance per seller (owner, 2026-12-15, #30). Each active seller's row is the report
+   * itself narrowed to them - `performance()` with their `sellerId`, the same queries and the same
+   * rule of who sold a deal (`performanceSellerSql`) - so a row here and the report filtered to that
+   * seller can never show two numbers. Asked a few sellers at a time; the year columns are the whole
+   * report's, so every row has the same ones.
+   *
+   * A deal two people sold is in both rows, and a deal with nobody's name is in none: the rows do not
+   * add up to the report's Grand Total, and the page says so.
+   */
+  async performanceBySeller(years?: string, project?: string) {
+    const whole = await this.performance(years, project);
+    const columns = whole.years.length ? whole.years.join(',') : years;
+    const sellers = await this.prisma.employee.findMany({
+      where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
+      select: { id: true, name: true, code: true, position: true, team: { select: { name: true } } },
+      orderBy: { name: 'asc' },
+    });
+    const rows: Array<{
+      employeeId: string; name: string; code: string; position: string; team: string | null;
+      agencies: number; byYear: Record<number, number>; total: number; sold: { deals: number; units: number };
+    }> = [];
+    for (let i = 0; i < sellers.length; i += PERFORMANCE_SELLERS_AT_ONCE) {
+      const batch = sellers.slice(i, i + PERFORMANCE_SELLERS_AT_ONCE);
+      rows.push(...await Promise.all(batch.map(async (e) => {
+        const p = await this.performance(columns, project, undefined, undefined, e.id);
+        return {
+          employeeId: e.id, name: e.name, code: e.code, position: String(e.position), team: e.team?.name ?? null,
+          agencies: p.agencyCount, byYear: p.grandTotal.byYear, total: p.grandTotal.total, sold: p.soldTotal,
+        };
+      })));
+    }
+    const shown = rows.filter((r) => r.total > 0 || r.sold.deals > 0)
+      .sort((a, b) => b.total - a.total || b.sold.units - a.sold.units || a.name.localeCompare(b.name));
+    return {
+      years: whole.years, availableYears: whole.availableYears, projects: whole.projects,
+      project: whole.project, grandTotal: whole.grandTotal, soldTotal: whole.soldTotal,
+      sellers: shown, sellersWithNone: rows.length - shown.length,
     };
   }
 

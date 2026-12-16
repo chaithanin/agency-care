@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Put, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { StorageService } from '../storage/storage.service';
 import { TrainingTestService } from './training-test.service';
+import { TrainingStagesService } from './training-stages.service';
 import { QuestionInput } from './training.rules';
 
 /**
@@ -13,7 +14,7 @@ import { QuestionInput } from './training.rules';
 @UseGuards(JwtAuthGuard)
 @Controller('training-test')
 export class TrainingTestController {
-  constructor(private readonly svc: TrainingTestService, private readonly storage: StorageService) {}
+  constructor(private readonly svc: TrainingTestService, private readonly storage: StorageService, private readonly stages: TrainingStagesService) {}
 
   /**
    * Who still owes training. Sales and Closer must hold a pass for every active course (owner,
@@ -69,6 +70,44 @@ export class TrainingTestController {
   @Get('my-history')
   myHistory(@CurrentUser() user: RequestUser) {
     return this.svc.myHistory(this.svc.actorOf(user));
+  }
+
+  // ── Training stages (owner, 2026-12-15, #30) - training-stages.service.ts ──
+  /** A course's stages and where the person asking stands on each. Every learner. */
+  @Get('courses/:id/stages')
+  courseStages(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.stages.stages(this.svc.actorOf(user), id);
+  }
+
+  /** Writing stages and marking people: the content's owners, checked in the service. */
+  @Post('courses/:id/stages')
+  addStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { title?: string; description?: string }) {
+    return this.stages.addStage(this.svc.actorOf(user), id, body ?? {});
+  }
+
+  @Put('courses/:id/stages/order')
+  reorderStages(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { ids?: string[] }) {
+    return this.stages.reorder(this.svc.actorOf(user), id, body?.ids);
+  }
+
+  @Patch('stages/:stageId')
+  updateStage(@CurrentUser() user: RequestUser, @Param('stageId') stageId: string, @Body() body: { title?: string; description?: string; isActive?: boolean }) {
+    return this.stages.updateStage(this.svc.actorOf(user), stageId, body ?? {});
+  }
+
+  @Get('courses/:id/stage-progress')
+  stageProgress(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.stages.progress(this.svc.actorOf(user), id);
+  }
+
+  @Post('stages/:stageId/progress')
+  markStage(@CurrentUser() user: RequestUser, @Param('stageId') stageId: string, @Body() body: { employeeId?: string; status?: string; note?: string }) {
+    return this.stages.mark(this.svc.actorOf(user), stageId, body ?? {});
+  }
+
+  @Get('my-stages')
+  myStages(@CurrentUser() user: RequestUser) {
+    return this.stages.mine(this.svc.actorOf(user));
   }
 
   @Get('employees/:employeeId/attempts')

@@ -41,6 +41,7 @@ import {
 import {
   TaskViewer, auditTitle, deletedTaskRecord, maySeeTask, privateChoice, privateOwnerAfter, privateOwnerFor, seenTaskWhere, taskViewer, visibilityOf,
 } from './task-private.rules';
+import { departmentForNewTask } from './task-department.rules';
 import { needsFollowUpWhen, taskWhenProblem } from './task-due.rules';
 
 /** May this person see this task? The list's rule, for one task — it lives in task-sight.ts. */
@@ -200,6 +201,9 @@ export class TaskService {
       recurringFreq: dto.recurringFreq,
       dueTime: dto.dueTime || null,
       recurringUntil: dto.recurringUntil ? new Date(dto.recurringUntil) : undefined,
+      // #30 / #29 (owner, 2026-12-15): the department chosen, else the lead person's; the channel when known
+      departmentId: await departmentForNewTask(this.prisma, assignedToId, dto.departmentId),
+      ...(dto.channel ? { channel: dto.channel } : {}),
     };
 
     if (!dto.isRecurring || !dto.recurringFreq || !dto.dueDate || !dto.recurringUntil) {

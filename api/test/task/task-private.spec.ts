@@ -254,7 +254,8 @@ describe('the Management pages', () => {
   });
 
   it('a private task sent for approval is told to its keeper and the manager above, not to every manager', async () => {
-    const onAnna = { ...SECRET, assignedToId: 'e-anna', assigneeIds: ['e-anna'], createdById: 'u-nina', status: 'in_progress', report: REPORT };
+    // a report says its channel from 2026-12-15 (#29): task-channel-and-department.spec.ts
+    const onAnna = { ...SECRET, assignedToId: 'e-anna', assigneeIds: ['e-anna'], createdById: 'u-nina', status: 'in_progress', report: REPORT, channel: 'meet' };
     const a = make([onAnna]);
     await a.svc.submit(ANNA, 't1');
     expect(a.told).toEqual(['u-nina', 'u-wee']);

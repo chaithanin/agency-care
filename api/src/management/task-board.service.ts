@@ -10,6 +10,7 @@ import { searchWords } from '../common/written-report';
 import { taskDaysOverdue } from '../task/task-overdue.rules';
 import { onAnyTaskWhere, onTaskWhere, peopleOnTask } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
+import { departmentWhere } from '../task/task-department.rules';
 import { MGMT_TASKS, ManagementService } from './management.service';
 import { TaskExtrasService } from './task-extras.service';
 import { QuickTask, QuickViewer, filesManagerOf, mayAttach, quickMoves, workersOf } from './task-quick.rules';
@@ -27,6 +28,8 @@ export interface BoardQuery {
   employeeId?: string;
   /** Employee ids, comma separated: the faces picked beside the list. */
   people?: string;
+  /** A People → Master department: its tasks, or the lead person's when a task has none (#30). */
+  department?: string;
   page?: string;
   pageSize?: string;
   /** Pipeline: how many cards of each column. */
@@ -156,6 +159,7 @@ export class TaskBoardService {
     const words = searchWords(q.q).slice(0, MAX_WORDS);
     const and = [...access, filterWhere(filter)];
     if (q.employeeId?.trim()) and.push(onTaskWhere(q.employeeId.trim()));
+    if (q.department?.trim()) and.push(departmentWhere(q.department.trim()));
     if (range) and.push(dueWhere(range));
     let named: string[] = [];
     if (words.length) {

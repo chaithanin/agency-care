@@ -82,7 +82,8 @@ describe('ManagementService — submit() mandatory report gate', () => {
   });
 
   it('allows submit when the report is complete', async () => {
-    const { svc, prisma } = make({ id: 't3', assignedToId: 'e-mgr', report: fullReport });
+    // complete includes its channel from 2026-12-15 (#29): test/management/task-channel-and-department.spec.ts
+    const { svc, prisma } = make({ id: 't3', assignedToId: 'e-mgr', report: fullReport, channel: 'call' });
     await expect(svc.submit(MANAGER, 't3')).resolves.toMatchObject({ status: 'submitted' });
     expect(prisma.task.update).toHaveBeenCalledTimes(1);
   });

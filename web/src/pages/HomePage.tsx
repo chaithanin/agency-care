@@ -47,6 +47,7 @@ import QuickAccess from '../components/QuickAccess';
 import { featureOn, useAuth } from '../auth/AuthContext';
 import { ONLINE_FEED_FILTER, feedTypeOf, onlineSourceChoices } from '../utils/onlineFeed';
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
+import { ChannelChip } from '../components/ActivityChannel';
 
 function relTime(d?: string) {
   if (!d) return '';
@@ -466,6 +467,8 @@ export default function HomePage() {
                                 <Typography variant="subtitle1" fontWeight={700} sx={{ lineHeight: 1.3 }}>{p.actor ?? 'System'}</Typography>
                                 <Chip size="small" icon={<Icon sx={{ fontSize: '15px !important', color: `${accent} !important` }} />} label={k.label}
                                   sx={{ height: 22, fontWeight: 700, fontSize: 12, color: accent, bgcolor: alpha(accent, 0.1), border: 'none' }} />
+                                {/* how it was done (#29); a General Note's channel is its title */}
+                                {p.type !== 'conversation' && <ChannelChip channel={p.channel} />}
                                 {(p.count ?? 1) > 1 && (
                                   <Chip size="small" variant="outlined" label={`${p.count} updates`} sx={{ height: 20, fontSize: 11 }} />
                                 )}
