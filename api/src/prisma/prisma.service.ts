@@ -1,5 +1,6 @@
 import { applyEventsMigrations } from '../events/events.migrations';
 import { applyBookingMigrations } from '../booking/booking.migrations';
+import { applyOnboardingChecklistMigrations } from '../agency-onboarding/onboarding-checklist.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -3303,6 +3304,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureTargetList();
     // #15 (owner, 2026-12-15): the viewing date on a booking - one nullable column, additive only
     await applyBookingMigrations(this).catch((e) => this.logger.warn(`Booking viewing date NOT ready: ${String(e).slice(0, 200)}`));
+    // Onboarding checklist topics (owner, 2026-12-15, #44): additive, seeded from the fixed list; the page uses that list until this has run.
+    await applyOnboardingChecklistMigrations(this, this.logger).catch((e) => this.logger.warn(`Onboarding checklist topics NOT ready: ${(e as Error).message}`));
   }
 
   /**

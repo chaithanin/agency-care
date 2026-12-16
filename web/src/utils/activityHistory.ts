@@ -124,7 +124,8 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/agency-care\/promotion/, label: 'Agency promotions', entities: ['agency_promotion', 'promotion_template'] },
   { re: /^\/agency-scores(?:\/|$)/, label: 'Agency scores', entities: ['agency_score'] },
   { re: /^\/agency-acquisition(?:\/|$)/, label: 'Acquisition', entities: ['agency_lead'] },
-  { re: /^\/onboarding(?:\/|$)/, label: 'Onboarding', entities: ['agency_onboarding'] },
+  // the onboardings, and the checklist topics managers keep (2026-12-15)
+  { re: /^\/onboarding(?:\/|$)/, label: 'Onboarding', entities: ['agency_onboarding', 'onboarding_checklist'] },
   { re: /^\/assignments(?:\/|$)/, label: 'Assignments', entities: ['agency', 'assignment_plan'] },
   { re: /^\/(?:assignment-planner|auto-assign|quick-assign)(?:\/|$)/, label: 'Assignments', entities: ['agency', 'assignment_plan'] },
   { re: /^\/advertising\/([^/]+)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'], record: ['advertising_request'] },
@@ -265,6 +266,7 @@ export function linkOf(entity: string, id: string | null | undefined, pipeline?:
     case 'agency_transfer': return '/agency-transfers';
     case 'agency_location': return '/agency-location-verification';
     case 'assignment_plan': return '/assignments';
+    case 'onboarding_checklist': return '/onboarding';
     case 'promotion': return '/promotions';
     case 'promotion_template': return '/agency-care/promotion-templates';
     case 'promotion_message': return '/promotion-messages';

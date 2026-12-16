@@ -8,7 +8,9 @@ import SearchIcon from '@mui/icons-material/Search';
 import RocketLaunchIcon from '@mui/icons-material/RocketLaunch';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import { useAuth } from '../../auth/AuthContext';
+import ChecklistTopicsDialog from './ChecklistTopicsDialog';
 import RecordChat from '../RecordChat';
 import StaffName from '../StaffName';
 import { api, errMsg } from '../../api/client';
@@ -47,6 +49,7 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
   const [to, setTo] = useState('');
 
   const [startOpen, setStartOpen] = useState(false);
+  const [topicsOpen, setTopicsOpen] = useState(false);
   const [candidates, setCandidates] = useState<Startable[]>([]);
   const [picked, setPicked] = useState<Startable | null>(null);
   const [starting, setStarting] = useState(false);
@@ -102,10 +105,17 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
             Track every agency from first meeting to full partnership
           </Typography>
         </Box>
+        {/* managers keep the checklist topics (owner, 2026-12-15, #44) */}
+        {data?.can.editChecklist && (
+          <Button variant="outlined" startIcon={<TuneRoundedIcon />} onClick={() => setTopicsOpen(true)} sx={{ borderRadius: 999 }}>
+            Checklist topics
+          </Button>
+        )}
         {data?.can.reassign && (
           <Button variant="contained" onClick={openStart} sx={{ borderRadius: 999 }}>Start Onboarding</Button>
         )}
       </Stack>
+      <ChecklistTopicsDialog open={topicsOpen} onClose={(changed) => { setTopicsOpen(false); if (changed) refresh(); }} />
 
       <Grid container spacing={1.5} mb={2}>
         {STAT_CARDS.map((s) => (

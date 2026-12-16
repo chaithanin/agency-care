@@ -15,10 +15,13 @@ import {
   needsAutoStart, sellerFor, skipStillApplies, transferredOnboardingSeller, unlinkedAutoTaskIds,
 } from './onboarding-auto.rules';
 import {
-  AGREEMENT_STAGES, AgreementStage, BANK_ACCOUNT_TYPES, CHECKLIST_ITEMS, CHECKLIST_KEYS,
+  AGREEMENT_STAGES, AgreementStage, BANK_ACCOUNT_TYPES, ChecklistItem,
   DOC_KEYS, ONBOARDING_DOCS, ONBOARDING_PHASES, MandatorySummary, OnboardingStatus,
   buildMandatory, computeStatus, currentPhase,
 } from './onboarding-catalogue';
+import { activeTopics, type ChecklistTopicRow } from './onboarding-checklist.rules';
+import { agencyChatLinks } from './onboarding-agency.rules';
+import { visible } from '../inbox/inbox.rules';
 import {
   OnboardingActor, assertCan, can, capabilities, resolveOnboardingRole,
 } from './onboarding-permissions';
@@ -334,15 +337,16 @@ export class AgencyOnboardingService {
   /** Phase and progress of some onboardings, worked out as the list works them out. */
   private async progressFor(rows: { agencyId: string; checklist: Prisma.JsonValue; completedAt: Date | null; employeeId: string | null }[]) {
     const ids = rows.map((r) => r.agencyId);
-    const [agencies, docs, banks] = await Promise.all([
+    const [agencies, docs, banks, topics] = await Promise.all([
       this.prisma.agency.findMany({ where: { id: { in: ids } }, select: SUMMARY_AGENCY }),
       this.prisma.agencyOnboardingDocument.findMany({ where: { agencyId: { in: ids } }, select: { agencyId: true, docKey: true, status: true } }),
       this.prisma.agencyOnboardingBank.findMany({ where: { agencyId: { in: ids } }, select: { agencyId: true, accountType: true, accountNumber: true } }),
+      this.checklistTopics(),
     ]);
     return rows.flatMap((r) => {
       const agency = agencies.find((a) => a.id === r.agencyId);
       if (!agency) return [];
-      const summary = this.summaryOf(agency as never, docs.filter((d) => d.agencyId === r.agencyId), banks.find((b) => b.agencyId === r.agencyId) ?? null, this.checklistOf(r));
+      const summary = this.summaryOf(agency as never, docs.filter((d) => d.agencyId === r.agencyId), banks.find((b) => b.agencyId === r.agencyId) ?? null, this.checklistOf(r), topics);
       const phase = r.completedAt ? 7 : currentPhase(summary);
       return [{
         agencyId: r.agencyId, employeeId: r.employeeId, phase, phaseName: ONBOARDING_PHASES.find((p) => p.no === phase)?.name ?? '',
@@ -364,10 +368,27 @@ export class AgencyOnboardingService {
         officeType: true, province: true, zone: true, address: true, latitude: true, longitude: true,
         locationLink: true, photos: true, numSalesAgents: true, existingRelationship: true,
         facebook: true, instagram: true, tiktok: true, linkedin: true, otherSocial: true, youtube: true,
+        // the agency's group chat, one of its chats the page links to (2026-12-15, #44)
+        groupChatLink: true,
       },
     });
     if (!agency) throw new NotFoundException('Agency not found');
     return agency;
+  }
+
+  /**
+   * The agency's chats in the Inbox, for the page's link to them (owner, 2026-12-15, #44: "a link to its
+   * chats"). Only what a link needs - the channel, the name, when it last moved and where it opens. Who
+   * may READ a chat is still the Inbox's own question (inbox-space.service.ts), asked when it opens; the
+   * caller has already been asked whether they may see this agency (`assertSees`).
+   */
+  async chats(agencyId: string) {
+    const rows = await extra(() => this.prisma.inboxConversation.findMany({
+      where: { AND: [visible(), { agencyId }] },
+      select: { id: true, channel: true, name: true, contactType: true, lastAt: true, groupKind: true },
+      orderBy: { lastAt: 'desc' }, take: 10,
+    }), [] as { id: string; channel: string; name: string | null; contactType: string; lastAt: Date; groupKind: string | null }[]);
+    return { inbox: agencyChatLinks(rows) };
   }
 
   private async loadParts(agencyId: string) {
@@ -384,17 +405,30 @@ export class AgencyOnboardingService {
     return ((row?.checklist ?? {}) as unknown as ChecklistMap) || {};
   }
 
+  /**
+   * The checklist topics as managers keep them (owner, 2026-12-15, #44), read once per request. The
+   * ticks on an onboarding are stored by topic key and are matched to these rows as they are; while the
+   * table is not there yet (or a test double has no such model) this is the fixed list.
+   */
+  async checklistTopics(): Promise<ChecklistItem[]> {
+    const rows = await extra(() => this.prisma.onboardingChecklistTopic.findMany({
+      select: { id: true, key: true, label: true, phase: true, section: true, mandatory: true, sortOrder: true, retiredAt: true },
+    }), [] as ChecklistTopicRow[]);
+    return activeTopics(rows);
+  }
+
   private summaryOf(
     agency: Awaited<ReturnType<AgencyOnboardingService['loadAgency']>>,
     docs: { docKey: string; status: string }[],
     bank: { accountType: string | null; accountNumber: string | null } | null,
     checklist: ChecklistMap,
+    topics: ChecklistItem[],
   ): MandatorySummary {
     const docStatus: Record<string, string> = {};
     for (const d of docs) docStatus[d.docKey] = d.status;
     const done: Record<string, boolean> = {};
     for (const [k, v] of Object.entries(checklist)) done[k] = !!v?.done;
-    return buildMandatory({ agency, docStatus, bank, checklist: done });
+    return buildMandatory({ agency, docStatus, bank, checklist: done, topics });
   }
 
   /** สร้างแถว onboarding ถ้ายังไม่มี — เรียกก่อนทุกการเขียน */
@@ -434,7 +468,7 @@ export class AgencyOnboardingService {
       ...rows.flatMap((r) => (r.participants ?? []).map((p) => p.employeeId)),
     ];
 
-    const [agencies, emps, docs, banks, lastMap] = await Promise.all([
+    const [agencies, emps, docs, banks, lastMap, topics] = await Promise.all([
       this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: SUMMARY_AGENCY }),
       this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }),
       this.prisma.agencyOnboardingDocument.findMany({
@@ -444,6 +478,7 @@ export class AgencyOnboardingService {
         where: { agencyId: { in: agencyIds } }, select: { agencyId: true, accountType: true, accountNumber: true },
       }),
       this.lastProgressAt(agencyIds),
+      this.checklistTopics(),
     ]);
     const people = await this.peopleOf(rows);
 
@@ -458,7 +493,7 @@ export class AgencyOnboardingService {
       const agency = aMap.get(r.agencyId);
       if (!agency) return [];
       const summary = this.summaryOf(
-        agency as never, dMap.get(r.agencyId) ?? [], bMap.get(r.agencyId) ?? null, this.checklistOf(r),
+        agency as never, dMap.get(r.agencyId) ?? [], bMap.get(r.agencyId) ?? null, this.checklistOf(r), topics,
       );
       const status = computeStatus(r.completedAt, lastMap.get(r.agencyId) ?? null, now);
       const phase = r.completedAt ? 7 : currentPhase(summary);
@@ -557,7 +592,8 @@ export class AgencyOnboardingService {
     const agency = await this.loadAgency(agencyId);
     const { row, docs, bank, agreement } = await this.loadParts(agencyId);
     const checklist = this.checklistOf(row);
-    const summary = this.summaryOf(agency, docs, bank, checklist);
+    const topics = await this.checklistTopics();
+    const summary = this.summaryOf(agency, docs, bank, checklist, topics);
     const lastMap = await this.lastProgressAt([agencyId]);
     const status: OnboardingStatus = computeStatus(row?.completedAt, lastMap.get(agencyId) ?? null);
     const seller = row?.employeeId
@@ -608,7 +644,8 @@ export class AgencyOnboardingService {
           }).catch(() => [])
         : [],
       data: (row?.data ?? {}) as Record<string, unknown>,
-      checklist: CHECKLIST_ITEMS.map((it) => ({
+      // the topics as managers keep them; a tick is found by the topic's key, which never changes
+      checklist: topics.map((it) => ({
         ...it,
         done: !!checklist[it.key]?.done,
         doneAt: checklist[it.key]?.at ?? null,
@@ -884,7 +921,7 @@ export class AgencyOnboardingService {
     }
     const agency = await this.loadAgency(agencyId);
     const { docs, bank } = await this.loadParts(agencyId);
-    const summary = this.summaryOf(agency, docs, bank, this.checklistOf(row));
+    const summary = this.summaryOf(agency, docs, bank, this.checklistOf(row), await this.checklistTopics());
     const seller = row.employeeId as string;
     const people = planPeople(seller, (row.participants ?? []).map((p) => p.employeeId));
     const data = {
@@ -1059,10 +1096,13 @@ export class AgencyOnboardingService {
     return this.refreshed(actor, agencyId);
   }
 
-  /** ติ๊ก/ปลดติ๊ก checklist — หนึ่งในสองเหตุการณ์ที่รีเซ็ตตัวนับ Waiting Agency */
+  /**
+   * ติ๊ก/ปลดติ๊ก checklist — หนึ่งในสองเหตุการณ์ที่รีเซ็ตตัวนับ Waiting Agency
+   * Only a topic in use can be ticked: a retired one is off the page, and its old tick stays as it was.
+   */
   async toggleChecklist(actor: OnboardingActor, agencyId: string, key: string, done: boolean) {
-    if (!CHECKLIST_KEYS.has(key)) throw new BadRequestException('Unknown checklist item');
-    const item = CHECKLIST_ITEMS.find((i) => i.key === key)!;
+    const item = (await this.checklistTopics()).find((i) => i.key === key);
+    if (!item) throw new BadRequestException('Unknown checklist item');
     assertCan(actor, capForPhase(item.phase), `change Phase ${item.phase} items`);
 
     const row = await this.ensureRow(agencyId, actor);
@@ -1301,7 +1341,7 @@ export class AgencyOnboardingService {
 
     const agency = await this.loadAgency(agencyId);
     const { docs, bank } = await this.loadParts(agencyId);
-    const summary = this.summaryOf(agency, docs, bank, this.checklistOf(row));
+    const summary = this.summaryOf(agency, docs, bank, this.checklistOf(row), await this.checklistTopics());
     if (summary.outstanding.length) {
       throw new BadRequestException(
         `${summary.outstanding.length} mandatory item(s) still outstanding: ` +
