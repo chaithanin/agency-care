@@ -54,7 +54,8 @@ describe('Calls: each seller under their face', () => {
 
   it('the report sends them, counted from the same plans and groups as the figures', () => {
     const svc = API('manager-report', 'manager-report.service.ts');
-    expect(svc).toMatch(/bySeller: callsBySeller\(/);
+    // since 2026-12-15 (#9) wrapped with each seller's other work: test/manager-report/seller-calls-work.spec.ts
+    expect(svc).toMatch(/bySeller: withSellerWork\(\s*callsBySeller\(/);
     expect(svc).toMatch(/done: callsDone\.map/);
     expect(svc).toMatch(/planned: plannedIn\('call'\)\.map/);
   });

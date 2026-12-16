@@ -117,10 +117,14 @@ describe('scheduling.service.ts uses the right pair for each kind of column', ()
   });
 
   it('every timestamp column is bounded by the instant pair', () => {
-    // agency.createdAt in two places (newAgencyStatus and the seller leaderboard)
+    // agency.createdAt in two places: newAgencyStatus here, and the seller leaderboard, whose `where`
+    // moved to seller-performance.rules.ts on 2026-12-15 (#47) so its figure and its records share it
     const created = code.match(/createdAt: \{ gte[^}]*\}/g) ?? [];
-    expect(created).toHaveLength(2);
+    expect(created).toHaveLength(1);
     for (const m of created) expect(m).toContain('instantGte');
+    const rules = readFileSync(repo('src', 'scheduling', 'seller-performance.rules.ts'), 'utf8');
+    expect(rules).toContain('createdAt: { gte: w.instantGte, lt: w.instantLt }');
+    expect(code).toContain('where: where.added');
     // officeVisit.visitAt / updatedAt in myDay
     expect(code).toContain('visitAt: rangeInstants');
     expect(code).toContain('updatedAt: rangeInstants');

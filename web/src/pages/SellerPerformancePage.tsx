@@ -15,8 +15,13 @@ import {
   TextField,
   Button,
   MenuItem,
+  Autocomplete,
+  Link,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
+import DrillDown from '../components/DrillDown';
+import SellerPerformanceRecords, { type CoverageSlice, type SellerFigure, type SellerRecordsOpen } from '../components/SellerPerformanceRecords';
+import { businessToday } from '../utils/today';
 import { PdfExportButton } from '../utils/pdf';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { useT } from '../i18n';
@@ -66,7 +71,13 @@ interface Perf {
   pipeline: { pass: number; partial: number; none: number; total: number };
   week: WeekDay[];
   leaderboard: LbRow[];
+  /** The days the figures counted: the range asked for, or the month (2026-12-15, #47). */
+  range?: { from: string; to: string };
+  /** The agency every figure is narrowed to, when one was searched for. */
+  agency?: { id: string; code: string; name: string } | null;
 }
+/** An agency of the register, as `/agencies/picker` gives it. */
+type AgencyOption = { id: string; code: string; name: string };
 
 const initials = (n: string) => n.slice(0, 2).toUpperCase();
 const statusColor: Record<string, string> = { done: '#1C7A62', plan: '#E8C77E', miss: '#B0593E' };
@@ -99,15 +110,29 @@ const STAGE_COLOR: Record<string, string> = {
   no_stage: '#CCCCCC', other: '#BDBDBD',
 };
 
-function Kpi({ value, sub, label, color }: { value: number | string; sub?: string; label: string; color?: string }) {
+function Kpi({ value, sub, label, color, onClick }: { value: number | string; sub?: string; label: string; color?: string; onClick?: () => void }) {
+  // a figure with records behind it opens them (2026-12-15, #47); the others stay plain
   return (
-    <Paper sx={{ p: 1.5, textAlign: 'center', height: '100%' }}>
-      <Typography variant="h5" fontWeight={700} color={color}>
-        {value}
-        {sub && <Typography component="span" variant="body2" color="text.secondary">/{sub}</Typography>}
-      </Typography>
-      <Typography variant="caption" color="text.secondary">{label}</Typography>
-    </Paper>
+    <DrillDown onClick={onClick} label={onClick ? `Open ${label}` : undefined}>
+      <Paper sx={{ p: 1.5, textAlign: 'center', height: '100%' }}>
+        <Typography variant="h5" fontWeight={700} color={color}>
+          {value}
+          {sub && <Typography component="span" variant="body2" color="text.secondary">/{sub}</Typography>}
+        </Typography>
+        <Typography variant="caption" color="text.secondary">{label}</Typography>
+      </Paper>
+    </DrillDown>
+  );
+}
+
+/** A number of the tables that opens its records; a zero has none to open. */
+function Num({ n, label, onClick, bold }: { n: number; label: string; onClick: () => void; bold?: boolean }) {
+  if (!n) return <>{n}</>;
+  return (
+    <Link component="button" type="button" underline="hover" aria-label={`Open ${label}`} onClick={onClick}
+      sx={{ fontWeight: bold ? 700 : 500, fontSize: 'inherit', minWidth: 24, textAlign: 'right' }}>
+      {n}
+    </Link>
   );
 }
 
@@ -122,6 +147,12 @@ export default function SellerPerformancePage() {
   // Several sellers compared at once (owner, 2026-10-02) - the most repeated ask in management's
   // document, on a page that could only ever show one. Picking none leaves the page as it was.
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  // One agency every figure is narrowed to (2026-12-15, #47: "a search by agency"), and the records
+  // behind a figure, when one is clicked (#46 / #47).
+  const [agency, setAgency] = useState<AgencyOption | null>(null);
+  const [agencyQ, setAgencyQ] = useState('');
+  const [agencyOptions, setAgencyOptions] = useState<AgencyOption[]>([]);
+  const [records, setRecords] = useState<SellerRecordsOpen | null>(null);
 
   const [insight, setInsight] = useState<SellerInsight | null>(null);
   const [error, setError] = useState('');
@@ -133,18 +164,36 @@ export default function SellerPerformancePage() {
     try {
       const params: Record<string, string> = {};
       if (id) params.employeeId = id;
-      // Each side goes independently, because the server defaults the other one (from ?? first of
-      // month, to ?? today). Requiring both meant picking only a start date lit the "filters
-      // active" badge and sent nothing, so the badge said one thing and the figures another.
+      // Each side goes as soon as it is picked: requiring both meant picking only a start date lit
+      // the "filters active" badge and sent nothing, so the badge said one thing and the figures
+      // another.
       if (startDate) params.from = startDate;
       if (endDate) params.to = endDate;
+      // This route counts a range only when it has both ends, and the whole month otherwise
+      // (scheduling.service.ts `ym`), so a lone date used to show the month (2026-12-15, #47). The
+      // missing end is filled here: a start alone runs to today, an end alone starts on the 1st of
+      // its month. The page then says which days it counted (`range`).
+      const today = businessToday();
+      if (startDate && !endDate) params.to = startDate > today ? startDate : today;
+      if (endDate && !startDate) params.from = `${endDate.slice(0, 7)}-01`;
+      if (agency) params.agencyId = agency.id;
       if (compareIds.length) params.employeeIds = compareIds.join(',');
       const r = await api.get('/scheduling/seller-performance', { params });
       setData(r.data);
     } catch (e) {
       setError(errMsg(e));
     }
-  }, [startDate, endDate, compareIds]);
+  }, [startDate, endDate, compareIds, agency]);
+
+  // the agency search reads the register as it is typed, a moment after the last key
+  useEffect(() => {
+    const t = setTimeout(() => {
+      api.get<{ items: AgencyOption[] }>('/agencies/picker', { params: { q: agencyQ.trim() || undefined } })
+        .then((r) => setAgencyOptions(r.data.items ?? []))
+        .catch(() => setAgencyOptions([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [agencyQ]);
 
   useEffect(() => {
     load(selId);
@@ -196,17 +245,29 @@ export default function SellerPerformancePage() {
 
   const hasActiveFilters = searchQuery.trim() !== '' || startDate !== '' || endDate !== '';
 
+  // the agency search is a filter too, for the Clear button
+  const filtersOn = hasActiveFilters || !!agency;
+
   const handleResetFilters = () => {
     setSearchQuery('');
     setStartDate('');
     setEndDate('');
+    setAgency(null);
+    setAgencyQ('');
   };
+
+  /** The records behind one figure of one seller. */
+  const openRecords = (employeeId: string, name: string, figure: SellerFigure, label: string, count: number, bucket?: CoverageSlice) =>
+    setRecords({ employeeId, name, figure, label, count, ...(bucket ? { bucket } : {}) });
 
   if (error && !data) return <LoadError what="seller performance" error={error} onRetry={() => load(selId)} />;
   if (!data) return <CardSkeleton count={4} height={90} />;
   if (!data.selected) return <EmptyState title="No salespeople yet" message={t('sp.noSeller')} />;
 
   const { kpis, pipeline } = data;
+  const sel = data.selected;
+  // a chosen range is not "this month": the labels say so when one is set
+  const ranged = startDate !== '' || endDate !== '';
   const pp = pipeline.total || 1;
   const donut = `conic-gradient(#1C7A62 0 ${(pipeline.pass / pp) * 100}%, #E8C77E ${(pipeline.pass / pp) * 100}% ${((pipeline.pass + pipeline.partial) / pp) * 100}%, #E0E0E0 ${((pipeline.pass + pipeline.partial) / pp) * 100}% 100%)`;
 
@@ -254,19 +315,31 @@ export default function SellerPerformancePage() {
         })}
       </Stack>
 
+      {/* the days and the agency every figure below counted (2026-12-15, #47) */}
+      {data.range && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }} role="status">
+          Counted {data.range.from === data.range.to ? `on ${formatDate(data.range.from)}` : `from ${formatDate(data.range.from)} to ${formatDate(data.range.to)}`}
+          {data.agency ? `, for ${data.agency.name}${data.agency.code ? ` (${data.agency.code})` : ''} only` : ''}. Press a figure to see the records behind it.
+        </Typography>
+      )}
+
       {/* KPI row */}
       <Grid container spacing={1.5} mb={2}>
         <Grid item xs={6} md={3}>
-          <Kpi value={kpis.visitsDone} sub={String(kpis.visitTarget)} label={t('my.visitMonth')} color="primary.main" />
+          <Kpi value={kpis.visitsDone} sub={String(kpis.visitTarget)} label={ranged ? 'Visits done' : t('my.visitMonth')} color="primary.main"
+            onClick={kpis.visitsDone ? () => openRecords(sel.id, sel.name, 'visits', 'Visits done', kpis.visitsDone) : undefined} />
         </Grid>
         <Grid item xs={6} md={3}>
-          <Kpi value={`${kpis.completionPct}%`} label={t('sp.onTarget')} color={kpis.completionPct >= 80 ? 'success.main' : 'warning.main'} />
+          <Kpi value={`${kpis.completionPct}%`} label={t('sp.onTarget')} color={kpis.completionPct >= 80 ? 'success.main' : 'warning.main'}
+            onClick={kpis.visitsDone ? () => openRecords(sel.id, sel.name, 'visits', `Visits done, of ${kpis.visitTarget} expected`, kpis.visitsDone) : undefined} />
         </Grid>
         <Grid item xs={6} md={3}>
-          <Kpi value={kpis.agencies} label={t('my.agencyDuty')} />
+          <Kpi value={kpis.agencies} label={t('my.agencyDuty')}
+            onClick={kpis.agencies ? () => openRecords(sel.id, sel.name, 'agencies', 'Agencies assigned', kpis.agencies) : undefined} />
         </Grid>
         <Grid item xs={6} md={3}>
-          <Kpi value={kpis.newAgencies} sub={String(kpis.newAgencyTarget)} label={t('sp.newAgency')} color={kpis.newAgencies >= kpis.newAgencyTarget ? 'success.main' : 'warning.main'} />
+          <Kpi value={kpis.newAgencies} sub={String(kpis.newAgencyTarget)} label={t('sp.newAgency')} color={kpis.newAgencies >= kpis.newAgencyTarget ? 'success.main' : 'warning.main'}
+            onClick={kpis.newAgencies ? () => openRecords(sel.id, sel.name, 'new_agencies', 'New agencies added', kpis.newAgencies) : undefined} />
         </Grid>
       </Grid>
 
@@ -398,7 +471,7 @@ export default function SellerPerformancePage() {
         <Grid item xs={12} md={4}>
           <Paper sx={{ p: 2, height: '100%' }}>
             <Typography variant="subtitle1" fontWeight={700} mb={1.5}>
-              {t('sp.coverage')}
+              {ranged ? 'Agency Coverage' : t('sp.coverage')}
             </Typography>
             <Stack direction="row" alignItems="center" spacing={2}>
               <Box sx={{ width: 96, height: 96, borderRadius: '50%', background: donut, position: 'relative', flexShrink: 0, display: 'grid', placeItems: 'center' }}>
@@ -407,11 +480,14 @@ export default function SellerPerformancePage() {
                 </Box>
               </Box>
               <Stack spacing={0.5} flexGrow={1}>
-                {[['#1C7A62', t('sp.coverPass'), pipeline.pass], ['#E8C77E', t('sp.coverPartial'), pipeline.partial], ['#E0E0E0', t('sp.coverNone'), pipeline.none]].map(([c, l, v]) => (
-                  <Stack key={l as string} direction="row" alignItems="center" spacing={1}>
-                    <Box sx={{ width: 11, height: 11, borderRadius: 0.5, bgcolor: c as string }} />
-                    <Typography variant="caption" flexGrow={1}>{l as string}</Typography>
-                    <Typography variant="caption" fontWeight={700}>{v as number}</Typography>
+                {([['#1C7A62', t('sp.coverPass'), pipeline.pass, 'pass'], ['#E8C77E', t('sp.coverPartial'), pipeline.partial, 'partial'], ['#E0E0E0', t('sp.coverNone'), pipeline.none, 'none']] as const).map(([c, l, v, slice]) => (
+                  <Stack key={slice} direction="row" alignItems="center" spacing={1}>
+                    <Box sx={{ width: 11, height: 11, borderRadius: 0.5, bgcolor: c }} />
+                    <Typography variant="caption" flexGrow={1}>{l}</Typography>
+                    {/* each slice opens its agencies, with the visits each had (2026-12-15, #47) */}
+                    <Typography variant="caption" fontWeight={700}>
+                      <Num n={v} bold label={`${l} agencies of ${sel.name}`} onClick={() => openRecords(sel.id, sel.name, 'coverage', l, v, slice)} />
+                    </Typography>
                   </Stack>
                 ))}
               </Stack>
@@ -428,7 +504,7 @@ export default function SellerPerformancePage() {
               {t('sp.leaderboard')}
             </Typography>
             <Stack direction="row" spacing={1}>
-              {hasActiveFilters && (
+              {filtersOn && (
                 <Button
                   size="small"
                   variant="outlined"
@@ -452,6 +528,8 @@ export default function SellerPerformancePage() {
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
               InputLabelProps={{ shrink: true }}
+              inputProps={{ max: endDate || undefined }}
+              helperText={startDate && !endDate ? 'To today' : undefined}
               sx={{ minWidth: 150 }}
             />
             <TextField
@@ -461,7 +539,23 @@ export default function SellerPerformancePage() {
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
               InputLabelProps={{ shrink: true }}
+              inputProps={{ min: startDate || undefined }}
+              helperText={endDate && !startDate ? 'From the 1st of its month' : undefined}
               sx={{ minWidth: 150 }}
+            />
+            {/* every figure of the page for one agency (2026-12-15, #47) */}
+            <Autocomplete
+              size="small"
+              options={agencyOptions}
+              value={agency}
+              onChange={(_, v) => setAgency(v)}
+              inputValue={agencyQ}
+              onInputChange={(_, v, reason) => { if (reason !== 'reset') setAgencyQ(v); }}
+              filterOptions={(x) => x}
+              getOptionLabel={(o) => `${o.name} (${o.code})`}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              sx={{ minWidth: 240 }}
+              renderInput={(p) => <TextField {...p} label="Agency" placeholder="All agencies" />}
             />
             {/*
               Compare several sellers (owner, 2026-10-02). Picking nobody leaves this page exactly as
@@ -525,15 +619,21 @@ export default function SellerPerformancePage() {
                   {data.compare!.map((c) => (
                     <TableRow key={c.employeeId} hover>
                       <TableCell><PersonChip name={c.name} sub={c.code} photoUrl={c.photoUrl} bold /></TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 700 }}>{c.visitsDone}</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 700 }}>
+                        <Num n={c.visitsDone} bold label={`visits done by ${c.name}`} onClick={() => openRecords(c.employeeId, c.name, 'visits', 'Visits done', c.visitsDone)} />
+                      </TableCell>
                       <TableCell align="right">{c.visitTarget}</TableCell>
                       <TableCell align="right">
                         <Chip size="small" variant="outlined"
                           color={c.completionPct >= 100 ? 'success' : c.completionPct >= 50 ? 'warning' : 'default'}
                           label={`${c.completionPct}%`} />
                       </TableCell>
-                      <TableCell align="right">{c.agencies}</TableCell>
-                      <TableCell align="right">{c.newAgencies}</TableCell>
+                      <TableCell align="right">
+                        <Num n={c.agencies} label={`agencies of ${c.name}`} onClick={() => openRecords(c.employeeId, c.name, 'agencies', 'Agencies assigned', c.agencies)} />
+                      </TableCell>
+                      <TableCell align="right">
+                        <Num n={c.newAgencies} label={`new agencies of ${c.name}`} onClick={() => openRecords(c.employeeId, c.name, 'new_agencies', 'New agencies added', c.newAgencies)} />
+                      </TableCell>
                       <TableCell align="right">{c.newAgencyTarget}</TableCell>
                     </TableRow>
                   ))}
@@ -565,20 +665,31 @@ export default function SellerPerformancePage() {
                 <TableRow key={r.employeeId} sx={{ bgcolor: r.me ? 'primary.50' : undefined }}>
                   <TableCell sx={{ fontWeight: 700, color: 'primary.main' }}>{r.rank}</TableCell>
                   <TableCell>
-                    <Stack direction="row" alignItems="center" spacing={1}>
+                    {/* the name shows that seller's own figures above (2026-12-15, #46) */}
+                    <Stack direction="row" alignItems="center" spacing={1} component="button" type="button"
+                      aria-label={`Show the figures of ${r.name}`}
+                      onClick={() => { setSelId(r.employeeId); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                      sx={{ border: 0, p: 0, bgcolor: 'transparent', font: 'inherit', color: 'inherit', cursor: 'pointer', textAlign: 'left', '&:hover span': { textDecoration: 'underline' } }}>
                       <Avatar src={(r as any).user?.photoUrl || undefined} sx={{ width: 24, height: 24, fontSize: 11 }}>{initials(r.name)}</Avatar>
                       <span>{r.name}{r.me ? ` (${t('sp.you')})` : ''}</span>
                     </Stack>
                   </TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700 }}>{r.visitsDone}</TableCell>
-                  <TableCell align="right">{r.agencies}</TableCell>
-                  <TableCell align="right">{r.newAgencies}</TableCell>
+                  {/* and each number opens the records it counts (#46) */}
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>
+                    <Num n={r.visitsDone} bold label={`visits done by ${r.name}`} onClick={() => openRecords(r.employeeId, r.name, 'visits', 'Visits done', r.visitsDone)} />
+                  </TableCell>
+                  <TableCell align="right">
+                    <Num n={r.agencies} label={`agencies of ${r.name}`} onClick={() => openRecords(r.employeeId, r.name, 'agencies', 'Agencies assigned', r.agencies)} />
+                  </TableCell>
+                  <TableCell align="right">
+                    <Num n={r.newAgencies} label={`new agencies of ${r.name}`} onClick={() => openRecords(r.employeeId, r.name, 'new_agencies', 'New agencies added', r.newAgencies)} />
+                  </TableCell>
                 </TableRow>
               ))
             ) : (
               <TableRow>
                 <TableCell colSpan={5} sx={{ p: 0 }}>
-                  {hasActiveFilters
+                  {filtersOn
                     ? <EmptyState title="No matching sellers" message="Try a different name, or clear the filters." />
                     : <EmptyState title="No leaderboard data yet" message="Rankings appear once sellers complete visits this month." />}
                 </TableCell>
@@ -588,6 +699,10 @@ export default function SellerPerformancePage() {
         </Table>
         </Box>
       </Paper>
+      {records && (
+        <SellerPerformanceRecords open={records} from={data.range?.from} to={data.range?.to} agencyId={data.agency?.id}
+          onClose={() => setRecords(null)} />
+      )}
     </Box>
   );
 }
