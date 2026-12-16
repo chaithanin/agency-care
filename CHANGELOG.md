@@ -5,6 +5,12 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — A photo whose file is gone says so
+
+- Opening a lead's photo evidence could answer with a server error (seen on production on 16 Dec 2026, and since 25 Nov). The file was saved on the server's own disk while the private bucket was missing from the settings, and was lost at the next restart. Those files cannot be brought back; new ones have gone to the private bucket since that was fixed.
+- The server now answers 404 with a reason, for every page that serves a private file (`StorageService.getPrivate`). A wrong bucket, a refused access or a fault at Google is still an error.
+- The tile says "File not found" instead of "unavailable" or "Open file", and the viewer says to upload the photo again. A photo the person may not see says "No access", and one that only failed to load says "Not loaded". No schema change.
+
 ## Unreleased — A stray WebSocket request no longer stops the service
 
 - On 16 Dec 2026, 12:22-12:25, production answered "Rate exceeded." to everyone. The instance was running, but Cloud Run had stopped sending it requests. The same happened for about a minute on 26 Nov.

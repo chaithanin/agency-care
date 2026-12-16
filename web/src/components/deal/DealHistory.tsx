@@ -84,7 +84,7 @@ function PrivatePhoto({ recordId }: { recordId: string }) {
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="lg">
         <Box sx={{ position: 'relative', bgcolor: 'background.paper' }}>
           <IconButton aria-label="Close" onClick={() => setOpen(false)} sx={{ position: 'absolute', top: 4, right: 4, zIndex: 1, bgcolor: 'rgba(0,0,0,0.4)', color: '#fff' }}><CloseRoundedIcon /></IconButton>
-          {open && <AuthPhoto recordId={recordId} style={{ objectFit: 'contain', maxWidth: '90vw', maxHeight: '85vh', width: 'auto', height: 'auto', cursor: 'default' }} />}
+          {open && <AuthPhoto large recordId={recordId} style={{ objectFit: 'contain', maxWidth: '90vw', maxHeight: '85vh', width: 'auto', height: 'auto', cursor: 'default' }} />}
         </Box>
       </Dialog>
     </>
