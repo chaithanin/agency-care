@@ -185,6 +185,23 @@ describe('Meeting Log — sources', () => {
     expect(out).toMatchObject({ total: 5, capped: false, withNextAction: 3 });
   });
 
+  // owner, 2026-12-15 (26): each row opens its agency, so it carries the agency's id
+  it("carries each source's own agency id, and null where the record has none", async () => {
+    const { service, db } = svc({
+      appointment: [appt('a1', { agencyId: 'ag1' }), appt('a2')],
+      visitPlan: [plan('p1', { agencyId: 'ag2' })],
+      officeVisit: [office('o1', { agencyId: 'ag1' }), office('o2', { newAgencyName: 'Not yet an agency' })],
+      callHistory: [{ id: 'c1', agencyId: 'ag2', employeeId: null, createdById: null, direction: 'inbound', status: 'completed', contactName: null, startedAt: bkk('2026-11-17T10:30'), createdAt: bkk('2026-11-17T10:31'), durationSec: 60, summary: null, followUp: null }],
+      agency: [{ id: 'ag1', name: 'Sunrise Realty' }, { id: 'ag2', name: 'Blue Bay Agency' }],
+    });
+    const by = Object.fromEntries((await service.list(manager, oneDay)).rows.map((r) => [r.id, r.agencyId]));
+    expect(by).toEqual({
+      'appointment:a1': 'ag1', 'appointment:a2': null, 'visit_plan:p1': 'ag2', 'office_visit:o1': 'ag1', 'office_visit:o2': null, 'call_history:c1': 'ag2',
+    });
+    // asked of the database, not borrowed from somewhere else
+    for (const t of [db.appointment, db.visitPlan]) expect(t.findMany.mock.calls[0][0].select.agencyId).toBe(true);
+  });
+
   // "Done" is made since 2026-12-08: checked in, recorded or reported, before the last step is saved.
   it('lists a plan that was made but whose last step is still open', async () => {
     const { service } = svc({ visitPlan: [plan('p1', { status: 'pending' })] });

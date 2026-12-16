@@ -11,6 +11,7 @@ import LoadError from '../../components/LoadError';
 import MgmtResults from './MgmtResults';
 import { useMgmtSearch } from './MgmtSearchBar';
 import TaskCard, { Face } from './TaskCard';
+import TaskQuick from './TaskQuick';
 import { useAuth } from '../../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../../auth/roleAccess';
 
@@ -103,7 +104,7 @@ export default function ManagementDashboard() {
                 {d.urgent.length === 0 && (
                   <Paper sx={{ p: 3 }}><Typography sx={{ fontSize: BIG.body }} color="text.secondary">Nothing urgent right now.</Typography></Paper>
                 )}
-                {d.urgent.map((t) => <TaskCard key={t.id} t={t} action={t.status === 'submitted' ? 'Review' : 'Open'} />)}
+                {d.urgent.map((t) => <TaskCard key={t.id} t={t} action={t.status === 'submitted' ? 'Review' : 'Open'} extra={<TaskQuick t={t} onChanged={load} />} />)}
               </Stack>
             </Grid>
 

@@ -12,7 +12,7 @@ import { onAnyTaskWhere, onTaskWhere, peopleOnTask } from '../task/task-people.r
 import { seenBy } from '../task/task-private.rules';
 import { MGMT_TASKS, ManagementService } from './management.service';
 import { TaskExtrasService } from './task-extras.service';
-import { QuickViewer, quickMoves, workersOf } from './task-quick.rules';
+import { QuickTask, QuickViewer, filesManagerOf, mayAttach, quickMoves, workersOf } from './task-quick.rules';
 import {
   BoardTask, PIPELINE, REPORT_BOXES, boardOrder, columnOf, dueWhere, filterWhere, firstDueDay, inDays, inFilter, isBoardFilter, likeWord, namedPeople, taskWordWhere,
 } from './task-board.rules';
@@ -61,11 +61,34 @@ const count = (v: string | undefined, fallback: number, max: number) => {
   return Number.isFinite(n) && n > 0 ? Math.min(n, max) : fallback;
 };
 const isManager = (user: RequestUser) => ['manager', 'super_admin', 'admin'].includes(user.role ?? user.activeRole ?? '');
+const viewerOf = (user: RequestUser, manager: boolean, employeeId: string | null): QuickViewer => ({
+  manager, employeeId, userId: user.id, filesManager: filesManagerOf(user),
+});
+/**
+ * The columns the buttons are decided from (task-quick.rules.ts, task-edit.rules.ts). `type` too: an
+ * auto-made task with a Management tag is not run through the report flow (task-edit.rules `managedIn`).
+ */
+const QUICK_SELECT = {
+  id: true, status: true, type: true, assignedToId: true, assigneeIds: true, createdById: true, privateOwnerId: true,
+  tag: true, helpRequestId: true, sourceType: true, sourceId: true, workflowInstanceId: true,
+} as const;
+/** How many rows' Comment is asked of the task page's rule at the same time. */
+const ASKED_AT_ONCE = 8;
 
+type QuickHit = QuickTask & { id: string; privateOwnerId?: string | null };
 type Hit = BoardTask & {
-  assignedToId: string; assigneeIds: string[]; createdById: string | null; privateOwnerId: string | null;
+  assignedToId: string; assigneeIds: string[]; createdById: string | null; privateOwnerId: string | null; type?: string | null;
   tag: string | null; helpRequestId: string | null; sourceType: string | null; sourceId: string | null; workflowInstanceId: string | null;
 };
+
+/** `fn` over the items, at most `n` at a time; the answers in the items' order. */
+async function inTurns<T, R>(items: T[], n: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i]); } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return out;
+}
 
 /**
  * The Management board found by words and days, and shown three ways. Which day a task belongs to,
@@ -90,7 +113,7 @@ export class TaskBoardService {
     const me = manager ? null : await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
     const where: Prisma.TaskWhereInput[] = [MGMT_TASKS, seen];
     if (!manager) where.push(me ? onTaskWhere(me.id) : { id: { in: [] } });
-    return { kind, where, viewer: { manager, employeeId: me?.id ?? null }, among: null };
+    return { kind, where, viewer: viewerOf(user, manager, me?.id ?? null), among: null };
   }
 
   /** The sales team as the person looking may see it: everybody, their team, or themselves. */
@@ -106,7 +129,7 @@ export class TaskBoardService {
     return {
       kind: 'sales', level,
       where: [seen, ids.length ? onAnyTaskWhere(ids) : { id: { in: [] } }],
-      viewer: { manager: isManager(user), employeeId: me }, among: new Set(ids),
+      viewer: viewerOf(user, isManager(user), me), among: new Set(ids),
     };
   }
 
@@ -143,10 +166,7 @@ export class TaskBoardService {
     }
     const found = await this.prisma.task.findMany({
       where: { AND: and },
-      select: {
-        id: true, status: true, dueDate: true, carryCount: true, doneAt: true, createdAt: true, assignedToId: true, assigneeIds: true,
-        createdById: true, privateOwnerId: true, tag: true, helpRequestId: true, sourceType: true, sourceId: true, workflowInstanceId: true,
-      },
+      select: { ...QUICK_SELECT, dueDate: true, carryCount: true, doneAt: true, createdAt: true },
     });
     return {
       found: found.filter((t) => inFilter(t, filter, today) && inDays(firstDueDay(t), { from, to })).sort(boardOrder(today)),
@@ -162,16 +182,43 @@ export class TaskBoardService {
   private async rows(hits: Hit[], scope?: Scope, user?: RequestUser) {
     const rows = await this.extras.add(await this.management.rowsById(hits.map((t) => t.id)));
     if (!scope) return rows;
-    const hit = new Map(hits.map((t) => [t.id, t]));
-    return Promise.all(rows.map(async (r) => {
+    return this.withActions(rows, hits, scope.viewer, scope.kind, user);
+  }
+
+  /**
+   * What this person may press on each row: the quick moves, Comment and Attach. Comment is the task
+   * page's own rule (ManagementService.mayOpen), asked only of the rows they are not on - and on the
+   * board, whose rows are all theirs or a manager's, not at all. Asked a few at a time: a long list
+   * must not take every database connection at once.
+   */
+  private async withActions<R extends { id: string }>(rows: R[], tasks: QuickHit[], viewer: QuickViewer, kind: BoardKind | null, user?: RequestUser) {
+    const hit = new Map(tasks.map((t) => [t.id, t]));
+    return inTurns(rows.filter((r) => hit.has(r.id)), ASKED_AT_ONCE, async (r) => {
       const t = hit.get(r.id)!;
-      const onIt = scope.viewer.manager || (!!scope.viewer.employeeId && workersOf(t).includes(scope.viewer.employeeId));
+      const onIt = viewer.manager || (!!viewer.employeeId && workersOf(t).includes(viewer.employeeId));
       return {
         ...r,
-        quick: quickMoves(t, scope.viewer),
-        canComment: onIt || scope.kind === 'board' || (!!user && await this.management.mayOpen(user, t)),
+        quick: quickMoves(t, viewer),
+        canComment: onIt || kind === 'board' || (!!user && await this.management.mayOpen(user, t)),
+        canAttach: mayAttach(t, viewer),
       };
-    }));
+    });
+  }
+
+  /**
+   * The same buttons on rows another list has already decided this person may see (owner, 2026-12-15:
+   * "task cards on every Management page", 28): Home's urgent tasks, My task plan, Sellers' tasks.
+   * It adds to those rows and never finds a task by itself; a row it cannot read is left as it was.
+   */
+  async quickFor<R extends { id: string }>(user: RequestUser, rows: R[]) {
+    if (!rows.length) return [];
+    const manager = isManager(user);
+    const [tasks, me] = await Promise.all([
+      this.prisma.task.findMany({ where: { id: { in: rows.map((r) => r.id) } }, select: QUICK_SELECT }),
+      this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }),
+    ]);
+    const done = new Map((await this.withActions(rows, tasks, viewerOf(user, manager, me?.id ?? null), null, user)).map((r) => [r.id, r]));
+    return rows.map((r) => done.get(r.id) ?? r);
   }
 
   /** Everybody on these tasks, with how many each has: the faces beside the list, the most work first. */
@@ -249,10 +296,11 @@ export class TaskBoardService {
     };
   }
 
-  /** The first few of a search, and how many there are: Home. */
+  /** The first few of a search, and how many there are: Home. With the same buttons as the board's list. */
   async found(user: RequestUser, q: Pick<BoardQuery, 'q' | 'from' | 'to'>, staff: StaffEntry[], take: number) {
-    const { found: hits } = await this.hits(q, (await this.scope(user, 'board')).where, bangkokToday(), staff);
-    return { total: hits.length, rows: await this.rows(hits.slice(0, take)) };
+    const scope = await this.scope(user, 'board');
+    const { found: hits } = await this.hits(q, scope.where, bangkokToday(), staff);
+    return { total: hits.length, rows: await this.rows(hits.slice(0, take), scope, user) };
   }
 
   /**

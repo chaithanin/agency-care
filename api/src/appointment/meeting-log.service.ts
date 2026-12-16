@@ -76,6 +76,8 @@ export interface MeetingLogRow {
   /** The real clock time, when the source has one. */
   at: Date | null;
   ref: string | null;
+  /** The agency's id, so the row opens it (owner, 2026-12-15, item 26); null when the record has none. */
+  agencyId: string | null;
   agencyName: string | null;
   customerName: string | null;
   /** Exactly one of the two ids is set, and it is the kind the source holds. */
@@ -323,7 +325,7 @@ export class MeetingLogService {
             take,
             select: {
               id: true, apptNo: true, apptDate: true, startTime: true, apptType: true, meetingType: true,
-              purpose: true, customerName: true, saleId: true,
+              purpose: true, customerName: true, saleId: true, agencyId: true,
               agency: { select: { name: true } },
               sale: { select: { id: true, name: true } },
               report: {
@@ -341,7 +343,7 @@ export class MeetingLogService {
             orderBy: [{ planDate: 'desc' }, { id: 'desc' }],
             take,
             select: {
-              id: true, planDate: true, workflowTemplate: true, communicationType: true, plannedCommunicationType: true, communicationAt: true,
+              id: true, planDate: true, agencyId: true, workflowTemplate: true, communicationType: true, plannedCommunicationType: true, communicationAt: true,
               actionType: true, purpose: true, outcome: true, nextActionType: true, nextActionAt: true,
               agency: { select: { name: true } },
               employee: { select: { id: true, name: true } },
@@ -488,6 +490,7 @@ export class MeetingLogService {
       day: dayOfKey(new Date(a.apptDate)),
       at: a.startTime ?? null,
       ref: a.apptNo ?? null,
+      agencyId: a.agencyId ?? null,
       agencyName: a.agency?.name ?? null,
       customerName: blank(a.customerName),
       sale: { name: a.sale?.name ?? null, userId: a.sale?.id ?? a.saleId ?? null, employeeId: null },
@@ -523,6 +526,7 @@ export class MeetingLogService {
       day: dayOfKey(new Date(p.planDate)),
       at: p.checkin?.checkinAt ?? p.communicationAt ?? null,
       ref: null,
+      agencyId: p.agencyId ?? null,
       agencyName: p.agency?.name ?? null,
       customerName: null,
       // VisitPlan.employeeId is an EMPLOYEE id — never pass it as a user id.
@@ -560,6 +564,7 @@ export class MeetingLogService {
       day: dayOfInstant(new Date(v.visitAt)),
       at: v.visitAt,
       ref: v.visitNo ?? null,
+      agencyId: v.agencyId ?? null,
       agencyName: (v.agencyId ? agencyName.get(v.agencyId) : null) ?? blank(v.newAgencyName),
       customerName: blank(v.customerName),
       sale: { name: primary ? userName.get(primary) ?? null : null, userId: primary, employeeId: null },
@@ -594,6 +599,7 @@ export class MeetingLogService {
       day: dayOfInstant(new Date(c.startedAt ?? c.createdAt)),
       at: c.startedAt ?? null,
       ref: null,
+      agencyId: c.agencyId ?? null,
       agencyName: c.agencyId ? agencyName.get(c.agencyId) ?? null : null,
       customerName: null,
       sale,

@@ -10,6 +10,10 @@
  *   report   opens /management/tasks/:id#report    a Management-assigned task is finished by handing in
  *                                                  its report and having it approved; Done must not skip that
  *   approve  POST /management/tasks/:id/approve   a manager, on a task waiting for approval
+ *   attach   POST /attachments/task/:id            the task's Files, by the attachments' own rule (`mayAttach`)
+ *
+ * Owner, 2026-12-15: the cards on every Management page carry them, not only All tasks' list - Home,
+ * My task plan, Sellers' tasks, the search and the pipeline ask the same rules (TaskBoardService.quickFor).
  *
  * What is NOT offered, and why:
  *   - Done on a task opened for a request (approval, PR, expense, leave, agency request): closing it
@@ -22,6 +26,7 @@
  *   - Anything to somebody who may only read the task. Acting is for the people on it and management,
  *     the same test ManagementService.assertTaskAccess makes for 'act' (`workersOf` below).
  */
+import { isAttachManager, onTaskForFiles } from '../attachments/attachments.rules';
 import { allowedStatuses, managedIn, type EditableTask } from '../task/task-edit.rules';
 import { PLAIN_SOURCES } from '../task-link/task-link.rules';
 
@@ -39,6 +44,26 @@ export interface QuickViewer {
   /** manager, super_admin or admin, as ManagementService.isManager reads it */
   manager: boolean;
   employeeId: string | null;
+  /** The login, for the creator's own files (Task.createdById is a USER id there). */
+  userId?: string | null;
+  /** A management role for files, by either role - attachments.controller.ts `actorOf` (closers count). */
+  filesManager?: boolean;
+}
+
+/** Whether either of a person's roles counts as management for files, as attachments.controller.ts `actorOf` reads them. */
+export const filesManagerOf = (user: { role?: string | null; activeRole?: string | null }) =>
+  isAttachManager(user.role) || isAttachManager(user.activeRole ?? user.role);
+
+/**
+ * Attach: the same answer POST /attachments/task/:id gives (AttachmentsService.assertRecordAccess) -
+ * a management role, closers included, or somebody on the task, or whoever created it. A task kept
+ * private from the person looking is in no list, so its files are not offered either.
+ */
+export function mayAttach(
+  task: { assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null },
+  viewer: QuickViewer,
+): boolean {
+  return !!viewer.filesManager || onTaskForFiles({ userId: viewer.userId, employeeId: viewer.employeeId }, task);
 }
 
 export type QuickTask = EditableTask & { status: string };

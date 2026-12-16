@@ -18,6 +18,7 @@ import { BIG, taskTexts, type TaskRow } from './mgmt';
 import { staffRange } from './mgmtSearch';
 import { useMgmtSearch } from './MgmtSearchBar';
 import TaskCard from './TaskCard';
+import TaskQuick from './TaskQuick';
 
 /**
  * Sellers' tasks (owner, 2026-12-08: "search they name and see how many total they have ... how many
@@ -203,7 +204,7 @@ export default function StaffTasks() {
                   {list.rows.length > 0 && shown.length === 0 && (
                     <EmptyState title="No task matches" message={`Nothing in this list holds "${found.query}".`} />
                   )}
-                  <Stack spacing={1.5}>{pg.pageRows.map((x) => <TaskCard key={x.id} t={x} query={found.query} />)}</Stack>
+                  <Stack spacing={1.5}>{pg.pageRows.map((x) => <TaskCard key={x.id} t={x} query={found.query} extra={<TaskQuick t={x} onChanged={() => setReload((n) => n + 1)} />} />)}</Stack>
                   <TablePager {...pg.pager} />
                 </>)}
             </Paper>
