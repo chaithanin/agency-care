@@ -114,10 +114,14 @@ describe('a set of terms can carry files now', () => {
     expect(svc).not.toContain("entity === 'promotion_terms_template'");
   });
 
-  it('the dialog shows them once the set is saved, and says so before', () => {
+  it('the dialog shows them once the set is saved, and takes them before (owner, 2026-12-15)', () => {
     expect(TERMS).toContain('<Attachments entity="promotion_terms_template" id={editing.id} label="Photos and files" dense />');
     expect(TERMS).toContain('{editing?.id ? (');
-    expect(TERMS).toContain('Save the terms first, then reopen them to attach photos and files.');
+    // A new set takes files in the shared picker and sends them through the shared route once it
+    // has an id - still one way to attach a file, as on a new promotion.
+    expect(TERMS).not.toContain('Save the terms first, then reopen them to attach photos and files.');
+    expect(TERMS).toContain("import PendingAttachments, { uploadPending } from './PendingAttachments';");
+    expect(TERMS).toContain("uploadPending('promotion_terms_template', created.id, pendingFiles)");
   });
 
   it('a NEW set is not mistaken for a saved one', () => {

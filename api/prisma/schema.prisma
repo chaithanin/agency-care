@@ -364,6 +364,10 @@ model Agency {
   agencyType         String?   @map("agency_type")
   /// Contract commission rate %. NULL = follows the company default for its type (see commission_settings)
   commissionRatePct  Float?    @map("commission_rate_pct")
+  /// An online agency (owner, 2026-12-15) - beside agencyType, not a third type: a company or a
+  /// freelancer can sell online. A promotion can be issued to every online agency at once.
+  /// Added by agency-promotion/audience-terms.migrations.ts.
+  isOnline           Boolean   @default(false) @map("is_online")
 
   // ผลการขาย
   sellsOurProjects Boolean?  @map("sells_our_projects")
@@ -4762,10 +4766,38 @@ model PromotionTermsTemplate {
   body      String   @db.Text
   isDefault Boolean  @default(false) @map("is_default")
   isActive  Boolean  @default(true) @map("is_active")
+  // The days a set of terms is valid (owner, 2026-12-15). Both optional: no start = valid from
+  // whenever, no end = valid until replaced. Added by agency-promotion/audience-terms.migrations.ts.
+  validFrom DateTime? @map("valid_from") @db.Date
+  validTo   DateTime? @map("valid_to") @db.Date
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  reads PromotionTermsRead[]
+
   @@map("promotion_terms_templates")
+}
+
+/// Who received - opened - a set of standard terms, and when (owner, 2026-12-15). One row per
+/// person per set: opening it again moves `lastReadAt` and counts it, never adds a row.
+/// Added by agency-promotion/audience-terms.migrations.ts.
+model PromotionTermsRead {
+  id              String   @id @default(cuid())
+  termsTemplateId String   @map("terms_template_id")
+  userId          String   @map("user_id")
+  /// The name and role when they opened it - kept as they were, like the promotion audit trail.
+  userName        String?  @map("user_name")
+  role            String?
+  /// An agency's own login (outside the company) rather than a member of staff.
+  external        Boolean  @default(false)
+  firstReadAt     DateTime @default(now()) @map("first_read_at")
+  lastReadAt      DateTime @default(now()) @map("last_read_at")
+  readCount       Int      @default(1) @map("read_count")
+
+  termsTemplate PromotionTermsTemplate @relation(fields: [termsTemplateId], references: [id], onDelete: Cascade)
+
+  @@unique([termsTemplateId, userId])
+  @@map("promotion_terms_reads")
 }
 
 // ร่องรอยการแก้ไขทุกครั้ง — เก็บไว้ถาวรแม้โปรฯ หมดอายุ

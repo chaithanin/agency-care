@@ -45,11 +45,13 @@ describe('what was already built, and stays untouched', () => {
       .toContain('<Attachments entity="agency_promotion" id={promo.id} label="Files" dense />');
   });
 
-  it('so does the template, once it has been saved', () => {
+  it('so does the template, once it has been saved - and before, through the shared picker', () => {
     const ui = WEB('pages', 'AgencyPromotionTemplatesPage.tsx');
     expect(ui).toContain('<Attachments entity="promotion_template" id={editing.id}');
-    // And it says why it cannot be used before saving, rather than offering a control that fails.
-    expect(ui).toContain('Save the template first');
+    // (owner, 2026-12-15: "Promotion template. Attach files") A new template takes files in the
+    // shared PendingAttachments picker and sends them through the shared route once it has an id.
+    expect(ui).not.toContain('Save the template first');
+    expect(ui).toContain("uploadPending('promotion_template', data.id, pendingFiles)");
   });
 
   it('nothing was added to the promotion module to duplicate it', () => {

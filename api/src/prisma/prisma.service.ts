@@ -4,6 +4,7 @@ import { applyOnboardingChecklistMigrations } from '../agency-onboarding/onboard
 import { applyInboxDepartmentMigrations } from '../inbox/inbox-departments.migrations';
 import { applyAgencyRequestTypesMigrations } from '../agency-requests/agency-request-types.migrations';
 import { applyAgencyWechatMigrations } from '../agency/agency-wechat.migrations';
+import { applyAudienceTermsMigrations } from '../agency-promotion/audience-terms.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -3310,6 +3311,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // Onboarding checklist topics (owner, 2026-12-15, #44): additive, seeded from the fixed list; the page uses that list until this has run.
     await applyOnboardingChecklistMigrations(this, this.logger).catch((e) => this.logger.warn(`Onboarding checklist topics NOT ready: ${(e as Error).message}`));
     await applyInboxDepartmentMigrations(this, this.logger).catch((e) => this.logger.warn(`Inbox departments: ${(e as Error).message}`));
+    // Promotion audience + Standard Terms (owner, 2026-12-15): additive only; logs "Promotion audience and terms ready"
+    await applyAudienceTermsMigrations(this).catch((e) => this.logger.warn(`Promotion audience and terms NOT ready: ${(e as Error).message}`));
   }
 
   /**

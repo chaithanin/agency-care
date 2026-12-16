@@ -59,9 +59,11 @@ describe('the screen can say WHERE today’s terms come from', () => {
 
 describe('archiving is not a one-way door', () => {
   it('the list can be asked for the archived ones', () => {
-    expect(SERVICE).toMatch(/async termsTemplates\(includeArchived = false\)/);
+    // (2026-12-15: the caller is passed too, so an agency login never gets the archived ones)
+    expect(SERVICE).toMatch(/async termsTemplates\(includeArchived = false, viewer: \{ external\?: boolean \} = \{\}\)/);
     expect(SERVICE).toMatch(/where: includeArchived \? \{\} : \{ isActive: true \}/);
-    expect(CONTROLLER).toMatch(/termsTemplates\(@Query\('includeArchived'\) includeArchived\?: string\)/);
+    expect(CONTROLLER).toMatch(/termsTemplates\(@Query\('includeArchived'\) includeArchived: string \| undefined, @Req\(\) req: ReqUser\)/);
+    expect(SERVICE).toContain('if (viewer.external) includeArchived = false;');
   });
 
   it('and the screen asks for them, because it is the only place one can be brought back', () => {
