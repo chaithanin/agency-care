@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, Navigate } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, CardMedia, Chip, CircularProgress, Stack, Typography } from '@mui/material';
 import { pub, fmtDate, evErr, type PublicEvent } from '../../api/events';
 import PublicShell, { usePubLang } from './PublicShell';
+import { onlyOpenEvent } from '../../utils/eventsHost';
 
-function List() {
+function List({ frontDoor }: { frontDoor: boolean }) {
   const { lang, tx } = usePubLang();
   const [items, setItems] = useState<PublicEvent[] | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => { pub.list().then(setItems, (e) => setErr(evErr(e).message)); }, []);
   if (err) return <Alert severity="error">{err}</Alert>;
   if (!items) return <CircularProgress />;
+  const only = frontDoor ? onlyOpenEvent(items) : null;
+  if (only) return <Navigate to={{ pathname: `/events/${only.slug}`, search: window.location.search }} replace />;
   if (!items.length) return <Alert severity="info">{tx('ขณะนี้ยังไม่มีอีเวนต์ที่เปิดลงทะเบียน', 'No events are open for registration right now.')}</Alert>;
   return (
     <Stack spacing={2}>
@@ -31,4 +34,7 @@ function List() {
     </Stack>
   );
 }
-export default function PublicEventsPage() { return <PublicShell><List /></PublicShell>; }
+/** `frontDoor`: opened as event.chaithanin.com with no path - one open event is shown at once. */
+export default function PublicEventsPage({ frontDoor = false }: { frontDoor?: boolean }) {
+  return <PublicShell><List frontDoor={frontDoor} /></PublicShell>;
+}
