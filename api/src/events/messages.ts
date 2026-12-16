@@ -1,7 +1,7 @@
 /** LINE message builders for the Events module. Plain data only (text + flex) so the existing LineService can push them. */
 export type EvtMsg = { type: 'text'; text: string } | { type: 'flex'; altText: string; contents: object };
 
-export const publicBase = () => (process.env.EVENTS_PUBLIC_URL ?? 'https://event.chaithanin.com').replace(/\/$/, '');
+export const publicBase = () => (process.env.EVENTS_PUBLIC_URL ?? 'https://agency.chaithanin.com').replace(/\/$/, '');
 export const eventUrl = (slug: string, inv?: string, lineLink?: string) => {
   const q = [inv ? `inv=${inv}` : '', lineLink ? `lt=${encodeURIComponent(lineLink)}` : ''].filter(Boolean).join('&');
   return `${publicBase()}/events/${slug}${q ? `?${q}` : ''}`;
