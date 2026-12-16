@@ -5,6 +5,12 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — A stray WebSocket request no longer stops the service
+
+- On 16 Dec 2026, 12:22-12:25, production answered "Rate exceeded." to everyone. The instance was running, but Cloud Run had stopped sending it requests. The same happened for about a minute on 26 Nov.
+- Both times it began one second after an outside scanner asked for a WebSocket on a path the app does not serve. The socket library closes such a connection without answering, which Cloud Run reports as a broken instance, and there is only one.
+- The server now answers 404 at once (`api/src/realtime/unknown-upgrades.ts`). Live updates on `/socket.io/` are unchanged.
+
 ## Unreleased — Events at event.chaithanin.com
 
 - The owner asked for the public event page to open at `event.chaithanin.com` instead of the run.app address (16 Dec 2026).
