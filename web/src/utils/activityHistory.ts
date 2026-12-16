@@ -107,7 +107,7 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/products(?:\/|$)/, label: 'Products', entities: ['product'] },
   { re: /^\/models(?:\/|$)/, label: 'Display models', entities: ['display_model'] },
   { re: /^\/posm(?:\/|$)/, label: 'POSM', entities: ['posm_item', 'posm_transaction', 'stock_distribution'] },
-  { re: /^\/inventory(?:\/|$)/, label: 'Inventory', entities: ['stock_location', 'stock_transaction', 'stock_distribution', 'posm_item'] },
+  { re: /^\/inventory(?:\/|$)/, label: 'Inventory', entities: ['stock_location', 'stock_transaction', 'stock_distribution', 'posm_item', 'inventory_asset', 'inventory_supplier'] },
   { re: /^\/master-data(?:\/|$)/, label: 'Master data', entities: ['region', 'branch', 'department', 'master_data_item'] },
   { re: /^\/training-test(?:\/|$)/, label: 'Training tests', entities: ['training_course', 'training_attempt'] },
   { re: /^\/training(?:\/|$)/, label: 'Training', entities: ['training_record'] },
@@ -297,6 +297,9 @@ export function linkOf(entity: string, id: string | null | undefined, pipeline?:
     case 'display_model': return '/models';
     case 'posm_item': case 'posm_transaction': return '/posm';
     case 'stock_location': case 'stock_transaction': case 'stock_distribution': return '/inventory';
+    // Materials inventory (#34): an asset opens on the Inventory page by its id (or its QR tag).
+    case 'inventory_asset': return `/inventory?asset=${e}`;
+    case 'inventory_supplier': return '/inventory?tab=suppliers';
     case 'region': case 'branch': case 'department': case 'master_data_item': return '/master-data';
     case 'training_record': return '/training';
     case 'training_course': case 'training_attempt': return '/training-test';

@@ -795,8 +795,18 @@ model PosmItem {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
+  // Materials inventory (#34, owner 2026-12-15). Created by inventory/materials-inventory.migrations.ts.
+  // Plain id columns, no @relation; the foreign keys are in the SQL. `unitCost` is what one unit
+  // costs to buy, NOT the price an agency pays (that is the requisition stack's own column).
+  itemKind   String   @default("consumable") @map("item_kind") // consumable | asset
+  projectId  String?  @map("project_id") // the project the material is for; null = any project
+  supplierId String?  @map("supplier_id") // InvSupplier.id, the usual supplier
+  unitCost   Decimal? @map("unit_cost") @db.Decimal(14, 2)
+
   transactions PosmTransaction[]
 
+  @@index([projectId])
+  @@index([supplierId])
   @@map("posm_items")
 }
 
@@ -5681,6 +5691,66 @@ model StockDistributionFile {
 
   @@index([distributionId])
   @@map("stock_distribution_files")
+}
+
+// ════════════════════════════════════════════════════════════════
+// Materials inventory (#34, owner 2026-12-15; schema approved the same day)
+//
+// A supplier list and a register of individual assets (a standee, a TV, a display), beside the
+// stock ledger above. Consumables stay counted by the ledger; an asset is one tagged thing with a
+// place (location + room), a state, a condition and a QR label. Photos are files in the shared
+// `attachments` table, and history is the audit log - neither needs a table of its own.
+//
+// `inv_` prefix: the marketing materials requisition stack (#538-#547) uses `material_*` and
+// `booking_*`, so the two cannot collide. Plain id columns, no @relation, like the stock tables;
+// the foreign keys are in inventory/materials-inventory.migrations.ts.
+// ════════════════════════════════════════════════════════════════
+
+model InvSupplier {
+  id          String   @id @default(cuid())
+  code        String?  @unique
+  name        String
+  contactName String?  @map("contact_name")
+  phone       String?
+  email       String?
+  address     String?
+  taxId       String?  @map("tax_id")
+  note        String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("inv_suppliers")
+}
+
+model InvAsset {
+  id            String    @id @default(cuid())
+  itemId        String    @map("item_id") // PosmItem.id
+  tag           String    @unique // the asset tag printed on its QR label
+  serialNo      String?   @map("serial_no")
+  projectId     String?   @map("project_id")
+  locationId    String?   @map("location_id") // StockLocation.id
+  room          String? // the room or area inside the location
+  status        String    @default("in_store") // in_store | in_use | under_repair | lost | disposed
+  condition     String    @default("good") // new | good | fair | damaged | broken
+  supplierId    String?   @map("supplier_id")
+  purchaseCost  Decimal?  @map("purchase_cost") @db.Decimal(14, 2)
+  purchasedAt   DateTime? @map("purchased_at") @db.Date
+  warrantyUntil DateTime? @map("warranty_until") @db.Date
+  damageNote    String?   @map("damage_note") // the last damage reported
+  damagedAt     DateTime? @map("damaged_at")
+  disposedAt    DateTime? @map("disposed_at")
+  note          String?
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([itemId])
+  @@index([locationId])
+  @@index([projectId])
+  @@index([status])
+  @@map("inv_assets")
 }
 
 // ============================================================

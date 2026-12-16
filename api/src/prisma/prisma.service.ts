@@ -18,6 +18,7 @@ import { OFF_AT_DEPLOY_2026_09, OFF_AT_DEPLOY_MARKER, seedRows } from '../notifi
 import { CRON_LEASE_TABLE, useCronLockDb } from '../common/cron-lock';
 import { runCallAgencyBackfill } from '../calling/agency-phone-index';
 import { runHoldingExpiryBangkokFix } from '../holding/holding-expiry-fixup';
+import { applyMaterialsInventoryMigrations } from '../inventory/materials-inventory.migrations';
 
 /** The pool, in one place so a test can read it without a database. */
 export const POOL_SIZE = 3;
@@ -3316,6 +3317,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await applyAudienceTermsMigrations(this).catch((e) => this.logger.warn(`Promotion audience and terms NOT ready: ${(e as Error).message}`));
     // #29 / #30 (owner, 2026-12-15): a task's department and channel, and training stages - additive only
     await applyTaskDepartmentTrainingMigrations(this).catch((e) => this.logger.warn(String((e as Error).message ?? e)));
+    await applyMaterialsInventoryMigrations(this).catch((e) => this.logger.warn(`materials-inventory: ${(e as Error).message}`));
   }
 
   /**
