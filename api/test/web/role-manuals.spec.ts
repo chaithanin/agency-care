@@ -126,9 +126,10 @@ describe('the closer book does not promise what a closer cannot reach', () => {
       // (/payments stays: the Reports group keeps its own visible Payment entry)
       for (const p of ['/deposits', '/sale-assessments', '/assessment-dashboard']) expect(has(html, p)).toBe(false);
     }
-    // control: Booking came back on 2026-11-20 and is offered — to management, not to sales (2026-12-09)
+    // control: Booking came back on 2026-11-20 and is offered — to management, and to sales again
+    // since 2026-12-15 (#15: each seller sees the deals they are on)
     expect(has(ADMIN, '/bookings')).toBe(true);
-    expect(has(SALES, '/bookings')).toBe(false);
+    expect(has(SALES, '/bookings')).toBe(true);
   });
 
   it('but every one is named at the end, so a refusal is never a mystery', () => {

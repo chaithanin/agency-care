@@ -39,8 +39,8 @@ describe('the page is reachable, as the Holding tab of Booking (owner, 2026-11-2
 
   it('has no menu entry of its own any more: Booking is the entry', () => {
     expect(LAYOUT).not.toMatch(/to: '\/holdings'/);
-    // one entry since 2026-12-09: the management menu's; the sales menu has none
-    expect(LAYOUT.match(/to: '\/bookings', label: 'Booking'/g) ?? []).toHaveLength(1);
+    // one entry in each menu: the management menu's, and the sales menu's again since 2026-12-15 (#15)
+    expect(LAYOUT.match(/to: '\/bookings', label: 'Booking'/g) ?? []).toHaveLength(2);
   });
 });
 

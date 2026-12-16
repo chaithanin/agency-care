@@ -3,10 +3,11 @@ import { DealsService } from './deals.service';
 import { SellerLinkService } from './seller-link.service';
 import { DepartedDealsService } from './departed-deals.service';
 import { DealCalendarService } from './deal-calendar.service';
+import { SoldReportService } from './sold-report.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 import { CreateTaskDto } from '../task/dto/task.dto';
-import { BOOKING_REGISTER_ROLES } from '../booking/booking-list.rules';
+import { BOOKING_READ_ROLES, BOOKING_REGISTER_ROLES } from '../booking/booking-list.rules';
 
 @Controller('deals')
 export class DealsController {
@@ -15,6 +16,7 @@ export class DealsController {
     private sellerLinks: SellerLinkService,
     private departed: DepartedDealsService,
     private calendarSvc: DealCalendarService,
+    private soldReport: SoldReportService,
   ) {}
 
   /**
@@ -148,10 +150,11 @@ export class DealsController {
     return this.service.incompleteSummary(user);
   }
 
-  // #10 — Closed Deals module. It is the Sold tab of Booking, which is management's (2026-12-09):
-  // the same roles as the rest of that page. A seller's own won deals stay on the Deals board.
+  // #10 — Closed Deals module. It is the Sold tab of Booking: open to the sales team since
+  // 2026-12-15 (#15), each to the deals they are on (the service narrows it); Restore below and the
+  // sales report stay management's.
   @Get('closed')
-  @Roles(...BOOKING_REGISTER_ROLES)
+  @Roles(...BOOKING_READ_ROLES)
   closed(
     @CurrentUser() user: RequestUser,
     @Query('q') q?: string,
@@ -164,6 +167,18 @@ export class DealsController {
     @Query('nationality') nationality?: string,
   ) {
     return this.service.closedDeals(user, { q, owner, agencyId, from, to, status, project, nationality });
+  }
+
+  /**
+   * #37 - the Sold tab's sales report: units and value by month, project, seller, agency, buyer
+   * nationality and payment, each figure with the rooms it counts. Mango by book date, the Manager
+   * Report's figure (deals/sold-report.rules.ts). Management only, though the tab itself is open to
+   * the sales team: it is every seller's sales, not the reader's own.
+   */
+  @Get('sold-report')
+  @Roles(...BOOKING_REGISTER_ROLES)
+  soldReportOf(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.soldReport.report({ from, to });
   }
 
   /**

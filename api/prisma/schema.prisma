@@ -3090,6 +3090,9 @@ model Booking {
   deposit            Float?
   paymentMethod      String?   @map("payment_method")
   bookingDate        DateTime? @map("booking_date") @db.Date
+  /// The day the customer viewed the room, a Bangkok day (owner, 2026-12-15, #15). Added by
+  /// booking/booking.migrations.ts; null on every deal that predates it - nothing is backfilled.
+  viewingDate        DateTime? @map("viewing_date") @db.Date
   expireDate         DateTime? @map("expire_date") @db.Date
   lostReason         String?   @map("lost_reason") // เหตุผลเมื่อ cancelled
   note               String?

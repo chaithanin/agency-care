@@ -139,6 +139,26 @@ export function summarise(rows: ScheduleLike[], today: Date = new Date()): Summa
   };
 }
 
+/** A deal's payment state in one word: its rows' statuses with `none` for a deal with no rows. */
+export type DealPaymentStatus = ScheduleStatus | 'none';
+
+/**
+ * One word for the whole deal, derived from its rows and their summary - never stored. The deal's
+ * payment tab, the Payments page and the Sold tab's sales report all say it with this.
+ */
+export function dealPaymentStatusOf(
+  schedule: { status: ScheduleStatus }[],
+  summary: { total: number; paid: number; outstanding: number; overdue: number },
+): DealPaymentStatus {
+  const live = schedule.filter((r) => r.status !== 'cancelled');
+  if (!live.length) return 'none';
+  if (live.every((r) => r.status === 'refunded')) return 'refunded';
+  if (summary.total > 0 && summary.outstanding === 0) return 'paid';
+  if (summary.overdue > 0) return 'overdue';
+  if (summary.paid > 0) return 'partial';
+  return 'pending';
+}
+
 export type PaymentAttempt = {
   amount: number;
   paidAt: Date;

@@ -8,6 +8,8 @@ import { api, errMsg } from '../api/client';
 import TruncatedNotice from '../components/TruncatedNotice';
 import { RowNoCell, RowNoHead } from '../components/RowNo';
 import { useAuth } from '../auth/AuthContext';
+import { useIsManagement } from '../auth/managementAccess';
+import SoldReport from '../components/booking/SoldReport';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
@@ -91,6 +93,8 @@ const csvDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-G
 export default function ClosedDealsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user } = useAuth();
   const canManage = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
+  // #37: the sales report is management's; a seller on this tab sees their own deals below it
+  const management = useIsManagement();
   const [items, setItems] = useState<ClosedDeal[]>([]);
   const [stats, setStats] = useState<Stats>({ total: 0, won: 0, lost: 0, value: 0, rentalValue: 0, rentalDeals: 0, units: 0 });
   const [loading, setLoading] = useState(true);
@@ -184,6 +188,8 @@ export default function ClosedDealsPage({ embedded = false }: { embedded?: boole
   return (
     <Box sx={{ p: embedded ? 0 : { xs: 1.5, md: 3 } }}>
       {!embedded && <Typography variant="h5" fontWeight={800} sx={{ mb: 2 }}>🏆 Sold Deals</Typography>}
+
+      {management && <SoldReport />}
 
       {capped.truncated && <TruncatedNotice cap={capped.cap} what="closed deals" />}
 

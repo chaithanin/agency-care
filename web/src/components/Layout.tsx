@@ -97,6 +97,7 @@ import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
 import { seesOnlineSale } from '../auth/onlineSaleAccess';
 import { seesAgencyInbox } from '../auth/agencyInboxAccess';
 import { seesSpecialTasks } from '../auth/specialTaskAccess';
+import { seesBookings } from '../auth/managementAccess';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
 import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
@@ -351,8 +352,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/management/sales-tasks', label: 'Sales Team Tasks', icon: <AssignmentRoundedIcon /> },
       // Booking (owner, 2026-11-20): Bookings, Holding and Sold Deals are ONE entry and one page with
       // three tabs (BookingHubPage). /holdings and /closed-deals still answer and hand over to the tab.
-      // Management only since 2026-12-09 — not closers, not the sales menu (auth/managementAccess.tsx).
-      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon />, adminOnly: true },
+      // Management only from 2026-12-09; open to the sales team again since 2026-12-15 (#15), each to
+      // the deals they are on - the server's rule (auth/managementAccess.tsx `seesBookings`).
+      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon />, hidden: !seesBookings(user) },
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon />, hidden: HIDDEN_FOR_NOW },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true , hidden: HIDDEN_FOR_NOW },
       { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> , hidden: HIDDEN_FOR_NOW },
@@ -487,8 +489,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon />, hidden: !seesAgencyInbox(user) },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
-    // Booking is not here since 2026-12-09: it is management's (owner: "restriction sales team cannot
-    // enter this page only managment"). A seller's own deals, holds and sales are on Leads.
+    // Booking (owner, 2026-12-15, #15): a seller sees the deals they are on there, a team leader the
+    // team's. Read-only shares this menu and reads as sales; support and agency logins are not let in.
+    { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon />, hidden: !seesBookings(user) },
     { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     // My Day and Task are one page since 2026-12-04 (it opens on Today)
