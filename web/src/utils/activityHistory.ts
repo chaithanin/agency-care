@@ -78,6 +78,8 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/online-sale(?:\/|$)/, label: 'Online leads', entities: ['customer_lead', 'customer_record', 'online_lead_rules'] },
   { re: /^\/deals\/departed(?:\/|$)/, label: 'Departed deals', entities: ['deal', 'legacy_activate_deal'] },
   { re: /^\/deals\/hidden(?:\/|$)/, label: 'Hidden deals', entities: ['deal'] },
+  // the after-viewing journey (owner, 2026-12-15, #32): what was written on a step, and a journey ended by hand
+  { re: /^\/deals\/journeys(?:\/|$)/, label: 'Pipelines & journeys', entities: ['viewing_journey', 'viewing_journey_step'] },
   // Events module (CEMS): its tables are evt_*, not audit rows.
   { re: /^\/(?:event-admin|event-checkin|events|my-tickets)(?:\/|$)/, label: 'Events', entities: NONE },
   { re: /^\/deals-venio(?:\/|$)/, label: 'Venio', entities: NONE },
@@ -249,6 +251,7 @@ export function linkOf(entity: string, id: string | null | undefined, pipeline?:
       return pipeline === 'online' ? `/online-sale/pipeline?open=${e}` : `/deals?open=${e}`;
     case 'agency': case 'agency_onboarding': case 'agency_matrix': return `/agencies/${e}`;
     case 'customer_lead': return `/customers/${e}`;
+    case 'viewing_journey': case 'viewing_journey_step': return '/deals/journeys';
     case 'task': return `/management/tasks/${e}`;
     case 'meeting': return `/management/meetings/${e}`;
     case 'purchase_request': return `/pr/${e}`;

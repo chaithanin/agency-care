@@ -49,6 +49,7 @@ const HIDDEN_FOR_NOW = true;
 /** One menu entry, in any of the three menus. */
 interface NavEntry { to: string; label: string; icon: ReactNode; adminOnly?: boolean; hidden?: boolean }
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import TimelineRoundedIcon from '@mui/icons-material/TimelineRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import SchoolRoundedIcon from '@mui/icons-material/SchoolRounded';
 import EngineeringRoundedIcon from '@mui/icons-material/EngineeringRounded';
@@ -347,6 +348,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
+      // the follow-up after every viewing, each seller's pipeline, customers per agency (owner, 2026-12-15, #32)
+      { to: '/deals/journeys', label: 'Pipelines & Journeys', icon: <TimelineRoundedIcon /> },
       // Management › All tasks for the sales team (owner, 2026-12-10); whose tasks: the server's rule
       { to: '/management/sales-tasks', label: 'Sales Team Tasks', icon: <AssignmentRoundedIcon /> },
       // Booking (owner, 2026-11-20): Bookings, Holding and Sold Deals are ONE entry and one page with
@@ -487,6 +490,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon />, hidden: !seesAgencyInbox(user) },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
+    { to: '/deals/journeys', label: 'Pipelines & Journeys', icon: <TimelineRoundedIcon /> },
     // Booking is not here since 2026-12-09: it is management's (owner: "restriction sales team cannot
     // enter this page only managment"). A seller's own deals, holds and sales are on Leads.
     { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
