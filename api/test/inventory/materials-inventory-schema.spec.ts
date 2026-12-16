@@ -120,14 +120,17 @@ describe('2. the SQL mirrors schema.prisma', () => {
   });
 });
 
-describe('3. called last from applyPendingMigrations, errors caught', () => {
-  it('is imported and is the final step', () => {
+describe('3. called from applyPendingMigrations after every older step, errors caught', () => {
+  it('is imported and only other additive migrations follow it', () => {
     expect(prismaService).toContain("import { applyMaterialsInventoryMigrations } from '../inventory/materials-inventory.migrations';");
     const body = prismaService.slice(prismaService.indexOf('private async applyPendingMigrations()'));
     const end = body.indexOf('\n  }\n');
     const steps = body.slice(0, end).split('\n').filter((l) => /^\s+await /.test(l));
-    expect(steps[steps.length - 1]).toContain('applyMaterialsInventoryMigrations(this).catch(');
-    expect(steps[steps.length - 1]).toContain('materials-inventory:');
+    const at = steps.findIndex((l) => l.includes('applyMaterialsInventoryMigrations(this).catch('));
+    expect(at).toBeGreaterThan(steps.findIndex((l) => l.includes('await this.ensureTargetList();')));
+    expect(steps[at]).toContain('materials-inventory:');
+    // several additive migrations of the 15 Dec feedback end that method; only such steps may follow
+    for (const later of steps.slice(at + 1)) expect(later).toMatch(/^\s+await apply[A-Za-z]+Migrations\(this[^)]*\)[^;]*\.catch\(/);
   });
 });
 
