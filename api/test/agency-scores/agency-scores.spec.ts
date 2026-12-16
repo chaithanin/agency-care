@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { AgencyService } from '../../src/agency/agency.service';
 import { AgencyScoresService } from '../../src/agency-scores/agency-scores.service';
 import { AgencyScoresController } from '../../src/agency-scores/agency-scores.controller';
@@ -21,6 +21,10 @@ import {
   PERIOD_PARAMS, filterRows, periodFromSearch, periodParams, periodSearch, rangeIsValid, rankBy, recordLink, scoreSheet, toggleYear,
   type Overview, type ScoreRow,
 } from '../../../web/src/utils/agencyScores';
+import {
+  dayWithin, entryLink, filterHistory, historyParams, readDates, type HistoryEntry as PageEntry, type RecordHistory,
+} from '../../../web/src/utils/recordHistory';
+import { historyPeople, rolesOf, withRoles } from '../../src/agency-scores/record-history.rules';
 
 /**
  * Agencies → Scores (owner, 2026-12-10).
@@ -576,12 +580,15 @@ describe('the page\'s own rules (web/src/utils/agencyScores.ts)', () => {
     expect(toggleYear([2026], 2026)).toEqual([2026]);
   });
 
-  it('every record opens where it lives; a phone call has no page', () => {
+  it('every record opens where it lives; a phone call, which has no page, opens its customer or its agency', () => {
     expect(recordLink({ source: 'plan', id: 'p1' })).toBe('/visits/p1');
     expect(recordLink({ source: 'customer', id: 'c1' })).toBe('/customers/c1');
     expect(recordLink({ source: 'deal', id: 'd1' })).toBe('/deals?open=d1');
     expect(recordLink({ source: 'office_visit', id: 'o1' })).toBe('/office-visits?open=o1');
     expect(recordLink({ source: 'appointment', id: 'a1' })).toBe('/appointments?appointment=a1');
+    expect(recordLink({ source: 'phone_call', id: 'k1', customerId: 'c1' }, 'ag1')).toBe('/customers/c1');
+    expect(recordLink({ source: 'phone_call', id: 'k1' }, 'ag1')).toBe('/agencies/ag1?tab=Activity');
+    expect(recordLink({ source: 'phone_call', id: 'k1', agency: { id: 'ag2', name: 'B' } })).toBe('/agencies/ag2?tab=Activity');
     expect(recordLink({ source: 'phone_call', id: 'k1' })).toBeNull();
   });
 
@@ -645,5 +652,216 @@ describe('the Scores page is management\'s', () => {
     const ctl = readFileSync(join(__dirname, '..', '..', 'src', 'agency-scores', 'agency-scores.controller.ts'), 'utf8');
     expect(ctl).not.toMatch(/visitCount \* 10/);
     expect(web('pages/AgencyScorePage.tsx')).not.toContain('AI Calculate');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Owner, 2026-12-15: "all this should be interactive if we click on this it need to show us the date
+// activities"; the history by seller and closer of the customer or deal behind a record; From–To.
+
+const MGR = { id: 'u-mgr', role: 'manager', activeRole: 'manager', name: 'Max' } as never;
+const SELLER = { id: 'u-sale', role: 'sales', activeRole: 'sales', employeeId: 'e-sale', name: 'Sale Person' } as never;
+
+describe('the totals at the top open what they counted', () => {
+  const services = (db: any) => new AgencyScoresService(db as never, agencyService(db));
+
+  it.each([['November', NOV], ['all years', null]] as const)('%s: each list adds up to its total', async (_name, period) => {
+    const svc = services(world());
+    const { totals } = (await svc.overview(period, NOW)) as unknown as Overview;
+    for (const kind of ['visits', 'calls', 'customers', 'visitedUs'] as const) {
+      const { rows } = await svc.allRecords(kind, period);
+      expect([kind, rows.length]).toEqual([kind, totals[kind]]);
+    }
+    const sales = (await svc.allRecords('units', period)).rows;
+    expect(sales.reduce((n, r) => n + (r.units ?? 0), 0)).toBe(totals.units);
+    expect(sales.reduce((n, r) => n + (r.value ?? 0), 0)).toBe(totals.salesValue);
+    expect(totals.units).toBeGreaterThan(0);
+  });
+
+  it('every row names its agency, newest first, with the customer and the deal it is about', async () => {
+    const svc = services(world());
+    const visits = await svc.allRecords('visits', null);
+    expect(visits.agencyId).toBeNull();
+    expect(visits.rows.map((r) => [r.id, r.agency?.name])).toEqual([['v-nov', 'Bayside'], ['v-oct', 'Bayside'], ['v-ag2', 'Quiet Homes']]);
+    expect((await svc.allRecords('customers', NOV)).rows[0]).toMatchObject({ id: 'c-nov', customerId: 'c-nov', agency: { id: 'ag1', name: 'Bayside' } });
+    expect((await svc.allRecords('units', NOV)).rows[0]).toMatchObject({ id: 'w-nov', dealId: 'w-nov', value: 1_000_000 });
+    // one agency's list is as it was: it does not repeat the agency on each row
+    const one = await svc.records('ag1', 'visits', null);
+    expect([one.agencyId, one.rows[0].agency]).toEqual(['ag1', undefined]);
+  });
+
+  it('a rental adds its unit and no sales value, as in the total', async () => {
+    const db = fakeDb({
+      dealStage: STAGES, agency: [{ id: 'ag1', name: 'Bayside', status: 'active' }],
+      booking: [deal('rent', 'ag1', { dealType: 'rental', rentMonthly: 20_000, rentMonths: 12, soldAt: D('2026-11-10T03:00:00Z') })],
+    });
+    expect((await services(db).allRecords('units', NOV)).rows).toEqual([expect.objectContaining({ id: 'rent', units: 1, value: 0 })]);
+  });
+
+  it('leaves out a record whose agency is gone, and the agencies outside the sight', async () => {
+    const db = world();
+    db.agency.findMany.mockImplementation(async (q: Row) => [{ id: 'ag2', name: 'Quiet Homes' }].filter((r) => matches(r, q.where)));
+    expect((await services(db).allRecords('visits', null)).rows.map((r) => r.id)).toEqual(['v-ag2']);
+    const mine = await services(world()).allRecords('visits', null, { id: { in: ['ag2'] } });
+    expect(mine.rows.map((r) => r.agency?.id)).toEqual(['ag2']);
+  });
+
+  it('a list too long to carry says so', async () => {
+    const db = fakeDb({
+      agency: [{ id: 'ag1', name: 'Bayside', status: 'active' }], employee: [NOK],
+      visitPlan: Array.from({ length: 501 }, (_, i) => plan(`v${i}`, 'ag1', 'done', 'routine_visit', '2026-11-20')),
+    });
+    const { rows, truncated } = await services(db).allRecords('visits', NOV);
+    expect([rows.length, truncated]).toEqual([500, true]);
+  });
+
+  it('the controller asks for every agency only when told to, within the caller\'s sight', async () => {
+    const allRecords = jest.fn(async () => ({ rows: [] }));
+    const records = jest.fn();
+    const ctl = new AgencyScoresController(world() as never, { allRecords, records } as never);
+    await ctl.records(MGR, 'all', 'visits', '2026-11-01', '2026-11-30');
+    expect(allRecords).toHaveBeenLastCalledWith('visits', NOV, null);
+    await ctl.records(SELLER, 'all', 'visits');
+    expect((allRecords.mock.calls as unknown[][])[1][2]).not.toBeNull();
+    expect(records).not.toHaveBeenCalled();
+    await expect(ctl.records(MGR, 'all', 'everything')).rejects.toThrow(BadRequestException);
+  });
+});
+
+describe('the history behind a record, by seller and closer', () => {
+  const t = (n: number) => D(`2026-11-${String(n).padStart(2, '0')}T03:00:00Z`);
+  const visit = (id: string, over: Row): Row => ({
+    id, deletedAt: null, bookingId: null, leadId: null, visitNo: null, visitAt: t(1), note: null, result: null, feedback: null, problemHelp: null, nextAction: null,
+    nextVisitDate: null, discussionTopics: [], createdById: null, saleId: null, photos: null, ...over,
+  });
+  const history = () => fakeDb({
+    dealStage: [{ key: 'negotiation', label: 'Negotiation' }, { key: 'booking', label: 'Booking' }],
+    agency: [{ id: 'ag1', name: 'Bayside' }],
+    project: [{ id: 'pj-sky', name: 'Sky Tower' }],
+    customerLead: [
+      { id: 'c1', name: 'Customer One', agencyId: 'ag1', ownerIds: ['e-nok', 'e-nologin'], closerIds: ['e-tom'] },
+      { id: 'c2', name: 'Somebody Else', agencyId: 'ag1', ownerIds: [], closerIds: [] },
+    ],
+    employee: [{ ...NOK, photoUrl: null }, { ...TOM, photoUrl: 'tom.jpg' }, { id: 'e-nologin', name: 'Gone Seller', userId: null, photoUrl: null }],
+    user: [
+      { id: 'u-e-nok', name: 'Nok', role: 'sales', photoUrl: null }, { id: 'u-e-tom', name: 'Tom', role: 'closer', photoUrl: 'tom.jpg' },
+      { id: 'u-old', name: 'Old Seller', role: 'sales', photoUrl: null }, { id: 'u-admin', name: 'Admin', role: 'admin', photoUrl: null },
+    ],
+    booking: [
+      { ...deal('d1', 'ag1'), leadId: 'c1', saleId: 'u-e-nok', closerId: 'u-e-tom', status: 'negotiation', projectId: 'pj-sky', unit: 'A-1', unitIds: [], holdNote: 'Waiting for the bank', holdNoteAt: t(9), holdNoteById: 'u-e-nok' },
+      { ...deal('d2', 'ag1'), leadId: 'c1', saleId: 'u-e-nok', closerId: null, status: 'booking', unitIds: [], holdNote: 'Wants a higher floor', holdNoteAt: t(8), holdNoteById: 'u-e-tom' },
+      { ...deal('d-nobody', null as never), leadId: null, saleId: null, closerId: null, unitIds: [], holdNote: null, holdNoteAt: null, holdNoteById: null },
+    ],
+    officeVisit: [
+      visit('ov-deal', { bookingId: 'd1', leadId: 'c1', visitAt: t(7), note: 'Saw the show unit', saleId: 'u-e-tom' }),
+      visit('ov-lead', { leadId: 'c1', visitAt: t(2), note: 'First meeting', saleId: 'u-old' }),
+      visit('ov-other', { leadId: 'c2', visitAt: t(3), note: 'Not this customer' }),
+    ],
+    auditLog: [
+      { id: 'log1', entity: 'deal', entityId: 'd1', action: 'update', userId: 'u-admin', createdAt: t(6), metadata: { before: { stage: 'booking' }, after: { stage: 'negotiation' } } },
+    ],
+    dealFollowUp: [{ id: 'f1', bookingId: 'd2', withWhom: 'customer', channel: 'call', note: 'Asked for the price list', byId: 'u-e-nok', createdAt: t(5) }],
+    conversationLog: [{ id: 'talk1', customerLeadId: 'c1', topic: 'Price', details: 'Too high', customerNeeds: null, result: null, nextAction: null, authorId: 'u-e-nok', createdAt: t(4) }],
+  });
+  const load = async (of: Row) => JSON.parse(JSON.stringify(await new AgencyScoresService(history() as never, {} as never).history(MGR, of))) as RecordHistory;
+
+  it('a customer: every deal of theirs and what is kept on the customer, told once, newest first', async () => {
+    const h = await load({ customerId: 'c1' });
+    expect(h.customer).toEqual({ id: 'c1', name: 'Customer One' });
+    expect(h.deals.map((d) => [d.id, d.title, d.stage])).toEqual([['d1', 'Sky Tower · unit A-1', 'Negotiation'], ['d2', 'Buyer', 'Booking']]);
+    expect(h.entries.map((e) => [e.id, e.dealId])).toEqual([
+      ['hold-note-d1', 'd1'], ['hold-note-d2', 'd2'], ['visit-ov-deal', 'd1'], ['log1', 'd1'], ['follow-f1', 'd2'], ['talk-talk1', null], ['visit-ov-lead', null],
+    ]);
+    expect([h.cut, h.missing]).toEqual([false, []]);
+  });
+
+  it('a deal: that deal and its customer, not the customer\'s other deals', async () => {
+    const h = await load({ customerId: 'c1', dealId: 'd1' });
+    expect(h.deals.map((d) => d.id)).toEqual(['d1']);
+    expect(h.entries.map((e) => e.id)).toEqual(['hold-note-d1', 'visit-ov-deal', 'log1', 'talk-talk1', 'visit-ov-lead']);
+  });
+
+  it('says who was the seller and who the closer, the one before a reassignment too', async () => {
+    const h = await load({ customerId: 'c1' });
+    const role = Object.fromEntries(h.entries.map((e) => [e.id, e.roles]));
+    expect(role['talk-talk1']).toEqual(['seller']);
+    expect(role['visit-ov-deal']).toEqual(['closer']);
+    expect(role['visit-ov-lead']).toEqual(['seller']);   // no longer named: by the role of the account
+    expect(role.log1).toEqual([]);                        // an administrator is neither
+    expect(h.people.map((p) => [p.name, p.roles, p.count])).toEqual([
+      ['Nok', ['seller'], 3], ['Old Seller', ['seller'], 1], ['Gone Seller', ['seller'], 0], ['Tom', ['closer'], 2], ['Admin', [], 1],
+    ]);
+    expect(h.people.find((p) => p.name === 'Tom')?.photoUrl).toBe('tom.jpg');
+  });
+
+  it('a person named as both is both; nobody is guessed', () => {
+    const r = { sellers: [{ userId: 'a', name: 'A' }], closers: [{ userId: 'a', name: 'A' }], accountRole: new Map([['x', 'admin'], ['c', 'closer']]) };
+    expect([rolesOf('a', r), rolesOf('c', r), rolesOf('x', r), rolesOf('who', r), rolesOf(null, r)]).toEqual([['seller', 'closer'], ['closer'], [], [], []]);
+    expect(historyPeople(withRoles([], r), r)).toEqual([expect.objectContaining({ name: 'A', roles: ['seller', 'closer'], count: 0, last: null })]);
+  });
+
+  it('refuses a customer or a deal that is gone, and never answers for "no customer"', async () => {
+    const svc = new AgencyScoresService(history() as never, {} as never);
+    await expect(svc.history(MGR, { customerId: 'nobody' })).rejects.toThrow('This customer is no longer in the system.');
+    await expect(svc.history(MGR, { dealId: 'nothing' })).rejects.toThrow('This deal is no longer in the system.');
+    await expect(svc.history(MGR, {})).rejects.toThrow('Which customer or deal?');
+  });
+
+  it('the controller gives it within the caller\'s sight', async () => {
+    const db = history();
+    const ctl = new AgencyScoresController(db as never, new AgencyScoresService(db as never, {} as never));
+    await expect(ctl.history(MGR)).rejects.toThrow('Which customer or deal?');
+    await expect(ctl.history(MGR, 'c1')).resolves.toMatchObject({ customer: { id: 'c1' } });
+    await expect(ctl.history(MGR, undefined, 'd-nobody')).resolves.toMatchObject({ customer: null, agencyId: null });
+    // the roles guard keeps a seller out; if it were ever opened to one, this still holds
+    await expect(ctl.history(SELLER, 'c2')).rejects.toThrow(ForbiddenException);
+    await expect(ctl.history(SELLER, undefined, 'd-nobody')).rejects.toThrow(ForbiddenException);
+  });
+
+  it('reads only', async () => {
+    const db = history();
+    await new AgencyScoresService(db as never, {} as never).history(MGR, { customerId: 'c1' });
+    expect(db.writes).toEqual([]);
+  });
+
+  it('on the page: by words, by role, by person, by days; and each entry opens where it is updated', async () => {
+    const h = await load({ customerId: 'c1' });
+    const all = { query: '', role: null, person: null, dates: null };
+    const ids = (f: Row) => filterHistory(h.entries as PageEntry[], { ...all, ...f }).map((e) => e.id);
+    expect(ids({})).toHaveLength(7);
+    expect(ids({ role: 'closer' })).toEqual(['hold-note-d2', 'visit-ov-deal']);
+    expect(ids({ person: 'u-e-nok' })).toEqual(['hold-note-d1', 'follow-f1', 'talk-talk1']);
+    expect(ids({ query: 'price' })).toEqual(['follow-f1', 'talk-talk1']);
+    expect(ids({ dates: { from: '2026-11-05', to: '2026-11-07' } })).toEqual(['visit-ov-deal', 'log1', 'follow-f1']);
+    expect(ids({ dates: 'backwards' })).toEqual([]);
+    expect(entryLink({ id: 'visit-ov-deal', dealId: 'd1' }, 'c1')).toBe('/office-visits?open=ov-deal');
+    expect(entryLink({ id: 'log1', dealId: 'd1' }, 'c1')).toBe('/deals?open=d1');
+    expect(entryLink({ id: 'talk-talk1', dealId: null }, 'c1')).toBe('/customers/c1');
+    expect(entryLink({ id: 'talk-talk1', dealId: null }, null)).toBeNull();
+    expect(historyParams({ customerId: 'c1', dealId: null })).toEqual({ customerId: 'c1' });
+    expect(historyParams({})).toBeNull();
+  });
+});
+
+describe('From and To beside a search box', () => {
+  const today = '2026-12-15';
+  it('reads both days, or one of them, and waits for a year being typed', () => {
+    expect(readDates({ from: '', to: '' }, today)).toBeNull();
+    expect(readDates({ from: '2026-11-01', to: '2026-11-30' }, today)).toEqual({ from: '2026-11-01', to: '2026-11-30' });
+    expect(readDates({ from: '2026-11-01', to: '' }, today)).toEqual({ from: '2026-11-01', to: today });
+    expect(readDates({ from: '', to: '2026-11-30' }, today)).toEqual({ from: '2000-01-01', to: '2026-11-30' });
+    expect(readDates({ from: '0202-11-01', to: '' }, today)).toBeNull();
+    expect(readDates({ from: '2026-11-30', to: '2026-11-01' }, today)).toBe('backwards');
+    expect(readDates({ from: '2027-01-05', to: '' }, today)).toEqual({ from: '2027-01-05', to: '2027-01-05' }); // a day ahead is that day
+  });
+
+  it('what it reads is a period the server takes', () => {
+    const r = readDates({ from: '', to: '2026-11-30' }, today) as { from: string; to: string };
+    expect(readMasterPeriod(r)?.windows).toEqual([r]);
+  });
+
+  it('a record with no day is in no range', () => {
+    const r = { from: '2026-11-01', to: '2026-11-30' };
+    expect([dayWithin('2026-11-30', r), dayWithin('2026-12-01', r), dayWithin(null, r), dayWithin(null, null)]).toEqual([true, false, false, true]);
   });
 });
