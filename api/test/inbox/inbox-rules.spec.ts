@@ -97,7 +97,9 @@ describe('what people type', () => {
   it('a channel filter is one of ours, or nothing', () => {
     expect(channelWhere('line')).toEqual({ channel: 'line' });
     expect(channelWhere('whatsapp:123')).toEqual({ channel: 'whatsapp', accountId: '123' });
-    for (const bad of ['email', '', undefined, { channel: 'line' }]) expect(channelWhere(bad)).toBeNull();
+    // the mail and WeChat of respond.io have tabs of their own since 2026-12-15
+    expect([channelWhere('email'), channelWhere('wechat')]).toEqual([{ channel: 'email' }, { channel: 'wechat' }]);
+    for (const bad of ['mail', 'viber', '', undefined, { channel: 'line' }]) expect(channelWhere(bad)).toBeNull();
   });
 
   it('a board keeps the ids of its stages when they are renamed or moved', () => {

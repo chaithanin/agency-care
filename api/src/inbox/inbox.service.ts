@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
@@ -20,6 +20,7 @@ import { geminiModel } from '../common/gemini-model';
 import { isSellingPosition, SELLING_POSITIONS } from '../common/positions';
 import { bangkokToday, businessDay, businessInstants, dayRangeFilter, monthRangeUTC, parseDayUTC } from '../common/day-range';
 import { respondIoHidden } from '../common/feature-flags';
+import { can } from '../common/role-access';
 import type { RequestUser } from '../common/current-user.decorator';
 import { InboxIntakeService } from './inbox-intake.service';
 import { InboxFileService } from './inbox-file.service';
@@ -27,11 +28,12 @@ import { InboxRespondIoService } from './inbox-respondio.service';
 import { InboxSpaceService } from './inbox-space.service';
 import { isRespondIoFileUrl, respondIoChannelId } from './inbox-respondio.rules';
 import { LineAccountService, type InboxLineAccount } from '../line-account/line-account.service';
-import { LINE_SECTIONS, MAIN_LINE_SECTION, isMainLine, sectionAccounts, sectionOf } from '../line-account/line-account.rules';
+import { LINE_SECTIONS, MAIN_LINE_SECTION, isMainLine, sectionOf } from '../line-account/line-account.rules';
 import type { InboxTaskDto } from './inbox.dto';
 import {
-  CHANNEL_LABEL, CONTACT_TYPES, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FROM_RESPONDIO, FollowUpFilter, InboxChannel, InboxSpace, InboxState, LINE_ACCOUNT, NOT_FROM_RESPONDIO, RESPONDIO_ACCOUNT, STATES, assignedWhere,
-  attachedMime, channelWhere, chatSpace, cleanLabels, clip, cutText, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange, followUpWhere, hasFile, isRespondIo, isWorked,
+  CHANNEL_LABEL, CONTACT_TYPES, DEPARTMENT_LABEL, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FROM_RESPONDIO, FollowUpFilter, InboxChannel, InboxSpace, InboxState, LINE_ACCOUNT, NOT_FROM_RESPONDIO, RESPONDIO_ACCOUNT, STATES,
+  assignedWhere, attachedMime, channelWhere, chatSpace, cleanDepartment, cleanLabels, clip, cutText, departmentOf, departmentWhere, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange,
+  followUpWhere, hasFile, isRespondIo, isWorked,
   lifecycleWhere, likeText, phonePart, replyState, ringsAt, sellsToAgencies, spaceOf, staleWhere, stateWhere, visible, waFileKind, waitingOn,
 } from './inbox.rules';
 
@@ -39,6 +41,8 @@ const PAGE = 50;
 /** A chat shows this many of its newest messages. */
 const THREAD = 1000;
 const MANAGER_ROLES = ['manager', 'admin', 'super_admin'] as const;
+/** Who puts a chat in a department (owner, 2026-12-15: "settable by managers"). */
+const setsDepartment = (user: RequestUser) => can(user, MANAGER_ROLES);
 
 export const CUSTOMER = {
   select: {
@@ -52,7 +56,9 @@ type Where = Prisma.InboxConversationWhereInput;
 export interface ListQuery {
   channel?: string; state?: string; followUp?: string; contact?: string; stage?: string; label?: string; assignee?: string;
   from?: string; to?: string; search?: string; page?: string;
-  /** LINE (2026-12-10): the chats of the LINE accounts of one section */
+  /** The chats of one department (2026-12-15): put in it by a manager, or on a LINE account of that section */
+  department?: string;
+  /** The older name of `department`, from when it was the LINE accounts' sections only (2026-12-10) */
   section?: string;
   /** `agency`: the Agency Inbox (2026-12-10); anything else, the Unified Inbox */
   space?: string;
@@ -119,7 +125,7 @@ export class InboxService {
     const { me } = await this.spaces.access(user, space);
     await this.rio.catchUp(); // a channel gets its tab with its first chat
     const [channels, people, labels] = await Promise.all([this.channels(), this.people(space), this.labels(space)]);
-    return { me, space, channels, people: people.map(({ userId, ...p }) => p), labels, ai: this.aiOn };
+    return { me, space, channels, people: people.map(({ userId, ...p }) => p), labels, ai: this.aiOn, setsDepartment: setsDepartment(user) };
   }
 
   /** The labels in use; in one space only when it is named. */
@@ -173,10 +179,13 @@ export class InboxService {
       social('facebook', 'page', 'pages_messaging'),
       social('instagram', 'instagram', 'instagram_manage_messages'),
       ...(await this.lineTabs(lineAccounts, used, () => theirs('line'), respondIo('line'))),
-      ...(['tiktok', 'telegram', 'webchat', 'other'] as const).filter(respondIo).map((c) => ({ key: c, channel: c, label: CHANNEL_LABEL[c], connected: false, repliesOn: false, respondIo: true, note: null })),
-      {
+      ...(['tiktok', 'telegram', 'wechat', 'webchat', 'other'] as const).filter(respondIo).map((c) => ({ key: c, channel: c, label: CHANNEL_LABEL[c], connected: false, repliesOn: false, respondIo: true, note: null })),
+      // the mail of the mailboxes respond.io reads (2026-12-15): the customers' and agencies' only (mailIsChat)
+      respondIo('email') ? { key: 'email', channel: 'email', label: 'Email', connected: false, repliesOn: false, respondIo: true, note: null } : {
         key: 'email', channel: 'email', label: 'Email', connected: false, repliesOn: false, respondIo: false,
-        note: accounts.size && !respondIoHidden() ? 'Email does not come into the Inbox. Managers find the mail that reaches respond.io under Conversations.' : 'Agency Care does not receive email yet.',
+        note: [...accounts.values()].some((a) => a.channel === 'email') && !respondIoHidden()
+          ? 'No mail from a customer or an agency yet. Mail comes in from respond.io for a contact joined to a customer or an agency, or in a customer stage there; managers find the rest under Conversations.'
+          : 'Agency Care does not receive email yet.',
       },
     ];
   }
@@ -253,8 +262,8 @@ export class InboxService {
     const of = (table: 'm' | 'w' | 'r') => {
       const col = (name: string) => Prisma.raw(`${table}."${name}"`);
       return Prisma.join([
-        // first, so that the long text of an e-mail is never looked through
-        ...(table === 'r' ? [Prisma.sql`r."type" IS DISTINCT FROM 'email'`] : []),
+        // first, so that the long text of an e-mail is never looked through; a mailbox's chat (2026-12-15) is found by the days of its mail
+        ...(table === 'r' ? [f.text ? Prisma.sql`r."type" IS DISTINCT FROM 'email'` : Prisma.sql`(r."type" IS DISTINCT FROM 'email' OR c."channel" = 'email')`] : []),
         f.text ? Prisma.sql`${col('text')} ILIKE ${likeText(f.text)}` : table === 'r' ? Prisma.sql`r."traffic" IN ('incoming', 'outgoing')` : Prisma.sql`${col('direction')} <> 'note'`,
         ...(f.gte ? [Prisma.sql`${col('sent_at')} >= ${f.gte}`] : []),
         ...(f.lt ? [Prisma.sql`${col('sent_at')} < ${f.lt}`] : []),
@@ -293,9 +302,10 @@ export class InboxService {
     const channel = channelWhere(q.channel);
     const state = (STATES as readonly string[]).includes(q.state ?? '') ? (q.state as InboxState) : null;
     const followUp = (FOLLOW_UPS as readonly string[]).includes(q.followUp ?? '') ? (q.followUp as FollowUpFilter) : null;
-    // a section is a part of LINE, so its counts follow it as they follow a channel
-    const section = q.section ? sectionAccounts(q.section, (await this.lineAccounts?.forInbox()) ?? []) : null;
-    const inChannel: Where[] = [...(channel ? [channel] : []), ...(section ? [{ channel: 'line', accountId: { in: section } }] : [])];
+    // a department is a part of the inbox, so its counts follow it as they follow a channel
+    const asked = q.department || q.section;
+    const department = asked ? departmentWhere(asked, (await this.lineAccounts?.forInbox()) ?? []) : null;
+    const inChannel: Where[] = [...(channel ? [channel] : []), ...(department ? [department] : [])];
     // every list and every count is of the chats of this space this person may see
     const VISIBLE: Where = { ...visible(), AND: [inSpace] };
     const BLOCKED: Where = { ...VISIBLE, blockedAt: { not: null } };
@@ -372,6 +382,8 @@ export class InboxService {
         pictureUrl: c.pictureUrl, contactType: c.contactType,
         // LINE: the section of the account, and a group or chat room rather than one person
         section: c.channel === 'line' && !isRespondIo(c) ? sectionOf(c.accountId, lineAccounts) : null,
+        // the department it is in (2026-12-15), and whether a manager chose it or it is its LINE account's section
+        department: departmentOf(c, lineAccounts), departmentChosen: !!c.department,
         group: (c.groupKind as 'group' | 'room' | null) ?? null, left: !!c.leftAt,
         customer: c.customer ? { id: c.customer.id, name: c.customer.name, stage: isWorked(c.customer) ? c.customer.primaryType : 'closed' } : null,
         agency: c.agencyId ? { id: c.agencyId, name: agencyName.get(c.agencyId) ?? null } : null,
@@ -472,7 +484,7 @@ export class InboxService {
     });
   }
 
-  async change(user: RequestUser, id: string, body: { assigneeId?: unknown; status?: unknown; followUpOn?: unknown; labels?: unknown; blocked?: unknown }) {
+  async change(user: RequestUser, id: string, body: { assigneeId?: unknown; status?: unknown; followUpOn?: unknown; labels?: unknown; blocked?: unknown; department?: unknown }) {
     const chat = await this.chat(user, id);
     const now = new Date();
     const b = body ?? {};
@@ -486,11 +498,19 @@ export class InboxService {
     if (b.blocked !== undefined && typeof b.blocked !== 'boolean') throw new BadRequestException('Blocked is yes or no');
     if (b.assigneeId !== undefined && b.assigneeId !== null && typeof b.assigneeId !== 'string') throw new BadRequestException('Choose a person');
     const followUp = b.followUpOn === undefined ? undefined : this.followUpDate(b.followUpOn, now);
+    // a manager sorts the chats into departments (owner, 2026-12-15)
+    const department = b.department === undefined ? undefined : cleanDepartment(b.department);
+    if (department && typeof department === 'object') throw new BadRequestException(department.error);
+    if (department !== undefined && department !== (chat.department ?? null) && !setsDepartment(user)) throw new ForbiddenException('Only a manager can put a chat in a department');
 
     if (labels && labels.join('\n') !== chat.labels.join('\n')) { data.labels = labels; diff.labels = [chat.labels, labels]; }
     if (b.status && b.status !== chat.status) {
       Object.assign(data, b.status === 'resolved' ? { status: 'resolved', resolvedAt: now, resolvedById: user.id } : { status: 'open', resolvedAt: null, resolvedById: null, reopenedAt: now });
       diff.status = b.status === 'resolved' ? ['Open', 'Resolved'] : ['Resolved', 'Open'];
+    }
+    if (department !== undefined && department !== (chat.department ?? null)) {
+      data.department = department;
+      diff.department = [chat.department ? DEPARTMENT_LABEL[chat.department as keyof typeof DEPARTMENT_LABEL] ?? chat.department : null, department ? DEPARTMENT_LABEL[department] : null];
     }
     if (b.blocked !== undefined && b.blocked !== !!chat.blockedAt) {
       data.blockedAt = b.blocked ? now : null;

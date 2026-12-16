@@ -2,7 +2,8 @@ import type { Prisma } from '@prisma/client';
 import { RESPONDIO_ANSWER_SQL } from '../respondio/respondio-record.rules';
 import { ASSIGNEE_JOIN } from '../respondio/respondio-store';
 import { kindOfChannel } from '../respondio/respondio-channel.rules';
-import { stageKey } from '../respondio/respondio.constants';
+import { isAutomaticAddress, mayBeMail } from '../respondio/respondio-sync.rules';
+import { isCustomerStage, stageKey } from '../respondio/respondio.constants';
 import { AUTO_RESOLVE_DAYS, InboxChannel, RESPONDIO_ACCOUNT, clip, isInboxChannel, isMetaFileUrl } from './inbox.rules';
 
 /**
@@ -10,25 +11,38 @@ import { AUTO_RESOLVE_DAYS, InboxChannel, RESPONDIO_ACCOUNT, clip, isInboxChanne
  * Unified Inbox"). Customers write to the project Pages, Instagram, LINE, TikTok, WhatsApp and website
  * chat that respond.io holds, and its sync already stores every message. The Inbox keeps one chat for a
  * contact on a channel and reads the messages where they are: nothing is copied, and nothing is ever
- * sent to respond.io. E-mail stays in Conversations: it is most of the workspace, and hardly any of it
- * is a customer. No I/O here.
+ * sent to respond.io. No I/O here.
+ *
+ * E-mail came in on 2026-12-15 (owner: "more channels: email"), by a rule of its own (mailIsChat): the
+ * mailboxes are most of the workspace, and hardly any of their mail is from a customer.
  */
 
-/** The channel of the Inbox a respond.io channel belongs to. Null: e-mail, which is not shown here. */
-export function inboxChannelOf(source: string | null | undefined, name: string | null | undefined): InboxChannel | null {
+/** The channel of the Inbox a respond.io channel belongs to; one whose kind nobody knows is "Other". */
+export function inboxChannelOf(source: string | null | undefined, name: string | null | undefined): InboxChannel {
   const kind = kindOfChannel(source, name);
-  if (kind === 'email') return null;
   return isInboxChannel(kind) ? kind : 'other';
 }
 
-/** A chat message, and not an e-mail on a channel whose kind nobody knows. `m` is `respondio_messages`. */
-export const CHAT_MESSAGE_SQL = `m."type" IS DISTINCT FROM 'email'`;
+/**
+ * A message of the chat: on a mailbox (`$2`, the ids of the e-mail channels) every one, elsewhere none
+ * that is an e-mail, which a channel whose kind nobody knows can carry. `m` is `respondio_messages`.
+ */
+export const CHAT_MESSAGE_SQL = `(m."type" IS DISTINCT FROM 'email' OR m."channel_id" = ANY ($2::int[]))`;
+
+/**
+ * Of a mailbox, only who mailIsChat can take: joined to a customer or an agency, with a phone, or in a
+ * stage that is not respond.io's first. It only saves reading; mailIsChat decides. Mail nobody has sorted
+ * (New Lead and no phone) is most of the mailboxes, and is not even looked at.
+ */
+const MAIL_TO_LOOK_AT_SQL = `(NOT (g."channel_id" = ANY ($2::int[])) OR k."customer_lead_id" IS NOT NULL OR k."agency_id" IS NOT NULL
+    OR btrim(COALESCE(c."phone", '')) <> '' OR c."lifecycle" !~* 'new ?lead')`;
 
 /**
  * One row for each contact on each of these channels: the newest message that counts, and what
  * respond.io and Agency Care know about the person. What counts is a message of theirs or an answer by
  * one of our people. A workflow, a broadcast or an AI agent is shown in the chat, but it is not an
  * answer, and somebody who only ever got a broadcast has no chat.
+ * `$1`: the channels; `$2`: which of them are mailboxes; `$3`: the contacts, when only some are asked for.
  */
 const factsSql = (and: string) => `WITH g AS (
   SELECT m."contact_id", m."channel_id",
@@ -49,9 +63,10 @@ SELECT g."contact_id", g."channel_id", g.last_in_at, n."sent_at" AS last_at, n."
   LEFT JOIN "respondio_contact_links" k ON k."respondio_contact_id" = c."id"
   LEFT JOIN "customer_leads" l ON l."id" = k."customer_lead_id"
   LEFT JOIN "agencies" a ON a."id" = k."agency_id"
-  LEFT JOIN ${ASSIGNEE_JOIN}`;
+  LEFT JOIN ${ASSIGNEE_JOIN}
+ WHERE ${MAIL_TO_LOOK_AT_SQL}`;
 export const ALL_CHATS_SQL = factsSql('');
-export const CHATS_OF_CONTACTS_SQL = factsSql(` AND m."contact_id" = ANY ($2::int[])`);
+export const CHATS_OF_CONTACTS_SQL = factsSql(` AND m."contact_id" = ANY ($3::int[])`);
 
 /** Contacts read, changed, joined to a customer or written with since then. The stored times are `timestamp`, in UTC. */
 export const CONTACTS_SINCE_SQL = `SELECT c."id" FROM (SELECT $1::timestamptz AT TIME ZONE 'UTC' AS at) t, "respondio_contacts" c LEFT JOIN "respondio_contact_links" k ON k."respondio_contact_id" = c."id"
@@ -76,6 +91,18 @@ export const respondIoChannelId = (accountId: string) => Number(accountId.slice(
 const NOISE = new Set(['Spam / accidental', 'Test'].map(stageKey));
 const AGENT = stageKey('Agent');
 const isDone = (f: ChatFacts) => /^close/i.test(f.status ?? '') || NOISE.has(stageKey(f.lifecycle));
+
+/**
+ * Whether a contact's mail becomes a chat (2026-12-15). Suppliers, banks, reports and newsletters write
+ * to the same mailboxes, and until now only managers read them (Conversations). So only a person we know:
+ * joined to a customer or an agency, an agent by respond.io's stage, or somebody in a customer stage by
+ * the rules that make a lead (respondio-sync.rules.ts): mail nobody has sorted (New Lead, no phone) and an
+ * automatic address stay in Conversations. A chat that is here already stays, whatever happens to the stage.
+ */
+export function mailIsChat(f: Pick<ChatFacts, 'customer_id' | 'agency_id' | 'lifecycle' | 'phone' | 'email'>): boolean {
+  if (f.customer_id || f.agency_id || stageKey(f.lifecycle) === AGENT) return true;
+  return isCustomerStage(f.lifecycle) && !mayBeMail(f) && !isAutomaticAddress(f);
+}
 /** Too long ago to wait for anybody: the Inbox's own 7 days (staleWhere). */
 const isQuiet = (f: ChatFacts, now: Date) => {
   const cut = now.getTime() - AUTO_RESOLVE_DAYS * 86_400_000;
@@ -144,10 +171,14 @@ const obj = (v: unknown): Record<string, any> => (v && typeof v === 'object' ? (
 const words = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 const FILE_KINDS = ['image', 'video', 'audio', 'file'];
 
-/** A message in words, for any type (the types of respond.io's own SDK: text, attachment, quick_reply, whatsapp_template, custom_payload). */
+/**
+ * A message in words, for any type (the types of respond.io's own SDK: text, attachment, quick_reply,
+ * whatsapp_template, custom_payload). An e-mail is its subject, then its text.
+ */
 export function respondIoText(text: string | null, message: unknown): string {
-  if (words(text)) return text!;
   const m = obj(message);
+  if (m.type === 'email') return [words(m.subject), words(text)].filter(Boolean).join('\n\n') || '[email]';
+  if (words(text)) return text!;
   if (m.type === 'attachment') return `[${fileTypeOf(m)}]`;
   if (m.type === 'quick_reply') return [words(m.title), ...(Array.isArray(m.replies) ? m.replies.map(words) : [])].filter(Boolean).join('\n') || '[message]';
   if (m.type === 'whatsapp_template') {

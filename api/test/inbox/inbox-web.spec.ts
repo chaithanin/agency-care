@@ -18,7 +18,7 @@ describe('the page and the server use the same words', () => {
     expect(FOLLOW_UPS.map((s) => s.key)).toEqual([...SERVER_FOLLOW_UPS]);
     expect(STAGES.map(([k]) => k)).toEqual([...LIFECYCLE]);
     expect(CONTACTS.map(([k]) => k)).toEqual([...CONTACT_TYPES]);
-    expect(Object.keys(CHANNEL_NAME)).toEqual([...INBOX_CHANNELS, 'email']);
+    expect(Object.keys(CHANNEL_NAME)).toEqual([...INBOX_CHANNELS]);
     expect(INBOX_CHANNELS.filter((c) => !CHANNEL_NAME[c].startsWith(CHANNEL_LABEL[c]))).toEqual([]);
   });
   it('every file the box offers to attach is one WhatsApp takes', () => {

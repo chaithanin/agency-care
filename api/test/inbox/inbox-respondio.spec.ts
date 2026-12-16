@@ -40,7 +40,7 @@ beforeEach(() => { seq = 0; });
 afterEach(() => { delete process.env.RESPONDIO_HIDDEN; delete process.env.META_WA_REPLIES_ENABLED; jest.restoreAllMocks(); });
 
 describe('which chats there are', () => {
-  it('one for each contact on each channel; mail, broadcasts and unknown times make none', async () => {
+  it('one for each contact on each channel; mail of people we do not know (inbox-mail-departments.spec.ts), broadcasts and unknown times make none', async () => {
     const w = there({
       respondIoContact: [1, 2, 3, 4, 5, 6].map((id) => person(id)),
       respondIoMessage: [
@@ -332,12 +332,12 @@ describe('the rules', () => {
   });
   const known = (f: ChatFacts, x: Partial<KnownChat> = {}): KnownChat => ({ id: 'k', status: 'open', resolvedAt: null, resolvedById: null, reopenedAt: null, deletedAt: null, updatedAt: now, ...chatFrom(f, 'facebook'), ...x });
 
-  it('every kind of channel has its place, and e-mail none', () => {
+  it('every kind of channel has its place: e-mail and WeChat too since 2026-12-15', () => {
     const of = (source: string, name = 'x') => inboxChannelOf(source, name);
-    expect(['facebook', 'instagram', 'line', 'whatsapp_cloud', '360dialog_whatsapp', 'tiktok', 'telegram', 'website_chat', 'viber', 'twilio'].map((s) => of(s))).toEqual(
-      ['facebook', 'instagram', 'line', 'whatsapp', 'whatsapp', 'tiktok', 'telegram', 'webchat', 'other', 'other']);
-    expect(['outlook', 'gmail', 'other_email', 'microsoft_365'].map((s) => of(s))).toEqual([null, null, null, null]);
-    expect([of('custom_channel', 'TikTok shop'), of('custom_channel', 'Office mail')]).toEqual(['tiktok', null]);
+    expect(['facebook', 'instagram', 'line', 'whatsapp_cloud', '360dialog_whatsapp', 'tiktok', 'telegram', 'wechat', 'website_chat', 'viber', 'twilio'].map((s) => of(s))).toEqual(
+      ['facebook', 'instagram', 'line', 'whatsapp', 'whatsapp', 'tiktok', 'telegram', 'wechat', 'webchat', 'other', 'other']);
+    expect(['outlook', 'gmail', 'other_email', 'microsoft_365'].map((s) => of(s))).toEqual(['email', 'email', 'email', 'email']);
+    expect([of('custom_channel', 'TikTok shop'), of('custom_channel', 'Office mail'), of('custom_channel', 'WeChat (The Cloud)')]).toEqual(['tiktok', 'email', 'wechat']);
   });
 
   it('older messages read in later open nothing again', () => {
