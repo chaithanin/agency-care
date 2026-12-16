@@ -559,6 +559,16 @@ export class PaymentsService {
       },
       select: { id: true, bookingNo: true, dealName: true, customerName: true, projectName: true, saleId: true, status: true },
     });
+    // The seller of each deal, by name, for the page's Seller filter (#40). Only the deals already in
+    // sight are named, so the filter narrows this list and never reaches past it. A name that cannot
+    // be read leaves the seller unnamed; the list still comes back.
+    const saleIds = [...new Set(deals.map((d) => d.saleId).filter(Boolean) as string[])];
+    const sellers: { id: string; name: string | null }[] = saleIds.length
+      ? await Promise.resolve()
+        .then(() => this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }))
+        .catch(() => [])
+      : [];
+    const sellerName = new Map(sellers.map((u) => [u.id, u.name]));
     const today = bangkokToday();
     const out = deals.map((d) => {
       const list = byDeal.get(d.id) ?? [];
@@ -572,6 +582,8 @@ export class PaymentsService {
         dealName: d.dealName,
         customerName: d.customerName,
         projectName: d.projectName,
+        sellerId: d.saleId ?? null,
+        sellerName: d.saleId ? sellerName.get(d.saleId) ?? null : null,
         stage: d.status,
         ...summary,
         status: this.dealPaymentStatus(list.map((r) => ({ status: scheduleStatus(r, today) })), summary),
