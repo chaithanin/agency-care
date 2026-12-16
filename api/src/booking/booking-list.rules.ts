@@ -45,6 +45,39 @@ export interface BookingListFilter {
   status?: string; from?: string; to?: string;
   /** The viewing date, from and to, both days counted in full (owner, 2026-12-15, #15). */
   viewedFrom?: string; viewedTo?: string;
+  /** The deals of these sellers only (`Booking.saleId`, user ids) - #40, 2026-12-16. */
+  sellerIds?: string[];
+  /** The deals of one project - #40. See `bookingProjectWhere`. */
+  project?: BookingProject;
+}
+
+/**
+ * A project the Booking tab is narrowed to (#40, owner 2026-12-16: "filter by project or seller").
+ * A deal names its project in one of four places, so the name comes with the ids that also stand
+ * for it: the Project master rows of that name, and the rooms on the unit list of that project.
+ */
+export interface BookingProject { name: string; projectIds: string[]; unitIds: string[] }
+
+/** `a,b,,a` → `['a', 'b']`: the ids of a comma list, each once. */
+export function idList(raw: string | null | undefined): string[] {
+  return [...new Set(String(raw ?? '').split(',').map((s) => s.trim()).filter(Boolean))];
+}
+
+/**
+ * The deals of one project, wherever the deal keeps it: the Project master (`projectId`), a project
+ * typed as Other or kept by a Leads-board deal (`projectName`), the rooms picked from the unit list
+ * (`unitIds`), or, for a deal with none of those, the project it is interested in - which is what
+ * the table's Project column falls back to, so a deal is found under the project it is shown with.
+ */
+export function bookingProjectWhere(p: BookingProject): Prisma.BookingWhereInput {
+  return {
+    OR: [
+      ...(p.projectIds.length ? [{ projectId: { in: p.projectIds } }] : []),
+      { projectName: { equals: p.name, mode: 'insensitive' } },
+      ...(p.unitIds.length ? [{ unitIds: { hasSome: p.unitIds } }] : []),
+      { interestedProjects: { has: p.name } },
+    ],
+  };
 }
 
 /**
@@ -86,7 +119,16 @@ export function bookingListWhere(f: BookingListFilter, startDate?: string | null
     const d = new Date(`${startDate}T00:00:00.000Z`);
     if (!isNaN(d.getTime())) where.createdAt = { gte: businessDayStart(d) }; // the same Bangkok-day floor as Deals
   }
+  // #40: the seller and the project. Both only narrow: the caller ANDs its sight on top, so a
+  // seller who names another seller gets nothing they could not already see.
+  if (f.sellerIds?.length) where.saleId = { in: f.sellerIds };
+  if (f.project?.name) where.AND = [bookingProjectWhere(f.project)];
   return where;
+}
+
+/** Add a condition to a `where` built above without replacing the ones its `AND` already holds. */
+export function andAlso(where: Record<string, unknown>, cond: Record<string, unknown>): void {
+  where.AND = [...(Array.isArray(where.AND) ? where.AND : []), cond];
 }
 
 interface Dated { bookingDate?: Date | null; createdAt: Date }

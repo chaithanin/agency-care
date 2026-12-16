@@ -12,6 +12,7 @@ import { api, errMsg } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import PeopleFilterSelect from '../components/PeopleFilterSelect';
 import TruncatedNotice from '../components/TruncatedNotice';
 import { RowNoCell, RowNoHead, RowNoText } from '../components/RowNo';
 import StaffName from '../components/StaffName';
@@ -99,6 +100,10 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   // the viewing date, searched the same way (#15)
   const [vwFrom, setVwFrom] = useState('');
   const [vwTo, setVwTo] = useState('');
+  // #40 (owner, 2026-12-16): a project, and for management the sellers. The list is the newest 500,
+  // so the server narrows it; the stage chips count the same deals.
+  const [bkProject, setBkProject] = useState('');
+  const [bkSellers, setBkSellers] = useState<string[]>([]);
   // stage เดียวกับหน้า Deals
   const [dealStages, setDealStages] = useState<DealStage[]>([]);
   useEffect(() => { api.get<DealStage[]>('/deals/stages').then((r) => setDealStages(r.data ?? [])).catch(() => {}); }, []);
@@ -163,6 +168,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     const dates = {
       ...(bkFrom ? { from: bkFrom } : {}), ...(bkTo ? { to: bkTo } : {}),
       ...(vwFrom ? { viewedFrom: vwFrom } : {}), ...(vwTo ? { viewedTo: vwTo } : {}),
+      ...(bkProject ? { project: bkProject } : {}), ...(manage && bkSellers.length ? { sellers: bkSellers.join(',') } : {}),
     };
     Promise.all([
       api.get<{ items: Booking[]; truncated?: boolean; cap?: number }>('/bookings', { params: { ...(filter ? { status: filter } : {}), ...dates } }),
@@ -172,7 +178,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       setCapped({ truncated: !!r.data.truncated, cap: r.data.cap ?? 500 });
     })
       .catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
-  }, [filter, bkFrom, bkTo, vwFrom, vwTo]);
+  }, [filter, bkFrom, bkTo, vwFrom, vwTo, bkProject, bkSellers, manage]);
   useEffect(() => { load(); }, [load]);
   // Booking = Deal ตารางเดียวกัน — ฟัง channel เดียวกับ Deals ให้ sync กัน
   useRealtime('deals', load);
@@ -389,6 +395,15 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           onChange={(e) => setVwTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
         {(bkFrom || bkTo || vwFrom || vwTo) && (
           <Button size="small" onClick={() => { setBkFrom(''); setBkTo(''); setVwFrom(''); setVwTo(''); }}>Clear dates</Button>
+        )}
+        <TextField select size="small" label="Project" value={bkProject} onChange={(e) => setBkProject(e.target.value)} sx={{ minWidth: 170 }}>
+          <MenuItem value="">All</MenuItem>
+          {[...new Set([...projects.map((p) => p.name), ...unitProjects].filter(Boolean))].sort((a, b) => a.localeCompare(b))
+            .map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+        </TextField>
+        {manage && (
+          <PeopleFilterSelect label="Seller" allLabel="All sellers" noun="seller" people={users}
+            value={bkSellers} onChange={setBkSellers} />
         )}
       </Stack>
 
