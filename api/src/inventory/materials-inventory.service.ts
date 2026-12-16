@@ -679,8 +679,9 @@ export class MaterialsInventoryService {
       this.prisma.posmItem.findMany({ where: { isActive: true }, select: ITEM_SELECT }),
       this.prisma.stockBalance.findMany({ select: { itemId: true, locationId: true, qty: true } }),
       this.prisma.invAsset.findMany({ take: READ_CAP }),
-      this.prisma.stockTransaction.findMany({
-        where: { createdAt: instants }, select: { itemId: true, locationId: true, type: true, qtyDelta: true, refType: true }, take: READ_CAP * 5,
+      // summed in the database: one row per item, place and kind of move, not one per move
+      this.prisma.stockTransaction.groupBy({
+        by: ['itemId', 'locationId', 'type', 'refType'], where: { createdAt: instants }, _sum: { qtyDelta: true },
       }),
       this.names(),
     ]);
@@ -691,7 +692,7 @@ export class MaterialsInventoryService {
       projects: n.projects,
       suppliers: n.suppliers,
       assets: assets.map((a) => ({ ...a, purchaseCost: num(a.purchaseCost) })),
-      moves,
+      moves: moves.map((m) => ({ itemId: m.itemId, locationId: m.locationId, type: m.type, refType: m.refType, qtyDelta: m._sum.qtyDelta ?? 0 })),
       projectId: q.projectId || null,
       locationId: q.locationId || null,
     });
