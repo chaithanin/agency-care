@@ -164,6 +164,14 @@ export class CreateAgencyDto {
   @IsNumber()
   commissionRatePct?: number | null;
 
+  /**
+   * An online agency (owner, 2026-12-15). Beside the type, not a third one, and not part of the
+   * commission rule: whoever may edit the agency may set it. Promotions can go to every online agency.
+   */
+  @IsOptional()
+  @IsBoolean()
+  isOnline?: boolean;
+
   // Sales performance
   @IsOptional()
   @IsBoolean()

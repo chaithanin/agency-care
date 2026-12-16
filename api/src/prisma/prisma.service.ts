@@ -1,4 +1,5 @@
 import { applyEventsMigrations } from '../events/events.migrations';
+import { applyAudienceTermsMigrations } from '../agency-promotion/audience-terms.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -3300,6 +3301,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // after the documents table: the tags hang off it
     await this.ensureDocumentTags();
     await this.ensureTargetList();
+    // Promotion audience + Standard Terms (owner, 2026-12-15): additive only; logs "Promotion audience and terms ready"
+    await applyAudienceTermsMigrations(this).catch((e) => this.logger.warn(`Promotion audience and terms NOT ready: ${(e as Error).message}`));
   }
 
   /**

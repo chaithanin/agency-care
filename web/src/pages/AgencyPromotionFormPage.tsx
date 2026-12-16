@@ -17,7 +17,11 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { api, errMsg } from '../api/client';
 import Attachments from '../components/Attachments';
 import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
-import { attachFilesToMany } from '../api/planSpread';
+import { attachFilesToMany, copyTemplateFiles } from '../api/planSpread';
+import { useAuth } from '../auth/AuthContext';
+import { effectiveRole } from '../auth/roleAccess';
+import { isApprover } from '../utils/promotionDoc';
+import { AUDIENCE_NOTE, AUDIENCE_OPTIONS, type FormAudience, audienceBody, isGroupAudience } from '../utils/promotionAudience';
 import { toast } from '../components/toast';
 import PromotionLetter from '../components/promotion/PromotionLetter';
 import {
@@ -90,6 +94,7 @@ export default function AgencyPromotionFormPage() {
   const [existing, setExisting] = useState<AgencyPromotion | null>(null);
   const [agencies, setAgencies] = useState<AgencyOption[]>([]);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [branding, setBranding] = useState<DocumentBranding | null>(null);
   const [defaultTerms, setDefaultTerms] = useState('');
@@ -110,14 +115,25 @@ export default function AgencyPromotionFormPage() {
    *
    * `all` is sent as the WORD 'all' with no ids. The server resolves it from the master list, which
    * is the point - this page's own agency list comes from a `take: 50` endpoint, so a list built
-   * here would silently mean "the first fifty".
+   * here would silently mean "the first fifty". `online` and `freelance` (owner, 2026-12-15) are
+   * words the same way (utils/promotionAudience.ts).
    */
-  const [audience, setAudience] = useState<'one' | 'selected' | 'all'>('one');
+  const [audience, setAudience] = useState<FormAudience>('one');
   const [bulkPicked, setBulkPicked] = useState<AgencyOption[]>([]);
   const [plan, setPlan] = useState<{ count: number; summary: string; overCap: boolean; cap: number; sample: { id: string; code: string; name: string }[] } | null>(null);
   const [planning, setPlanning] = useState(false);
   const [planErr, setPlanErr] = useState('');
   const isBulk = !isEdit && audience !== 'one';
+  /**
+   * The template this promotion was filled from, and whether its files go with it (owner,
+   * 2026-12-15: "Promotion template. Attach files"). The files are management's to read, as on the
+   * template itself, so the choice is only offered to those who can.
+   */
+  const { user } = useAuth();
+  const seesTemplateFiles = isApprover(effectiveRole(user));
+  const [fromTemplate, setFromTemplate] = useState<TemplateOption | null>(null);
+  const [withTemplateFiles, setWithTemplateFiles] = useState(true);
+  const templateApplied = useRef(false);
   const [reloadKey, setReloadKey] = useState(0);
   const dirty = useRef(false);
   // Auto-saved draft for a NEW promotion only (UX-017). Editing an existing one is never drafted.
@@ -143,7 +159,8 @@ export default function AgencyPromotionFormPage() {
 
   useEffect(() => {
     api.get('/agency-promotions/meta/agencies').then((r) => setAgencies(r.data)).catch(() => {});
-    api.get('/agency-promotions/meta/projects').then((r) => setProjects(r.data)).catch(() => {});
+    api.get('/agency-promotions/meta/projects').then((r) => setProjects(r.data)).catch(() => {})
+      .finally(() => setProjectsLoaded(true));
     api.get('/agency-promotions/templates').then((r) => setTemplates(r.data)).catch(() => {});
     api.get('/agency-promotions/meta/branding').then((r) => setBranding(r.data)).catch(() => {});
     api.get('/agency-promotions/meta/default-terms')
@@ -210,6 +227,7 @@ export default function AgencyPromotionFormPage() {
   };
 
   const applyTemplate = (t: TemplateOption | null) => {
+    setFromTemplate(t);
     if (!t) return;
     const picked = projects.filter((p) => t.projectIds.includes(p.id));
     patch({
@@ -222,6 +240,18 @@ export default function AgencyPromotionFormPage() {
       terms: t.terms ?? defaultTerms,
     });
   };
+
+  // "Create promotion from this template" on the templates page lands here with ?templateId= -
+  // applied once, after the projects are in so the template's projects can be matched.
+  useEffect(() => {
+    const tid = qs.get('templateId');
+    if (isEdit || !tid || templateApplied.current || !projectsLoaded) return;
+    const t = templates.find((x) => x.id === tid);
+    if (!t) return;
+    templateApplied.current = true;
+    applyTemplate(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEdit, qs, templates, projectsLoaded]);
 
   // ── ตัวจัดการรายการข้อเสนอ ───────────────────────────────────────────
   const setOffer = (i: number, p: Partial<PromotionOffer>) => {
@@ -289,12 +319,10 @@ export default function AgencyPromotionFormPage() {
    * number somebody trusts instead of checking.
    */
   const runPreview = async () => {
+    if (audience === 'one') return;
     setPlanning(true); setPlanErr(''); setPlan(null);
     try {
-      const { data } = await api.post('/agency-promotions/audience/preview', {
-        audience: audience === 'all' ? 'all' : 'selected',
-        agencyIds: audience === 'all' ? undefined : bulkPicked.map((a) => a.id),
-      });
+      const { data } = await api.post('/agency-promotions/audience/preview', audienceBody(audience, bulkPicked));
       setPlan(data);
     } catch (e) {
       setPlanErr(errMsg(e));
@@ -304,6 +332,24 @@ export default function AgencyPromotionFormPage() {
   };
   useEffect(() => { setPlan(null); setPlanErr(''); }, [audience, bulkPicked]);
 
+  /**
+   * The template's files onto the promotion(s) just made, if the person kept that choice. Read from
+   * the template now, not when it was picked, so a file added to it meanwhile goes too. Never fatal:
+   * the promotions are saved, and a file that did not make it is named.
+   */
+  const sendTemplateFiles = async (ids: string[]) => {
+    if (!fromTemplate || !withTemplateFiles || !seesTemplateFiles || !ids.length) return;
+    try {
+      const { data: files } = await api.get<{ id: string; name: string }[]>(`/attachments/promotion_template/${fromTemplate.id}`);
+      if (!files?.length) return;
+      const res = await copyTemplateFiles((url, b) => api.post(url, b), files, ids);
+      if (res.sent) toast.success(`${res.sent} template ${res.sent === 1 ? 'file' : 'files'} attached`);
+      if (res.failed.length) toast.error(`Template files not attached: ${res.failed.join(', ')}. Attach again from the promotion.`);
+    } catch (e) {
+      toast.error(`Template files not attached (${errMsg(e)}). Attach again from the promotion.`);
+    }
+  };
+
   const save = async (submitForApproval: boolean) => {
     const problem = validate();
     setTouched(true);
@@ -311,15 +357,14 @@ export default function AgencyPromotionFormPage() {
     setSaving(true);
     setErr('');
     try {
-      const body = { ...payload(), submitForApproval };
+      const body = { ...payload(), submitForApproval, ...(fromTemplate ? { templateId: fromTemplate.id } : {}) };
       if (isBulk) {
         // The audience goes as a word plus, for a selection, the ids. `agencyId` is dropped: a bulk
         // request has no single agency and sending a dummy one would be a lie the server believes.
         const { agencyId: _unused, ...rest } = body as Record<string, unknown>;
         const { data } = await api.post('/agency-promotions/bulk', {
           ...rest,
-          audience: audience === 'all' ? 'all' : 'selected',
-          agencyIds: audience === 'all' ? undefined : bulkPicked.map((a) => a.id),
+          ...audienceBody(audience, bulkPicked),
         });
         dirty.current = false;
         draft.clear();
@@ -331,6 +376,7 @@ export default function AgencyPromotionFormPage() {
           if (files.sent) toast.success(`${files.sent} ${files.sent === 1 ? 'file' : 'files'} attached to ${ids.length} ${ids.length === 1 ? 'promotion' : 'promotions'}`);
           if (files.failed.length) toast.error(`Not attached: ${files.failed.join(', ')}. Attach again from the promotion.`);
         }
+        await sendTemplateFiles(ids);
         // Straight to the list: there is no single record to open, and the list is where the N new
         // ones are. The count comes from the server's own tally, not from what was asked for.
         navigate(`/agency-care/promotions?issued=${data.created}`);
@@ -342,6 +388,7 @@ export default function AgencyPromotionFormPage() {
       dirty.current = false;
       if (!isEdit) draft.clear();
       if (!isEdit && pendingFiles.length && data?.id) await uploadPending('agency_promotion', data.id, pendingFiles);
+      if (!isEdit && data?.id) await sendTemplateFiles([data.id]);
       navigate(`/agency-care/promotions/${data.id}`);
     } catch (e) {
       setErr(errMsg(e));
@@ -429,10 +476,9 @@ export default function AgencyPromotionFormPage() {
                   exclusive
                   value={audience}
                   onChange={(_, v) => { if (v) setAudience(v); }}
+                  sx={{ flexWrap: 'wrap' }}
                 >
-                  <ToggleButton value="one">One agency</ToggleButton>
-                  <ToggleButton value="selected">Several agencies</ToggleButton>
-                  <ToggleButton value="all">Every active agency</ToggleButton>
+                  {AUDIENCE_OPTIONS.map((o) => <ToggleButton key={o.value} value={o.value}>{o.label}</ToggleButton>)}
                 </ToggleButtonGroup>
                 {isBulk && (
                   <Alert severity="info" variant="outlined">
@@ -461,11 +507,8 @@ export default function AgencyPromotionFormPage() {
                         : 'Type to search the agency register'} />}
                   />
                 )}
-                {audience === 'all' && (
-                  <Alert severity="warning" variant="outlined">
-                    Every active agency in the register, counted on the server when you save — not
-                    just the ones listed on this page.
-                  </Alert>
+                {isGroupAudience(audience) && (
+                  <Alert severity="warning" variant="outlined">{AUDIENCE_NOTE[audience]}</Alert>
                 )}
                 <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
                   <Button size="small" variant="outlined" onClick={runPreview} disabled={planning}>
@@ -587,7 +630,9 @@ export default function AgencyPromotionFormPage() {
                 <Grid item xs={12}>
                   <Autocomplete
                     options={templates}
+                    value={fromTemplate}
                     getOptionLabel={(t) => t.name}
+                    isOptionEqualToValue={(o, v) => o.id === v.id}
                     onChange={(_, v) => applyTemplate(v)}
                     renderInput={(p) => <TextField {...p} size="small" label="Create From Template (optional)" />}
                   />
@@ -762,6 +807,19 @@ export default function AgencyPromotionFormPage() {
               // to every promotion when it is issued to several agencies (owner, 2026-12-15).
               <PendingAttachments files={pendingFiles} onChange={setPendingFiles}
                 label={isBulk ? 'Photos and files (attached to every promotion issued)' : 'Photos and files'} />
+            )}
+            {/* The files kept on the template it was filled from (owner, 2026-12-15) - copied onto
+                the promotion, or every promotion issued, once saved. Nothing is uploaded again. */}
+            {!isEdit && fromTemplate && seesTemplateFiles && (
+              <Box sx={{ mt: 2, pt: 1.5, borderTop: 1, borderColor: 'divider' }}>
+                <Attachments entity="promotion_template" id={fromTemplate.id} readOnly dense
+                  label={`From the template “${fromTemplate.name}”`} />
+                <FormControlLabel sx={{ mt: 0.5 }}
+                  control={<Switch size="small" checked={withTemplateFiles} onChange={(e) => setWithTemplateFiles(e.target.checked)} />}
+                  label={<Typography variant="body2">
+                    {isBulk ? 'Attach the template’s files to every promotion issued' : 'Attach the template’s files to this promotion'}
+                  </Typography>} />
+              </Box>
             )}
           </Section>
 

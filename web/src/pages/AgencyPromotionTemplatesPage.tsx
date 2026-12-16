@@ -21,6 +21,7 @@ import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchFiel
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import Attachments from '../components/Attachments';
+import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { effectiveRole } from '../auth/roleAccess';
@@ -71,6 +72,9 @@ export default function AgencyPromotionTemplatesPage() {
   const [form, setForm] = useState(blank());
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Files picked on a NEW template, sent once it is saved (owner, 2026-12-15: "Promotion template.
+  // Attach files") - the same as a new promotion, rather than "save it first, then reopen it".
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [formStart, setFormStart] = useState(() => JSON.stringify(blank()));
   const guard = useUnsavedGuard(open && JSON.stringify(form) !== formStart);
   // Draft only while creating a new template.
@@ -91,7 +95,7 @@ export default function AgencyPromotionTemplatesPage() {
     api.get('/agency-promotions/meta/projects').then((r) => setProjects(r.data)).catch(() => {});
   }, [load]);
 
-  const openNew = () => { setEditing(null); setForm(blank()); setFormStart(JSON.stringify(blank())); setFormErr(''); setTouched(false); setOpen(true); };
+  const openNew = () => { setEditing(null); setForm(blank()); setFormStart(JSON.stringify(blank())); setFormErr(''); setTouched(false); setPendingFiles([]); setOpen(true); };
   const openEdit = (t: Template) => {
     setEditing(t);
     const next = {
@@ -126,7 +130,13 @@ export default function AgencyPromotionTemplatesPage() {
         })),
       };
       if (editing) await api.put(`/agency-promotions/templates/${editing.id}`, body);
-      else { await api.post('/agency-promotions/templates', body); draft.clear(); }
+      else {
+        const { data } = await api.post<{ id: string }>('/agency-promotions/templates', body);
+        draft.clear();
+        // The template exists now: the waiting files go on it. A file that fails is named, never fatal.
+        if (pendingFiles.length && data?.id) await uploadPending('promotion_template', data.id, pendingFiles);
+        setPendingFiles([]);
+      }
       setOpen(false); load();
     } catch (e) { setFormErr(errMsg(e)); } finally { setBusy(false); }
   };
@@ -203,7 +213,9 @@ export default function AgencyPromotionTemplatesPage() {
                   <TableCell>{t.projectIds?.length ?? 0}</TableCell>
                   <TableCell align="right">
                     <Tooltip title="Create promotion from this template">
-                      <IconButton size="small" aria-label="Create promotion from this template" onClick={() => navigate('/agency-care/promotions/create')}>
+                      {/* The form fills itself from the template, files included, and asks who it
+                          goes to: one agency, a list, the online ones, the freelance ones, or all. */}
+                      <IconButton size="small" aria-label="Create promotion from this template" onClick={() => navigate(`/agency-care/promotions/create?templateId=${encodeURIComponent(t.id)}`)}>
                         <PlayArrowIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
@@ -315,17 +327,15 @@ export default function AgencyPromotionTemplatesPage() {
                 helperText="Leave empty to use the company standard set" />
             </Grid>
             {/*
-              Files on the template (owner, 2026-10-02 — stage 2). A template has to exist before a
-              file can hang off it, so this appears once it is saved. Saying so beats an Attach
-              button that fails.
+              Files on the template (owner, 2026-10-02 — stage 2). On a new template they wait here
+              and are sent once it is saved (2026-12-15). A promotion created from the template
+              can take them along.
             */}
             <Grid item xs={12}>
               {editing ? (
                 <Attachments entity="promotion_template" id={editing.id} label="Photos and files" dense />
               ) : (
-                <Typography variant="caption" color="text.disabled">
-                  Save the template first, then reopen it to attach photos and files.
-                </Typography>
+                <PendingAttachments files={pendingFiles} onChange={setPendingFiles} label="Photos and files" />
               )}
             </Grid>
           </Grid>

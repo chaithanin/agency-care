@@ -45,6 +45,14 @@ export const FILES_IN_RECORD_HISTORY: readonly string[] = ['company_document', '
 /** The kinds whose files may be copied to other records of the same kind (see `copyTo`). */
 export const COPYABLE: readonly string[] = ['visit_plan', 'agency_promotion'];
 /**
+ * The only copies onto a DIFFERENT kind of record. A promotion template's files go out with the
+ * promotions made from it (owner, 2026-12-15: "Promotion template. Attach files"). One way only:
+ * nothing is ever copied back onto a template.
+ */
+export const COPY_INTO: Readonly<Record<string, readonly string[]>> = {
+  promotion_template: ['agency_promotion'],
+};
+/**
  * One "Create Visit Plans" request makes at most 300 plans (plan-spread.rules MAX_SPREAD_AGENCIES).
  * A promotion issued to many agencies (up to 500, audience.rules AUDIENCE_CAP) has its file copied
  * in parts of this size by the page (owner, 2026-12-15: "cannot attach file" on Create Promotion).
@@ -410,24 +418,38 @@ export class AttachmentsService {
    * and it must have room. A target that fails is named back rather than failing the rest; the
    * source must be readable by them. Only the kinds in COPYABLE: a customer document's retention is
    * counted from when it was filed, and a copy would start that clock again.
+   *
+   * `intoEntity` copies onto another kind instead, only along a COPY_INTO line - a promotion
+   * template's files onto the promotions made from it (2026-12-15). The same checks apply, against
+   * the target kind's own rule.
    */
-  async copyTo(actor: AttachActor, id: string, targets: unknown): Promise<{ copied: number; failed: { entityId: string; reason: string }[] }> {
+  async copyTo(
+    actor: AttachActor, id: string, targets: unknown, intoEntity?: Attachable,
+  ): Promise<{ copied: number; failed: { entityId: string; reason: string }[] }> {
     if (!Array.isArray(targets)) throw new BadRequestException('Say which records to copy the file to');
     const row = await this.db.attachment.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('File not found');
-    if (!COPYABLE.includes(row.entity)) throw new BadRequestException(`Files on "${row.entity}" cannot be copied`);
+    // Onto its own kind (COPYABLE), or along one of the COPY_INTO lines - nothing else.
+    const into = intoEntity ?? row.entity;
+    const allowed = into === row.entity ? COPYABLE.includes(row.entity) : (COPY_INTO[row.entity] ?? []).includes(into);
+    if (!allowed) {
+      throw new BadRequestException(into === row.entity
+        ? `Files on "${row.entity}" cannot be copied`
+        : `Files on "${row.entity}" cannot be copied to "${into}"`);
+    }
     await this.assertRecordAccess(actor, row.entity as Attachable, row.entityId, 'read');
-    const ids = [...new Set(targets.filter((t): t is string => typeof t === 'string' && !!t.trim()))].filter((t) => t !== row.entityId);
+    const ids = [...new Set(targets.filter((t): t is string => typeof t === 'string' && !!t.trim()))]
+      .filter((t) => into !== row.entity || t !== row.entityId);
     if (ids.length > MAX_COPY_TARGETS) throw new BadRequestException(`No more than ${MAX_COPY_TARGETS} records at once`);
     if (!ids.length) return { copied: 0, failed: [] };
 
-    const counts = await this.db.attachment.groupBy({ by: ['entityId'], where: { entity: row.entity, entityId: { in: ids } }, _count: { _all: true } });
+    const counts = await this.db.attachment.groupBy({ by: ['entityId'], where: { entity: into, entityId: { in: ids } }, _count: { _all: true } });
     const have = new Map(counts.map((c) => [c.entityId, c._count._all]));
     const failed: { entityId: string; reason: string }[] = [];
     const ok: string[] = [];
     for (const entityId of ids) {
       try {
-        await this.assertRecordAccess(actor, row.entity as Attachable, entityId, 'write');
+        await this.assertRecordAccess(actor, into as Attachable, entityId, 'write');
         const full = countError(have.get(entityId) ?? 0);
         if (full) throw new BadRequestException(full);
         ok.push(entityId);
@@ -438,7 +460,7 @@ export class AttachmentsService {
     if (ok.length) {
       await this.db.attachment.createMany({
         data: ok.map((entityId) => ({
-          entity: row.entity, entityId, path: row.path, name: row.name,
+          entity: into, entityId, path: row.path, name: row.name,
           contentType: row.contentType, size: row.size, uploadedById: actor.userId,
         })),
       });
