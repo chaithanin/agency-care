@@ -363,7 +363,8 @@ describe('every page in this area opens History on its own records', () => {
     ['/products', ['product']],
     ['/models', ['display_model']],
     ['/posm', ['posm_item', 'posm_transaction', 'stock_distribution']],
-    ['/inventory', ['stock_location', 'stock_transaction', 'stock_distribution', 'posm_item']],
+    // + the materials inventory's assets and suppliers (#34, 2026-12-15)
+    ['/inventory', ['stock_location', 'stock_transaction', 'stock_distribution', 'posm_item', 'inventory_asset', 'inventory_supplier']],
     ['/master-data', ['region', 'branch', 'department', 'master_data_item']],
     ['/training', ['training_record']],
     ['/training-test', ['training_course', 'training_attempt']],
@@ -395,6 +396,8 @@ describe('every page in this area opens History on its own records', () => {
     expect(linkOf('call_history', 'c1')).toBe('/calls');
     expect(linkOf('training_attempt', 'a1')).toBe('/training-test');
     expect(linkOf('stock_distribution', 'd1')).toBe('/inventory');
+    expect(linkOf('inventory_asset', 'a1')).toBe('/inventory?asset=a1');
+    expect(linkOf('inventory_supplier', 's1')).toBe('/inventory?tab=suppliers');
     expect(linkOf('commission_setting', 'singleton')).toBe('/commissions');
     expect(linkOf('customer_lead', 'c1')).toBe('/customers/c1');
     expect(linkOf('project', null)).toBeNull();

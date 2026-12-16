@@ -18,6 +18,8 @@ const KINDS: Kind[] = [
   { key: 'line', words: /(^|[^a-z])line([^a-z]|$)/, label: 'LINE', onlineChannel: 'line_official' },
   { key: 'tiktok', words: /tik ?tok/, label: 'TikTok', onlineChannel: 'tiktok' },
   { key: 'telegram', words: /telegram/, label: 'Telegram', onlineChannel: 'telegram' },
+  // 2026-12-15: respond.io can hold a WeChat account too. Agency Care has no key for it, so the name is kept as text
+  { key: 'wechat', words: /we ?chat|weixin/, label: 'WeChat', onlineChannel: 'WeChat' },
   { key: 'webchat', words: /web ?chat|website|web[ _-]|(^|[^a-z])web$/, label: 'Website chat', onlineChannel: 'Website chat' },
   { key: 'email', words: /mail|outlook|microsoft|office ?365|exchange/, label: 'Email', onlineChannel: 'Email' },
 ];

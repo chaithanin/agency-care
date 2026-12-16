@@ -78,6 +78,8 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/online-sale(?:\/|$)/, label: 'Online leads', entities: ['customer_lead', 'customer_record', 'online_lead_rules'] },
   { re: /^\/deals\/departed(?:\/|$)/, label: 'Departed deals', entities: ['deal', 'legacy_activate_deal'] },
   { re: /^\/deals\/hidden(?:\/|$)/, label: 'Hidden deals', entities: ['deal'] },
+  // the after-viewing journey (owner, 2026-12-15, #32): what was written on a step, and a journey ended by hand
+  { re: /^\/deals\/journeys(?:\/|$)/, label: 'Pipelines & journeys', entities: ['viewing_journey', 'viewing_journey_step'] },
   // Events module (CEMS): its tables are evt_*, not audit rows.
   { re: /^\/(?:event-admin|event-checkin|events|my-tickets)(?:\/|$)/, label: 'Events', entities: NONE },
   { re: /^\/deals-venio(?:\/|$)/, label: 'Venio', entities: NONE },
@@ -107,7 +109,7 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/products(?:\/|$)/, label: 'Products', entities: ['product'] },
   { re: /^\/models(?:\/|$)/, label: 'Display models', entities: ['display_model'] },
   { re: /^\/posm(?:\/|$)/, label: 'POSM', entities: ['posm_item', 'posm_transaction', 'stock_distribution'] },
-  { re: /^\/inventory(?:\/|$)/, label: 'Inventory', entities: ['stock_location', 'stock_transaction', 'stock_distribution', 'posm_item'] },
+  { re: /^\/inventory(?:\/|$)/, label: 'Inventory', entities: ['stock_location', 'stock_transaction', 'stock_distribution', 'posm_item', 'inventory_asset', 'inventory_supplier'] },
   { re: /^\/master-data(?:\/|$)/, label: 'Master data', entities: ['region', 'branch', 'department', 'master_data_item'] },
   { re: /^\/training-test(?:\/|$)/, label: 'Training tests', entities: ['training_course', 'training_attempt'] },
   { re: /^\/training(?:\/|$)/, label: 'Training', entities: ['training_record'] },
@@ -124,7 +126,8 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/agency-care\/promotion/, label: 'Agency promotions', entities: ['agency_promotion', 'promotion_template'] },
   { re: /^\/agency-scores(?:\/|$)/, label: 'Agency scores', entities: ['agency_score'] },
   { re: /^\/agency-acquisition(?:\/|$)/, label: 'Acquisition', entities: ['agency_lead'] },
-  { re: /^\/onboarding(?:\/|$)/, label: 'Onboarding', entities: ['agency_onboarding'] },
+  // the onboardings, and the checklist topics managers keep (2026-12-15)
+  { re: /^\/onboarding(?:\/|$)/, label: 'Onboarding', entities: ['agency_onboarding', 'onboarding_checklist'] },
   { re: /^\/assignments(?:\/|$)/, label: 'Assignments', entities: ['agency', 'assignment_plan'] },
   { re: /^\/(?:assignment-planner|auto-assign|quick-assign)(?:\/|$)/, label: 'Assignments', entities: ['agency', 'assignment_plan'] },
   { re: /^\/advertising\/([^/]+)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'], record: ['advertising_request'] },
@@ -249,6 +252,7 @@ export function linkOf(entity: string, id: string | null | undefined, pipeline?:
       return pipeline === 'online' ? `/online-sale/pipeline?open=${e}` : `/deals?open=${e}`;
     case 'agency': case 'agency_onboarding': case 'agency_matrix': return `/agencies/${e}`;
     case 'customer_lead': return `/customers/${e}`;
+    case 'viewing_journey': case 'viewing_journey_step': return '/deals/journeys';
     case 'task': return `/management/tasks/${e}`;
     case 'meeting': return `/management/meetings/${e}`;
     case 'purchase_request': return `/pr/${e}`;
@@ -265,6 +269,7 @@ export function linkOf(entity: string, id: string | null | undefined, pipeline?:
     case 'agency_transfer': return '/agency-transfers';
     case 'agency_location': return '/agency-location-verification';
     case 'assignment_plan': return '/assignments';
+    case 'onboarding_checklist': return '/onboarding';
     case 'promotion': return '/promotions';
     case 'promotion_template': return '/agency-care/promotion-templates';
     case 'promotion_message': return '/promotion-messages';
@@ -295,6 +300,9 @@ export function linkOf(entity: string, id: string | null | undefined, pipeline?:
     case 'display_model': return '/models';
     case 'posm_item': case 'posm_transaction': return '/posm';
     case 'stock_location': case 'stock_transaction': case 'stock_distribution': return '/inventory';
+    // Materials inventory (#34): an asset opens on the Inventory page by its id (or its QR tag).
+    case 'inventory_asset': return `/inventory?asset=${e}`;
+    case 'inventory_supplier': return '/inventory?tab=suppliers';
     case 'region': case 'branch': case 'department': case 'master_data_item': return '/master-data';
     case 'training_record': return '/training';
     case 'training_course': case 'training_attempt': return '/training-test';

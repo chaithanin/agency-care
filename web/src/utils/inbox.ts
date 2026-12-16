@@ -7,7 +7,8 @@ import { businessNowInput, businessToday, businessYmd, shiftYmd } from './today'
  * The server's side is api/src/inbox.
  */
 
-export type Channel = 'whatsapp' | 'facebook' | 'instagram' | 'line' | 'tiktok' | 'telegram' | 'webchat' | 'other' | 'email';
+/** WeChat and e-mail (2026-12-15) come only through respond.io, as TikTok, Telegram and website chat do. */
+export type Channel = 'whatsapp' | 'facebook' | 'instagram' | 'line' | 'tiktok' | 'telegram' | 'wechat' | 'webchat' | 'other' | 'email';
 export type InboxState = 'waiting_us' | 'waiting_customer' | 'unassigned' | 'resolved' | 'blocked';
 export type FollowUp = 'overdue' | 'today' | 'tomorrow' | 'all';
 
@@ -40,8 +41,15 @@ export const LINE_SECTIONS: [string, string][] = [
 export const sectionLabel = (key: string | null | undefined) => LINE_SECTIONS.find(([k]) => k === key)?.[1] ?? null;
 /** Sections mean something once LINE has a tab for each of our accounts, that is once a second one is connected. */
 export const hasLineSections = (channels: ChannelInfo[]) => channels.some((c) => c.channel === 'line' && !!c.section);
+/**
+ * The departments a manager puts chats in (owner, 2026-12-15): the same words as the LINE sections. A chat
+ * nobody put in one counts in its LINE account's section (api/src/inbox/inbox.rules.ts, departmentOf).
+ */
+export const DEPARTMENTS = LINE_SECTIONS;
+export const departmentLabel = sectionLabel;
 export interface Person { id: string; name: string; position: string | null; sells: boolean; opensInbox: boolean }
-export interface Setup { me: { employeeId: string | null; name: string | null }; space?: InboxSpace; channels: ChannelInfo[]; people: Person[]; labels: string[]; ai: boolean }
+/** `setsDepartment`: this person may put a chat in a department (managers). */
+export interface Setup { me: { employeeId: string | null; name: string | null }; space?: InboxSpace; channels: ChannelInfo[]; people: Person[]; labels: string[]; ai: boolean; setsDepartment?: boolean }
 
 /**
  * The two inboxes (owner, 2026-12-10): the Unified Inbox of Online Sale keeps the chats with customers,
@@ -64,6 +72,8 @@ export interface ChatItem {
   lastAt: string; lastInAt: string | null; lastText: string | null; lastDirection: string;
   /** LINE: the section of the account it came to; a group or chat room; our account has left it */
   section: string | null; group: 'group' | 'room' | null; left: boolean;
+  /** The department it counts in, and whether a manager chose it (else it is its LINE account's section) */
+  department: string | null; departmentChosen: boolean;
   tasks: { id: string; title: string; status: string; canOpen: boolean }[]; taskCount: number;
 }
 export interface ChatPage {
@@ -86,7 +96,7 @@ export interface Stage { id: string; name: string }
 export interface Pipeline { id: string; name: string; stages: Stage[] }
 
 export const CHANNEL_NAME: Record<Channel, string> = {
-  whatsapp: 'WhatsApp', facebook: 'Facebook', instagram: 'Instagram', line: 'LINE', tiktok: 'TikTok', telegram: 'Telegram', webchat: 'Website chat', other: 'Other channel', email: 'Email',
+  whatsapp: 'WhatsApp', facebook: 'Facebook', instagram: 'Instagram', line: 'LINE', tiktok: 'TikTok', telegram: 'Telegram', wechat: 'WeChat', webchat: 'Website chat', other: 'Other channel', email: 'Email',
 };
 
 export const STATES: { key: InboxState; label: string }[] = [

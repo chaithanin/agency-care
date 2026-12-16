@@ -13,9 +13,11 @@ import {
   ApprovePromotionDto, CancelPromotionDto, CreatePromotionDto, DuplicatePromotionDto,
   ListQueryDto, TemplateDto, TermsTemplateDto, UpdatePromotionDto, BulkCreatePromotionDto } from './dto';
 import {
-  AudienceKind, AudiencePlan, chunk, describeAudience,
+  AudienceKind, AudiencePlan, audienceGroupWhere, chunk, describeAudience, isAudienceGroup,
   normaliseAgencyIds, partitionSelection, planAudience,
 } from './audience.rules';
+import { termsCondition, termsDay, termsReadUpsert, termsValidityError } from './terms.rules';
+import { bangkokToday } from '../common/day-range';
 
 export interface Actor {
   id: string;
@@ -276,14 +278,32 @@ export class AgencyPromotionService {
    * are the company's standard terms" and "nobody has ever set any, so you are seeing the ones
    * compiled into the application" read identically on a page that only shows the text.
    */
-  async defaultTermsInfo(): Promise<{ body: string; source: 'template' | 'standard'; name?: string }> {
+  async defaultTermsInfo(): Promise<{
+    body: string; source: 'template' | 'standard'; name?: string;
+    validFrom?: string | null; validTo?: string | null; outOfDate?: boolean;
+  }> {
     const row = await this.prisma.promotionTermsTemplate.findFirst({
       where: { isDefault: true, isActive: true },
       orderBy: { createdAt: 'asc' },
     });
     return row
-      ? { body: row.body, source: 'template', name: row.name }
+      ? { body: row.body, source: 'template', name: row.name, ...this.termsDates(row) }
       : { body: STANDARD_PROMOTION_TERMS, source: 'standard' };
+  }
+
+  /**
+   * A set's valid dates as days, and whether today is outside them (owner, 2026-12-15).
+   *
+   * Out of date does NOT change which terms a new promotion gets - the default is still the default,
+   * so nothing moves on its own at midnight. The screen says so instead, for an Admin to act on.
+   */
+  private termsDates(row: { validFrom?: Date | null; validTo?: Date | null }) {
+    const condition = termsCondition(row, bangkokToday());
+    return {
+      validFrom: row.validFrom ? row.validFrom.toISOString().slice(0, 10) : null,
+      validTo: row.validTo ? row.validTo.toISOString().slice(0, 10) : null,
+      outOfDate: condition === 'not_yet' || condition === 'expired',
+    };
   }
 
   // ── list / stats ──────────────────────────────────────────────────────
@@ -544,6 +564,16 @@ export class AgencyPromotionService {
         select,
       });
       return planAudience('all', rows);
+    }
+    // Online / freelance (owner, 2026-12-15): a group of the master list, resolved here like 'all' -
+    // the same active filter, narrowed by the agency's own flag or type. Any ids sent are ignored.
+    if (isAudienceGroup(kind)) {
+      const rows = await this.prisma.agency.findMany({
+        where: { status: 'active', ...audienceGroupWhere(kind) },
+        orderBy: { name: 'asc' },
+        select,
+      });
+      return planAudience(kind, rows);
     }
     const asked = normaliseAgencyIds(agencyIds);
     if (!asked.length) return planAudience('selected', []);
@@ -1009,15 +1039,85 @@ export class AgencyPromotionService {
    * an archived template disappeared from the only screen that could reach it and could never be
    * brought back. Promotions pick terms from the ACTIVE ones; the management screen asks for all.
    */
-  async termsTemplates(includeArchived = false) {
-    return this.prisma.promotionTermsTemplate.findMany({
+  async termsTemplates(includeArchived = false, viewer: { external?: boolean } = {}) {
+    // An agency's own login sees the terms in use and nothing about them: no archived sets, and no
+    // count of who else opened them.
+    if (viewer.external) includeArchived = false;
+    const rows = await this.prisma.promotionTermsTemplate.findMany({
       where: includeArchived ? {} : { isActive: true },
       orderBy: [{ isDefault: 'desc' }, { isActive: 'desc' }, { name: 'asc' }],
     });
+    if (viewer.external || !rows.length) return rows;
+    // How many people received each set, for the list (owner, 2026-12-15) - one grouped count.
+    // (Its files are the shared Files panel's, read by the screen from the shared module.)
+    const reads = await this.prisma.promotionTermsRead.groupBy({
+      by: ['termsTemplateId'], where: { termsTemplateId: { in: rows.map((r) => r.id) } }, _count: { _all: true },
+    });
+    const readCount = new Map(reads.map((r) => [r.termsTemplateId, r._count._all]));
+    return rows.map((r) => ({ ...r, readCount: readCount.get(r.id) ?? 0 }));
+  }
+
+  /**
+   * One set of terms, opened to be read - and the opening is recorded (owner, 2026-12-15: who
+   * received it, and when). Anyone signed in may read the terms in use, an agency's own login
+   * included; only staff may read an archived set. One row per person per set (terms.rules.ts
+   * `termsReadUpsert`); a failure to record never stops the terms being read.
+   */
+  async openTermsTemplate(id: string, reader: { id: string; name?: string; role: string; external: boolean }) {
+    const row = await this.prisma.promotionTermsTemplate.findUnique({ where: { id } });
+    if (!row || (reader.external && !row.isActive)) throw new NotFoundException('Terms not found');
+    await this.recordTermsRead(id, reader).catch(() => {});
+    return { ...row, ...this.termsDates(row) };
+  }
+
+  /** Two first openings at the same instant: the second meets the unique pair and counts instead. */
+  private async recordTermsRead(id: string, reader: { id: string; name?: string; role: string }) {
+    const q = termsReadUpsert(id, reader, new Date());
+    try {
+      await this.prisma.promotionTermsRead.upsert(q);
+    } catch (e) {
+      if ((e as { code?: string })?.code !== 'P2002') throw e;
+      await this.prisma.promotionTermsRead.update({ where: q.where, data: q.update });
+    }
+  }
+
+  /** Who received - opened - a set, newest first. The people managing the terms only. */
+  async termsReads(id: string, actor: Actor) {
+    this.assertCanManageMasters(actor);
+    return this.prisma.promotionTermsRead.findMany({
+      where: { termsTemplateId: id },
+      orderBy: { lastReadAt: 'desc' },
+      take: 500,
+      select: {
+        userId: true, userName: true, role: true, external: true,
+        firstReadAt: true, lastReadAt: true, readCount: true,
+      },
+    });
+  }
+
+  /**
+   * The valid dates a save writes: only the ones it was sent, so Default / Archive / Restore - which
+   * send name, body and the two flags - leave them alone. Checked against the stored other half
+   * when only one is sent.
+   */
+  private async termsDatesToSave(dto: TermsTemplateDto, id?: string) {
+    const from = termsDay(dto.validFrom);
+    const to = termsDay(dto.validTo);
+    // only one half sent: the other is the stored one (both left out = nothing to check)
+    const stored = id && (from === undefined) !== (to === undefined)
+      ? await this.prisma.promotionTermsTemplate.findUnique({ where: { id }, select: { validFrom: true, validTo: true } })
+      : null;
+    const bad = termsValidityError(from === undefined ? stored?.validFrom : from, to === undefined ? stored?.validTo : to);
+    if (bad) throw new BadRequestException(bad);
+    return {
+      ...(from !== undefined ? { validFrom: from } : {}),
+      ...(to !== undefined ? { validTo: to } : {}),
+    };
   }
 
   async saveTermsTemplate(dto: TermsTemplateDto, actor: Actor, id?: string) {
     this.assertCanManageMasters(actor);
+    const dates = await this.termsDatesToSave(dto, id);
     if (dto.isDefault) {
       await this.prisma.promotionTermsTemplate.updateMany({
         where: { isDefault: true },
@@ -1029,13 +1129,16 @@ export class AgencyPromotionService {
       body: dto.body,
       isDefault: dto.isDefault ?? false,
       isActive: dto.isActive ?? true,
+      ...dates,
     };
     const row = id
       ? await this.prisma.promotionTermsTemplate.update({ where: { id }, data })
       : await this.prisma.promotionTermsTemplate.create({ data });
     // The terms text itself is long and lives on the template; the row names it.
+    const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : 'open');
     this.auditedTemplate(actor, id ? 'update' : 'create', row?.id ?? id, {
       name: data.name, note: `terms template${data.isDefault ? ' (default)' : ''}${data.isActive ? '' : ' (archived)'}`,
+      ...('validFrom' in dates || 'validTo' in dates ? { valid: `${day(row?.validFrom)} to ${day(row?.validTo)}` } : {}),
     });
     return row;
   }

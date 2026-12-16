@@ -17,6 +17,9 @@ import {
   ComplaintOutcome, ComplaintSubject, OUTCOME_LABEL, complaintCreateError, complaintStage,
   outcomeError,
 } from './complaint.rules';
+import {
+  TYPED_CATEGORY, cleanContact, contactPhoneProblem, requestTypeProblem,
+} from '../agency-requests/agency-request-types.rules';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -45,6 +48,9 @@ interface CreateDto {
   // complaint only (FRS 2026-10-19): which of the ids above is the party complained about, and
   // when the incident happened - which is not when it is being reported.
   complaintSubject?: string; incidentDate?: string;
+  // General Request Support only (owner, 2026-12-15): a type a manager added, and who to contact
+  // about it at the agency (agency-requests/agency-request-types.rules.ts).
+  requestTypeId?: string | null; contactName?: string | null; contactPhone?: string | null;
 }
 
 // เก็บเฉพาะ field ที่คาดไว้ + จำกัดจำนวน กัน payload ปลอม
@@ -163,6 +169,18 @@ export class HelpRequestService {
     const complaintProblem = complaintCreateError(dto);
     if (complaintProblem) throw new BadRequestException(complaintProblem);
 
+    // General Request Support: the type must be one in use, and the contact is kept as typed. Any
+    // other category ignores the contact, as it always has.
+    const typed = dto.category === TYPED_CATEGORY;
+    const type = typeof dto.requestTypeId === 'string' && dto.requestTypeId
+      ? await this.prisma.agencyRequestType.findUnique({ where: { id: dto.requestTypeId }, select: { name: true, retiredAt: true } })
+      : null;
+    const typeProblem = requestTypeProblem(dto.category, dto.requestTypeId, type);
+    if (typeProblem) throw new BadRequestException(typeProblem);
+    const contact = typed ? cleanContact(dto) : { contactName: null, contactPhone: null };
+    const phoneProblem = contactPhoneProblem(contact.contactPhone);
+    if (phoneProblem) throw new BadRequestException(phoneProblem);
+
     const recipients = await this.resolveRecipients(dto);
     if (!recipients.length) throw new BadRequestException('No recipients found for the selection');
 
@@ -187,11 +205,16 @@ export class HelpRequestService {
         bookingId: dto.bookingId ?? null,
         complaintSubject: dto.category === 'complaint' ? (dto.complaintSubject as ComplaintSubject) : null,
         incidentDate: dto.category === 'complaint' && dto.incidentDate ? new Date(dto.incidentDate) : null,
+        requestTypeId: type ? dto.requestTypeId! : null,
+        contactName: contact.contactName,
+        contactPhone: contact.contactPhone,
         slaDueAt,
       },
     });
     await this.addEvent(req.id, user.id, 'created', `${user.name} requested help`);
-    void this.audit.log(user.id, 'create', 'help_request', req.id, { after: { subject: req.subject, priority, category: dto.category } });
+    void this.audit.log(user.id, 'create', 'help_request', req.id, {
+      after: { subject: req.subject, priority, category: dto.category, ...(type ? { requestType: type.name } : {}) },
+    });
     // Owner, 2026-11-30: every new help request also shows on the Management task list, as a task
     // given to the same people it was sent to. It sends nothing itself - they are told just below.
     await this.taskLink?.createForRequest(req, recipients)
@@ -207,7 +230,10 @@ export class HelpRequestService {
         { label: '👤 From', value: user.name, color: '#374151' },
         ...(agency ? [{ label: '🏢 Agency', value: agency.name, color: '#374151' }] : []),
         { label: '⚡ Priority', value: priority.toUpperCase(), color: PRIORITY_COLOR[priority] },
-        { label: '🏷️ Category', value: this.label(req.category), color: '#374151' },
+        { label: '🏷️ Category', value: type ? `${this.label(req.category)} · ${type.name}` : this.label(req.category), color: '#374151' },
+        ...(contact.contactName || contact.contactPhone
+          ? [{ label: '📞 Contact', value: [contact.contactName, contact.contactPhone].filter(Boolean).join(' · '), color: '#374151' }]
+          : []),
         { label: '⏱️ Respond within', value: this.slaText(priority), color: '#6B7280' },
       ],
       buttonLabel: '👉 Accept / View',
@@ -259,17 +285,32 @@ export class HelpRequestService {
     return this.decorate(items);
   }
 
+  /** The names of the request types these requests carry (2026-12-15). A failure reads as "no type". */
+  private async requestTypeNames(items: { requestTypeId?: string | null }[]): Promise<Map<string, string>> {
+    const ids = [...new Set(items.map((i) => i.requestTypeId).filter(Boolean) as string[])];
+    if (!ids.length) return new Map();
+    try {
+      const rows = await this.prisma.agencyRequestType.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+      return new Map(rows.map((t) => [t.id, t.name]));
+    } catch (e) {
+      this.logger.warn(`request type names: ${(e as Error).message}`);
+      return new Map();
+    }
+  }
+
   private async decorate(items: any[]) {
     const userIds = [...new Set(items.flatMap((i) => [i.requesterId, i.acceptedById, i.recipientUserId]).filter(Boolean) as string[])];
     const agencyIds = [...new Set(items.map((i) => i.agencyId).filter(Boolean) as string[])];
-    const [users, agencies] = await Promise.all([
+    const [users, agencies, types] = await Promise.all([
       userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      this.requestTypeNames(items),
     ]);
     const u = new Map(users.map((x) => [x.id, x.name]));
     const a = new Map(agencies.map((x) => [x.id, x.name]));
     return items.map((i) => ({
       ...i,
+      requestTypeName: i.requestTypeId ? types.get(i.requestTypeId) ?? null : null,
       requesterName: u.get(i.requesterId) ?? '',
       acceptedByName: i.acceptedById ? u.get(i.acceptedById) ?? '' : null,
       recipientUserName: i.recipientUserId ? u.get(i.recipientUserId) ?? '' : null,

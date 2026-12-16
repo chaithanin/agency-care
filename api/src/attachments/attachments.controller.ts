@@ -71,10 +71,13 @@ export class AttachmentsController {
   /**
    * The same file on more records of its kind - for the plans one "Create Visit Plans" made
    * (2026-12-12). Three segments, so `POST :entity/:id` (the upload) can never take it.
+   * `entity` names another kind to copy onto - only a promotion template's files onto promotions
+   * (2026-12-15, COPY_INTO); left out, the copies are of the file's own kind as before.
    */
   @Post('file/:id/copy')
-  copy(@Req() req: ReqUser, @Param('id') id: string, @Body() body: { entityIds?: unknown }) {
-    return this.svc.copyTo(actorOf(req), id, body?.entityIds);
+  copy(@Req() req: ReqUser, @Param('id') id: string, @Body() body: { entityIds?: unknown; entity?: unknown }) {
+    const into = body?.entity == null || body.entity === '' ? undefined : entityOf(String(body.entity));
+    return this.svc.copyTo(actorOf(req), id, body?.entityIds, into);
   }
 
   /** Kept beside the download. No DELETE `:entity/:id` exists, so this one was never shadowed. */

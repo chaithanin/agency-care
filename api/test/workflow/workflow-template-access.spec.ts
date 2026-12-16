@@ -78,7 +78,8 @@ describe('workflow templates: managers only', () => {
     const { svc, ctl } = make();
     await expect(ctl.templates()).resolves.toEqual([]);
     await expect(ctl.createInstance({ user: SALES } as never, { templateId: 'tpl-1', assigneeIds: ['e-ann'] })).resolves.toEqual({ id: 'wf-1' });
-    expect(svc.createInstance).toHaveBeenCalledWith('u-sales', { templateId: 'tpl-1', assigneeIds: ['e-ann'] });
+    // the account goes along since 2026-12-16: a main task's sub-tasks follow the rule of every task
+    expect(svc.createInstance).toHaveBeenCalledWith('u-sales', { templateId: 'tpl-1', assigneeIds: ['e-ann'] }, SALES);
   });
 
   it('the refusal is English and says who may', () => {

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography,
+  Alert, Box, Button, Chip, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import {
-  SUPPORT_CATEGORY, SUPPORT_CAP, isOpenRequest, pathForRequest, supportStatusLabel, type SupportListRow,
+  SUPPORT_CATEGORY, SUPPORT_CAP, contactText, isOpenRequest, pathForRequest, supportStatusLabel, telHref, type SupportListRow,
 } from '../utils/agencyRequests';
 import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
@@ -31,8 +31,12 @@ import { useRealtime } from '../realtime/realtime';
  *
  * What each person sees is the help requests' own rule: a salesperson their own requests, the
  * people who handle requests all of them.
+ *
+ * Since 2026-12-15 (owner: "more categories; the opened date; urgent / normal; custom types;
+ * details; the contact person and phone") a row also shows its type - one a manager added - its
+ * details, who to contact at the agency, and the day it was opened.
  */
-const COLS = ['Request No.', 'Agency', 'Request', 'Asked by', 'Handled by', 'Priority', 'Status', 'Date'];
+const COLS = ['Request No.', 'Agency', 'Request', 'Asked by', 'Handled by', 'Priority', 'Status', 'Opened'];
 const PRIORITY_COLOR: Record<string, 'default' | 'info' | 'warning' | 'error'> = {
   low: 'default', normal: 'info', high: 'warning', urgent: 'error',
 };
@@ -54,7 +58,8 @@ export default function GeneralSupportPanel() {
   useRealtime(['help_requests'], () => load());
 
   const { query, setQuery, filter, active: searching } = useTextFilter<SupportListRow>(
-    (r) => [r.requestNo, r.subject, r.agencyName ?? '', r.requesterName ?? '', r.acceptedByName ?? '', supportStatusLabel(r.status), r.priority],
+    (r) => [r.requestNo, r.subject, r.agencyName ?? '', r.requesterName ?? '', r.acceptedByName ?? '', supportStatusLabel(r.status), r.priority,
+      r.requestTypeName ?? '', r.description ?? '', r.contactName ?? '', r.contactPhone ?? ''],
   );
   const shown = filter(rows);
   const pg = usePagination(shown, 'agency-requests-support');
@@ -101,8 +106,24 @@ export default function GeneralSupportPanel() {
                   {r.agencyId
                     ? <Typography component={RouterLink} to={`/agencies/${r.agencyId}`} variant="body2" color="primary" sx={{ textDecoration: 'none' }}>{r.agencyName || 'Agency'}</Typography>
                     : '—'}
+                  {contactText(r) && (
+                    <Typography variant="caption" color="text.secondary" display="block" noWrap>
+                      {r.contactName}{r.contactName && r.contactPhone ? ' · ' : ''}
+                      {r.contactPhone && (telHref(r.contactPhone)
+                        ? <a href={telHref(r.contactPhone)!} style={{ color: 'inherit' }}>{r.contactPhone}</a>
+                        : r.contactPhone)}
+                    </Typography>
+                  )}
                 </TableCell>
-                <TableCell sx={{ maxWidth: 280 }}>{r.subject}</TableCell>
+                <TableCell sx={{ maxWidth: 280 }}>
+                  {r.requestTypeName && <Chip size="small" variant="outlined" color="primary" label={r.requestTypeName} sx={{ mb: 0.25 }} />}
+                  <Typography variant="body2">{r.subject}</Typography>
+                  {r.description && (
+                    <Tooltip title={<span style={{ whiteSpace: 'pre-wrap' }}>{r.description}</span>}>
+                      <Typography variant="caption" color="text.secondary" display="block" noWrap>{r.description}</Typography>
+                    </Tooltip>
+                  )}
+                </TableCell>
                 <TableCell><StaffName name={r.requesterName} userId={r.requesterId} /></TableCell>
                 <TableCell>
                   {r.acceptedById

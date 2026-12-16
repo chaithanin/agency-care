@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { CatchCron } from '../../common/catch-cron';
 import { CustomerIndex, buildIndex, emailKey, phoneKeysOf } from '../zoho/zoho-import.rules';
+import { readAllPhoneKeys } from '../../customer-lead/customer-phones.store';
 import { OnlineArrival } from '../../online-sale/online-arrival';
 import { MetaConnectionService } from './meta-connection.service';
 import {
@@ -92,7 +93,8 @@ export class MetaLeadsService {
 
   private async index(): Promise<CustomerIndex> {
     const rows = await this.prisma.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true, externalRecordId: true } });
-    return buildIndex(rows);
+    // a customer's further numbers find them too (#11); none when they cannot be read
+    return buildIndex(rows, await readAllPhoneKeys(this.prisma, (e) => this.logger.warn(`Lead Ads: further numbers not read: ${(e as Error)?.message ?? e}`)));
   }
 
   private static remember(idx: CustomerIndex, id: string, c: { email: string | null; phone: string | null }, externalId: string) {

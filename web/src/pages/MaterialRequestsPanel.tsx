@@ -8,7 +8,7 @@ import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import Inventory2Icon from '@mui/icons-material/Inventory2Rounded';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import {
   materialRequestsApi, type MaterialOptions, type MaterialRequest, type StockCheck,
@@ -30,6 +30,7 @@ import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { materialPresetFrom, type MaterialPreset } from '../utils/onboardingAgency';
 import StaffName from '../components/StaffName';
 import AgencyRequestTaskLine from '../components/AgencyRequestTaskLine';
 import { RequestActivitySection } from '../components/agency/RequestActivity';
@@ -56,6 +57,9 @@ export default function MaterialRequestsPanel() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<MaterialRequest | null>(null);
   const [detail, setDetail] = useState<MaterialRequest | null>(null);
+  // "Give materials" on an onboarding (2026-12-15): `?new=1&agency=<id>` opens a new request for that agency
+  const location = useLocation();
+  const [preset, setPreset] = useState<MaterialPreset | null>(null);
 
   const { query, setQuery, filter, active: searching } = useTextFilter<MaterialListRow>(
     (r) => [r.requestNo, r.agency?.name, r.agency?.code, r.summary, r.purpose, r.stageLabel, r.stage],
@@ -75,8 +79,22 @@ export default function MaterialRequestsPanel() {
   const openDetail = (id: string) => materialRequestsApi.get(id).then(setDetail).catch((e) => { toast.error(errMsg(e)); nav(pathForTab('materials')); });
   useEffect(() => { load(); materialRequestsApi.options().then(setOptions).catch(() => {}); }, []);
   useEffect(() => { if (routeId) openDetail(routeId); }, [routeId]);
+  useEffect(() => {
+    const ask = materialPresetFrom(location.search, location.state);
+    if (!ask) return;
+    const open = (p: MaterialPreset | null) => { setEditing(null); setPreset(p); setFormOpen(true); };
+    if (ask.preset) open(ask.preset);
+    // a copied link carries the id only: the agency's name is asked for, as the agency page asks
+    else {
+      api.get<{ id: string; name: string; code?: string | null }>(`/agencies/${ask.agencyId}`)
+        .then((r) => open({ agency: { id: r.data.id, name: r.data.name, code: r.data.code ?? null }, purpose: '' }))
+        .catch(() => open(null));
+    }
+    // the address goes back to the list, so a reload does not open the form again
+    nav(pathForTab('materials'), { replace: true });
+  }, []);
 
-  const openNew = () => { setEditing(null); setFormOpen(true); };
+  const openNew = () => { setEditing(null); setPreset(null); setFormOpen(true); };
   const closeDetail = () => { setDetail(null); if (routeId) nav(pathForTab('materials')); };
 
   return (
@@ -128,7 +146,7 @@ export default function MaterialRequestsPanel() {
       )}
 
       {formOpen && (
-        <MaterialRequestForm initial={editing} options={options} onClose={() => setFormOpen(false)}
+        <MaterialRequestForm initial={editing} preset={editing ? null : preset} options={options} onClose={() => setFormOpen(false)}
           onSaved={(id) => { setFormOpen(false); load(); nav(pathForRequest('materials', id)); if (id === routeId) openDetail(id); }} />
       )}
       {detail && (
@@ -147,21 +165,24 @@ export default function MaterialRequestsPanel() {
 interface FormState { agencyId: string; purpose: string; neededBy: string; deliverTo: string; note: string; lines: FormLine[] }
 const BLANK: FormState = { agencyId: '', purpose: '', neededBy: '', deliverTo: '', note: '', lines: [{ itemId: '', qty: '' }] };
 
-function MaterialRequestForm({ initial, options, onClose, onSaved }: {
+function MaterialRequestForm({ initial, preset, options, onClose, onSaved }: {
   initial: MaterialRequest | null; options: MaterialOptions | null; onClose: () => void; onSaved: (id: string) => void;
+  /** A new request already for one agency (an onboarding's "Give materials"). */
+  preset?: MaterialPreset | null;
 }) {
   const first: FormState = initial ? {
     agencyId: initial.agencyId, purpose: initial.purpose ?? '', neededBy: initial.neededBy ? String(initial.neededBy).slice(0, 10) : '',
     deliverTo: initial.deliverTo ?? '', note: initial.note ?? '',
     lines: initial.items.length ? initial.items.map((i) => ({ itemId: i.itemId, qty: String(i.qty) })) : BLANK.lines,
-  } : BLANK;
+  } : preset ? { ...BLANK, agencyId: preset.agency.id, purpose: preset.purpose } : BLANK;
   const [f, setF] = useState<FormState>(first);
   const [start] = useState(() => JSON.stringify(first));
   // Pictures and files chosen before the request exists; sent once the save returns its id.
   const [pending, setPending] = useState<File[]>([]);
   const guard = useUnsavedGuard(JSON.stringify(f) !== start || pending.length > 0);
   const [agencyOpts, setAgencyOpts] = useState<{ id: string; name: string; code: string | null }[]>(
-    initial?.agency ? [{ id: initial.agency.id, name: initial.agency.name, code: initial.agency.code ?? null }] : [],
+    initial?.agency ? [{ id: initial.agency.id, name: initial.agency.name, code: initial.agency.code ?? null }]
+      : preset ? [preset.agency] : [],
   );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');

@@ -236,6 +236,17 @@ export class AgencyController {
     return this.service.performance(years, project, q, sold, sellerId, sellerRole);
   }
 
+  /**
+   * Agency performance per seller (owner, 2026-12-15, #30): each active seller's row of the same
+   * report, narrowed to them. Management only, like the report it is made from - widening either is
+   * an owner decision. Declared above `:id` for the same reason as `performance`.
+   */
+  @Roles('manager', 'super_admin', 'admin')
+  @Get('performance/sellers')
+  performanceBySeller(@Query('years') years?: string, @Query('project') project?: string) {
+    return this.service.performanceBySeller(years, project);
+  }
+
   /** The deals behind one row of the performance report. Declared above `:id` for the same reason. */
   @Roles('manager', 'super_admin', 'admin')
   @Get('performance/deals')

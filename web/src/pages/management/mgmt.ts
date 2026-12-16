@@ -34,6 +34,10 @@ export interface TaskRow {
   dueDate?: string | null; overdueDays: number; doneAt?: string | null; createdAt?: string | null;
   /** The day it was first due; the due date of a late task is moved every night. */
   firstDue?: string | null;
+  /** How it was done - message | call | meet - asked in its report (#29); null on an older one. */
+  channel?: string | null;
+  /** Its department (People → Master), when it was given one or its lead person had one (#30). */
+  departmentId?: string | null;
   unitNo?: string | null; projectName?: string | null; customerName?: string | null; agencyName?: string | null;
   /** Part of a request about an agency sent to staff. */
   teamRequest?: boolean;

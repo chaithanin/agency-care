@@ -15,6 +15,8 @@ import EmptyState from './EmptyState';
 import { confirmAction } from './confirm';
 import { toast } from './toast';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { ChannelChip, ChannelPicker } from './ActivityChannel';
+import { channelOfRecord } from '../utils/activityChannel';
 
 export type Field =
   | { key: string; label: string; type: 'text' | 'number' | 'date' | 'datetime' | 'textarea' | 'bool' }
@@ -169,6 +171,8 @@ export default function CustomerRecords({ customerId, kind, canAdd = true }: { c
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteEditId, setNoteEditId] = useState<string | null>(null);
   const [noteText, setNoteText] = useState('');
+  // how it was done (owner, 2026-12-15, #29): asked for every new note; an older note keeps none
+  const [noteChannel, setNoteChannel] = useState('');
   const [noteBusy, setNoteBusy] = useState(false);
 
   const load = () => {
@@ -203,19 +207,20 @@ export default function CustomerRecords({ customerId, kind, canAdd = true }: { c
 
   // ── General Note (plain team notes) — single free-text box for Add & Edit ──
   const noteText_ = (r: Rec) => String(r.data?.note ?? '');
-  const openNoteNew = () => { setNoteEditId(null); setNoteText(''); setErr(''); setNoteOpen(true); };
-  const openNoteEdit = (r: Rec) => { setNoteEditId(r.id); setNoteText(noteText_(r)); setErr(''); setNoteOpen(true); };
+  const openNoteNew = () => { setNoteEditId(null); setNoteText(''); setNoteChannel(''); setErr(''); setNoteOpen(true); };
+  const openNoteEdit = (r: Rec) => { setNoteEditId(r.id); setNoteText(noteText_(r)); setNoteChannel(channelOfRecord(r.data) ?? ''); setErr(''); setNoteOpen(true); };
   const saveNote = async () => {
     const text = noteText.trim();
     if (!text) { setErr('Enter the note text'); return; }
+    if (!noteEditId && !noteChannel) { setErr('Choose the channel: message, call or meet'); return; }
     setNoteBusy(true); setErr('');
     try {
       if (noteEditId) {
-        // merge — preserve any other fields the record may carry
+        // merge — preserve any other fields the record may carry; a channel chosen now is added
         const orig = rows.find((r) => r.id === noteEditId)?.data ?? {};
-        await api.patch(`/customer-leads/records/${noteEditId}`, { data: { ...orig, note: text } });
+        await api.patch(`/customer-leads/records/${noteEditId}`, { data: { ...orig, note: text, ...(noteChannel ? { channel: noteChannel } : {}) } });
       } else {
-        await api.post(`/customer-leads/${customerId}/records`, { kind: 'conversation', data: { note: text } });
+        await api.post(`/customer-leads/${customerId}/records`, { kind: 'conversation', data: { note: text, channel: noteChannel } });
       }
       setNoteOpen(false); load();
     } catch (e) { setErr(errMsg(e)); } finally { setNoteBusy(false); }
@@ -248,6 +253,7 @@ export default function CustomerRecords({ customerId, kind, canAdd = true }: { c
                       <Tooltip title="Delete note"><IconButton size="small" aria-label="Delete note" color="error" onClick={(e) => { e.stopPropagation(); del(r.id); }}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                     </Stack>
                   </Stack>
+                  <Box sx={{ mt: 0.75 }}><ChannelChip channel={channelOfRecord(r.data)} showNone /></Box>
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
                     {formatDateTime(r.createdAt)}
                     {r.createdByName ? ` · by ${r.createdByName}` : ''}
@@ -262,13 +268,16 @@ export default function CustomerRecords({ customerId, kind, canAdd = true }: { c
           <DialogTitle>{noteEditId ? 'Edit General Note' : 'Add General Note'}</DialogTitle>
           <DialogContent>
             {err && <Alert severity="error" sx={{ mb: 1.5, mt: 1 }} onClose={() => setErr('')}>{err}</Alert>}
-            <TextField autoFocus fullWidth multiline minRows={4} label="Note" sx={{ mt: 1 }}
+            <Box sx={{ mt: 1 }}>
+              <ChannelPicker value={noteChannel} onChange={setNoteChannel} required={!noteEditId} size="small" />
+            </Box>
+            <TextField autoFocus fullWidth multiline minRows={4} label="Note" sx={{ mt: 2 }}
               value={noteText} onChange={(e) => setNoteText(e.target.value)}
               placeholder="Add a note about this lead — shared with the team…" />
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setNoteOpen(false)} disabled={noteBusy}>Cancel</Button>
-            <Button variant="contained" onClick={saveNote} disabled={noteBusy || !noteText.trim()}>Save</Button>
+            <Button variant="contained" onClick={saveNote} disabled={noteBusy || !noteText.trim() || (!noteEditId && !noteChannel)}>Save</Button>
           </DialogActions>
         </Dialog>
       </Box>

@@ -40,7 +40,7 @@ describe('#10 the list writes out the phone and email, and what was found elsewh
   });
 
   it('the export carries them too', () => {
-    expect(page).toMatch(/'Name', 'Phone', 'Mobile', 'Email', 'Found elsewhere', 'Nationality', 'Lead Type', 'Source', 'Came from'/);
+    expect(page).toMatch(/'Name', 'Phone', 'Mobile', 'Other numbers', 'Email', 'Found elsewhere', 'Nationality', 'Lead Type', 'Source', 'Came from'/);
     expect(page).toMatch(/'Deal', 'Seller report', 'Photos'/);
   });
 });

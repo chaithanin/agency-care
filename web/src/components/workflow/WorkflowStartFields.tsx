@@ -65,8 +65,10 @@ const loadAgencies = async (q: string): Promise<Pick[]> => {
   return (r.data?.items ?? []).slice(0, 50).map((a) => ({ id: a.id, name: a.name ?? a.code ?? a.id, code: a.code }));
 };
 
-export default function WorkflowStartFields({ value, onChange, employees, showName = true }: {
+export default function WorkflowStartFields({ value, onChange, employees, showName = true, staffLabel, staffHelp, staffRequired = true }: {
   value: StartForm; onChange: (v: StartForm) => void; employees: StaffOption[]; showName?: boolean;
+  /** A main task (owner, 2026-12-15) says who follows it in its own words, and needs nobody tagged. */
+  staffLabel?: string; staffHelp?: string; staffRequired?: boolean;
 }) {
   const set = (patch: Partial<StartForm>) => onChange({ ...value, ...patch });
   const staffOptions = employees.filter((e) => e.isActive !== false);
@@ -121,8 +123,8 @@ export default function WorkflowStartFields({ value, onChange, employees, showNa
           return <Chip key={key} {...tagProps} size="small" label={<StaffName name={o.name} employeeId={o.id} size={18} variant="caption" />} />;
         })}
         renderInput={(p) => (
-          <TextField {...p} label="Tag staff who follow this workflow" required
-            helperText="Steps set to “Tagged staff” go to these people. The first is the main owner." />
+          <TextField {...p} label={staffLabel ?? 'Tag staff who follow this workflow'} required={staffRequired}
+            helperText={staffHelp ?? 'Steps set to “Tagged staff” go to these people. The first is the main owner.'} />
         )}
       />
 

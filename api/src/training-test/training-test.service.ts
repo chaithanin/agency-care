@@ -40,7 +40,7 @@ export class TrainingTestService {
    * their own material. A failed lookup refuses rather than waves through — this gate decides who
    * may edit an answer key.
    */
-  private async assertContentOwner(actor: Actor, what: string): Promise<void> {
+  async assertContentOwner(actor: Actor, what: string): Promise<void> {
     let position: string | null = null;
     if (actor.employeeId) {
       const emp = await this.prisma.employee.findUnique({

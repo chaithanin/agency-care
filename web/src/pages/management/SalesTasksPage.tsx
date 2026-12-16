@@ -6,6 +6,7 @@ import EmptyState from '../../components/EmptyState';
 import { businessToday } from '../../utils/today';
 import { BIG } from './mgmt';
 import MgmtSearchBar, { useMgmtSearch } from './MgmtSearchBar';
+import SalesHubSections from './SalesHubSections';
 import { CalendarView, ListView, PipelineView, type Params, type ViewProps } from './TaskBoardViews';
 
 const FILTERS = [
@@ -25,6 +26,10 @@ const VIEWS = [
  * tasks are every task of the sales team, whichever page made them, and whose the server decides
  * (api/src/management/task-board.service.ts `salesScope`): managers every seller's, a team leader
  * their team's, a seller their own.
+ *
+ * Above the tasks, the team's other shelves (owner, 2026-12-15): Files, Memo SOP, Booking, Marketing
+ * materials, Meetings, Announcements, Text templates and Management request - each one an existing
+ * module, offered only to whom its own page is (SalesHubSections / salesHub.ts).
  */
 export default function SalesTasksPage() {
   const { sp, search, on, set } = useMgmtSearch();
@@ -58,6 +63,8 @@ export default function SalesTasksPage() {
       <Typography color="text.secondary" sx={{ fontSize: 16, mb: 2 }}>
         Every task of the sales team, whichever page made it. Managers see every seller&apos;s, a team leader their team&apos;s, a seller their own.
       </Typography>
+
+      <SalesHubSections />
 
       <MgmtSearchBar onTyped={() => {}} />
 

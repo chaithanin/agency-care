@@ -12,10 +12,14 @@ import { seenBy } from '../task/task-private.rules';
 import { ManagementService } from './management.service';
 import { TaskExtrasService } from './task-extras.service';
 import {
-  STAFF_TASK_LISTS, StaffTaskCounts, StaffTaskList, StaffTaskState, addTask, inList, noTasks, staffTaskState,
+  Punctuality, STAFF_TASK_LISTS, StaffTaskCounts, StaffTaskList, StaffTaskState, addPunctuality, addTask, inList, noPunctuality, noTasks, staffTaskState,
 } from './staff-tasks.rules';
 
-export interface StaffTasksQuery { from?: string; to?: string; group?: string; employeeId?: string; list?: string }
+/**
+ * `group`: sellers (the default), management, or all - everybody active (owner, 2026-12-15, #30: "a
+ * per-person task report"). `department`: only the people of that People → Master department.
+ */
+export interface StaffTasksQuery { from?: string; to?: string; group?: string; employeeId?: string; list?: string; department?: string }
 
 /** The longest list one answer carries. The figures are counted from every task, not from the list. */
 export const STAFF_TASK_ROWS = 500;
@@ -50,14 +54,20 @@ export class StaffTasksService {
     return { today, from, to, keys, instants: businessInstants(keys) as { gte: Date; lt: Date } };
   }
 
+  /** Who is counted: the group, narrowed to a department; never anybody this person may not see. */
   private async people(user: RequestUser, q: StaffTasksQuery) {
     const level = await this.visibility.levelFor(user);
     const mine = level === 'company' ? null
       : level === 'team' ? (await this.visibility.teamEmployeeIds(user)) ?? []
         : [await this.visibility.employeeIdFor(user)].filter(Boolean) as string[];
+    const group = q.group === 'management' ? MANAGEMENT : q.group === 'all' ? {} : SELLERS;
+    const department = q.department?.trim();
     return this.prisma.employee.findMany({
-      where: { isActive: true, ...(mine ? { id: { in: mine } } : {}), ...(q.group === 'management' ? MANAGEMENT : SELLERS) },
-      select: { id: true, name: true, nickname: true, code: true, position: true, photoUrl: true, jobPosition: { select: { name: true } }, user: { select: { photoUrl: true } } },
+      where: { isActive: true, ...(mine ? { id: { in: mine } } : {}), ...group, ...(department ? { departmentId: department } : {}) },
+      select: {
+        id: true, name: true, nickname: true, code: true, position: true, photoUrl: true, jobPosition: { select: { name: true } }, user: { select: { photoUrl: true } },
+        teamId: true, team: { select: { name: true } }, department: { select: { name: true } },
+      },
       orderBy: { name: 'asc' },
     });
   }
@@ -80,13 +90,21 @@ export class StaffTasksService {
     };
   }
 
-  /** Each person's figures for the days, and all of them together. */
+  /**
+   * Each person's figures for the days, and all of them together; and each team's (owner, 2026-12-15,
+   * #30: "team graphs") - a person's team is `Employee.teamId`, and a task shared inside one team is one
+   * task of that team. Finished on time or late: staff-tasks.rules.ts `doneOnTime`.
+   */
   async summary(user: RequestUser, q: StaffTasksQuery) {
     const r = this.rangeOf(q);
     const people = await this.people(user, q);
     const ids = people.map((p) => p.id);
     const counts = new Map<string, StaffTaskCounts>(ids.map((id) => [id, noTasks()]));
+    const kept = new Map<string, Punctuality>(ids.map((id) => [id, noPunctuality()]));
     const all = noTasks(); // a task two people share is one task here, and one for each of them
+    const punctuality = noPunctuality();
+    const teamOf = new Map(people.map((p) => [p.id, p.teamId ?? '']));
+    const byTeam = new Map<string, StaffTaskCounts>([...new Set(teamOf.values())].map((k) => [k, noTasks()]));
     if (ids.length) {
       const among = new Set(ids);
       const tasks = await this.prisma.task.findMany({
@@ -97,16 +115,28 @@ export class StaffTasksService {
         const state = staffTaskState(t, r.from, r.to, r.today);
         if (!state) continue;
         addTask(all, state);
-        for (const id of peopleOnTask(t, among)) addTask(counts.get(id)!, state);
+        if (state === 'completed') addPunctuality(punctuality, t);
+        const on = peopleOnTask(t, among);
+        for (const id of on) {
+          addTask(counts.get(id)!, state);
+          if (state === 'completed') addPunctuality(kept.get(id)!, t);
+        }
+        for (const team of new Set(on.map((id) => teamOf.get(id) ?? ''))) addTask(byTeam.get(team)!, state);
       }
     }
+    const teamName = new Map(people.map((p) => [p.teamId ?? '', p.team?.name ?? null]));
     return {
-      from: r.from, to: r.to, today: r.today, all,
+      from: r.from, to: r.to, today: r.today, all, punctuality,
       people: people.map((p) => ({
         employeeId: p.id, name: p.name, nickname: p.nickname, code: p.code,
         position: p.jobPosition?.name ?? p.position ?? null, photoUrl: p.photoUrl || p.user?.photoUrl || null,
-        ...counts.get(p.id)!,
+        team: p.team?.name ?? null, department: p.department?.name ?? null,
+        ...counts.get(p.id)!, onTime: kept.get(p.id)!.onTime, doneLate: kept.get(p.id)!.late,
       })),
+      // the teams of the people counted, by name; the people with no team last
+      teams: [...byTeam.entries()]
+        .map(([teamId, c]) => ({ teamId: teamId || null, name: teamId ? teamName.get(teamId) || 'Team' : 'No team', people: people.filter((p) => (p.teamId ?? '') === teamId).length, ...c }))
+        .sort((a, b) => Number(!a.teamId) - Number(!b.teamId) || a.name.localeCompare(b.name)),
     };
   }
 

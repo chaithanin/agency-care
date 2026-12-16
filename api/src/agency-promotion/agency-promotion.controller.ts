@@ -9,6 +9,7 @@ import {
   TermsTemplateDto, UpdatePromotionDto,
 } from './dto';
 import { effectiveRole } from '../common/role-access';
+import { isExternalReader } from './terms.rules';
 
 type ReqUser = {
   user: { id: string; name?: string; activeRole?: string; role?: string; employeeId?: string };
@@ -74,8 +75,21 @@ export class AgencyPromotionController {
   }
 
   @Get('terms-templates')
-  termsTemplates(@Query('includeArchived') includeArchived?: string) {
-    return this.svc.termsTemplates(includeArchived === 'true');
+  termsTemplates(@Query('includeArchived') includeArchived: string | undefined, @Req() req: ReqUser) {
+    // the permanent role, as `assertInternal` reads it: an agency's login cannot switch out of it
+    return this.svc.termsTemplates(includeArchived === 'true', { external: isExternalReader(req.user.role) });
+  }
+
+  /** One set, opened to be read - recorded as received by whoever opened it (owner, 2026-12-15). */
+  @Get('terms-templates/:id')
+  openTerms(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.openTermsTemplate(id, { ...this.actor(req), external: isExternalReader(req.user.role) });
+  }
+
+  /** Who received - opened - a set, and when. The people who manage the terms only. */
+  @Get('terms-templates/:id/reads')
+  termsReads(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.termsReads(id, this.actor(req));
   }
 
   @Post('terms-templates')

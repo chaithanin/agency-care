@@ -99,6 +99,8 @@ import {
 } from '../utils/dealStage';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import OnlineSummaryButton from './online-sale/OnlineSummaryButton';
+import { ChannelChip, ChannelPicker } from '../components/ActivityChannel';
+import { isActivityChannel } from '../utils/activityChannel';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
 const LANGS = ['Eng', 'Tha', 'Rus', 'Ind', 'Chi']; // system language dropdown (matches CustomerFormDialog)
@@ -1626,6 +1628,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
   const isAgencyUser = user?.role === 'agency_user';
   const canEditConv = isManager || !isAgencySupport; // Management + Sales edit/delete; Agency Support view-only
   const [noteText, setNoteText] = useState('');
+  // how it was done (owner, 2026-12-15, #29): asked for every new General Note
+  const [noteChannel, setNoteChannel] = useState('');
   // An online deal's note is its follow-up report (DealFollowUpReport; owner, 2026-12-09, 53.jpg)
   const [onlineReport, setOnlineReport] = useState(false);
   const [editConvId, setEditConvId] = useState<string | null>(null);
@@ -1654,17 +1658,20 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
   // Conversation minutes → stored as kind 'conversation' so they also appear in Customer detail → Conversation tab
   const addConversation = async () => {
     if (!leadId || !noteText.trim()) return;
+    if (!isActivityChannel(noteChannel)) { toast.error('Choose the channel: message, call or meet'); return; }
     setBusyRec(true);
     try {
-      await api.post(`/customer-leads/${leadId}/records`, { kind: 'conversation', data: { note: noteText.trim() } });
-      setNoteText(''); await load(); toast.success('General note added');
+      await api.post(`/customer-leads/${leadId}/records`, { kind: 'conversation', data: { note: noteText.trim(), channel: noteChannel } });
+      setNoteText(''); setNoteChannel(''); await load(); toast.success('General note added');
     } catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
   };
   const saveEditConversation = async () => {
     if (!editConvId || !editConvText.trim()) return;
+    // the note's channel stays with it when its words are changed
+    const kept = data?.leadRecords?.conversations.find((c) => c.id === editConvId)?.channel;
     setBusyRec(true);
     try {
-      await api.patch(`/customer-leads/records/${editConvId}`, { data: { note: editConvText.trim() } });
+      await api.patch(`/customer-leads/records/${editConvId}`, { data: { note: editConvText.trim(), ...(isActivityChannel(kept) ? { channel: kept } : {}) } });
       setEditConvId(null); setEditConvText(''); await load(); toast.success('General note updated');
     } catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
   };
@@ -2201,6 +2208,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                               </>
                             )}
                           </Stack>
+                          <Box sx={{ my: 0.5 }}><ChannelChip channel={c.channel} showNone /></Box>
                           <Typography fontSize={14} color="text.secondary">
                             {/* createdById / editedById are User ids (deals.service leadRecordsGrouped). */}
                             {c.imported ? 'Imported note · ' : c.createdByName ? <><StaffName name={c.createdByName} userId={c.createdById} inline variant="inherit" size={24} />{' · '}</> : ''}{fmtDate(c.createdAt)}
@@ -2214,10 +2222,13 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                 </Stack>
                 <DealFollowUpReport dealId={id} canWrite={canEditConv} onOnline={setOnlineReport} onSaved={load} />
                 {onlineReport ? null : canEditConv ? (
-                  <Stack direction="row" spacing={1}>
-                    <TextField size="small" fullWidth multiline maxRows={4} placeholder="Add a general note (shared with the team; also shows in the customer's General Note tab)"
-                      value={noteText} onChange={(e) => setNoteText(e.target.value)} />
-                    <Button variant="outlined" disabled={busyRec || !noteText.trim()} onClick={addConversation}>Add</Button>
+                  <Stack spacing={1}>
+                    <ChannelPicker value={noteChannel} onChange={setNoteChannel} required size="small" />
+                    <Stack direction="row" spacing={1}>
+                      <TextField size="small" fullWidth multiline maxRows={4} placeholder="Add a general note (shared with the team; also shows in the customer's General Note tab)"
+                        value={noteText} onChange={(e) => setNoteText(e.target.value)} />
+                      <Button variant="outlined" disabled={busyRec || !noteText.trim() || !isActivityChannel(noteChannel)} onClick={addConversation}>Add</Button>
+                    </Stack>
                   </Stack>
                 ) : (
                   <Typography fontSize={14} color="text.secondary">Agency Support has view-only access to general notes.</Typography>

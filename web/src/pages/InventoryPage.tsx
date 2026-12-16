@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Grid, IconButton, InputAdornment, MenuItem, Paper, Stack, Tab, Table, TableBody, TableCell,
@@ -14,6 +14,11 @@ import {
   inventory, LOCATION_TYPES, Overview, OverviewItem, StockLocation, StockTxnRow, TXN_TYPES,
 } from '../api/inventory';
 import DistributionTab from '../components/inventory/DistributionTab';
+import CatalogueTab from '../components/inventory/CatalogueTab';
+import AssetsTab from '../components/inventory/AssetsTab';
+import SuppliersTab from '../components/inventory/SuppliersTab';
+import MaterialsReportTab from '../components/inventory/MaterialsReportTab';
+import { materials, type MaterialsCaps, type LocationOption, type Named } from '../api/materialsInventory';
 import { formatDateTime } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -37,8 +42,31 @@ const MEDIA_LIST_ROLES = ['admin', 'super_admin', 'manager', 'closer'];
  * "edit the number" field anywhere on this page by design.
  */
 export default function InventoryPage() {
-  const [tab, setTab] = useState(0);
+  const [params, setParams] = useSearchParams();
   const { user } = useAuth();
+  // A scanned QR label opens here: `?item=CODE` on the Catalogue tab, `?asset=TAG` on the Assets tab.
+  const openItem = params.get('item');
+  const openAsset = params.get('asset');
+  const tab = openItem ? 'catalogue' : openAsset ? 'assets' : (params.get('tab') ?? 'stock');
+  const setTab = (t: string) => setParams(t === 'stock' ? {} : { tab: t }, { replace: true });
+  // #34: what this person may do with the materials inventory, so only tabs that will work are shown.
+  const [can, setCan] = useState<MaterialsCaps | null>(null);
+  const [refs, setRefs] = useState<{ projects: Named[]; locations: LocationOption[] }>({ projects: [], locations: [] });
+  useEffect(() => { materials.can().then(setCan).catch(() => setCan(null)); }, []);
+  useEffect(() => {
+    if (tab !== 'reports') return;
+    materials.catalogue().then((c) => setRefs({ projects: c.projects, locations: c.locations })).catch(() => undefined);
+  }, [tab]);
+  const tabs = [
+    { key: 'stock', label: 'Stock' },
+    { key: 'catalogue', label: 'Catalogue' },
+    { key: 'assets', label: 'Assets' },
+    { key: 'movements', label: 'Movements' },
+    { key: 'locations', label: 'Locations' },
+    { key: 'distribution', label: 'Distribution' },
+    ...(can?.seeCosts ? [{ key: 'suppliers', label: 'Suppliers' }, { key: 'reports', label: 'Reports' }] : []),
+  ];
+  const shown = tabs.some((t) => t.key === tab) ? tab : 'stock';
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
@@ -56,16 +84,17 @@ export default function InventoryPage() {
           </Button>
         )}
       </Stack>
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
-        <Tab label="Stock" />
-        <Tab label="Movements" />
-        <Tab label="Locations" />
-        <Tab label="Distribution" />
+      <Tabs value={shown} onChange={(_, v) => setTab(v)} variant="scrollable" allowScrollButtonsMobile sx={{ mb: 2 }}>
+        {tabs.map((t) => <Tab key={t.key} value={t.key} label={t.label} />)}
       </Tabs>
-      {tab === 0 && <StockTab />}
-      {tab === 1 && <MovementsTab />}
-      {tab === 2 && <LocationsTab />}
-      {tab === 3 && <DistributionTab />}
+      {shown === 'stock' && <StockTab />}
+      {shown === 'catalogue' && <CatalogueTab openItem={openItem} onOpenAsset={(id) => setParams({ asset: id }, { replace: true })} />}
+      {shown === 'assets' && <AssetsTab openAsset={openAsset} />}
+      {shown === 'movements' && <MovementsTab />}
+      {shown === 'locations' && <LocationsTab />}
+      {shown === 'distribution' && <DistributionTab />}
+      {shown === 'suppliers' && can && <SuppliersTab can={can} />}
+      {shown === 'reports' && <MaterialsReportTab projects={refs.projects} locations={refs.locations} />}
     </Box>
   );
 }

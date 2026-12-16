@@ -5,10 +5,11 @@ import { sourceText } from '../respondio/respondio-channel.rules';
 import { InboxIntakeService } from './inbox-intake.service';
 import { FROM_RESPONDIO, InboxChannel, isRespondIo } from './inbox.rules';
 import {
-  ALL_CHATS_SQL, ASSIGNED_HERE_SQL, CHATS_OF_CONTACTS_SQL, CONTACTS_SINCE_SQL, ChatFacts, KnownChat, chatChanges, inboxChannelOf, lineFrom, newChat, otherFileHost, respondIoAccount, respondIoChannelId, respondIoIds, senderIdOf,
+  ALL_CHATS_SQL, ASSIGNED_HERE_SQL, CHATS_OF_CONTACTS_SQL, CONTACTS_SINCE_SQL, ChatFacts, KnownChat, chatChanges, inboxChannelOf, lineFrom, mailIsChat, newChat, otherFileHost, respondIoAccount,
+  respondIoChannelId, respondIoIds, senderIdOf,
 } from './inbox-respondio.rules';
 
-/** One of respond.io's channels: a project's Page, a LINE account, a WhatsApp number. */
+/** One of respond.io's channels: a project's Page, a LINE account, a WhatsApp number, a mailbox. */
 export interface RespondIoAccount { channel: InboxChannel; name: string | null; label: string }
 
 const KNOWN = {
@@ -42,7 +43,7 @@ export class InboxRespondIoService {
 
   constructor(private readonly prisma: PrismaService, private readonly intake: InboxIntakeService) {}
 
-  /** Every channel that is not e-mail, by its id. The page asks for them several times over, so they are kept for a minute. */
+  /** Every channel, by its id: e-mail too since 2026-12-15. The page asks for them several times over, so they are kept for a minute. */
   async accounts(): Promise<Map<number, RespondIoAccount>> {
     if (!this.kept || Date.now() - this.kept.at > ACCOUNTS_MS) this.kept = { at: Date.now(), map: await this.readAccounts() };
     return this.kept.map;
@@ -54,9 +55,7 @@ export class InboxRespondIoService {
     const [now, removed] = await Promise.all([this.prisma.respondIoChannel.findMany({ select }), this.prisma.respondIoContactChannel.findMany({ select })]);
     const out = new Map<number, RespondIoAccount>();
     for (const c of [...removed, ...now]) {
-      const channel = inboxChannelOf(c.source, c.name);
-      if (channel) out.set(c.id, { channel, name: c.name?.trim() || null, label: `${sourceText(c.source, c.name) ?? `Channel ${c.id}`} (respond.io)` });
-      else out.delete(c.id);
+      out.set(c.id, { channel: inboxChannelOf(c.source, c.name), name: c.name?.trim() || null, label: `${sourceText(c.source, c.name) ?? `Channel ${c.id}`} (respond.io)` });
     }
     return out;
   }
@@ -101,9 +100,10 @@ export class InboxRespondIoService {
     this.kept = { at: Date.now(), map: accounts };
     if (!accounts.size || contactIds?.length === 0) return 0;
     const channelIds = [...accounts.keys()];
+    const mailboxes = channelIds.filter((id) => accounts.get(id)!.channel === 'email');
     const facts = contactIds
-      ? await this.prisma.$queryRawUnsafe<ChatFacts[]>(CHATS_OF_CONTACTS_SQL, channelIds, contactIds)
-      : await this.prisma.$queryRawUnsafe<ChatFacts[]>(ALL_CHATS_SQL, channelIds);
+      ? await this.prisma.$queryRawUnsafe<ChatFacts[]>(CHATS_OF_CONTACTS_SQL, channelIds, mailboxes, contactIds)
+      : await this.prisma.$queryRawUnsafe<ChatFacts[]>(ALL_CHATS_SQL, channelIds, mailboxes);
     if (!facts.length) return 0;
     this.noteFileHosts(facts.map((f) => f.message));
     const known = new Map<string, KnownChat>((await this.prisma.inboxConversation.findMany({
@@ -111,7 +111,9 @@ export class InboxRespondIoService {
     })).map((c) => [`${c.accountId}/${c.contactId}`, c]));
     const pairs = facts.map((f) => ({ f, was: known.get(`${respondIoAccount(f.channel_id)}/${f.contact_id}`) }));
 
-    const fresh = pairs.filter((p) => !p.was).map(({ f }) => newChat(f, accounts.get(f.channel_id)!.channel, now));
+    // mail becomes a chat only for a person we know (mailIsChat); once it is one, it is kept up to date like any other
+    const fresh = pairs.filter((p) => !p.was).map(({ f }) => ({ f, channel: accounts.get(f.channel_id)!.channel }))
+      .filter(({ f, channel }) => channel !== 'email' || mailIsChat(f)).map(({ f, channel }) => newChat(f, channel, now));
     let changed = 0;
     for (let i = 0; i < fresh.length; i += BATCH) {
       changed += (await this.prisma.inboxConversation.createMany({ data: fresh.slice(i, i + BATCH), skipDuplicates: true })).count;
@@ -140,13 +142,13 @@ export class InboxRespondIoService {
 
   // ─── for the page ──────────────────────────────────────────────────────────────────────────
 
-  /** The newest messages of a chat, newest first; `ids` asks for some of them only. */
-  async lines(chat: { accountId: string; contactId: string }, take: number, ids?: string[]) {
+  /** The newest messages of a chat, newest first; `ids` asks for some of them only. A mailbox's chat is its mail. */
+  async lines(chat: { channel: string; accountId: string; contactId: string }, take: number, ids?: string[]) {
     if (!isRespondIo(chat)) return [];
     const rows = await this.prisma.respondIoMessage.findMany({
       where: {
         contactId: Number(chat.contactId), channelId: respondIoChannelId(chat.accountId), sentAt: { not: null }, traffic: { in: ['incoming', 'outgoing'] },
-        OR: [{ type: null }, { type: { not: 'email' } }], ...(ids ? { id: { in: respondIoIds(ids) } } : {}),
+        ...(chat.channel === 'email' ? {} : { OR: [{ type: null }, { type: { not: 'email' } }] }), ...(ids ? { id: { in: respondIoIds(ids) } } : {}),
       },
       orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take, select: { id: true, traffic: true, text: true, status: true, sentAt: true, payload: true },
     });

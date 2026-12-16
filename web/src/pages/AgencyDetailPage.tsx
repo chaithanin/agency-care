@@ -390,6 +390,7 @@ export default function AgencyDetailPage() {
                   <Field label="Agreement active" value={yesNo(a.agreementActive)} />
                   <Field label="Agreement expiry" value={a.agreementExpiry ? fmtDate(a.agreementExpiry) : NOT_RECORDED} />
                   <Field label="Agency type" value={a.agencyType === 'company' ? 'Company' : a.agencyType === 'freelance' ? 'Freelance' : keywordText(a.agencyType)} />
+                  <Field label="Online agency" value={yesNo(a.isOnline)} />
                   <Field label="Commission rate" value={a.commissionRatePct != null ? `${a.commissionRatePct}% (contract)` : a.agencyType ? 'Company default' : 'Not set'} />
                   <Field label="Agency score" value={scoreText(a.agencyScoreNum, a.agencyScore)} />
                   <Field label="Level" value={textOrMissing(a.level)} />
@@ -494,6 +495,8 @@ export default function AgencyDetailPage() {
               </Stack>
             )}
             <Row label="Contact person" value={a.ownerName ?? a.managerName} />
+            {/* WeChat (owner, 2026-12-15): set on the agency form; the Activity Plan links it with its logo */}
+            <Row label="WeChat" value={(a as any).wechat} />
             {sellers.length ? (
               <Stack direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.5 }}>
                 <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>Responsible (sales)</Typography>

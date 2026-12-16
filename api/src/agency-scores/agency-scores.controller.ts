@@ -1,9 +1,9 @@
-import { BadRequestException, Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards, Optional } from '@nestjs/common';
+import { BadRequestException, Controller, ForbiddenException, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { CurrentUser, JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkVisibilityService } from '../common/work-visibility';
-import { CustomerSightService, agencySightWhere } from '../common/customer-sight';
+import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere } from '../common/customer-sight';
 import type { RequestUser } from '../common/current-user.decorator';
 import { BulkCalculateDto, CreateAgencyScoreDto, UpdateAgencyScoreDto } from './agency-scores.dto';
 import { AuditService } from '../audit/audit.service';
@@ -76,7 +76,11 @@ export class AgencyScoresController {
     return this.scores.overview(period, new Date(), await this.scope(user));
   }
 
-  /** The records behind one number of one agency, for the same period - with who did each. */
+  /**
+   * The records behind one number of one agency, for the same period - with who did each.
+   * `agencyId=all` is a total at the top of the page: every agency's records, each naming its agency
+   * (owner, 2026-12-15: "all this should be interactive").
+   */
   @Get('records')
   async records(
     @CurrentUser() user: RequestUser,
@@ -89,8 +93,24 @@ export class AgencyScoresController {
     if (!agencyId) throw new BadRequestException('Which agency?');
     if (!isMasterRecordKind(kind)) throw new BadRequestException('Ask for visits, calls, customers, units or visitedUs.');
     const period = readMasterPeriod({ from, to, years });
+    if (agencyId === 'all') return this.scores.allRecords(kind, period, await this.scope(user));
     if (user) await this.sight.assertAgency(user, agencyId);
     return this.scores.records(agencyId, kind, period);
+  }
+
+  /**
+   * The history of the customer or the deal behind a record, by seller and closer (owner, 2026-12-15:
+   * "the activity history by seller and closer ... so a manager can see what happened on the deal").
+   * The customer must be in the caller's sight, as everywhere; for management that is every customer.
+   */
+  @Get('history')
+  async history(@CurrentUser() user: RequestUser, @Query('customerId') customerId?: string, @Query('dealId') dealId?: string) {
+    if (!customerId && !dealId) throw new BadRequestException('Which customer or deal?');
+    const answer = await this.scores.history(user, { customerId, dealId });
+    if (user && answer.customer && !(await this.sight.canSeeLead(user, answer.customer.id))) throw new ForbiddenException(NOT_YOUR_CUSTOMER);
+    // a deal with no customer goes by its agency; with neither, only by somebody who sees everything
+    if (user && !answer.customer) await this.sight.assertAgency(user, answer.agencyId ?? '');
+    return answer;
   }
 
   /** The saved monthly scores - what AI Health and AI Risk read. */

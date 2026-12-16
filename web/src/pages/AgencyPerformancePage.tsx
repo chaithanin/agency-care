@@ -22,6 +22,7 @@ import { inListOrder, mayActOnAgencies } from '../utils/agencyBulk';
 import type { BulkAgency } from '../components/agency/BulkPlansDialog';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useAuth } from '../auth/AuthContext';
+import PerformanceBySeller from '../components/agency/PerformanceBySeller';
 
 /**
  * Agency Performance — deals introduced per agency, per year.
@@ -149,6 +150,8 @@ export default function AgencyPerformancePage() {
    */
   const [seller, setSeller] = useState<{ id: string; name: string } | null>(null);
   const [sellerRole, setSellerRole] = useState<SellerRole>('seller');
+  // the same report one row per seller (owner, 2026-12-15, #30); a seller's name comes back here filtered to them
+  const [by, setBy] = useState<'agency' | 'seller'>('agency');
   const [staff, setStaff] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => { api.get('/employees/options').then((r) => setStaff(r.data ?? [])).catch(() => {}); }, []);
   /** Only the newest request may write: an answer for "ann" landing after "anna" must not win. */
@@ -248,10 +251,17 @@ export default function AgencyPerformancePage() {
         <Typography variant="subtitle1" fontWeight={700}>
           Agency Performance
         </Typography>
+        <ToggleButtonGroup exclusive size="small" value={by} aria-label="One row per"
+          onChange={(_, v) => v && setBy(v)} sx={{ ml: 1, '& .MuiToggleButton-root': { textTransform: 'none', fontWeight: 700, px: 1.5 } }}>
+          <ToggleButton value="agency">By agency</ToggleButton>
+          <ToggleButton value="seller">By seller</ToggleButton>
+        </ToggleButtonGroup>
         <Box flex={1} />
-        <Button size="small" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!data?.agencies.length}>
-          Export CSV
-        </Button>
+        {by === 'agency' && (
+          <Button size="small" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!data?.agencies.length}>
+            Export CSV
+          </Button>
+        )}
       </Stack>
 
       {/* The definition travels with the figure — the same rule sold-unit counts follow. Without
@@ -348,7 +358,8 @@ export default function AgencyPerformancePage() {
         )}
       </Stack>
 
-      {error ? <LoadError what="the agency performance figures" error={error} onRetry={() => load(picked, project, q, onlyUnsold, seller?.id ?? '', sellerRole)} />
+      {by === 'seller' ? <PerformanceBySeller years={picked} project={project} onPick={(s) => { setSeller(s); setBy('agency'); }} />
+        : error ? <LoadError what="the agency performance figures" error={error} onRetry={() => load(picked, project, q, onlyUnsold, seller?.id ?? '', sellerRole)} />
         : !data ? <TableSkeletonBlock rows={10} />
         : !data.agencies.length && onlyUnsold && !q ? (
           <EmptyState

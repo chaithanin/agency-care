@@ -32,6 +32,7 @@ import TablePager from '../components/TablePager';
 import SearchField, { useTextFilter } from '../components/SearchField';
 import { toast } from '../components/toast';
 import StaffName from '../components/StaffName';
+import { telHref } from '../utils/agencyRequests';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface HelpEvent { id: string; type: string; message?: string; actorId?: string | null; actorName?: string; createdAt: string }
@@ -49,6 +50,10 @@ interface HelpRequest {
   outcomeByName?: string | null; outcomeAt?: string | null;
   /** The management task opened for it (owner, 2026-11-30). Null for requests made before that. */
   linkedTask?: { id: string; title: string; status: string } | null;
+  /** General Request Support (2026-12-15): a type a manager added, and who to contact at the agency. */
+  requestTypeName?: string | null;
+  contactName?: string | null;
+  contactPhone?: string | null;
 }
 
 /** The task's status in the Management module's own words. */
@@ -356,7 +361,7 @@ export default function HelpRequestsPage() {
                 <Chip size="small" color={statusColor(detail.status)} label={label(detail.status)} />
               </Stack>
               <Typography variant="caption" color="text.secondary">
-                {detail.requestNo} · <StaffName name={detail.requesterName} userId={detail.requesterId} inline variant="caption" size={18} />{detail.agencyName ? ` · ${detail.agencyName}` : ''} · {label(detail.category)}
+                {detail.requestNo} · <StaffName name={detail.requesterName} userId={detail.requesterId} inline variant="caption" size={18} />{detail.agencyName ? ` · ${detail.agencyName}` : ''} · {label(detail.category)}{detail.requestTypeName ? ` · ${detail.requestTypeName}` : ''}
               </Typography>
             </DialogTitle>
             <DialogContent dividers>
@@ -392,6 +397,14 @@ export default function HelpRequestsPage() {
                     </Alert>
                   )}
                 </Box>
+              )}
+              {(detail.contactName || detail.contactPhone) && (
+                <Typography variant="body2" sx={{ mb: 1 }}>
+                  <b>Contact:</b> {detail.contactName}{detail.contactName && detail.contactPhone ? ' · ' : ''}
+                  {detail.contactPhone && (telHref(detail.contactPhone)
+                    ? <a href={telHref(detail.contactPhone)!}>{detail.contactPhone}</a>
+                    : detail.contactPhone)}
+                </Typography>
               )}
               {detail.description && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mb: 2 }}>{detail.description}</Typography>}
 

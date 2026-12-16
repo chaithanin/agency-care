@@ -10,6 +10,7 @@ import { WA_MESSAGE_SOURCE } from '../../task-link/task-link.rules';
 import { InboxIntakeService } from '../../inbox/inbox-intake.service';
 import { OnlineArrival } from '../../online-sale/online-arrival';
 import { MetaConnectionService } from './meta-connection.service';
+import { customersWithNumbers, keepNumbersFor } from '../../customer-lead/customer-phones.store';
 import { appSecretProof } from './meta.rules';
 import {
   WaInbound, WaTemplate, canReply, customerFromWa, externalIdOfWa, nextStatus, parseWaWebhook, templateBody, templatesFrom, templateText,
@@ -72,6 +73,14 @@ export class MetaWhatsAppService {
   async ingest(m: WaInbound): Promise<boolean> {
     if (await this.prisma.waMessage.findUnique({ where: { wamid: m.wamid }, select: { id: true } })) return false;
     const { id: customerLeadId, created } = await this.customerFor(m);
+    // the sender's WhatsApp number, when it is not the customer's Telephone or Mobile (a seller changed
+    // it, or the chat joined the customer another way): one of their further numbers (#11, 2026-12-15).
+    // A new lead has it as its Telephone already. Idempotent, and never stops the message.
+    if (!created) {
+      await keepNumbersFor(this.prisma, customerLeadId, [{ number: `+${m.waId}`, kind: 'whatsapp' }], 'whatsapp', {
+        onError: (e) => this.logger.warn(`WhatsApp: number not kept on ${customerLeadId}: ${(e as Error)?.message ?? e}`),
+      });
+    }
     let saved: { id: string };
     try {
       saved = await this.prisma.waMessage.create({
@@ -92,7 +101,8 @@ export class MetaWhatsAppService {
   /**
    * Who this sender is: the customer they became before (external id), else the ONE customer with
    * their phone, else a new Online Lead. Several customers on one phone → a new lead rather than a
-   * guess; the inbox shows it and a person decides.
+   * guess; the inbox shows it and a person decides. "Their phone" is the customer's Telephone, Mobile
+   * or one of their further numbers (`customer_phones`, #11).
    */
   private async customerFor(m: WaInbound): Promise<{ id: string; created: boolean }> {
     const known = await this.prisma.customerLead.findFirst({ where: { externalRecordId: externalIdOfWa(m.waId) }, select: { id: true } });
@@ -101,7 +111,8 @@ export class MetaWhatsAppService {
     if (earlier?.customerLeadId) return { id: earlier.customerLeadId, created: false };
     const keys = phoneKeysOf([`+${m.waId}`]);
     const rows = await this.prisma.customerLead.findMany({ select: { id: true, phone: true, mobile: true } });
-    const idx = buildIndex(rows);
+    const stored = await customersWithNumbers(this.prisma, keys, { take: 10 }, (e) => this.logger.warn(`WhatsApp: further numbers not read: ${(e as Error)?.message ?? e}`));
+    const idx = buildIndex(rows, stored);
     const hits = new Set<string>();
     for (const k of keys) for (const id of idx.byPhone.get(k) ?? []) hits.add(id);
     if (hits.size === 1) return { id: [...hits][0], created: false };

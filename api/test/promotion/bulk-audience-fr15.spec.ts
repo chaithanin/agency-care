@@ -301,8 +301,10 @@ describe('the routes are reachable', () => {
 describe('the payload shape', () => {
   const dto = SRC('agency-promotion', 'dto.ts');
 
-  it('audience is a word, with only two values', () => {
-    expect(dto).toContain("@IsString() @IsIn(['all', 'selected']");
+  it('audience is a word, with only the values the rules know', () => {
+    // 'online' and 'freelance' joined 'all' and 'selected' on 2026-12-15 (owner's feedback #16);
+    // each is a word the server resolves, never a list sent by the page.
+    expect(dto).toContain("@IsString() @IsIn(['all', 'online', 'freelance', 'selected']");
   });
 
   it('the bulk DTO does not inherit the single-agency requirement', () => {

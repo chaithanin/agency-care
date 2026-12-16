@@ -60,6 +60,8 @@ describe('the rules', () => {
       'expense', 'document', 'notification_template', 'booking', 'advertising_request',
       'sale_assessment', 'promotion_terms_template', 'material_request', 'approval_request', 'leave_request', 'ad_draft', 'creative_asset',
       'company_document', 'meeting',
+      // materials inventory (#34): item photos, asset photos, damage photos
+      'posm_item', 'inventory_asset', 'inventory_damage',
     ]);
     expect(isAttachable('visit_plan')).toBe(true);
     expect(isAttachable('advertising_request')).toBe(true);

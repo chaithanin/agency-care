@@ -15,6 +15,7 @@ import { WorkFilters, WorkNotes, anyWork, compare, nextSort, sumValue, useWorkRe
 import { exportCsv } from '../utils/csvExport';
 import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 import { openStyledReport } from '../utils/saleReports';
+import SellerMaterials from '../components/inventory/SellerMaterials';
 
 interface SellerRow extends WorkSums { employeeId: string; name: string; code: string | null; position: string | null; team: string | null; teamId: string | null; photoUrl: string | null }
 interface Report extends WorkHead { sellers: SellerRow[]; rest: WorkSums & { names: string[] } }
@@ -175,6 +176,9 @@ export default function SellerReportPage() {
               </TableContainer>
             )}
           </Section>
+
+          {/* #34 (owner 2026-12-15): the marketing materials each seller handed out or had delivered */}
+          <SellerMaterials filter={filter} />
 
           <Section title="Everything they did" hint="Every record behind the numbers above, newest first. The search looks in the agency, the customer, the seller, the room and the report.">
             <WorkList filter={filter} />

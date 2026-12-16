@@ -13,6 +13,37 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 - **Booking** has a big **Booking System** button that opens the booking and quotation system (booking.chaithanin.com) in a new tab.
 - No schema change.
 
+## Unreleased — Agency Report & Score: the totals open what they count, with dates and the history by seller and closer
+
+- The owner asked on 2026-12-15, of the totals at the top of Agencies → Scores, that "all this should be interactive if we click on this it need to show us the date activities and if we click in the data activities we can go to the activities and update or comment on it".
+- **Each total opens what it counts.** Customers brought, Visits we made, Calls and texts, and They visited us open every agency's records, with an Agency column; Units sold and Sales value open the sales, with units and value. The list adds up to the total.
+  - Agencies and Did something open the agencies, latest contact first. Their figures open that agency's records.
+  - A row opens its own page (the visit, customer, deal, office visit or appointment), where it is updated and commented on. A phone call has no page of its own: it now opens its customer, or else the Activity tab of its agency. Before, it opened nothing.
+  - One list carries the newest 500 records and says so when there are more; a From and a To reach the rest.
+- **From and To beside "Search these records"**, in the list behind every number on the page. The dates are asked of the server, not searched in the rows already shown. With only a From it reads up to today; with only a To, since the first record. Clearing them goes back to the period of the page.
+- **History** on a customer, a sale, an office visit, an appointment, and a phone call that names its customer: everything done with that customer and their deals, newest first, in the same words as the history in the deal dialog. From a sale it is that deal and its customer.
+  - It names the sellers and the closers with how much each has recorded and when last, and says "nothing recorded" for one who has not. It can be narrowed to sellers, closers, one person, words or dates.
+  - Somebody the customer no longer names goes by the role of their account, so a seller's work still reads as a seller's after the customer is handed over.
+  - Visits and calls to an agency are not about one customer, so they have no history button; the row itself opens the activity.
+- For management only, like the rest of the page. New: `GET /agency-scores/history`, and `agencyId=all` on `GET /agency-scores/records`. Nothing is written and no table or column was added.
+
+## Unreleased — Agency Report: filters by category, each agency's place, and a search that reads figures
+
+- The owner asked on 2026-12-15, with a screenshot of Agencies → Scores → Agency Report, to "search by category filter, with running number per performance, smart report search options".
+- **Filters by category:** Seller, Project sold, Area, Agency type, Tier, Grade and Activity. Several can be picked in each.
+  - Any of the choices picked in one category will do; the categories narrow each other. Activity needs every one picked, as on the Score List.
+  - The number beside a choice is how many agencies it shows with everything else that is set.
+  - Project sold is the projects in the Projects column: sold in the period, not the ones on the agency's profile.
+  - "No seller", "No area", "No type" and "No tier" find the agencies with nothing recorded.
+  - On a phone they open from a Filters button.
+- **Place on each figure:** a `#` under units sold, sales value, customers, calls, visits, visited us and score. It is the agency's place among all the agencies of the period, so it does not change when the list is searched. The one under the "Top by" figure stands out. **No.** still counts the rows shown.
+  - A tie goes to the higher sales value, then customers, then score, as the list always did. A zero has no place.
+- **Search box:** plain words work as before, and matching sellers, projects and areas are offered to pick. It also reads `units>2`, `sales>=10m`, `days>30`, `grade a,b` and `top 10`, alone or together.
+- **Ready-made searches:** Sold; Customers, no sale; Contacted, no customer; No contact 30+ days; Falling; High risk; Focus List.
+- The page says in words what the list was narrowed by, and adds up the agencies found. The export carries the same words in its title, and a Place column.
+- **Changed:** the grades chart follows the filter, as the top-ten chart beside it already did.
+- Only the Agency Report changed; Score Ranking and Score List are as they were. The server sends the same data. No new tables or columns.
+
 ## Unreleased — Cloud Run: 1 GiB of memory for the live service
 
 - The live service ran out of its 512 MiB 5 times from 2 to 15 December 2026, on five different revisions. On 15 December it was back in about 18 seconds. It runs as one instance, so everybody is disconnected at once.

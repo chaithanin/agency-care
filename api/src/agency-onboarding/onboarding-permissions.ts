@@ -53,7 +53,7 @@ type Cap =
   | 'reassign' | 'editProfile' | 'uploadDocument' | 'verifyDocument'
   | 'editBank' | 'verifyBank' | 'editCommunication' | 'editVenio' | 'editReport'
   | 'editMarketing' | 'editAgreement' | 'verifyAgreement' | 'editMaterials'
-  | 'editVisit' | 'editActivity' | 'complete';
+  | 'editVisit' | 'editActivity' | 'complete' | 'editChecklist';
 
 /**
  * ตารางสิทธิ์ — แถวคือความสามารถ ค่าคือ role ที่ทำได้
@@ -82,6 +82,8 @@ const MATRIX: Record<Cap, OnboardingRole[]> = {
   editActivity:      ['system_admin', 'manager', 'seller'],
   // กฎที่ 3: ปิดงานได้เฉพาะ Manager ขึ้นไป (ตรวจความครบของรายการบังคับใน service)
   complete:          ['system_admin', 'manager'],
+  // The checklist topics themselves - add, rename, reorder, retire (owner, 2026-12-15, #44: managers).
+  editChecklist:     ['system_admin', 'manager'],
 };
 
 export function can(actor: OnboardingActor, cap: Cap): boolean {

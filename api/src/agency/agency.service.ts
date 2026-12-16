@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
+import { SELLING_POSITIONS } from '../common/positions';
 import { CustomerSightService, agencySightWhere, leadInSight, type Sight } from '../common/customer-sight';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import { seenBy } from '../task/task-private.rules';
@@ -40,14 +41,14 @@ import { RequestUser } from '../common/current-user.decorator';
 import { CtnOutboxService } from '../integration/ctn-outbox.service';
 import { toCtnAgencyData, isSuspendedStatus } from '../integration/ctn-mapping';
 import { agencyRateChanges, canSetAgencyRate, readAgencyRateInput, RateChangeRow } from '../commission/agency-rate.rules';
-import { splitValues } from '../deals/deal-kind';
+import { salesValueOf, splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
 import { AGENCY_AWAITING_APPROVAL, assertAwaitingDecision, withoutApprovalStatus } from './agency-approval.rules';
 import { callTextWhere, notReportOnlyWhere, physicalVisitWhere } from '../common/reporting-metrics';
 import { reportOnlyType } from '../common/report-types';
 import {
   ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, phoneCallsWeMadeWhere, theyVisitedUsCount,
-  unpricedOpenDeals,
+  unpricedOpenDeals, type AgencyIdFilter,
 } from './relationship.rules';
 import {
   MASTER_BASIS, MASTER_RECORDS_MAX, SALE_DATE_BASIS, STAFF_SALES_BASIS, agentNamedWhere, byAgency, countsByAgency,
@@ -195,6 +196,9 @@ export function performanceSellerSql(seller: PerformanceSeller | null, countAs: 
     )`;
   return countAs === 'closer' ? Prisma.sql`AND ${closed}` : Prisma.sql`AND (${sold} OR ${closed})`;
 }
+
+/** Sellers whose performance is asked at the same time: each is several queries on one small pool. */
+const PERFORMANCE_SELLERS_AT_ONCE = 3;
 
 @Injectable()
 export class AgencyService {
@@ -1328,10 +1332,22 @@ export class AgencyService {
    * calls together, for "visitedUs" the office visits and the attended appointments without one.
    * Each row names the people on it by the ids the record holds (employee or login), for their faces.
    * Capped at MASTER_RECORDS_MAX rows, newest first; `truncated` says when the cap bit.
+   *
+   * `{ not: null }` or `{ in: [...] }` lists the records of every agency, or of those (owner,
+   * 2026-12-15: the totals at the top of the Scores page open what they count). Each row then names
+   * its agency, and a row whose agency no longer exists is left out, as it is from the totals.
    */
-  async masterRecords(agencyId: string, kind: MasterRecordKind, period: MasterPeriod | null = null) {
+  async masterRecords(agencyId: AgencyIdFilter, kind: MasterRecordKind, period: MasterPeriod | null = null) {
     const w = masterWhere(agencyId, period);
     const take = MASTER_RECORDS_MAX + 1;
+    const many = typeof agencyId !== 'string';
+    let capped = false;
+    /** The agency a row is of, kept beside the row until the agencies are named. */
+    const ofAgency = new Map<MasterRecordRow, string | null>();
+    const mark = <T extends { agencyId?: string | null }>(from: T, row: MasterRecordRow): MasterRecordRow => {
+      if (many) ofAgency.set(row, from.agencyId ?? null);
+      return row;
+    };
     const person = { select: { id: true, name: true, userId: true } } as const;
     const empRef = (e: { id: string; name: string; userId: string | null } | null | undefined): MasterRecordPerson[] =>
       e ? [{ name: e.name, employeeId: e.id, userId: e.userId }] : [];
@@ -1341,7 +1357,7 @@ export class AgencyService {
       const plans = await this.prisma.visitPlan.findMany({
         where: kind === 'visits' ? w.visits : w.callText,
         select: {
-          id: true, planDate: true, planTime: true, workflowTemplate: true, actionType: true, purpose: true, outcome: true,
+          id: true, agencyId: true, planDate: true, planTime: true, workflowTemplate: true, actionType: true, purpose: true, outcome: true,
           communicationType: true, communicationPlatform: true,
           employee: person,
           attendees: { select: { employee: person } },
@@ -1350,7 +1366,8 @@ export class AgencyService {
         orderBy: [{ planDate: 'desc' }, { createdAt: 'desc' }],
         take,
       });
-      rows = plans.map((p) => ({
+      capped = plans.length >= take;
+      rows = plans.map((p) => mark(p, {
         id: p.id,
         source: 'plan',
         date: calendarDayOf(p.planDate),
@@ -1366,14 +1383,15 @@ export class AgencyService {
       if (kind === 'calls') {
         const calls = await this.prisma.callHistory.findMany({
           where: w.phone,
-          select: { id: true, employeeId: true, contactName: true, startedAt: true, createdAt: true, durationSec: true },
+          select: { id: true, agencyId: true, leadId: true, employeeId: true, contactName: true, startedAt: true, createdAt: true, durationSec: true },
           orderBy: { createdAt: 'desc' },
           take,
         });
+        capped ||= calls.length >= take;
         const emps = await this.employeesById(calls.map((c) => c.employeeId));
         rows.push(...calls.map((c): MasterRecordRow => {
           const at = c.startedAt ?? c.createdAt;
-          return {
+          return mark(c, {
             id: c.id,
             source: 'phone_call',
             date: bangkokDayOf(at),
@@ -1383,20 +1401,22 @@ export class AgencyService {
             title: c.contactName ? `Phone call to ${c.contactName}` : 'Phone call',
             detail: c.durationSec != null ? `${Math.floor(c.durationSec / 60)} min ${c.durationSec % 60} s` : null,
             outcome: null,
-          };
+            customerId: c.leadId ?? null,
+          });
         }));
       }
     } else if (kind === 'customers') {
       const leads = await this.prisma.customerLead.findMany({
         where: w.leads,
-        select: { id: true, name: true, createdAt: true, ownerIds: true, ownerName: true, primaryType: true, status: true, leadType: true },
+        select: { id: true, agencyId: true, name: true, createdAt: true, ownerIds: true, ownerName: true, primaryType: true, status: true, leadType: true },
         orderBy: { createdAt: 'desc' },
         take,
       });
+      capped = leads.length >= take;
       const emps = await this.employeesById(leads.flatMap((l) => l.ownerIds ?? []));
       rows = leads.map((l) => {
         const owners = (l.ownerIds ?? []).flatMap((id) => empRef(emps.get(id)));
-        return {
+        return mark(l, {
           id: l.id,
           source: 'customer',
           date: bangkokDayOf(l.createdAt),
@@ -1406,14 +1426,15 @@ export class AgencyService {
           title: l.name,
           detail: [l.primaryType, l.leadType].filter(Boolean).join(' · ') || null,
           outcome: l.status ?? null,
-        };
+          customerId: l.id,
+        });
       });
     } else if (kind === 'units') {
       const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
       const deals = wonKeys.length
         ? await this.prisma.booking.findMany({
             where: w.won(wonKeys),
-            select: { ...WON_DEAL_SELECT, id: true, bookingNo: true, saleId: true, customerName: true, agentName: true },
+            select: { ...WON_DEAL_SELECT, id: true, agencyId: true, leadId: true, bookingNo: true, saleId: true, customerName: true, agentName: true },
           })
         : [];
       const named = await this.withProjectNames(deals);
@@ -1421,7 +1442,7 @@ export class AgencyService {
       rows = named
         .map((d) => ({ d, on: saleDateOf(d) }))
         .filter(({ on }) => !period || dayInPeriod(on?.date, period))
-        .map(({ d, on }): MasterRecordRow => ({
+        .map(({ d, on }): MasterRecordRow => mark(d, {
           id: d.id,
           source: 'deal',
           date: on?.date ?? null,
@@ -1432,23 +1453,27 @@ export class AgencyService {
           detail: [d.bookingNo, d.customerName, d.agentName ? `agent ${d.agentName}` : null, on ? `dated by ${on.basis}` : 'no sale date recorded'].filter(Boolean).join(' · '),
           outcome: null,
           units: d.unitCount ?? 1,
+          value: salesValueOf(d),
+          customerId: d.leadId ?? null,
+          dealId: d.id,
         }))
         .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
     } else {
       const [visits, appts] = await Promise.all([
         this.prisma.officeVisit.findMany({
           where: w.office,
-          select: { id: true, visitAt: true, customerName: true, purpose: true, saleId: true, saleIds: true },
+          select: { id: true, agencyId: true, leadId: true, bookingId: true, visitAt: true, customerName: true, purpose: true, saleId: true, saleIds: true },
           orderBy: { visitAt: 'desc' },
           take,
         }),
         this.prisma.appointment.findMany({
           where: w.attended,
-          select: { id: true, apptDate: true, customerName: true, status: true, saleId: true },
+          select: { id: true, agencyId: true, leadId: true, apptDate: true, customerName: true, status: true, saleId: true },
           orderBy: { apptDate: 'desc' },
           take,
         }),
       ]);
+      capped = visits.length >= take || appts.length >= take;
       const linked = appts.length
         ? new Set((await this.prisma.officeVisit.findMany({
             where: { deletedAt: null, appointmentId: { in: appts.map((a) => a.id) } },
@@ -1459,24 +1484,32 @@ export class AgencyService {
       const userRefs = (ids: (string | null | undefined)[]): MasterRecordPerson[] =>
         [...new Set(ids.filter((x): x is string => !!x))].flatMap((id) => (users.get(id) ? [{ name: users.get(id) as string, userId: id }] : []));
       rows = [
-        ...visits.map((v): MasterRecordRow => ({
+        ...visits.map((v): MasterRecordRow => mark(v, {
           id: v.id, source: 'office_visit', date: bangkokDayOf(v.visitAt), time: null, type: 'Office visit',
           who: userRefs([v.saleId, ...(v.saleIds ?? [])]), title: v.customerName, detail: v.purpose ?? null, outcome: null,
+          customerId: v.leadId ?? null, dealId: v.bookingId ?? null,
         })),
         // an appointment whose arrival made an office visit is that visit, listed once (theyVisitedUsCount)
-        ...appts.filter((a) => !linked.has(a.id)).map((a): MasterRecordRow => ({
+        ...appts.filter((a) => !linked.has(a.id)).map((a): MasterRecordRow => mark(a, {
           id: a.id, source: 'appointment', date: calendarDayOf(a.apptDate), time: null, type: 'Appointment',
           who: userRefs([a.saleId]), title: a.customerName || 'Appointment', detail: null, outcome: a.status,
+          customerId: a.leadId ?? null,
         })),
       ].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
     }
 
+    if (many) {
+      const ids = [...new Set([...ofAgency.values()].filter((x): x is string => !!x))];
+      const named = ids.length ? await this.prisma.agency.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+      const agency = new Map(named.map((a) => [a.id, { id: a.id, name: a.name }]));
+      rows = rows.flatMap((r) => { const a = agency.get(ofAgency.get(r) ?? ''); return a ? [{ ...r, agency: a }] : []; });
+    }
     const sorted = rows.sort((a, b) => `${b.date ?? ''}${b.time ?? ''}`.localeCompare(`${a.date ?? ''}${a.time ?? ''}`));
     return {
-      agencyId,
+      agencyId: many ? null : agencyId,
       kind,
       period: period ? { label: period.label, windows: period.windows } : null,
-      truncated: sorted.length > MASTER_RECORDS_MAX,
+      truncated: capped || sorted.length > MASTER_RECORDS_MAX,
       rows: sorted.slice(0, MASTER_RECORDS_MAX),
       basis: MASTER_BASIS,
     };
@@ -3198,6 +3231,47 @@ export class AgencyService {
         sellers: a.agencyId ? sellersBy.get(a.agencyId) ?? [] : [],
         sellerEmployees: a.agencyId ? sellerEmployeesBy.get(a.agencyId) ?? [] : [],
       })),
+    };
+  }
+
+  /**
+   * Agency performance per seller (owner, 2026-12-15, #30). Each active seller's row is the report
+   * itself narrowed to them - `performance()` with their `sellerId`, the same queries and the same
+   * rule of who sold a deal (`performanceSellerSql`) - so a row here and the report filtered to that
+   * seller can never show two numbers. Asked a few sellers at a time; the year columns are the whole
+   * report's, so every row has the same ones.
+   *
+   * A deal two people sold is in both rows, and a deal with nobody's name is in none: the rows do not
+   * add up to the report's Grand Total, and the page says so.
+   */
+  async performanceBySeller(years?: string, project?: string) {
+    const whole = await this.performance(years, project);
+    const columns = whole.years.length ? whole.years.join(',') : years;
+    const sellers = await this.prisma.employee.findMany({
+      where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
+      select: { id: true, name: true, code: true, position: true, team: { select: { name: true } } },
+      orderBy: { name: 'asc' },
+    });
+    const rows: Array<{
+      employeeId: string; name: string; code: string; position: string; team: string | null;
+      agencies: number; byYear: Record<number, number>; total: number; sold: { deals: number; units: number };
+    }> = [];
+    for (let i = 0; i < sellers.length; i += PERFORMANCE_SELLERS_AT_ONCE) {
+      const batch = sellers.slice(i, i + PERFORMANCE_SELLERS_AT_ONCE);
+      rows.push(...await Promise.all(batch.map(async (e) => {
+        const p = await this.performance(columns, project, undefined, undefined, e.id);
+        return {
+          employeeId: e.id, name: e.name, code: e.code, position: String(e.position), team: e.team?.name ?? null,
+          agencies: p.agencyCount, byYear: p.grandTotal.byYear, total: p.grandTotal.total, sold: p.soldTotal,
+        };
+      })));
+    }
+    const shown = rows.filter((r) => r.total > 0 || r.sold.deals > 0)
+      .sort((a, b) => b.total - a.total || b.sold.units - a.sold.units || a.name.localeCompare(b.name));
+    return {
+      years: whole.years, availableYears: whole.availableYears, projects: whole.projects,
+      project: whole.project, grandTotal: whole.grandTotal, soldTotal: whole.soldTotal,
+      sellers: shown, sellersWithNone: rows.length - shown.length,
     };
   }
 

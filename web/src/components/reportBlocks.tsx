@@ -74,18 +74,21 @@ export function RowsTable<T>({ rows, cols, onRow, empty, max = 50, total, search
   onRow?: (r: T) => void; empty: string; max?: number;
   /** How many there are in all, when the list carries only the newest of them. */
   total?: number;
-  search?: { placeholder: string; fields: (r: T) => SearchValue[] };
+  /** `query` with `onQuery`: the list's owner draws the search box, beside filters of its own. */
+  search?: { placeholder: string; fields: (r: T) => SearchValue[]; query?: string; onQuery?: (q: string) => void };
   /** On a phone each row is a card: the column on its first line and the one that gets the full width, from 1. */
   cards?: [title: number, text: number];
 }) {
   const [all, setAll] = useState(false);
-  const [query, setQuery] = useState('');
+  const [ownQuery, setOwnQuery] = useState('');
+  const query = search?.query ?? ownQuery;
+  const setQuery = search?.onQuery ?? setOwnQuery;
   if (!rows.length) return <Empty>{empty}</Empty>;
   const found = search && query.trim() ? rows.filter((r) => textMatches(search.fields(r), query)) : rows;
   const shown = all ? found : found.slice(0, max);
   return (
     <>
-      {search && (
+      {search && search.query === undefined && (
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 1 }}>
           <SearchField value={query} onChange={setQuery} placeholder={search.placeholder} width="min(320px, 100%)" />
           {query.trim() && <Typography variant="body2" color="text.secondary" role="status">{num(found.length)} of {num(rows.length)}</Typography>}

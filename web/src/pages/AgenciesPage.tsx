@@ -53,6 +53,7 @@ import ImageSearchIcon from '@mui/icons-material/ImageSearch';
 import { api, errMsg } from '../api/client';
 import AgencyBulkActions from '../components/agency/AgencyBulkActions';
 import { coordsFrom } from '../utils/coords';
+import { AGENCY_TYPE_FILTERS, matchesAgencyType } from '../utils/agencyTypeFilter';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -225,6 +226,9 @@ interface Agency {
   agreementActive?: boolean | null;
   agreementExpiry?: string | null;
   agreementStartDate?: string | null;
+  /** company | freelance, unset until someone sets it; `isOnline` is its own flag beside it. */
+  agencyType?: string | null;
+  isOnline?: boolean;
   lastVisitDate?: string | null;
   completedVisits?: number;
   callCount?: number;
@@ -742,16 +746,18 @@ export default function AgenciesPage() {
   const [filterStage, setFilterStage] = useState(() => new URLSearchParams(window.location.search).get('stage') ?? '');
   // What the agency's most recent activity was, or how long it has been quiet (2026-12-12)
   const [filterLast, setFilterLast] = useState('');
+  // Company / Freelance / Online / not set (2026-12-15) - utils/agencyTypeFilter.ts
+  const [filterType, setFilterType] = useState('');
 
   const clearFilters = () => {
     setFilterQ(''); setFilterGrade(''); setFilterOffice(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage('');
-    setFilterLast('');
+    setFilterLast(''); setFilterType('');
   };
-  const selectFilterCount = [filterStatus, filterOffice, filterGrade, filterClassification, filterSeller, filterStage, filterLast].filter(Boolean).length;
+  const selectFilterCount = [filterStatus, filterOffice, filterGrade, filterClassification, filterSeller, filterStage, filterLast, filterType].filter(Boolean).length;
   const clearSelectFilters = () => {
-    setFilterStatus(''); setFilterOffice(''); setFilterGrade(''); setFilterClassification(''); setFilterSeller(''); setFilterStage(''); setFilterLast('');
+    setFilterStatus(''); setFilterOffice(''); setFilterGrade(''); setFilterClassification(''); setFilterSeller(''); setFilterStage(''); setFilterLast(''); setFilterType('');
   };
-  const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage || filterLast);
+  const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage || filterLast || filterType);
 
   // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
   const [sortKey, setSortKey] = useState<SortKey | ''>('');
@@ -848,9 +854,10 @@ export default function AgenciesPage() {
       if (filterStage && (a.pipelineStage ?? 'active') !== filterStage) return false;
       // only once the figures are in: before that every agency would read as "never"
       if (filterLast && stats && !matchesLastActivity((stats[a.id] ?? NO_FIGURES).lastActivity, filterLast, today)) return false;
+      if (!matchesAgencyType(a, filterType)) return false;
       return true;
     });
-  }, [rows, ownerScope, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage, filterLast, stats, today]);
+  }, [rows, ownerScope, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage, filterLast, filterType, stats, today]);
 
   const sorted = useMemo(() => {
     if (!sortKey) return filtered;
@@ -1138,6 +1145,12 @@ export default function AgenciesPage() {
             onChange={(e) => setFilterOffice(e.target.value)} sx={{ minWidth: 130 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
             {OFFICE_FILTERS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+          </TextField>
+          {/* company / freelance / online (2026-12-15) - the groups a promotion can go to */}
+          <TextField select size="small" label="Type" value={filterType}
+            onChange={(e) => setFilterType(e.target.value)} sx={{ minWidth: 130 }}>
+            <MenuItem value="">{t('c.all')}</MenuItem>
+            {AGENCY_TYPE_FILTERS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
           </TextField>
           <TextField select size="small" label={t('ag.filterGrade')} value={filterGrade}
             onChange={(e) => setFilterGrade(e.target.value)} sx={{ minWidth: 130 }}>

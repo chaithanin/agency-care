@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, LinearProgress, Paper, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField,
+  Alert, Box, Button, Chip, LinearProgress, MenuItem, Paper, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField,
   ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
+import CategoryRoundedIcon from '@mui/icons-material/CategoryRounded';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import CampaignIcon from '@mui/icons-material/CampaignRounded';
 import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { errMsg } from '../api/client';
-import { agencyRequestsApi, type StatusFilter, type UnifiedList, type UnifiedRequest } from '../api/agencyRequests';
+import { agencyRequestsApi, type RequestType, type StatusFilter, type UnifiedList, type UnifiedRequest } from '../api/agencyRequests';
 import { useAuth } from '../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import AgencyRequestDialog from '../components/agency/AgencyRequestDialog';
@@ -16,8 +17,12 @@ import TeamRequestsList, { useTeamRequests } from '../components/agency/TeamRequ
 import { AgeCell, AnswerCell, AskedByCell, UrgencyCell } from '../components/agency/RequestCells';
 import { RequestActivityDrawer } from '../components/agency/RequestActivity';
 import {
-  REQUEST_TABS, STATUS_FILTERS, UNIFIED_KIND_LABEL, listLine, pathForTab, stageColor, tabForPath, type RequestTab,
+  REQUEST_TABS, STATUS_FILTERS, UNIFIED_KIND_LABEL, contactText, listLine, matchesTypeFilter, pathForTab, requestTypeLabel, stageColor,
+  tabForPath, telHref, typeFilterOptions, type RequestTab,
 } from '../utils/agencyRequests';
+import { formatDate } from '../utils/format';
+import { bangkokDateTime } from '../utils/activityHistory';
+import RequestTypesDialog from '../components/agency/RequestTypesDialog';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
@@ -53,6 +58,10 @@ import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
  * actions stay where they were - approve and send back on the approvals tab, the stage buttons on
  * each request's own dialog.
  *
+ * Request types (owner, 2026-12-15: "more categories ... custom types"): a manager adds and retires
+ * them with the Request types button; a General Request Support request may carry one, and every
+ * list calls it by that name. The five kinds above stay exactly as they were.
+ *
  * The tab is the URL (`tabForPath`), not a piece of state: `/advertising/:id` and
  * `/material-requests/:id` are what notifications link to, and each has to land on its own tab
  * with its request open. The menu has two entries, Agency Requests and Agency Approvals, and both
@@ -62,6 +71,16 @@ export default function AgencyRequestsPage() {
   const loc = useLocation();
   const nav = useNavigate();
   const tab = tabForPath(loc.pathname, loc.search);
+  // the types managers add (2026-12-15): the All tab filters by them; a manager gets the button
+  const [types, setTypes] = useState<RequestType[]>([]);
+  const [canManageTypes, setCanManageTypes] = useState(false);
+  const [typesOpen, setTypesOpen] = useState(false);
+  const loadTypes = useCallback(() => {
+    agencyRequestsApi.types()
+      .then((d) => { setTypes(d.types ?? []); setCanManageTypes(!!d.canManage); })
+      .catch(() => { /* the list still works without them */ });
+  }, []);
+  useEffect(loadTypes, [loadTypes]);
 
   return (
     <Box>
@@ -74,12 +93,16 @@ export default function AgencyRequestsPage() {
           </Typography>
         </Box>
         <Box sx={{ flex: 1 }} />
+        {canManageTypes && (
+          <Button size="small" variant="outlined" startIcon={<CategoryRoundedIcon />} onClick={() => setTypesOpen(true)}>Request types</Button>
+        )}
         <PageHistoryButton />
       </Stack>
+      <RequestTypesDialog open={typesOpen} onClose={() => setTypesOpen(false)} onChanged={loadTypes} />
       <Tabs value={tab} onChange={(_, v: RequestTab) => nav(pathForTab(v))} variant="scrollable" allowScrollButtonsMobile sx={{ mb: 2 }}>
         {REQUEST_TABS.map((t) => <Tab key={t.key} value={t.key} label={t.label} />)}
       </Tabs>
-      {tab === 'all' && <AllRequests />}
+      {tab === 'all' && <AllRequests types={types} />}
       {tab === 'approvals' && <AgencyApprovalsPage />}
       {tab === 'team' && <TeamRequests onlyId={new URLSearchParams(loc.search).get('request')} />}
       {tab === 'advertising' && <AdvertisingRequestsPage embedded />}
@@ -111,7 +134,7 @@ function TeamRequests({ onlyId }: { onlyId: string | null }) {
   );
 }
 
-const COLS = ['Type', 'Request', 'Agency', 'Asked by', 'Must answer', 'Age', 'Urgency', 'Stage'];
+const COLS = ['Type', 'Request', 'Agency', 'Opened', 'Asked by', 'Must answer', 'Age', 'Urgency', 'Stage'];
 
 /**
  * Every kind in one list, the agencies waiting for approval among them (owner, 2026-12-10).
@@ -120,8 +143,11 @@ const COLS = ['Type', 'Request', 'Agency', 'Asked by', 'Must answer', 'Age', 'Ur
  * has waited, how urgent it is. It also decides who sees which row - a manager all, anybody else the
  * requests about their agencies and the ones they made or must answer - and searches each request's
  * history as well as its own fields, closed ones included. A row opens its activity record.
+ *
+ * 2026-12-15: a row is called by its type where a manager gave it one, and shows the day it was
+ * opened, its details and who to contact; the Type filter keeps one kind or one type.
  */
-function AllRequests() {
+function AllRequests({ types }: { types: RequestType[] }) {
   const [status, setStatus] = useState<StatusFilter>('open');
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
@@ -132,6 +158,7 @@ function AllRequests() {
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [opened, setOpened] = useState<UnifiedRequest | null>(null);
+  const [typeFilter, setTypeFilter] = useState('');
 
   // typing settles before it asks the server
   useEffect(() => {
@@ -151,11 +178,13 @@ function AllRequests() {
   }, [status, q, from, to, retry]);
   useRealtime(['help_requests'], () => setRetry((n) => n + 1));
 
-  const rows = data?.rows ?? [];
+  const loadedRows = data?.rows ?? [];
+  const rows = loadedRows.filter((r) => matchesTypeFilter(r, typeFilter));
+  const typeOptions = typeFilterOptions(loadedRows, types);
   // One kind failing to load must not hide the other - and must not pass for "there are none".
   const failed = data?.failed ?? [];
   const pg = usePagination(rows, 'agency-requests-all');
-  const narrowed = !!q || !!from || !!to;
+  const narrowed = !!q || !!from || !!to || !!typeFilter;
 
   return (
     <Box>
@@ -175,6 +204,9 @@ function AllRequests() {
         <TextField size="small" type="date" label="Made from" InputLabelProps={{ shrink: true }} value={from} onChange={(e) => setFrom(e.target.value)} sx={{ width: 160 }} />
         <TextField size="small" type="date" label="to" InputLabelProps={{ shrink: true }} value={to} onChange={(e) => setTo(e.target.value)} sx={{ width: 160 }} />
         {(from || to) && <Button size="small" onClick={() => { setFrom(''); setTo(''); }}>Any date</Button>}
+        <TextField select size="small" label="Type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} sx={{ width: 190 }}>
+          {typeOptions.map((o) => <MenuItem key={o.value || 'all'} value={o.value}>{o.label}</MenuItem>)}
+        </TextField>
         <Typography variant="caption" color="text.secondary">
           {data && !loading ? listLine(rows, data.capped) : ''}
         </Typography>
@@ -194,17 +226,21 @@ function AllRequests() {
             {!loading && data && rows.length === 0 && narrowed && (
               <TableRow><TableCell colSpan={COLS.length} sx={{ py: 4, textAlign: 'center' }}>
                 <Typography variant="body2" color="text.secondary">
-                  No {status === 'all' ? '' : `${status} `}request matches{q ? ` “${q}”` : ''}{from || to ? ' in those dates' : ''}.
+                  No {status === 'all' ? '' : `${status} `}request matches{q ? ` “${q}”` : ''}{from || to ? ' in those dates' : ''}{typeFilter ? ' of that type' : ''}.
                 </Typography>
                 <Stack direction="row" spacing={1} justifyContent="center" sx={{ mt: 1 }}>
                   {status !== 'all' && <Button size="small" onClick={() => setStatus('all')}>Look in open and closed</Button>}
-                  <Button size="small" onClick={() => { setText(''); setFrom(''); setTo(''); }}>Clear the search</Button>
+                  <Button size="small" onClick={() => { setText(''); setFrom(''); setTo(''); setTypeFilter(''); }}>Clear the search</Button>
                 </Stack>
               </TableCell></TableRow>
             )}
             {pg.pageRows.map((r) => (
               <TableRow key={r.key} hover sx={{ cursor: 'pointer' }} onClick={() => setOpened(r)}>
-                <TableCell><Chip size="small" variant="outlined" label={UNIFIED_KIND_LABEL[r.kind]} /></TableCell>
+                <TableCell>
+                  <Tooltip title={r.typeName ? `${UNIFIED_KIND_LABEL[r.kind]} · ${r.typeName}` : ''}>
+                    <Chip size="small" variant="outlined" color={r.typeName ? 'primary' : 'default'} label={requestTypeLabel(r)} />
+                  </Tooltip>
+                </TableCell>
                 <TableCell sx={{ maxWidth: 320 }}>
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <Typography variant="body2" fontWeight={700} noWrap>{r.requestNo || r.what || '—'}</Typography>
@@ -217,9 +253,29 @@ function AllRequests() {
                     )}
                   </Stack>
                   {r.requestNo && r.what && <Typography variant="caption" color="text.secondary" display="block" noWrap>{r.what}</Typography>}
+                  {r.details && r.details !== r.what && (
+                    <Tooltip title={<span style={{ whiteSpace: 'pre-wrap' }}>{r.details}</span>}>
+                      <Typography variant="caption" color="text.secondary" display="block" noWrap>{r.details}</Typography>
+                    </Tooltip>
+                  )}
                   {r.historyMatch && <Typography variant="caption" color="info.main" display="block">Found in its history</Typography>}
                 </TableCell>
-                <TableCell>{r.agencyName || '—'}{r.agencyCode && r.kind !== 'approval' ? ` (${r.agencyCode})` : ''}</TableCell>
+                <TableCell>
+                  {r.agencyName || '—'}{r.agencyCode && r.kind !== 'approval' ? ` (${r.agencyCode})` : ''}
+                  {contactText(r) && (
+                    <Tooltip title={r.contactFrom === 'agency' ? 'The agency’s contact, from its record' : 'The contact given on the request'}>
+                      <Typography variant="caption" color="text.secondary" display="block" noWrap onClick={(e) => e.stopPropagation()}>
+                        {r.contactName}{r.contactName && r.contactPhone ? ' · ' : ''}
+                        {r.contactPhone && (telHref(r.contactPhone)
+                          ? <a href={telHref(r.contactPhone)!} style={{ color: 'inherit' }}>{r.contactPhone}</a>
+                          : r.contactPhone)}
+                      </Typography>
+                    </Tooltip>
+                  )}
+                </TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  <Tooltip title={bangkokDateTime(r.createdAt)}><span>{formatDate(r.createdAt)}</span></Tooltip>
+                </TableCell>
                 <TableCell><AskedByCell person={r.askedBy} /></TableCell>
                 <TableCell><AnswerCell r={r} /></TableCell>
                 <TableCell><AgeCell r={r} /></TableCell>

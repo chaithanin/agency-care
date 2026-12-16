@@ -29,6 +29,8 @@ import { TASK_CATEGORIES } from './task-categories';
 import { workersOf } from './task-quick.rules';
 import { describeRepeat, normaliseTime, repeatDates, type RepeatRule } from '../task/task-repeat.rules';
 import { conversationOfTask, type TaskForChat } from '../record-chat/conversation';
+import { readChannel } from '../common/activity-channel';
+import { departmentForNewTask } from '../task/task-department.rules';
 import { keptAs, linesOf, type Conversation } from '../record-chat/record-chat.rules';
 import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
 import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
@@ -208,6 +210,8 @@ export class ManagementService {
       teamRequest: isTeamRequestTask(t),
       overdueDays: overdueDays > 0 ? overdueDays : 0,
       submittedAt: t.submittedAt,
+      // #29 / #30 (owner, 2026-12-15): how it was done, and the department it is for - null on older tasks
+      channel: t.channel ?? null, departmentId: t.departmentId ?? null,
     };
   }
 
@@ -391,12 +395,15 @@ export class ManagementService {
     const t = await this.prisma.task.findUnique({
       where: { id },
       include: {
-        assignedTo: { select: { id: true, name: true, position: true, teamId: true, jobPosition: { select: { name: true } } } },
+        assignedTo: { select: { id: true, name: true, position: true, teamId: true, departmentId: true, jobPosition: { select: { name: true } } } },
         agency: { select: { name: true } },
       },
     });
     if (!t) throw new NotFoundException('Task not found');
     await this.assertTaskAccess(user, t, 'view');
+    // the department it is for: its own, else its lead person's - the same reading as the filter (task-department.rules.ts)
+    const deptId = t.departmentId ?? t.assignedTo?.departmentId ?? null;
+    const dept = deptId ? await soft(() => this.prisma.department.findUnique({ where: { id: deptId }, select: { id: true, name: true } }), null) : null;
     const today = this.today();
     const creators = await this.loadCreators([t.createdById]);
     const ids = peopleOn(t);
@@ -428,6 +435,7 @@ export class ManagementService {
       assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position),
       rejectReason: t.rejectReason, startedAt: t.startedAt, approvedAt: t.approvedAt,
       createdAt: t.createdAt, tag: t.tag,
+      department: dept ? { id: dept.id, name: dept.name, fromLead: !t.departmentId } : null,
       // FR10: "the task links back to the originating customer/record". Computed on the server
       // from the one ranking in task-origin.rules, so the page does not re-decide which of the
       // links a task carries is the one it came from.
@@ -492,6 +500,10 @@ export class ManagementService {
     repeat?: RepeatRule | null;
     /** 'private': only the assigner, the manager above them and the people on it (task/task-private.rules.ts). */
     visibility?: string;
+    /** People → Master department; none: the lead person's (task/task-department.rules.ts). */
+    departmentId?: string;
+    /** message | call | meet, when already known (common/activity-channel.ts). Asked again in the report. */
+    channel?: string;
   }) {
     if (!this.isManager(user) && (user.role ?? user.activeRole) !== 'closer') {
       // Agency Support, Agency Support Manager and Businessman (by position) may assign - Businessman is
@@ -512,6 +524,9 @@ export class ManagementService {
     const missing = ids.filter((id) => !people.some((p) => p.id === id));
     if (missing.length) throw new NotFoundException(missing.includes(dto.assignedToId) ? 'Employee not found' : 'One of the people chosen was not found');
     const description = typeof dto.description === 'string' && dto.description.trim() ? dto.description.trim().slice(0, 8000) : null;
+    const channel = readChannel(dto.channel);
+    if (channel.error) throw new BadRequestException(channel.error);
+    const departmentId = await departmentForNewTask(this.prisma, dto.assignedToId, dto.departmentId);
 
     const checklist = (dto.checklist?.length ? dto.checklist : cat.checklist).map((text) => ({ text, done: false }));
     const dueTime = dto.dueTime ? normaliseTime(dto.dueTime) : null;
@@ -531,7 +546,7 @@ export class ManagementService {
       projectName: dto.projectName ?? null, unitNo: dto.unitNo ?? null, customerName: dto.customerName ?? null,
       agencyId: dto.agencyId ?? null, createdById: user.id,
       checklist: checklist as never,
-      dueTime,
+      dueTime, departmentId, channel: channel.channel ?? null,
       ...(dto.repeat ? {
         isRecurring: true, recurringFreq: dto.repeat.freq === 'days' ? `days:${(dto.repeat.days ?? []).join(',')}` : dto.repeat.freq,
         recurringUntil: new Date(dto.repeat.until),
@@ -866,8 +881,14 @@ export class ManagementService {
   async saveReport(user: RequestUser, id: string, report: Record<string, unknown>) {
     const t = await this.load(user, id);
     await this.assertTaskAccess(user, t, 'act');
+    // the channel (#29) is the task's own column, not a line of the report
+    const { channel: sent, ...rest } = report;
+    const channel = readChannel(sent);
+    if (channel.error) throw new BadRequestException(channel.error);
     const cur = (t.report as Record<string, unknown>) ?? {};
-    const updated = await this.prisma.task.update({ where: { id }, data: { report: { ...cur, ...report } as never } });
+    const updated = await this.prisma.task.update({
+      where: { id }, data: { report: { ...cur, ...rest } as never, ...(channel.channel !== undefined ? { channel: channel.channel } : {}) },
+    });
     this.audited(user, 'update', t, { note: 'saved the work report' });
     return updated;
   }
@@ -883,6 +904,9 @@ export class ManagementService {
     if (!String(r.visitResult ?? '').trim()) missing.push('Visit Result');
     if (!r.nextFollowUpDate) missing.push('Next Follow-up Date');
     if (!(Array.isArray(r.tags) && r.tags.length)) missing.push('at least 1 Tag');
+    // #29 (owner, 2026-12-15): every report says how it was done - asked from now on, so a report
+    // handed in before keeps none and reads "not recorded"
+    if (!t.channel) missing.push('Channel (message, call or meet)');
     if (missing.length) throw new BadRequestException(`Please complete before submitting: ${missing.join(', ')}`);
     const handled = await this.viaRecord(t, 'submitted', user);
     if (handled) return handled;

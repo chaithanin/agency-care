@@ -145,6 +145,31 @@ export const COPY_BATCH = 300;
  * mean sixty uploads of one brochure. Never throws: the records exist already, so a file that did
  * not make it is named and can be attached again from the record.
  */
+const why = (e: unknown) => (e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? (e as Error)?.message ?? 'failed';
+
+/**
+ * One stored file onto many records, COPY_BATCH at a time; the records it did not reach, with why.
+ * `entity` names a different kind to copy onto (a template's file onto promotions); left out, the
+ * copies are of the file's own kind and the body is exactly what it always was.
+ */
+async function copyStoredFile(
+  post: Post, fileId: string, targets: string[], entity?: 'agency_promotion',
+): Promise<{ entityId: string; reason: string }[]> {
+  const missed: { entityId: string; reason: string }[] = [];
+  for (let i = 0; i < targets.length; i += COPY_BATCH) {
+    const part = targets.slice(i, i + COPY_BATCH);
+    try {
+      const { data: copy } = await post<{ copied: number; failed: { entityId: string; reason: string }[] }>(
+        `/attachments/file/${fileId}/copy`, entity ? { entityIds: part, entity } : { entityIds: part },
+      );
+      missed.push(...(copy.failed ?? []));
+    } catch (e) {
+      missed.push(...part.map((entityId) => ({ entityId, reason: why(e) })));
+    }
+  }
+  return missed;
+}
+
 export async function attachFilesToMany(
   post: Post, entity: 'visit_plan' | 'agency_promotion', ids: string[], files: File[], noun = 'records',
 ): Promise<{ sent: number; failed: string[] }> {
@@ -152,22 +177,12 @@ export async function attachFilesToMany(
   if (!first || !files.length) return { sent: 0, failed: [] };
   let sent = 0;
   const failed: string[] = [];
-  const why = (e: unknown) => (e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? (e as Error)?.message ?? 'failed';
   for (const f of files) {
     try {
       const fd = new FormData();
       fd.append('file', f);
       const { data } = await post<{ id: string }>(`/attachments/${entity}/${first}`, fd);
-      const missed: { entityId: string; reason: string }[] = [];
-      for (let i = 0; i < rest.length; i += COPY_BATCH) {
-        const part = rest.slice(i, i + COPY_BATCH);
-        try {
-          const { data: copy } = await post<{ copied: number; failed: { entityId: string; reason: string }[] }>(`/attachments/file/${data.id}/copy`, { entityIds: part });
-          missed.push(...(copy.failed ?? []));
-        } catch (e) {
-          missed.push(...part.map((entityId) => ({ entityId, reason: why(e) })));
-        }
-      }
+      const missed = await copyStoredFile(post, data.id, rest);
       if (missed.length) {
         failed.push(`${f.name} (missing from ${missed.length} of ${ids.length} ${noun}: ${missed[0].reason})`);
         continue;
@@ -176,6 +191,26 @@ export async function attachFilesToMany(
     } catch (e) {
       failed.push(`${f.name} (${why(e)})`);
     }
+  }
+  return { sent, failed };
+}
+
+/**
+ * A promotion template's files, on every promotion made from it (owner, 2026-12-15: "Promotion
+ * template. Attach files"). They are stored already, so nothing is uploaded: each is copied onto
+ * the promotions by the server, COPY_BATCH at a time. Never throws - the promotions exist, so a
+ * file that did not reach all of them is named and can be attached from the promotion.
+ */
+export async function copyTemplateFiles(
+  post: Post, files: { id: string; name: string }[], promotionIds: string[],
+): Promise<{ sent: number; failed: string[] }> {
+  if (!files.length || !promotionIds.length) return { sent: 0, failed: [] };
+  let sent = 0;
+  const failed: string[] = [];
+  for (const f of files) {
+    const missed = await copyStoredFile(post, f.id, promotionIds, 'agency_promotion');
+    if (missed.length) failed.push(`${f.name} (missing from ${missed.length} of ${promotionIds.length} promotions: ${missed[0].reason})`);
+    else sent++;
   }
   return { sent, failed };
 }

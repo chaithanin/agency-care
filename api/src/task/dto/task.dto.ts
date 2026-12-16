@@ -4,6 +4,7 @@ import {
 import { IsRealDate } from '../../common/is-real-date';
 import { TaskPriority, TaskType } from '@prisma/client';
 import { TASK_VISIBILITY, TaskVisibility } from '../task-private.rules';
+import { ACTIVITY_CHANNELS, ActivityChannel } from '../../common/activity-channel';
 
 export class CreateTaskDto {
   @IsString()
@@ -86,6 +87,16 @@ export class CreateTaskDto {
   @IsOptional()
   @IsIn([...TASK_VISIBILITY])
   visibility?: TaskVisibility;
+
+  /** People → Master department it is for; none: the lead person's (task-department.rules.ts). */
+  @IsOptional()
+  @IsString()
+  departmentId?: string;
+
+  /** How it was done, when already known: message | call | meet (common/activity-channel.ts). */
+  @IsOptional()
+  @IsIn([...ACTIVITY_CHANNELS])
+  channel?: ActivityChannel;
 }
 
 export class UpdateTaskDto {

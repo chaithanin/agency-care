@@ -145,6 +145,8 @@ const emptyForm = {
   phone: '',
   email: '',
   whatsapp: '',
+  /** WeChat id or link (owner, 2026-12-15) - the Activity Plan's Chat column shows it. */
+  wechat: '',
   lineId: '',
   lineOa: '',
   communicationPreference: '',
@@ -159,6 +161,8 @@ const emptyForm = {
   // Commission (owner's rule 2026-09-24): '' type = not set; '' rate = the company default for the type
   agencyType: '',
   commissionRatePct: '',
+  /** An online agency (2026-12-15) - beside the type; anyone who may edit the agency sets it. */
+  isOnline: false,
   // Section 3 — Sales
   isNewAgency: false,
   sellsOurProjects: false,
@@ -522,6 +526,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         phone: editFor.phone ?? '',
         email: editFor.email ?? '',
         whatsapp: (editFor as any).whatsapp ?? '',
+        wechat: (editFor as any).wechat ?? '',
         lineId: (editFor as any).lineId ?? '',
         lineOa: (editFor as any).lineOa ?? '',
         communicationPreference: (editFor as any).communicationPreference ?? '',
@@ -540,6 +545,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         agencyType: (editFor as { agencyType?: string | null }).agencyType ?? '',
         commissionRatePct: (editFor as { commissionRatePct?: number | null }).commissionRatePct != null
           ? String((editFor as { commissionRatePct?: number | null }).commissionRatePct) : '',
+        isOnline: (editFor as { isOnline?: boolean | null }).isOnline === true,
         sellsOurProjects: editFor.sellsOurProjects ?? false,
         lastSaleDate: (editFor.lastSaleDate ?? '').slice(0, 10),
         lastUnitsSold: editFor.lastUnitsSold != null ? String(editFor.lastUnitsSold) : '',
@@ -759,6 +765,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       phone: form.phone || undefined,
       email: form.email || undefined,
       whatsapp: form.whatsapp || undefined,
+      wechat: clearable(form.wechat),
       lineId: clearable(form.lineId),
       lineOa: clearable(form.lineOa),
       communicationPreference: form.communicationPreference || undefined,
@@ -772,6 +779,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       agreementExpiry: form.agreementExpiry || undefined,
       // Only sent by someone allowed to change them — anyone else's save leaves them untouched.
       ...(canRate ? { agencyType: form.agencyType || null, commissionRatePct: rateToSave() } : {}),
+      // Left out when the row being edited never carried it and it was not switched on, so an
+      // agency opened from a list without the field keeps whatever it has.
+      ...(editFor && (editFor as { isOnline?: boolean }).isOnline === undefined && !form.isOnline ? {} : { isOnline: form.isOnline }),
       isNewAgency: form.isNewAgency,
       officeType: form.officeType || undefined,
       ...(photosLoaded ? { photos: form.photos } : {}),
@@ -1024,10 +1034,12 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   size="small" placeholder="@lineid or ID" sx={{ flex: 1 }} />
                 <TextField label="LINE OA" value={form.lineOa} onChange={(e) => setStr('lineOa', e.target.value)}
                   size="small" placeholder="Official Account id" sx={{ flex: 1 }} />
+                <TextField label="WeChat" value={form.wechat} onChange={(e) => setStr('wechat', e.target.value)}
+                  size="small" placeholder="WeChat ID or link" inputProps={{ maxLength: 200 }} sx={{ flex: 1 }} />
                 <TextField select label="Preferred channel" value={form.communicationPreference}
                   onChange={(e) => setStr('communicationPreference', e.target.value)} size="small" sx={{ flex: 1 }}>
                   <MenuItem value=""><em>—</em></MenuItem>
-                  {['Phone', 'LINE', 'WhatsApp', 'Email'].map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                  {['Phone', 'LINE', 'WhatsApp', 'WeChat', 'Email'].map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
                 </TextField>
               </Stack>
 
@@ -1174,6 +1186,14 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
               </Stack>
+
+              {/* Online agency (owner, 2026-12-15): beside the type, not a third one - a company or
+                  a freelancer can sell online. Promotions can be issued to every online agency. */}
+              <FormControlLabel
+                sx={{ mt: 1 }}
+                control={<Switch checked={form.isOnline} onChange={(e) => setBool('isOnline', e.target.checked)} />}
+                label="Online agency (sells online)"
+              />
 
               <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
                   <Button component="label" variant="outlined" size="small" startIcon={<UploadFileIcon />} sx={{ textTransform: 'none' }}>

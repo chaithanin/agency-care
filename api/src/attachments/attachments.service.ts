@@ -24,6 +24,8 @@ import { mayManageRecords } from '../common/mgmt-records-access';
 import { AuditService } from '../audit/audit.service';
 import { auditQuietly } from '../audit/audit-changes';
 import { PRIVATE_TASK_SELECT, maySeeTask, taskViewer } from '../task/task-private.rules';
+// Materials inventory photos: the inventory's own rule, asked rather than copied.
+import { DAMAGE_REF_TYPE, MATERIALS_FILE_KINDS, type MaterialsFileKind, materialsFileRefusal } from '../inventory/materials-inventory.rules';
 
 /** Record kinds whose own service decides who counts as management; see `assertRecordAccess`. */
 // `approval_request` (2026-11-18): a request is between its requester, its approver and the people
@@ -41,9 +43,17 @@ const MGMT_RECORD_ENTITIES: readonly string[] = ['company_document', 'meeting'];
  * entityId = the record - so the page's and the record's History show it. Other kinds keep the
  * generic `attachment` row on removal only, as before.
  */
-export const FILES_IN_RECORD_HISTORY: readonly string[] = ['company_document', 'meeting'];
+export const FILES_IN_RECORD_HISTORY: readonly string[] = ['company_document', 'meeting', 'posm_item', 'inventory_asset'];
 /** The kinds whose files may be copied to other records of the same kind (see `copyTo`). */
 export const COPYABLE: readonly string[] = ['visit_plan', 'agency_promotion'];
+/**
+ * The only copies onto a DIFFERENT kind of record. A promotion template's files go out with the
+ * promotions made from it (owner, 2026-12-15: "Promotion template. Attach files"). One way only:
+ * nothing is ever copied back onto a template.
+ */
+export const COPY_INTO: Readonly<Record<string, readonly string[]>> = {
+  promotion_template: ['agency_promotion'],
+};
 /**
  * One "Create Visit Plans" request makes at most 300 plans (plan-spread.rules MAX_SPREAD_AGENCIES).
  * A promotion issued to many agencies (up to 500, audience.rules AUDIENCE_CAP) has its file copied
@@ -128,6 +138,11 @@ export class AttachmentsService {
     // own rule for everybody else, so for them the shortcut is skipped and the rule below decides.
     // Before this a closer could read and attach files on any advertising or material request,
     // while the request itself answered them "not found".
+    // The materials inventory's photos are decided by the inventory's roles before that shortcut:
+    // a closer keeps the media list (item photos) but does not keep stock (asset and damage photos).
+    if ((MATERIALS_FILE_KINDS as readonly string[]).includes(entity)) {
+      return this.assertMaterialsAccess(actor, entity as MaterialsFileKind, entityId, mode);
+    }
     if (isAttachManager(actor.role) && !SELF_GOVERNED.includes(entity)) {
       // ... except a task kept private from this manager: its files are as private as it is
       if (entity === 'task') await this.assertTaskSeen(actor, entityId);
@@ -294,6 +309,28 @@ export class AttachmentsService {
   }
 
   /**
+   * An item of the media list, an asset, or a damage write-off (the ledger row marked `inv_damage`).
+   * The record must exist; reading follows stock (everybody signed in), changing follows the
+   * record's own keepers. The roles are the permanent ones, as the Inventory page decides them.
+   */
+  private async assertMaterialsAccess(actor: AttachActor, kind: MaterialsFileKind, entityId: string, mode: 'read' | 'write') {
+    const found = kind === 'posm_item'
+      ? await this.db.posmItem.findUnique({ where: { id: entityId }, select: { id: true } })
+      : kind === 'inventory_asset'
+      ? await this.db.invAsset.findUnique({ where: { id: entityId }, select: { id: true } })
+      : await this.db.stockTransaction.findFirst({ where: { id: entityId, refType: DAMAGE_REF_TYPE }, select: { id: true } });
+    if (!found) throw new NotFoundException(kind === 'posm_item' ? 'Item not found' : kind === 'inventory_asset' ? 'Asset not found' : 'Damage record not found');
+    if (mode === 'read') return;
+    if (!actor.userId) throw new ForbiddenException('Sign in again to work with files');
+    // Agency Support is a POSITION, not a role, and it keeps the stock - as on material requests above.
+    const employee = actor.employeeId
+      ? await this.db.employee.findUnique({ where: { id: actor.employeeId }, select: { position: true } }).catch(() => null)
+      : null;
+    const refusal = materialsFileRefusal(kind, mode, { userId: actor.userId, role: actor.permanentRole ?? actor.role ?? undefined, position: employee?.position });
+    if (refusal) throw new ForbiddenException(refusal);
+  }
+
+  /**
    * Customer documents past their retention period (owner, 2026-10-07 — A11: two years from upload,
    * reported for a person to act on).
    *
@@ -406,24 +443,38 @@ export class AttachmentsService {
    * and it must have room. A target that fails is named back rather than failing the rest; the
    * source must be readable by them. Only the kinds in COPYABLE: a customer document's retention is
    * counted from when it was filed, and a copy would start that clock again.
+   *
+   * `intoEntity` copies onto another kind instead, only along a COPY_INTO line - a promotion
+   * template's files onto the promotions made from it (2026-12-15). The same checks apply, against
+   * the target kind's own rule.
    */
-  async copyTo(actor: AttachActor, id: string, targets: unknown): Promise<{ copied: number; failed: { entityId: string; reason: string }[] }> {
+  async copyTo(
+    actor: AttachActor, id: string, targets: unknown, intoEntity?: Attachable,
+  ): Promise<{ copied: number; failed: { entityId: string; reason: string }[] }> {
     if (!Array.isArray(targets)) throw new BadRequestException('Say which records to copy the file to');
     const row = await this.db.attachment.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('File not found');
-    if (!COPYABLE.includes(row.entity)) throw new BadRequestException(`Files on "${row.entity}" cannot be copied`);
+    // Onto its own kind (COPYABLE), or along one of the COPY_INTO lines - nothing else.
+    const into = intoEntity ?? row.entity;
+    const allowed = into === row.entity ? COPYABLE.includes(row.entity) : (COPY_INTO[row.entity] ?? []).includes(into);
+    if (!allowed) {
+      throw new BadRequestException(into === row.entity
+        ? `Files on "${row.entity}" cannot be copied`
+        : `Files on "${row.entity}" cannot be copied to "${into}"`);
+    }
     await this.assertRecordAccess(actor, row.entity as Attachable, row.entityId, 'read');
-    const ids = [...new Set(targets.filter((t): t is string => typeof t === 'string' && !!t.trim()))].filter((t) => t !== row.entityId);
+    const ids = [...new Set(targets.filter((t): t is string => typeof t === 'string' && !!t.trim()))]
+      .filter((t) => into !== row.entity || t !== row.entityId);
     if (ids.length > MAX_COPY_TARGETS) throw new BadRequestException(`No more than ${MAX_COPY_TARGETS} records at once`);
     if (!ids.length) return { copied: 0, failed: [] };
 
-    const counts = await this.db.attachment.groupBy({ by: ['entityId'], where: { entity: row.entity, entityId: { in: ids } }, _count: { _all: true } });
+    const counts = await this.db.attachment.groupBy({ by: ['entityId'], where: { entity: into, entityId: { in: ids } }, _count: { _all: true } });
     const have = new Map(counts.map((c) => [c.entityId, c._count._all]));
     const failed: { entityId: string; reason: string }[] = [];
     const ok: string[] = [];
     for (const entityId of ids) {
       try {
-        await this.assertRecordAccess(actor, row.entity as Attachable, entityId, 'write');
+        await this.assertRecordAccess(actor, into as Attachable, entityId, 'write');
         const full = countError(have.get(entityId) ?? 0);
         if (full) throw new BadRequestException(full);
         ok.push(entityId);
@@ -434,7 +485,7 @@ export class AttachmentsService {
     if (ok.length) {
       await this.db.attachment.createMany({
         data: ok.map((entityId) => ({
-          entity: row.entity, entityId, path: row.path, name: row.name,
+          entity: into, entityId, path: row.path, name: row.name,
           contentType: row.contentType, size: row.size, uploadedById: actor.userId,
         })),
       });

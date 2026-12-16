@@ -20,7 +20,7 @@ import LoadError from '../../../components/LoadError';
 import { confirmAction } from '../../../components/confirm';
 import { toast } from '../../../components/toast';
 import { businessToday } from '../../../utils/today';
-import { bangkokTime, findIn, firstOnOrAfter, hasLineSections, sectionLabel, stageLabel, stateOf, taskFromChat, timeline, type ChatMessage, type OpenChat, type Setup } from '../../../utils/inbox';
+import { DEPARTMENTS, bangkokTime, departmentLabel, findIn, firstOnOrAfter, stageLabel, stateOf, taskFromChat, timeline, type ChatMessage, type OpenChat, type Setup } from '../../../utils/inbox';
 import ChannelAvatar from './ChannelAvatar';
 import Composer from './Composer';
 import LabelMenu from './LabelMenu';
@@ -165,7 +165,8 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, compact =
   const links = [chat.customer && { to: `/customers/${chat.customer.id}`, label: 'Open the customer' }, chat.agency && { to: `/agencies/${chat.agency.id}`, label: 'Open the agency' }].filter((x): x is { to: string; label: string } => !!x);
   const line = [
     chat.group ? (chat.group === 'room' ? 'LINE chat room' : 'LINE group') : null, chat.left ? 'our account has left it' : null,
-    chat.name === chat.contact ? null : chat.contact, chat.accountLabel, hasLineSections(setup.channels) && sectionLabel(chat.section) ? `${sectionLabel(chat.section)} section` : null,
+    // a manager has the department in its own box below
+    chat.name === chat.contact ? null : chat.contact, chat.accountLabel, !setup.setsDepartment && departmentLabel(chat.department) ? `${departmentLabel(chat.department)} department` : null,
     chat.customer ? stageLabel(chat.customer.stage) : null, chat.agency?.name, chat.interest && `Interested in ${chat.interest}`,
   ].filter(Boolean).join(', ');
 
@@ -198,6 +199,15 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, compact =
         {holder && !setup.people.some((p) => p.id === holder.id) && <MenuItem value={holderValue} disabled>{holder.name}</MenuItem>}
         {setup.people.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
       </TextField>
+      {/* managers sort the chats into departments (2026-12-15); without one, a LINE chat counts in its account's section */}
+      {setup.setsDepartment && (
+        <TextField select size="small" label="Department" value={chat.departmentChosen ? chat.department ?? '' : ''} disabled={saving}
+          onChange={(e) => save({ department: e.target.value || null }, e.target.value ? 'Department set' : 'Department cleared')}
+          InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }} sx={{ width: 190 }}>
+          <MenuItem value="">{!chat.departmentChosen && departmentLabel(chat.department) ? `${departmentLabel(chat.department)}, as its LINE account` : 'None'}</MenuItem>
+          {DEPARTMENTS.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+        </TextField>
+      )}
       <Button size="small" variant="outlined" startIcon={<AddTaskRoundedIcon />} onClick={() => setTaskFrom([])}>Create Task</Button>
       <Button size="small" variant="outlined" onClick={() => setPicked([])} disabled={!messages.length}>Select messages</Button>
     </Stack>

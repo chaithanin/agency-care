@@ -10,6 +10,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { IsRealDate } from '../../common/is-real-date';
@@ -70,6 +71,12 @@ export class CreateAgencyDto {
   @IsOptional()
   @IsString()
   whatsapp?: string;
+
+  /** WeChat id or link (owner, 2026-12-15) - shown with its logo on the Activity Plan. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  wechat?: string;
 
   @IsOptional()
   @IsString()
@@ -163,6 +170,14 @@ export class CreateAgencyDto {
   @IsOptional()
   @IsNumber()
   commissionRatePct?: number | null;
+
+  /**
+   * An online agency (owner, 2026-12-15). Beside the type, not a third one, and not part of the
+   * commission rule: whoever may edit the agency may set it. Promotions can go to every online agency.
+   */
+  @IsOptional()
+  @IsBoolean()
+  isOnline?: boolean;
 
   // Sales performance
   @IsOptional()

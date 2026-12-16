@@ -229,6 +229,13 @@ export interface MasterRecordRow {
   outcome: string | null;
   /** A sale's units (a deal can be several). */
   units?: number;
+  /** What a sale adds to the sales value; a rental adds nothing (deals/deal-kind). */
+  value?: number;
+  /** The customer and the deal the record is about, when it names them: what its history is read by. */
+  customerId?: string | null;
+  dealId?: string | null;
+  /** Whose record it is, when the records of every agency are listed together. */
+  agency?: { id: string; name: string };
 }
 
 /** What the last contact with an agency was. */

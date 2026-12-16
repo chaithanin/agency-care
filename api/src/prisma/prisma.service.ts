@@ -1,5 +1,13 @@
 import { applyEventsMigrations } from '../events/events.migrations';
 import { applyBookingMigrations } from '../booking/booking.migrations';
+import { applyOnboardingChecklistMigrations } from '../agency-onboarding/onboarding-checklist.migrations';
+import { applyInboxDepartmentMigrations } from '../inbox/inbox-departments.migrations';
+import { applyAgencyRequestTypesMigrations } from '../agency-requests/agency-request-types.migrations';
+import { applyAgencyWechatMigrations } from '../agency/agency-wechat.migrations';
+import { applyAudienceTermsMigrations } from '../agency-promotion/audience-terms.migrations';
+import { applyTaskDepartmentTrainingMigrations } from '../task/task-department-training.migrations';
+import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journey.migrations';
+import { applyCustomerPhonesMigrations } from '../customer-lead/customer-phones.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -12,6 +20,7 @@ import { OFF_AT_DEPLOY_2026_09, OFF_AT_DEPLOY_MARKER, seedRows } from '../notifi
 import { CRON_LEASE_TABLE, useCronLockDb } from '../common/cron-lock';
 import { runCallAgencyBackfill } from '../calling/agency-phone-index';
 import { runHoldingExpiryBangkokFix } from '../holding/holding-expiry-fixup';
+import { applyMaterialsInventoryMigrations } from '../inventory/materials-inventory.migrations';
 
 /** The pool, in one place so a test can read it without a database. */
 export const POOL_SIZE = 3;
@@ -3303,6 +3312,16 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureTargetList();
     // #15 (owner, 2026-12-15): the viewing date on a booking - one nullable column, additive only
     await applyBookingMigrations(this).catch((e) => this.logger.warn(`Booking viewing date NOT ready: ${String(e).slice(0, 200)}`));
+    // Onboarding checklist topics (owner, 2026-12-15, #44): additive, seeded from the fixed list; the page uses that list until this has run.
+    await applyOnboardingChecklistMigrations(this, this.logger).catch((e) => this.logger.warn(`Onboarding checklist topics NOT ready: ${(e as Error).message}`));
+    await applyInboxDepartmentMigrations(this, this.logger).catch((e) => this.logger.warn(`Inbox departments: ${(e as Error).message}`));
+    // Promotion audience + Standard Terms (owner, 2026-12-15): additive only; logs "Promotion audience and terms ready"
+    await applyAudienceTermsMigrations(this).catch((e) => this.logger.warn(`Promotion audience and terms NOT ready: ${(e as Error).message}`));
+    // #29 / #30 (owner, 2026-12-15): a task's department and channel, and training stages - additive only
+    await applyTaskDepartmentTrainingMigrations(this).catch((e) => this.logger.warn(String((e as Error).message ?? e)));
+    await applyMaterialsInventoryMigrations(this).catch((e) => this.logger.warn(`materials-inventory: ${(e as Error).message}`));
+    // After-viewing journey (owner, 2026-12-15, #32): two new tables; the undo is in the file.
+    await applyViewingJourneyMigrations(this).then(() => this.logger.log('Viewing journey tables ready')).catch((e) => this.logger.error(`Viewing journey tables: ${(e as Error).message}`));
   }
 
   /**
@@ -6396,5 +6415,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "created_by_id" TEXT`)
       .then(() => this.logger.log('Visit plan creator column ready'))
       .catch((e) => this.logger.error(`Visit plan creator column: ${(e as Error).message}`));
+
+    // Agency request types, and a request's type and contact (owner, 2026-12-15). Additive; undo in the file.
+    await applyAgencyRequestTypesMigrations(this).then(() => this.logger.log('Agency request types ready')).catch((e) => this.logger.error(`Agency request types: ${(e as Error).message}`));
+    // The agency's WeChat (owner, 2026-12-15). One nullable column; undo in the file.
+    await applyAgencyWechatMigrations(this).then(() => this.logger.log('Agency WeChat column ready')).catch((e) => this.logger.error(`Agency WeChat column: ${(e as Error).message}`));
+    // A customer's further phone numbers (#11, owner 2026-12-15): one new table, additive only (customer-lead/customer-phones.migrations.ts)
+    await applyCustomerPhonesMigrations(this).then(() => this.logger.log('Customer phones table ready')).catch((e) => this.logger.error(`Customer phones table: ${(e as Error).message}`));
   }
 }

@@ -18,6 +18,7 @@ import { useDraft } from '../hooks/useDraft';
 import {
   SOURCE_TYPES, TAttendees, TAttemptRow, TClientQuestion, TCourse, TOutstanding, TQuestionInput, trainingTest,
 } from '../api/trainingTest';
+import TrainingStagesDialog from '../components/training/TrainingStagesDialog';
 
 interface EmpOption { id: string; name: string; code: string }
 /** The people a course can be given to — the same picker every assignment uses. */
@@ -227,6 +228,8 @@ function CoursesTab({ isManager }: { isManager: boolean }) {
   const [create, setCreate] = useState(false);
   const [take, setTake] = useState<TCourse | null>(null);
   const [attendeesOf, setAttendeesOf] = useState<TCourse | null>(null);
+  // the steps of a course and who is where on them (owner, 2026-12-15, #30)
+  const [stagesOf, setStagesOf] = useState<TCourse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -252,6 +255,7 @@ function CoursesTab({ isManager }: { isManager: boolean }) {
                 <Stack direction="row" gap={1} mt={1.5} flexWrap="wrap">
                   <Button size="small" variant="contained" onClick={() => setTake(c)}>Take the test</Button>
                   {isManager && <Button size="small" variant="outlined" onClick={() => setAttendeesOf(c)}>Attendees</Button>}
+                  <Button size="small" variant="outlined" onClick={() => setStagesOf(c)}>Stages</Button>
                 </Stack>
               </Paper>
             </Grid>
@@ -270,6 +274,7 @@ function CoursesTab({ isManager }: { isManager: boolean }) {
       {create && <CreateCourseDialog onClose={() => setCreate(false)} onDone={() => { setCreate(false); load(); }} />}
       {take && <TakeTestDialog course={take} onClose={() => setTake(null)} />}
       {attendeesOf && <AttendeesDialog course={attendeesOf} onClose={() => setAttendeesOf(null)} />}
+      {stagesOf && <TrainingStagesDialog course={stagesOf} isOwner={isManager} onClose={() => setStagesOf(null)} />}
     </Box>
   );
 }
