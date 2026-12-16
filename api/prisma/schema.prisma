@@ -4416,7 +4416,7 @@ model WaMessage {
 // ============================================================
 model InboxConversation {
   id             String    @id @default(cuid())
-  channel        String // whatsapp | facebook | instagram | line; only from respond.io: tiktok | telegram | webchat | other
+  channel        String // whatsapp | facebook | instagram | line; only from respond.io: tiktok | telegram | wechat | webchat | other | email
   accountId      String    @map("account_id") // our side: a WhatsApp number id, a Page, an Instagram account, 'line', or 'respondio:<channel id>'
   contactId      String    @map("contact_id") // their side, as the channel names them
   name           String?
@@ -4444,6 +4444,9 @@ model InboxConversation {
   groupKind      String?   @map("group_kind") // group | room
   /// LINE: when our account left the group or was removed from it. Nothing can be sent there after that.
   leftAt         DateTime? @map("left_at")
+  /// The department a manager put the chat in (owner, 2026-12-15): the LINE accounts' sections, sales | rental | juristic |
+  /// accounting | it | hr | online | other. Empty = not chosen: a chat on one of our LINE accounts then counts in its account's section.
+  department     String?
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
@@ -4453,6 +4456,7 @@ model InboxConversation {
   @@index([lastAt])
   @@index([customerLeadId])
   @@index([assigneeId])
+  @@index([department])
   @@map("inbox_conversations")
 }
 

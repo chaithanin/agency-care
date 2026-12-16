@@ -97,6 +97,8 @@ export function matchContact(c: Pick<ContactRow, 'id' | 'phone' | 'email'>, idx:
 
 /** An address that no person reads: a report or a notification, whatever its lifecycle says. */
 const AUTOMATIC = /^(no-?_?reply|do-?_?not-?_?reply|mailer-daemon|postmaster|notifications?|bounces?)\b/i;
+/** Such an address, and no phone that would reach a person. Also the Inbox's rule for e-mail (inbox-respondio.rules.ts). */
+export const isAutomaticAddress = (c: Pick<ContactRow, 'email' | 'phone'>): boolean => !!c.email && AUTOMATIC.test(c.email.trim()) && !phoneKeysOf([c.phone]).length;
 
 export interface NotCustomers { phones: Set<string>; emails: Set<string> }
 
@@ -107,7 +109,7 @@ export function whyNotALead(c: ContactRow, others: NotCustomers): string | null 
   if (!reachable(c)) return 'no phone or e-mail';
   // reachable, but not by a number that can be told apart from another person's
   if (!phoneKeysOf([c.phone]).length && !emailKey(c.email)) return 'no usable phone or e-mail';
-  if (c.email && AUTOMATIC.test(c.email.trim()) && !phoneKeysOf([c.phone]).length) return 'an automatic address';
+  if (isAutomaticAddress(c)) return 'an automatic address';
   if (phoneKeysOf([c.phone]).some((k) => others.phones.has(k)) || others.emails.has(emailKey(c.email) ?? '')) return 'an agency or a colleague';
   return null;
 }

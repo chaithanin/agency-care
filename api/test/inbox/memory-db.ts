@@ -26,7 +26,7 @@ const UNIQUE: Record<string, string[][]> = {
 const DEFAULTS: Record<string, () => Row> = {
   inboxConversation: () => ({
     name: null, pictureUrl: null, contactType: 'unknown', customerLeadId: null, agencyId: null, employeeId: null, assigneeId: null, status: 'open', resolvedAt: null, resolvedById: null,
-    reopenedAt: null, followUpAt: null, labels: [], blockedAt: null, deletedAt: null, lastInAt: null, lastText: null, lastDirection: 'in', groupKind: null, leftAt: null,
+    reopenedAt: null, followUpAt: null, labels: [], blockedAt: null, deletedAt: null, lastInAt: null, lastText: null, lastDirection: 'in', groupKind: null, leftAt: null, department: null,
   }),
   inboxMessage: () => ({ externalId: null, type: 'text', text: null, status: null, sentById: null, raw: null, senderId: null, senderName: null }),
   lineAccount: () => ({
@@ -229,18 +229,25 @@ export class MemoryDb {
   /** An answer by one of our people, in respond.io or on the phone or Page itself (RESPONDIO_ANSWER_SQL). */
   private answered = (m: Row) => m.traffic === 'outgoing' && m.status !== 'failed' && ['user', 'echo'].includes(String(m.payload?.sender?.source ?? '').toLowerCase());
 
-  /** respond.io's chats (inbox-respondio.rules.ts). The statements themselves were run on Postgres; this says the same in code. */
+  /**
+   * respond.io's chats (inbox-respondio.rules.ts). The statements themselves were run on Postgres; this says the same in code.
+   * `p`: the channels, the mailboxes among them (2026-12-15), and the contacts when only some are asked for.
+   */
   $queryRawUnsafe = async (sql: string, ...p: any[]): Promise<Row[]> => {
     const link = (id: number) => this.rows.respondIoContactLink.find((k) => k.respondIoContactId === id);
     if (sql === CONTACTS_SINCE_SQL) return this.rows.respondIoContact.filter((c) => c.messagesCheckedAt >= p[0] || c.syncedAt >= p[0] || (link(c.id)?.linkedAt ?? 0) >= p[0] || this.rows.respondIoMessage.some((m) => m.contactId === c.id && m.sentAt >= p[0])).map((c) => ({ id: c.id }));
     if (sql === ASSIGNED_HERE_SQL) return this.rows.auditLog.filter((a) => a.entity === 'inbox_conversation' && p[0].includes(a.entityId) && a.metadata?.changes?.includes('assigned to')).map((a) => ({ id: a.entityId }));
     if (sql !== ALL_CHATS_SQL && sql !== CHATS_OF_CONTACTS_SQL) throw new Error('The memory database does not know this query');
     const groups = new Map<string, Row[]>();
+    const mailbox = (channelId: number) => (p[1] as number[]).includes(channelId);
     for (const m of this.rows.respondIoMessage) {
-      if (m.type === 'email' || !p[0].includes(m.channelId) || !m.sentAt || (p[1] && !p[1].includes(m.contactId)) || (m.traffic !== 'incoming' && !this.answered(m))) continue;
+      if ((m.type === 'email' && !mailbox(m.channelId)) || !p[0].includes(m.channelId) || !m.sentAt || (p[2] && !p[2].includes(m.contactId)) || (m.traffic !== 'incoming' && !this.answered(m))) continue;
       groups.set(`${m.contactId}/${m.channelId}`, [...(groups.get(`${m.contactId}/${m.channelId}`) ?? []), m]);
     }
-    return [...groups.values()].map((all) => {
+    // of a mailbox, only the contacts worth a look (MAIL_TO_LOOK_AT_SQL)
+    const worthALook = (c: Row, channelId: number) => !mailbox(channelId) || !!link(c.id)?.customerLeadId || !!link(c.id)?.agencyId || !!(c.phone ?? '').trim()
+      || (c.lifecycle !== null && !/new ?lead/i.test(c.lifecycle));
+    return [...groups.values()].filter((all) => worthALook(this.rows.respondIoContact.find((x) => x.id === all[0].contactId)!, all[0].channelId)).map((all) => {
       const last = [...all].sort((a, b) => b.sentAt - a.sentAt || (a.id < b.id ? 1 : -1))[0];
       const c = this.rows.respondIoContact.find((x) => x.id === last.contactId)!;
       const customer = this.rows.customerLead.find((l) => l.id === link(c.id)?.customerLeadId);
@@ -276,9 +283,10 @@ export class MemoryDb {
       const c = this.rows.inboxConversation.find((x) => x.channel === 'whatsapp' && x.accountId === w.phoneNumberId && x.contactId === w.waId);
       if (c) ids.add(c.id);
     }
-    for (const r of this.rows.respondIoMessage.filter((m) => m.type !== 'email' && hit(m))) {
+    for (const r of this.rows.respondIoMessage.filter(hit)) {
       const c = this.rows.inboxConversation.find((x) => x.accountId === `respondio:${r.channelId}` && x.contactId === String(r.contactId));
-      if (c) ids.add(c.id);
+      // e-mail: never by its words; by its day, on a mailbox's chat
+      if (c && (r.type !== 'email' || (like === null && c.channel === 'email'))) ids.add(c.id);
     }
     return [...ids].map((id) => ({ id }));
   };

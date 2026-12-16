@@ -1,4 +1,5 @@
 import { applyEventsMigrations } from '../events/events.migrations';
+import { applyInboxDepartmentMigrations } from '../inbox/inbox-departments.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -3300,6 +3301,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // after the documents table: the tags hang off it
     await this.ensureDocumentTags();
     await this.ensureTargetList();
+    await applyInboxDepartmentMigrations(this, this.logger).catch((e) => this.logger.warn(`Inbox departments: ${(e as Error).message}`));
   }
 
   /**

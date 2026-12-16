@@ -47,7 +47,7 @@ describe('the channels of the workspace', () => {
     ['whatsapp_cloud', 'whatsapp'], ['whatsapp', 'whatsapp'], ['telegram', 'telegram'],
     ['webchat', 'Website chat'], ['website_chat', 'Website chat'], ['Website Chat', 'Website chat'],
     ['outlook', 'Email'], ['other_email', 'Email'], ['gmail', 'Email'], ['microsoft365', 'Email'], ['Microsoft 365', 'Email'],
-    ['wechat', 'other'], ['online', 'other'], ['custom_channel', 'other'], ['', 'other'], [null, 'other'],
+    ['wechat', 'WeChat'], ['WeChat Official Account', 'WeChat'], ['weixin', 'WeChat'], ['online', 'other'], ['custom_channel', 'other'], ['', 'other'], [null, 'other'],
   ])('%s is %s', (source, channel) => expect(channelOfSource(source)).toBe(channel));
 
   it('a custom channel is known by its name, and only then', () => {
