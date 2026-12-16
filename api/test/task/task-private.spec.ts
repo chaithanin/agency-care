@@ -297,6 +297,7 @@ describe('every reader of tasks', () => {
     'seller-follow-up/seller-follow-up.service.ts': 'the task of its own follow-up, named after the agency the report is on',
     'task/task-private.rules.ts': 'the rule itself',
     'task-link/linked-task.service.ts': 'the task of a record, which is never private',
+    'viewing-journey/viewing-journey.service.ts': 'the tasks of its own journey steps, which it made and are never private; their status and due time only, never a title',
     'workflow/workflow.service.ts': 'workflow steps, which are never private',
   };
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>

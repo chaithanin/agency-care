@@ -6,6 +6,7 @@ import { applyAgencyRequestTypesMigrations } from '../agency-requests/agency-req
 import { applyAgencyWechatMigrations } from '../agency/agency-wechat.migrations';
 import { applyAudienceTermsMigrations } from '../agency-promotion/audience-terms.migrations';
 import { applyTaskDepartmentTrainingMigrations } from '../task/task-department-training.migrations';
+import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journey.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -3318,6 +3319,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // #29 / #30 (owner, 2026-12-15): a task's department and channel, and training stages - additive only
     await applyTaskDepartmentTrainingMigrations(this).catch((e) => this.logger.warn(String((e as Error).message ?? e)));
     await applyMaterialsInventoryMigrations(this).catch((e) => this.logger.warn(`materials-inventory: ${(e as Error).message}`));
+    // After-viewing journey (owner, 2026-12-15, #32): two new tables; the undo is in the file.
+    await applyViewingJourneyMigrations(this).then(() => this.logger.log('Viewing journey tables ready')).catch((e) => this.logger.error(`Viewing journey tables: ${(e as Error).message}`));
   }
 
   /**

@@ -116,6 +116,8 @@ export const NOTIFICATIONS: NotificationDef[] = [
   auto({ key: 'daily_reminders', section: 'Sales & Leads', label: 'Daily Reminders (No visit / No sales)', when: '08:00', to: 'Owner', channels: ['In-app'], description: 'No visit 30d / no sales 60d / no follow-up' }),
   auto({ key: 'contract_expiry', section: 'Sales & Leads', label: 'Contract Expiry Alert', when: '08:15', to: 'Owner · Manager', channels: ['In-app'], description: 'Agency agreement expiring soon' }),
   auto({ key: 'weekly_price_list', section: 'Sales & Leads', label: 'Weekly Price List', when: '09:00 Monday', to: 'Sales · Admin (summary)', channels: ['LINE'], description: 'Price list and booking links for the week' }),
+  // Owner, 2026-12-15 (#32 Pipelines): viewing-journey/. Off until the owner turns it on.
+  auto({ key: 'viewing_journey', section: 'Sales & Leads', label: 'After-Viewing Journey', when: 'Every 15 min: 1 hour, 1 day, 2 days and 1 week after a viewing, then every month (08:00–20:00)', to: "The customer's salesperson", channels: ['In-app'], defaultOn: false, description: 'After a customer views a project, the seller gets a follow-up task for each step and is rung at its time, like Follow-up Ringing - which must be on as well. Off: no new journeys, no new steps, and no journey rings.' }),
 
   // ── Deals & Payments ────────────────────────────────────────────────────────
   auto({ key: 'deal_digest', section: 'Deals & Payments', label: 'Deals to Follow Up', when: '08:05', to: 'Deal owner', channels: ['In-app'], description: 'Overdue & stale deals per owner' }),

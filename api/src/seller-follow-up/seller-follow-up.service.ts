@@ -20,6 +20,7 @@ import {
   dueOf, followUpPlanShape, followUpProblem, followUpState, followUpTitle, isAsked, planStanding, sameFollowUp,
 } from './seller-follow-up.rules';
 import { RING, laterAt, ringDecision, ringTime, ringingNow } from './follow-up-ring.rules';
+import { JOURNEY_ORIGIN, JOURNEY_SWITCH } from '../viewing-journey/viewing-journey.keys';
 
 /** The record a report was written on, as the follow-up needs it. */
 export interface FollowUpOf {
@@ -356,6 +357,15 @@ export class SellerFollowUpService {
     this.stopRinging(row);
   }
 
+  /**
+   * Close the follow-up a record made, from that record's side: a journey step written up or called off
+   * (viewing-journey/). Its task closes with it and the ring stops on every device. Nothing if there is none.
+   */
+  async closeByOrigin(originType: string, originId: string, how: 'done' | 'cancelled'): Promise<void> {
+    const row = await this.prisma.sellerFollowUp.findUnique({ where: { originType_originId: { originType, originId } } });
+    if (row && !row.closedAt) await this.close(row, how);
+  }
+
   private async close(row: SellerFollowUp, how: 'done' | 'cancelled', tell = true) {
     const now = new Date();
     await this.prisma.sellerFollowUp.update({ where: { id: row.id }, data: { closedAt: now, nextRingAt: null } });
@@ -425,8 +435,12 @@ export class SellerFollowUpService {
 
   /** Split out so a test can run it. Returns how many phones were rung. */
   async ringDue(now: Date = new Date()): Promise<number> {
+    // A step of an after-viewing journey rings here too, and only while its own switch is on as well
+    // (viewing-journey/, owner 2026-12-15): turning the journey off stops its rings at once.
+    const journeys = await this.gate.isOn(JOURNEY_SWITCH);
     const rows = await this.prisma.sellerFollowUp.findMany({
-      where: { nextRingAt: { lte: now }, closedAt: null, answeredAt: null }, orderBy: { nextRingAt: 'asc' }, take: 200,
+      where: { nextRingAt: { lte: now }, closedAt: null, answeredAt: null, ...(journeys ? {} : { originType: { not: JOURNEY_ORIGIN } }) },
+      orderBy: { nextRingAt: 'asc' }, take: 200,
     });
     if (!rows.length) return 0;
     const views = await this.view(rows, now);

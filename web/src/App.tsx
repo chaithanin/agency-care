@@ -132,6 +132,7 @@ const BookingHubPage = lazy(() => import('./pages/BookingHubPage'));
 const DealsPage = lazy(() => import('./pages/DealsPage'));
 const ClosedDealsPage = lazy(() => import('./pages/ClosedDealsPage'));
 const DepartedDealsPage = lazy(() => import('./pages/DepartedDealsPage'));
+const ViewingJourneysPage = lazy(() => import('./pages/ViewingJourneysPage'));
 const HiddenDealsPage = lazy(() => import('./pages/HiddenDealsPage'));
 const CtnDeliveryPage = lazy(() => import('./pages/CtnDeliveryPage'));
 const BookingEventsPage = lazy(() => import('./pages/BookingEventsPage'));
@@ -482,6 +483,8 @@ export default function App() {
         <Route path="/deals/departed" element={<DepartedDealsPage />} />
         {/* Open deals the board draws nowhere — imported history, a switched-off stage, or too old */}
         <Route path="/deals/hidden" element={<HiddenDealsPage />} />
+        {/* The after-viewing journey, each seller's pipeline and customers per agency (owner, 2026-12-15, #32) */}
+        <Route path="/deals/journeys" element={<ViewingJourneysPage />} />
             <Route path="/ctn-delivery" element={<CtnDeliveryPage />} />
         {/* Unit sales Booking reported under an agency name that matches nobody — credited to no one */}
         <Route path="/booking-events" element={<BookingEventsPage />} />
