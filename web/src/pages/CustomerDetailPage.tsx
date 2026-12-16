@@ -43,6 +43,7 @@ import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
 import { fallbacksFor, lastContactedOf, lastContactedText, officeVisitPrefillOf, zohoSentNothing } from '../utils/leadDetails';
 import FoundElsewhere from '../components/FoundElsewhere';
+import CustomerPhonesSection from '../components/CustomerPhonesSection';
 import LeadNationality from '../components/LeadNationality';
 import { assignedText, type LeadBrief } from '../utils/leadBrief';
 import { LeadAppointments, LeadContacted, LeadDiscussed, LeadNext, LeadPipeline } from '../components/LeadBriefView';
@@ -362,6 +363,8 @@ export default function CustomerDetailPage() {
             )}
             <InfoRow label="Mobile" value={c.mobile} />
             <InfoRow label="Email" value={c.email || foundElsewhere('email')} />
+            {/* further numbers, WhatsApp and the rest (#11, 2026-12-15); Telephone and Mobile above stay the main two */}
+            <CustomerPhonesSection customerId={c.id} phones={c.phones} editable={!!c.phonesEditable} />
             <InfoRow label="Source Of Customer" value={c.source} />
             {/* from Zoho (owner, 2026-12-08): shown only when Zoho has them */}
             {c.zohoPlace?.city && <InfoRow label="City" value={c.zohoPlace.city} />}

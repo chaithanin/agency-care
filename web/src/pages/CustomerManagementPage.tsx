@@ -47,6 +47,7 @@ import { assignedChip, talksText, type LeadBrief } from '../utils/leadBrief';
 import { countryHintText, fallbacksFor, officeVisitPrefillOf, type ContactFallback, type CountryHint, type VisitPrefill } from '../utils/leadDetails';
 import { leadSourceOf, leadSourceText } from '../utils/leadSource';
 import LeadContactCell from '../components/LeadContactCell';
+import { phonesText, type CustomerPhone } from '../utils/customerPhones';
 import LeadNationality from '../components/LeadNationality';
 import LeadSourceCell from '../components/LeadSourceCell';
 import { LeadAppointments, LeadDiscussed, LeadNext, LeadPipeline } from '../components/LeadBriefView';
@@ -69,6 +70,8 @@ interface Row {
   nationality?: string | null;
   /** The phone / email found elsewhere and the country somebody knows (2026-12-15); null = not read, absent on an agency row. */
   contactFallbacks?: ContactFallback[] | null; countryHint?: CountryHint | null;
+  /** The customer's further numbers beside Telephone and Mobile (#11, 2026-12-15); null = not read. */
+  phones?: CustomerPhone[] | null;
   /** The seller's reports, the deal and its stage, the next step, yesterday's and today's appointments; null = not read. */
   brief?: LeadBrief | null;
 }
@@ -333,9 +336,9 @@ export default function CustomerManagementPage() {
       const rowsOut = all.filter((l) => !String(l.id).startsWith('ag:'));
       const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
       const d = (s?: string) => (s ? new Date(s).toLocaleDateString('en-GB') : '');
-      const head = ['Name', 'Phone', 'Mobile', 'Email', 'Found elsewhere', 'Nationality', 'Lead Type', 'Source', 'Came from', 'Owner', 'National ID', 'Type', 'Status', 'Agency', 'Deal', 'Seller report', 'Photos', 'Created Date', 'Last Updated'];
+      const head = ['Name', 'Phone', 'Mobile', 'Other numbers', 'Email', 'Found elsewhere', 'Nationality', 'Lead Type', 'Source', 'Came from', 'Owner', 'National ID', 'Type', 'Status', 'Agency', 'Deal', 'Seller report', 'Photos', 'Created Date', 'Last Updated'];
       const lines = rowsOut.map((l) => [
-        l.name, l.phone, l.mobile, l.email,
+        l.name, l.phone, l.mobile, phonesText(l.phones), l.email,
         // a phone / email the record does not have, with where it was found (2026-12-15)
         [...fallbacksFor(l, 'phone'), ...fallbacksFor(l, 'email')].map((f) => `${f.value} (from ${f.from})`).join('; '),
         l.nationality || (l.countryHint ? countryHintText(l.countryHint) : ''),

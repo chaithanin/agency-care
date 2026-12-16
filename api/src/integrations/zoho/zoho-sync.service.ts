@@ -7,7 +7,8 @@ import { describeError } from '../../common/swallow';
 import { ZohoService } from './zoho.service';
 import { ZohoImportService } from './zoho-import.service';
 import { OnlineArrival } from '../../online-sale/online-arrival';
-import { CONTACT_FIELDS, LEAD_FIELDS, PlaceRow, ZohoModule, ZohoRecord, blanksToFill, classify, externalIdOf, placeChange, placeFrom } from './zoho-import.rules';
+import { CONTACT_FIELDS, LEAD_FIELDS, PlaceRow, ZohoModule, ZohoRecord, blanksToFill, classify, externalIdOf, placeChange, placeFrom, zohoNumbers } from './zoho-import.rules';
+import { keepNumbersFor } from '../../customer-lead/customer-phones.store';
 import {
   WEBHOOK_CLAIM_RETRY_MS, WEBHOOK_CLAIM_WAIT_MS, WEBHOOK_QUEUE_MAX, WebhookOutcome, WebhookTarget, ZOHO_WEBHOOK_PATH,
 } from './zoho-webhook.rules';
@@ -341,7 +342,8 @@ export class ZohoSyncService {
         if (outcome === 'update_existing' && customerId) {
           const filled = await this.fillBlanks(customerId, d);
           const placed = await this.importer.savePlace(customerId, externalIdOf(r), d, actor);
-          if (filled || placed) res.leads.updated++;
+          const numbered = (await this.keepNumbers(customerId, d)).length > 0;
+          if (filled || placed || numbered) res.leads.updated++;
           continue;
         }
         if (outcome === 'review_conflict' || outcome === 'review_multiple') {
@@ -403,6 +405,18 @@ export class ZohoSyncService {
     const sets = cols.map((k, i) => `"${k}" = COALESCE(NULLIF("${k}", ''), $${i + 2})`).join(', ');
     await this.prisma.$executeRawUnsafe(`UPDATE "customer_leads" SET ${sets} WHERE "id" = $1`, customerId, ...cols.map((k) => fill[k]));
     return true;
+  }
+
+  /**
+   * A Zoho record already here that brings a number the customer does not have as Telephone or Mobile
+   * (read after the fill above): kept as one of their further numbers, source Zoho (owner, 2026-12-15
+   * #11). Writes only `customer_phones`, never the customer, so it is not "a person edited it" either.
+   * Idempotent; never stops the sync.
+   */
+  private keepNumbers(customerId: string, d: Record<string, unknown>): Promise<string[]> {
+    return keepNumbersFor(this.prisma, customerId, zohoNumbers(d), 'zoho', {
+      onError: (e) => this.logger.warn(`Zoho sync: further numbers of ${customerId} not kept: ${describeError(e)}`),
+    });
   }
 
   /**

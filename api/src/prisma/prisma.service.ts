@@ -7,6 +7,7 @@ import { applyAgencyWechatMigrations } from '../agency/agency-wechat.migrations'
 import { applyAudienceTermsMigrations } from '../agency-promotion/audience-terms.migrations';
 import { applyTaskDepartmentTrainingMigrations } from '../task/task-department-training.migrations';
 import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journey.migrations';
+import { applyCustomerPhonesMigrations } from '../customer-lead/customer-phones.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
@@ -6419,5 +6420,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await applyAgencyRequestTypesMigrations(this).then(() => this.logger.log('Agency request types ready')).catch((e) => this.logger.error(`Agency request types: ${(e as Error).message}`));
     // The agency's WeChat (owner, 2026-12-15). One nullable column; undo in the file.
     await applyAgencyWechatMigrations(this).then(() => this.logger.log('Agency WeChat column ready')).catch((e) => this.logger.error(`Agency WeChat column: ${(e as Error).message}`));
+    // A customer's further phone numbers (#11, owner 2026-12-15): one new table, additive only (customer-lead/customer-phones.migrations.ts)
+    await applyCustomerPhonesMigrations(this).then(() => this.logger.log('Customer phones table ready')).catch((e) => this.logger.error(`Customer phones table: ${(e as Error).message}`));
   }
 }

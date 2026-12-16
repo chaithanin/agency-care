@@ -6,8 +6,9 @@ import { intakeTarget } from '../../online-sale/online-sale.rules';
 import {
   CONTACT_FIELDS, CustomerIndex, DryRunReport, LEAD_FIELDS, OWNER_MAP, PLACE_FIELDS, ZohoModule, ZohoRecord, attributionFrom,
   blanksToFill, buildIndex, buildReport, classify, customerFromZoho, emailKeysOf, externalIdOf, interestFrom,
-  phoneKeysOf, placeChange, placeFrom, scopeOf,
+  phoneKeysOf, placeChange, placeFrom, scopeOf, zohoNumbers,
 } from './zoho-import.rules';
+import { keepNumbers, readAllPhoneKeys } from '../../customer-lead/customer-phones.store';
 
 const IMPORT_SOURCE = 'zoho_import';
 /** A created customer someone touched after this long is theirs now: undo leaves it and lists it. */
@@ -147,6 +148,7 @@ export class ZohoImportService {
         this.zoho.get('/crm/v4/users?type=AllUsers&per_page=200'),
         this.prisma.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true, externalRecordId: true } }),
       ]);
+      const stored = await this.storedPhoneKeys();
       const userRows = (usersRes.body?.users as Record<string, unknown>[]) ?? [];
       const users = new Map<string, boolean>(userRows.map((u) => [String(u.id), u.status === 'active']));
       const names = new Map<string, string>(userRows.map((u) => [String(u.id), String(u.full_name ?? u.email ?? u.id)]));
@@ -154,7 +156,7 @@ export class ZohoImportService {
         ...leads.rows.map((d) => this.toRecord('Leads', d, names)),
         ...contacts.rows.map((d) => this.toRecord('Contacts', d, names)),
       ];
-      const report = buildReport(records, buildIndex(customers), users, new Date());
+      const report = buildReport(records, buildIndex(customers, stored), users, new Date());
       report.integrity = {
         Leads: { read: leads.rows.length, zoho: leads.zohoCount, ok: leads.zohoCount === leads.rows.length },
         Contacts: { read: contacts.rows.length, zoho: contacts.zohoCount, ok: contacts.zohoCount === contacts.rows.length },
@@ -226,7 +228,7 @@ export class ZohoImportService {
       const batch = await this.prisma.importBatch.create({
         data: { entity: 'customer_lead', source: IMPORT_SOURCE, importedByUserId: userId, status: 'running', fileName: `zoho limit ${limit}` },
       });
-      const idx: CustomerIndex = buildIndex(customers);
+      const idx: CustomerIndex = buildIndex(customers, await this.storedPhoneKeys());
       // Zoho records already joined to an existing customer by an earlier run count as imported
       const priorLinks = await this.prisma.customerRecord.findMany({ where: { kind: 'zoho_link' }, select: { customerLeadId: true, data: true } });
       for (const l of priorLinks) {
@@ -389,13 +391,34 @@ export class ZohoImportService {
     const existing = await this.prisma.customerLead.findUnique({ where: { id: customerId }, select: { email: true, phone: true, mobile: true } });
     const fill = existing ? blanksToFill(existing, d) : {};
     if (Object.keys(fill).length) await this.prisma.customerLead.update({ where: { id: customerId }, data: fill });
+    const addedPhones = existing ? await this.keepZohoNumbers(customerId, { phone: existing.phone || fill.phone, mobile: existing.mobile || fill.mobile }, d) : [];
     await this.prisma.customerRecord.create({
       data: {
         customerLeadId: customerId, kind: 'zoho_link', createdById: userId,
-        data: { zohoId: externalIdOf(r), by, filled: fill, importBatchId: batchId, attribution: attributionFrom(d), interest: interestFrom(d), place: placeFrom(d) } as never,
+        data: {
+          zohoId: externalIdOf(r), by, filled: fill, importBatchId: batchId, attribution: attributionFrom(d), interest: interestFrom(d), place: placeFrom(d),
+          // the further numbers this link added, so Undo takes exactly those away again
+          ...(addedPhones.length ? { addedPhones } : {}),
+        } as never,
       },
     });
     idx?.byExternal.set(externalIdOf(r), customerId);
+  }
+
+  /**
+   * The Zoho numbers that are not the customer's Telephone or Mobile (`own`, as they are after the
+   * fill), kept as the customer's further numbers, source Zoho (owner, 2026-12-15 #11). Idempotent, and
+   * never stops the import: a failure is logged. Returns the numbers it added.
+   */
+  async keepZohoNumbers(customerId: string, own: { phone?: string | null; mobile?: string | null }, d: Record<string, unknown>): Promise<string[]> {
+    return keepNumbers(this.prisma, customerId, own, zohoNumbers(d), 'zoho', {
+      onError: (e) => this.logger.warn(`Zoho: further numbers of ${customerId} not kept: ${(e as Error)?.message ?? e}`),
+    });
+  }
+
+  /** The customers' further numbers as match keys; none when they cannot be read (the matching is then as before). */
+  async storedPhoneKeys() {
+    return readAllPhoneKeys(this.prisma, (e) => this.logger.warn(`Zoho: further numbers not read for matching: ${(e as Error)?.message ?? e}`));
   }
 
   /**
@@ -410,11 +433,12 @@ export class ZohoImportService {
     const ownerName = r.ownerName ?? '';
     const empId = OWNER_MAP[ownerName] ? ctx.empByCode.get(OWNER_MAP[ownerName]) : undefined;
     const scope = scopeOf(r.createdTime, module === 'Leads' ? r.leadStatus : null, ctx.now);
+    const row = customerFromZoho(module, d, { ownerIds: empId ? [empId] : [], batchId: ctx.batchId, userId: ctx.userId, now: ctx.now, scope });
     const created = await this.prisma.customerLead.create({
       // owner_name stays blank: a free-text owner makes a lead count as owned, and these must
       // reach the unassigned list (decision 4). The Zoho owner is kept as a record below.
       data: {
-        ...customerFromZoho(module, d, { ownerIds: empId ? [empId] : [], batchId: ctx.batchId, userId: ctx.userId, now: ctx.now, scope }),
+        ...row,
         ownerName: null,
         // Online Sale (2026-11-27): a lead the SYNC brings in is answered within 1 hour of when it
         // reached Zoho; the November import and review decisions are history and get no target
@@ -429,6 +453,8 @@ export class ZohoImportService {
     if (r.ownerName) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_owner', data: { name: r.ownerName } as never, createdById: ctx.userId } });
     const place = placeFrom(d);
     if (place) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_place', data: { zohoId: externalIdOf(r), ...place } as never, createdById: ctx.userId } });
+    // the numbers that did not fit Telephone and Mobile (Undo deletes the customer, and these with it)
+    await this.keepZohoNumbers(created.id, row, d);
     if (idx) {
       // later Zoho records with the same email or phone join this customer (oldest first)
       idx.byExternal.set(externalIdOf(r), created.id);
@@ -467,7 +493,10 @@ export class ZohoImportService {
    * Zoho records already joined to a customer by a `zoho_link`.
    */
   async matchIndex(): Promise<CustomerIndex> {
-    const idx = buildIndex(await this.prisma.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true, externalRecordId: true } }));
+    const idx = buildIndex(
+      await this.prisma.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true, externalRecordId: true } }),
+      await this.storedPhoneKeys(),
+    );
     const links = await this.prisma.customerRecord.findMany({ where: { kind: 'zoho_link' }, select: { customerLeadId: true, data: true } });
     for (const l of links) {
       const zid = (l.data as Record<string, unknown>)?.zohoId;
@@ -553,6 +582,12 @@ export class ZohoImportService {
       const reset: Record<string, null> = {};
       for (const [k, v] of Object.entries(filled)) if (cur && (cur as Record<string, unknown>)[k] === v) reset[k] = null;
       if (Object.keys(reset).length) await this.prisma.customerLead.update({ where: { id: l.customerLeadId }, data: reset });
+      // the further numbers this link added (#11); one a person has since added or changed is not Zoho's any more
+      const added = ((l.data as Record<string, unknown>)?.addedPhones ?? []) as unknown;
+      if (Array.isArray(added) && added.length) {
+        await this.prisma.customerPhone.deleteMany({ where: { customerLeadId: l.customerLeadId, source: 'zoho', normalized: { in: added.filter((x): x is string => typeof x === 'string') } } })
+          .catch((e) => this.logger.warn(`Zoho undo: further numbers of ${l.customerLeadId} not removed: ${(e as Error).message}`));
+      }
       await this.prisma.customerRecord.delete({ where: { id: l.id } });
     }
 
@@ -596,7 +631,7 @@ export class ZohoImportService {
 
   /** The customers a Zoho record's email or phone points at, and which key matched each. */
   private async customerIndex(): Promise<CustomerIndex> {
-    return buildIndex(await this.prisma.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true } }));
+    return buildIndex(await this.prisma.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true } }), await this.storedPhoneKeys());
   }
 
   private async candidatesFor(rec: ZohoRecord, given?: CustomerIndex) {
@@ -680,10 +715,14 @@ export class ZohoImportService {
         const existing = await this.prisma.customerLead.findUnique({ where: { id: customerId }, select: { email: true, phone: true, mobile: true } });
         const fill = existing ? blanksToFill(existing, z.d) : {};
         if (Object.keys(fill).length) await this.prisma.customerLead.update({ where: { id: customerId }, data: fill });
+        const addedPhones = existing ? await this.keepZohoNumbers(customerId, { phone: existing.phone || fill.phone, mobile: existing.mobile || fill.mobile }, z.d) : [];
         await this.prisma.customerRecord.create({
           data: {
             customerLeadId: customerId, kind: 'zoho_link', createdById: userId,
-            data: { zohoId, by: 'review', filled: fill, importBatchId: batchId, attribution: attributionFrom(z.d), interest: interestFrom(z.d), place: placeFrom(z.d) } as never,
+            data: {
+              zohoId, by: 'review', filled: fill, importBatchId: batchId, attribution: attributionFrom(z.d), interest: interestFrom(z.d), place: placeFrom(z.d),
+              ...(addedPhones.length ? { addedPhones } : {}),
+            } as never,
           },
         });
       } else {
@@ -691,11 +730,13 @@ export class ZohoImportService {
         const empId = OWNER_MAP[z.rec.ownerName ?? ''] ? emps.find((e) => e.code === OWNER_MAP[z.rec.ownerName ?? ''])?.id : undefined;
         const now = new Date();
         const scope = scopeOf(z.rec.createdTime, z.module === 'Leads' ? z.rec.leadStatus : null, now);
+        const row = customerFromZoho(z.module, z.d, { ownerIds: empId ? [empId] : [], batchId, userId, now, scope });
         const created = await this.prisma.customerLead.create({
-          data: { ...customerFromZoho(z.module, z.d, { ownerIds: empId ? [empId] : [], batchId, userId, now, scope }), ownerName: null } as never,
+          data: { ...row, ownerName: null } as never,
           select: { id: true },
         });
         customerId = created.id;
+        await this.keepZohoNumbers(created.id, row, z.d);
         const att = attributionFrom(z.d);
         if (att) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'attribution', data: att as never, createdById: userId } });
         const interest = interestFrom(z.d);
