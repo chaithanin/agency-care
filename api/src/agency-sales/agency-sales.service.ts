@@ -8,17 +8,20 @@ import type { RequestUser } from '../common/current-user.decorator';
 import { MangoReportError, MangoSalesReport, parseMangoSalesReport } from './mango-sales-report.parse';
 import {
   AGENCY_SALES_DEFINITION, NO_AGENT_KEY, RegisterAgency, customerKey, displayAgentName, linkerFor, registerChange, summarise,
+  type Linker,
 } from './agency-sales.rules';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
 import {
   COUNT_BY_LABEL, SALES_COMMISSION_DEFINITION, type AgencyFacts, type SaleRow, linkAgents, readCountBy, salesCommission,
 } from './sales-commission.rules';
+import { AGENCY_SALES_SEARCH_BASIS, linkedAgencyIds, salesFound, searchWords } from './agency-sales-search.rules';
 
 const toSatang = (d: Prisma.Decimal | number | null | undefined) => (d == null ? null : Math.round(Number(d) * 100));
 const baht = (s: number | null | undefined) => (s == null ? null : s / 100);
 const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
-export type SalesQuery = { project?: string; from?: string; to?: string };
+/** `q`: the Agency Sales search, by agency or seller (agency-sales-search.rules). */
+export type SalesQuery = { project?: string; from?: string; to?: string; q?: string };
 export type SalesCommissionQuery = { by?: string; from?: string; to?: string; project?: string; agencyId?: string; q?: string };
 
 /** The audit entity for a Mango sales upload (and the customer import that reads it). */
@@ -162,9 +165,36 @@ export class AgencySalesService {
     return { imports, rows };
   }
 
+  /**
+   * The bookings the search finds, by agency or by seller (owner, 15 Dec #42) - agency-sales-search.rules.
+   * No search, every row. The sellers read are those actively assigned to the linked register agency.
+   */
+  private async found<R extends { agentCode: string | null; agentName: string | null; bookDate: Date; saleStaff: string | null }>(
+    rows: R[], q: string | undefined, link: Linker,
+  ): Promise<R[]> {
+    if (!searchWords(q).length) return rows;
+    const view = rows.map((r) => ({ agentCode: r.agentCode, agentName: r.agentName, bookDate: day(r.bookDate)!, saleStaff: r.saleStaff, row: r }));
+    const ids = linkedAgencyIds(view, link);
+    const sellersOf = new Map<string, string[]>();
+    if (ids.length) {
+      const assigned = await this.prisma.agencyAssignment.findMany({
+        where: { agencyId: { in: ids }, isActive: true }, select: { agencyId: true, employee: { select: { name: true } } },
+      });
+      for (const a of assigned) {
+        if (!a.employee?.name) continue;
+        sellersOf.set(a.agencyId, [...(sellersOf.get(a.agencyId) ?? []), a.employee.name]);
+      }
+    }
+    return salesFound(view, q, link, sellersOf).map((v) => v.row);
+  }
+
   /** One line per agency over the uploads showing now, filtered by project and book date. */
   async summary(q: SalesQuery) {
-    const { imports, rows } = await this.currentRows(q);
+    const { imports, rows: all } = await this.currentRows(q);
+    const link = await this.linker();
+    // The search narrows the rows themselves, so the tiles (totals), the lines and each line's
+    // bookings are the same found rows (owner, 15 Dec #42: the tiles follow the search).
+    const rows = await this.found(all, q.q, link);
     const { lines, totals } = summarise(
       rows.map((r) => ({
         agentCode: r.agentCode,
@@ -175,13 +205,15 @@ export class AgencySalesService {
         priceSatang: toSatang(r.price)!,
         cancelStatus: r.cancelStatus,
       })),
-      await this.linker(),
+      link,
     );
     const years = await this.prisma.$queryRaw<{ y: number }[]>`
       SELECT DISTINCT EXTRACT(YEAR FROM "book_date")::int AS y FROM "agency_sales"
        WHERE "import_id" = ANY(${imports.map((i) => i.id)}::text[]) ORDER BY y`;
     return {
       definition: AGENCY_SALES_DEFINITION,
+      /** What the search reads; set only when there is a search. */
+      search: searchWords(q.q).length ? { q: String(q.q).trim(), basis: AGENCY_SALES_SEARCH_BASIS, of: all.length } : null,
       imports: imports.map((i) => ({ id: i.id, project: i.project, fileName: i.fileName, rows: i.rowCount, units: i.units, uploadedAt: i.createdAt, uploadedByName: i.uploadedByName })),
       years: years.map((y) => y.y),
       totals: { ...totals, value: baht(totals.valueSatang) },
@@ -194,7 +226,8 @@ export class AgencySalesService {
    * agentCode at all, every booking the page is showing (for the CSV export).
    */
   async rows(agentCode: string | undefined, q: SalesQuery) {
-    const { rows } = await this.currentRows(q, agentCode === undefined ? undefined : agentCode.trim());
+    const { rows: all } = await this.currentRows(q, agentCode === undefined ? undefined : agentCode.trim());
+    const rows = searchWords(q.q).length ? await this.found(all, q.q, await this.linker()) : all;
     return rows.map((r) => ({
       id: r.id,
       rowNo: r.rowNo,

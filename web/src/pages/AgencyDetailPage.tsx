@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import AgencyMangoSalesTab from '../components/agency/AgencyMangoSalesTab';
 import { useAuth } from '../auth/AuthContext';
 import { can } from '../auth/roleAccess';
@@ -62,6 +62,8 @@ import {
   type TaskFigures,
 } from '../utils/agencyHistory';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import RelationshipRecordsDialog, { type OpenFigure } from '../components/agency/RelationshipRecordsDialog';
+import type { Figure } from '../utils/relationshipRecords';
 
 const OFFICE_LABEL: Record<string, string> = {
   physical_office: 'Physical Office', booth: 'Booth', non_physical: 'Non-Physical',
@@ -90,26 +92,34 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  * sold" could only be answered by counting rows by hand.
  *
  * Owner, 2026-11-18: "there is missing data" / "how many times they visit us, or we visit them, or
- * we call them" / "task done, and task pending". Each figure opens its own rows on this page
- * (DrillDown), and the definitions are the server's (agency.service `relationship`,
- * relationship.rules) - "They visited us" counts the office visits the Activity tab lists.
- * Task figures are bucketed from the Tasks tab's own list, so the two always agree.
+ * we call them" / "task done, and task pending". The definitions are the server's (agency.service
+ * `relationship`, relationship.rules) - "They visited us" counts the office visits the Activity tab
+ * lists. Task figures are bucketed from the Tasks tab's own list, so the two always agree.
+ *
+ * Owner, 15 Dec: each card opens the records it counts, with the report text. Eleven of the twelve
+ * only switched tab - and a tab is not the figure's list (the Activity tab also holds plans never
+ * made, and caps each source) - and "Chats opened" opened nothing. Every card now opens
+ * RelationshipRecordsDialog: the rows behind the number (`GET /agencies/:id/relationship/records`,
+ * or the Tasks / Commission tabs' own answers for the three counted here), with what was written on
+ * each. The tab it used to open is still one button away, under the list.
  */
 function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen: OpenRows; tags?: string | null }) {
   const [r, setR] = useState<Relationship | null>(null);
   const [err, setErr] = useState('');
-  const [tasks, setTasks] = useState<TaskFigures | null>(null);
+  const [taskRows, setTaskRows] = useState<AgencyTask[] | null>(null);
   const [tasksErr, setTasksErr] = useState(false);
+  const [opened, setOpened] = useState<OpenFigure | null>(null);
   useEffect(() => {
     setR(null); setErr('');
     api.get<Relationship>(`/agencies/${agencyId}/relationship`)
       .then((res) => setR(res.data)).catch((e) => setErr(errMsg(e)));
-    setTasks(null); setTasksErr(false);
+    setTaskRows(null); setTasksErr(false);
     // The Tasks tab's own request: same reader, same scope, same rows.
     api.get<AgencyTask[]>('/tasks', { params: { agencyId } })
-      .then((res) => setTasks(taskFigures(Array.isArray(res.data) ? res.data : [], businessToday())))
+      .then((res) => setTaskRows(Array.isArray(res.data) ? res.data : []))
       .catch(() => setTasksErr(true));
   }, [agencyId]);
+  const tasks: TaskFigures | null = useMemo(() => (taskRows ? taskFigures(taskRows, businessToday()) : null), [taskRows]);
 
   if (err) return <Typography variant="caption" color="text.secondary">History unavailable: {err}</Typography>;
   if (!r) return <Typography variant="caption" color="text.disabled">Counting…</Typography>;
@@ -118,14 +128,19 @@ function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen
   const openDeals = r.openDeals ?? 0;
   const visited = r.theyVisitedUsBreakdown;
   const deals = () => onOpen('Activity', ['booking']);
-  const figures: { label: string; value: string; hint?: string; warn?: boolean; tip?: string; open?: () => void; openLabel?: string }[] = [
+  type Fig = {
+    label: string; value: string; hint?: string; warn?: boolean; tip?: string;
+    /** Whose records the card lists (relationshipRecords), and the tab it used to open. */
+    figure: Figure; tab?: { label: string; go: () => void };
+  };
+  const raw: Fig[] = [
     {
       label: 'Units sold', value: String(r.unitsSold),
       // A 0 beside deals in progress is not missing data - say so on the figure itself.
       hint: r.unitsSold === 0 && openDeals > 0 ? `None won yet · ${plural(openDeals, 'open deal')}` : 'Won deals only',
-      open: deals, openLabel: 'Show this agency’s deals on the timeline',
+      figure: 'won', tab: { label: 'Activity', go: deals },
     },
-    { label: 'Sales value', value: money(r.salesValue), hint: 'Won deals, selling price less discount', open: deals, openLabel: 'Show this agency’s deals on the timeline' },
+    { label: 'Sales value', value: money(r.salesValue), hint: 'Won deals, selling price less discount', figure: 'won', tab: { label: 'Activity', go: deals } },
     // The last sale (owner, 2026-12-10: "what is the last sales"). The tooltip says which date it is.
     {
       label: 'Last sale',
@@ -134,25 +149,25 @@ function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen
         ? [r.lastSale.project ?? 'Project not recorded', r.lastSale.unit ? `unit ${r.lastSale.unit}` : null].filter(Boolean).join(' · ')
         : r.dealsWon > 0 ? `${plural(r.dealsWon, 'won deal')} without a date` : 'No won deal',
       tip: r.saleDateBasis,
-      open: deals, openLabel: 'Show this agency’s deals on the timeline',
+      figure: 'won', tab: { label: 'Activity', go: deals },
     },
     {
       label: 'Open deals', value: String(openDeals),
       hint: openDealsHint(r, money),
       tip: 'Deals neither won nor lost yet. Rentals are not added to the value.',
-      open: deals, openLabel: 'Show this agency’s deals on the timeline',
+      figure: 'open', tab: { label: 'Activity', go: deals },
     },
-    // Opens the Customers Brought tab: every customer, from leads, visits, appointments and deals (2026-12-10)
-    { label: 'Customers brought', value: String(r.customersBrought), hint: 'Leads registered to this agency', open: () => onOpen('Customers Brought'), openLabel: 'Show every customer this agency brought' },
+    // Every customer registered to the agency; the Customers Brought tab also has those from visits, appointments and deals (2026-12-10)
+    { label: 'Customers brought', value: String(r.customersBrought), hint: 'Leads registered to this agency', figure: 'customers', tab: { label: 'Customers Brought', go: () => onOpen('Customers Brought') } },
     {
       label: 'They visited us', value: String(r.theyVisitedUs),
       hint: visited
         ? `${plural(visited.officeVisits, 'office visit')}${visited.appointmentsAttended ? ` + ${plural(visited.appointmentsAttended, 'appointment')} attended` : ''}`
         : undefined,
       tip: 'Office visits, plus appointments they attended that have no office visit of their own.',
-      open: () => onOpen('Activity', ['office_visit', 'appointment']), openLabel: 'Show office visits and appointments on the timeline',
+      figure: 'visitedUs', tab: { label: 'Activity', go: () => onOpen('Activity', ['office_visit', 'appointment']) },
     },
-    { label: 'We visited them', value: String(r.visitsWeMade), hint: 'Completed visits, not calls', open: () => onOpen('Activity', ['visit']), openLabel: 'Show our visits on the timeline' },
+    { label: 'We visited them', value: String(r.visitsWeMade), hint: 'Completed visits, not calls', figure: 'visits', tab: { label: 'Activity', go: () => onOpen('Activity', ['visit']) } },
     {
       label: 'Calls / texts we made', value: String(r.callsWeMade ?? 0),
       // Activities and real phone calls are two lines; the figure is their sum (relationship.rules).
@@ -161,23 +176,31 @@ function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen
         : 'Recorded Call / Text activities',
       tip: r.phoneCallsBasis,
       // the phone calls are half of this figure and have their own kind on the timeline (2026-12-12)
-      open: () => onOpen('Activity', ['visit', 'phone_call']), openLabel: 'Show Call / Text activities and phone calls on the timeline',
+      figure: 'calls', tab: { label: 'Activity', go: () => onOpen('Activity', ['visit', 'phone_call']) },
     },
-    // Not listed anywhere on this page (the timeline does not show chat clicks), so it opens nothing.
-    { label: 'Chats opened', value: String(r.chatsOpened ?? r.calls), hint: 'LINE and WhatsApp opened from this page' },
+    // Not on the timeline (it does not show chat clicks): the list is the only place these are.
+    { label: 'Chats opened', value: String(r.chatsOpened ?? r.calls), hint: 'LINE and WhatsApp opened from this page', figure: 'chats' },
     {
       label: 'Tasks done', value: tasks ? String(tasks.done) : '—',
       hint: tasksErr ? 'Tasks unavailable' : undefined,
-      open: () => onOpen('Tasks'), openLabel: 'Show this agency’s tasks',
+      figure: 'tasksDone', tab: { label: 'Tasks', go: () => onOpen('Tasks') },
     },
     {
       label: 'Tasks pending', value: tasks ? String(tasks.pending) : '—',
       hint: tasksErr ? 'Tasks unavailable' : tasks ? (tasks.overdue ? `${tasks.overdue} overdue` : 'None overdue') : undefined,
       warn: !!tasks?.overdue,
-      open: () => onOpen('Tasks'), openLabel: 'Show this agency’s tasks',
+      figure: 'tasksPending', tab: { label: 'Tasks', go: () => onOpen('Tasks') },
     },
-    { label: 'Commission', value: money(r.commissionTotal), hint: 'Recorded commission entries', open: () => onOpen('Commission'), openLabel: 'Show commission entries' },
+    { label: 'Commission', value: money(r.commissionTotal), hint: 'Recorded commission entries', figure: 'commission', tab: { label: 'Commission', go: () => onOpen('Commission') } },
   ];
+  // Each card opens its records; a task card waits for the Tasks answer it is counted from.
+  const figures = raw.map((f) => ({
+    ...f,
+    open: (f.figure === 'tasksDone' || f.figure === 'tasksPending') && !taskRows
+      ? undefined
+      : () => setOpened({ figure: f.figure, label: f.label, value: f.value, tabLabel: f.tab?.label, onTab: f.tab?.go }),
+    openLabel: `${f.label}: show the records behind ${f.value}`,
+  }));
 
   return (
     <Box>
@@ -206,6 +229,7 @@ function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
         Tags: {(tags ?? '').split(',').map((x) => x.trim()).filter(Boolean).join(', ') || NOT_RECORDED}
       </Typography>
+      <RelationshipRecordsDialog agencyId={agencyId} open={opened} tasks={taskRows} onClose={() => setOpened(null)} />
     </Box>
   );
 }

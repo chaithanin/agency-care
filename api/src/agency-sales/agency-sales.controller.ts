@@ -20,14 +20,14 @@ export class AgencySalesController {
   constructor(private service: AgencySalesService) {}
 
   @Get()
-  summary(@Query('project') project?: string, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.service.summary({ project, from, to });
+  summary(@Query('project') project?: string, @Query('from') from?: string, @Query('to') to?: string, @Query('q') q?: string) {
+    return this.service.summary({ project, from, to, q });
   }
 
   /** `?agent=` picks one line ('' = no agency in Mango); without it, every booking showing. */
   @Get('rows')
-  rows(@Query('agent') agent?: string, @Query('project') project?: string, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.service.rows(agent, { project, from, to });
+  rows(@Query('agent') agent?: string, @Query('project') project?: string, @Query('from') from?: string, @Query('to') to?: string, @Query('q') q?: string) {
+    return this.service.rows(agent, { project, from, to, q });
   }
 
   /**

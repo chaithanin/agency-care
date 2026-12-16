@@ -57,7 +57,8 @@ describe('POST /visits/plans refuses a plan without its category, before anythin
 
 describe('the forms ask for it, and cannot send a plan without it', () => {
   const PLANS = read('web/src/pages/PlansPage.tsx');
-  const AGENCIES = read('web/src/pages/AgenciesPage.tsx');
+  // The Agencies tabs' Create Visit Plans dialog moved into one shared component (PR #598, 2026-12-16).
+  const AGENCIES = read('web/src/components/agency/BulkPlansDialog.tsx');
   const REVIEW = read('web/src/components/PlanSpreadReview.tsx');
 
   it('every category the Add plan form offers is one the server accepts', () => {
