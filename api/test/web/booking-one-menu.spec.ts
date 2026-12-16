@@ -32,9 +32,11 @@ describe('one menu entry, named Booking', () => {
     const salesNav = LAYOUT.slice(LAYOUT.indexOf('const salesNav'));
     expect(salesNav.slice(0, salesNav.indexOf('];'))).toContain("to: '/bookings'");
     // the same people the page lets in: management or the sales team
-    const guard = WEB('auth', 'managementAccess.tsx');
-    expect(guard).toContain("export const SALES_TEAM_ROLES = ['closer', 'sales', 'staff', 'read_only'] as const;");
-    expect(guard).toContain('return can(user, ADMIN_ROLES) || can(user, SALES_TEAM_ROLES);');
+    // (the rule lives in roleAccess.ts, plain TypeScript; managementAccess.tsx re-exports it)
+    const rule = WEB('auth', 'roleAccess.ts');
+    expect(rule).toContain("export const SALES_TEAM_ROLES = ['closer', 'sales', 'staff', 'read_only'] as const;");
+    expect(rule).toContain('return can(user, ADMIN_ROLES) || can(user, SALES_TEAM_ROLES);');
+    expect(WEB('auth', 'managementAccess.tsx')).toContain("export { SALES_TEAM_ROLES, seesBookings } from './roleAccess';");
   });
 
   it('the two pages it absorbed have no entry of their own', () => {

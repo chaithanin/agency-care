@@ -3,6 +3,7 @@ import { join } from 'path';
 import {
   HUB_ROWS, HUB_SECTIONS, TEMPLATE_CAMPAIGNS, sectionFrom, sectionRequest, sectionRows, sectionsFor, templateCampaigns, templateRows,
 } from '../../../web/src/pages/management/salesHub';
+import { seesBookings } from '../../../web/src/auth/roleAccess';
 
 /**
  * Management › Sales Team Tasks gets the team's other shelves (owner, 2026-12-15, feedback #13):
@@ -30,22 +31,32 @@ describe('the eight sections the owner asked for', () => {
 });
 
 describe('who is offered which section', () => {
-  it('a seller (and a team leader, who is a seller): not Booking, which is management\'s, nor Marketing materials, whose page a seller cannot open', () => {
-    expect(keys({ role: 'sales', activeRole: 'sales' })).toEqual(EVERYONE);
+  it('a seller (and a team leader, who is a seller): Booking too (owner, 2026-12-16), but not Marketing materials, whose page a seller cannot open', () => {
+    expect(keys({ role: 'sales', activeRole: 'sales' })).toEqual(['files', 'memo-sop', 'booking', 'meetings', 'announcements', 'text-templates', 'management-request']);
   });
-  it('a closer, HR or marketing: Marketing materials too (their route tree has it); Booking still not', () => {
-    for (const role of ['closer', 'hr', 'marketing']) {
+  it('a closer: Booking and Marketing materials too - all eight', () => {
+    expect(keys({ role: 'closer', activeRole: 'closer' })).toEqual(HUB_SECTIONS.map((s) => s.key));
+  });
+  it('HR or marketing: Marketing materials (their route tree has it); not Booking, whose page lets in only management and the sales team', () => {
+    for (const role of ['hr', 'marketing']) {
       expect(keys({ role, activeRole: role })).toEqual(['files', 'memo-sop', 'marketing-materials', 'meetings', 'announcements', 'text-templates', 'management-request']);
     }
   });
-  it('management, by either role, as ManagementOnly decides for the Booking page itself: all eight', () => {
+  it('management, by either role: all eight', () => {
     for (const u of [{ role: 'manager' }, { role: 'admin' }, { role: 'super_admin' }, { role: 'sales', activeRole: 'manager' }, { role: 'manager', activeRole: 'sales' }]) {
       expect(keys(u)).toEqual(HUB_SECTIONS.map((s) => s.key));
     }
   });
+  it('Booking is offered exactly to whom the Booking page lets in (seesBookings)', () => {
+    for (const role of ['sales', 'closer', 'staff', 'read_only', 'manager', 'admin', 'super_admin', 'hr', 'marketing', 'support', 'agency_support']) {
+      const u = { role, activeRole: role };
+      expect([role, keys(u).includes('booking')]).toEqual([role, seesBookings(u)]);
+    }
+  });
   it('nobody signed in: nothing; an address naming a section the person may not open opens nothing', () => {
     expect(sectionsFor(null)).toEqual([]);
-    expect(sectionFrom('booking', { role: 'sales', activeRole: 'sales' })).toBeNull();
+    expect(sectionFrom('booking', { role: 'hr', activeRole: 'hr' })).toBeNull();
+    expect(sectionFrom('booking', { role: 'sales', activeRole: 'sales' })?.label).toBe('Booking');
     expect(sectionFrom('marketing-materials', { role: 'sales', activeRole: 'sales' })).toBeNull();
     expect(sectionFrom('files', { role: 'sales', activeRole: 'sales' })?.label).toBe('Files');
     expect(sectionFrom('nope', { role: 'manager' })).toBeNull();
@@ -70,10 +81,12 @@ describe('who is offered which section', () => {
         expect(route(salesTree, s.to) || route(forEveryone, s.to)).toBe(false);
       }
     });
-    it('"management": the page shuts everyone else out itself', () => {
+    it('"sales_team": every signed-in person has the route; the page lets in management and the sales team, the same rule', () => {
+      expect(HUB_SECTIONS.filter((x) => x.who === 'sales_team').map((x) => x.to)).toEqual(['/bookings']);
       expect(route(forEveryone, '/bookings')).toBe(true);
-      expect(WEB('pages', 'BookingHubPage.tsx')).toContain('<ManagementOnly page="Booking"');
-      expect(WEB('auth', 'managementAccess.tsx')).toContain('can(user, ADMIN_ROLES)');
+      expect(WEB('pages', 'BookingHubPage.tsx')).toContain('<ManagementOnly page="Booking" orSalesTeam');
+      expect(WEB('auth', 'managementAccess.tsx')).toContain('if (orSalesTeam && can(user, SALES_TEAM_ROLES)) return <>{children}</>;');
+      expect(WEB('pages', 'management', 'salesHub.ts')).toContain("(s.who === 'sales_team' && seesBookings(user))");
     });
   });
 });

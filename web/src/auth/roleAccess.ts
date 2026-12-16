@@ -95,3 +95,16 @@ export function effectiveRole(user: RoleHolder | null | undefined, fallback = 's
 /** The lists the gates share, named so a page cannot quietly invent its own. */
 export const ADMIN_ROLES = ['manager', 'super_admin', 'admin'] as const;
 export const ADMIN_OR_CLOSER_ROLES = ['manager', 'super_admin', 'admin', 'closer'] as const;
+
+/**
+ * The sales team, as the Booking page lets it in (owner, 2026-12-15, #15: sellers may open Booking,
+ * each to the deals they are on). Server twin: BOOKING_READ_ROLES in
+ * api/src/booking/booking-list.rules.ts, where `staff` and `read_only` count as sales. Which deals
+ * each of them sees is the server's rule, not this list's.
+ */
+export const SALES_TEAM_ROLES = ['closer', 'sales', 'staff', 'read_only'] as const;
+
+/** May this person open the Booking page: management, or the sales team. */
+export function seesBookings(user: RoleHolder | null | undefined): boolean {
+  return can(user, ADMIN_ROLES) || can(user, SALES_TEAM_ROLES);
+}
