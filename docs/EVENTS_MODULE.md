@@ -8,7 +8,7 @@ every table is `evt_*`, there are no foreign keys into existing tables, and ever
 |---|---|
 | `EVENTS_ENABLED=1` | Turns the module on: creates `evt_*` tables at startup (idempotent), exposes `/api/events`, `/api/public/*`, starts the delivery/reminder jobs and the `cems_*`/`#event` LINE branch. |
 | `EVENTS_TICKET_ENC_KEY` | 32-byte base64 key. **Required in production.** Encrypts the QR token copy shown to the guest; the lookup hash is separate. |
-| `EVENTS_PUBLIC_URL` | Public base URL used in LINE messages and QR images (default `https://event.chaithanin.com`). `deploy.ps1` uses that address when it answers over HTTPS, and the run.app address when it does not. |
+| `EVENTS_PUBLIC_URL` | Public base URL used in LINE messages and QR images (default and production: `https://agency.chaithanin.com`). |
 | `EVENTS_LINE_DAILY_BUDGET` | Max LINE pushes per day from this module (default 500). The OA message quota is shared with Agency Care. |
 | `EVENTS_LIFF_CHANNEL_ID` | LINE **Login** channel id, used server-side to verify LIFF ID tokens. Optional. |
 | `VITE_EVENTS_LIFF_ID` | (web build) LIFF app id for registration inside LINE. Optional; without it LINE-less web registration is used. |
@@ -20,6 +20,8 @@ every table is `evt_*`, there are no foreign keys into existing tables, and ever
 
 Opened with no path it goes to the one event open for registration, or to the list when there are several
 (`web/src/utils/eventsHost.ts`). Links sent earlier with the run.app address keep working.
+
+**LINE messages use `agency.chaithanin.com`** (owner, 2026-12-16): `EVENTS_PUBLIC_URL` in `deploy.ps1`. Both addresses open the same pages.
 
 ## Who can do what
 Everyone logged in sees the Event menu, event list and totals. Admin/manager: create/edit/approve/cancel, see guest PII, export CSV/XLSX

@@ -14,7 +14,7 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 ## Unreleased — Events at event.chaithanin.com
 
 - The owner asked for the public event page to open at `event.chaithanin.com` instead of the run.app address (16 Dec 2026).
-- **Links and QR images sent to guests** use the new address. `deploy.ps1` asks it first; while it does not answer over HTTPS, they keep the run.app address.
+- **LINE messages and their QR images** use `agency.chaithanin.com` instead of the run.app address (owner, the same day). Both addresses open the same pages.
 - **Opened with no path**, it goes straight to the event open for registration, or to the list when several are open. Before, the front door was the staff sign-in page.
 - Links sent earlier keep working. On `agency.chaithanin.com` and the run.app address nothing changes.
 - It needs a DNS record and a certificate: see `docs/EVENTS_MODULE.md`. No schema change.
