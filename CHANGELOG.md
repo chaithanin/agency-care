@@ -36,6 +36,13 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 - **Changed:** the grades chart follows the filter, as the top-ten chart beside it already did.
 - Only the Agency Report changed; Score Ranking and Score List are as they were. The server sends the same data. No new tables or columns.
 
+## Unreleased — Cloud Run: 1 GiB of memory for the live service
+
+- The live service ran out of its 512 MiB 5 times from 2 to 15 December 2026, on five different revisions. On 15 December it was back in about 18 seconds. It runs as one instance, so everybody is disconnected at once.
+- `deploy.ps1` now deploys the service with `--memory 1Gi`. CPU, the number of instances and everything else stay the same.
+- It takes effect with the next deploy. A rollback to an older revision goes back to 512 MiB.
+- **Unchanged:** the optional database job (`-RunMigrationJob`) keeps 512 MiB. It runs on its own and has not run out.
+
 ## Unreleased — Team leaders: the files and the conversation of their team's plans
 
 - Since 2026-12-10 the leader set on a team (Team.leaderId) opens their team's visit plans. Two other places checked the same rule without the team:
