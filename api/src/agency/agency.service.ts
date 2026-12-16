@@ -173,7 +173,8 @@ export function performanceSellerRole(raw?: string | null): PerformanceSellerRol
   throw new BadRequestException('Count the deals of a person as the seller, the closer or both.');
 }
 
-export function performanceSellerSql(seller: PerformanceSeller | null, role: PerformanceSellerRole = 'seller') {
+/** `countAs`: the deals the person sold, closed, or either (the name is not `role`: no user role is tested here). */
+export function performanceSellerSql(seller: PerformanceSeller | null, countAs: PerformanceSellerRole = 'seller') {
   if (!seller) return Prisma.empty;
   const uid = seller.userId ?? '__no_login__';
   const sold = Prisma.sql`(
@@ -182,13 +183,13 @@ export function performanceSellerSql(seller: PerformanceSeller | null, role: Per
                   WHERE cl.id = b.lead_id AND (${seller.employeeId} = ANY(cl.owner_ids) OR ${uid} = ANY(cl.owner_ids)))
       OR (b.sale_id IS NULL AND lower(trim(b.imported_seller_name)) = lower(trim(${seller.name})))
     )`;
-  if (role === 'seller') return Prisma.sql`AND ${sold}`;
+  if (countAs === 'seller') return Prisma.sql`AND ${sold}`;
   const closed = Prisma.sql`(
          b.closer_id = ${uid}
       OR EXISTS (SELECT 1 FROM customer_leads cc
                   WHERE cc.id = b.lead_id AND (${seller.employeeId} = ANY(cc.closer_ids) OR ${uid} = ANY(cc.closer_ids)))
     )`;
-  return role === 'closer' ? Prisma.sql`AND ${closed}` : Prisma.sql`AND (${sold} OR ${closed})`;
+  return countAs === 'closer' ? Prisma.sql`AND ${closed}` : Prisma.sql`AND (${sold} OR ${closed})`;
 }
 
 @Injectable()
