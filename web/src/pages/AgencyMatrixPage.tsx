@@ -33,22 +33,16 @@ import SearchField from '../components/SearchField';
 import AgencyCard from '../components/AgencyCard';
 import { RowNoCell, RowNoHead } from '../components/RowNo';
 import { textMatches } from '../utils/textMatch';
+import { MATRIX_META, MATRIX_TYPES, type MatrixActType } from '../utils/matrixActivity';
 import {
   OnboardingDayLine, OnboardingDayMark, OnboardingLegend, OnboardingRowChip, onboardingIndex, type MatrixOnboarding,
 } from '../components/matrix/OnboardingOnMatrix';
 
-type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
-const TYPES: ActType[] = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'];
-const META: Record<ActType, { code: string; label: string; color: string }> = {
-  plan:           { code: 'P', label: 'Plan',           color: '#4472C4' },
-  call:           { code: 'C', label: 'Call / Text',    color: '#7030A0' }, // #call-text-redesign — display only; symbol stays 'C'
-  line:           { code: 'L', label: 'LINE',           color: '#06C755' },
-  visit:          { code: 'V', label: 'Visit Agency',   color: '#70AD47' },
-  visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' },
-  bring_customer: { code: 'B', label: 'Bring Customer', color: '#E91E63' },
-  event:          { code: 'E', label: 'Event',          color: '#FF7043' },
-  other:          { code: 'O', label: 'Other',          color: '#8892A0' },
-};
+// The letters and colours are shared with the Activity Calendar (owner, 2026-12-15), so the two
+// pages paint the same activity the same way - utils/matrixActivity.ts.
+type ActType = MatrixActType;
+const TYPES: ActType[] = MATRIX_TYPES;
+const META: Record<ActType, { code: string; label: string; color: string }> = MATRIX_META;
 // อธิบายความหมายของแต่ละช่องตอน hover (ลำดับงาน: Plan → Call → Visit)
 const TIP: Record<ActType, string> = {
   plan: 'P = Plan Created — a visit to the agency is planned',

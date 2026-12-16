@@ -16,7 +16,9 @@ import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
-import { APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE, apptTypeToMatrix } from './matrix-letters.rules';
+import {
+  ACTIVITY_META, ACTIVITY_TYPES, APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE, type ActivityType, apptTypeToMatrix, planActionLetter,
+} from './matrix-letters.rules';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { PlanCreatedService } from '../plan-created/plan-created.service';
 import {
@@ -54,20 +56,10 @@ const AGENCY_ROW = {
   id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true, officeType: true,
 } as const;
 
-export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
-export type ActivityType = (typeof ACTIVITY_TYPES)[number];
-
-// P/C/L/V/U/B/E/O — ตรงกับ template Excel + saleMark() ใน scheduling
-export const ACTIVITY_META: Record<ActivityType, { code: string; label: string; color: string }> = {
-  plan:           { code: 'P', label: 'Plan',           color: '#4472C4' }, // ฟ้า
-  call:           { code: 'C', label: 'Call',           color: '#7030A0' }, // ม่วง
-  line:           { code: 'L', label: 'LINE',           color: '#06C755' }, // เขียว LINE
-  visit:          { code: 'V', label: 'Visit Agency',   color: '#70AD47' }, // เขียว
-  visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' }, // เหลือง
-  bring_customer: { code: 'B', label: 'Bring Customer', color: '#E91E63' }, // ชมพู
-  event:          { code: 'E', label: 'Event',          color: '#FF7043' }, // ส้ม
-  other:          { code: 'O', label: 'Other',          color: '#8892A0' }, // เทา
-};
+// P/C/L/V/U/B/E/O — ตรงกับ template Excel + saleMark() ใน scheduling. The table lives in
+// matrix-letters.rules.ts so the Activity Calendar paints with the same colours; re-exported here.
+export { ACTIVITY_TYPES, ACTIVITY_META };
+export type { ActivityType };
 
 function ymd(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -1006,10 +998,9 @@ export class AgencyMatrixService {
   }
 
   // VisitPlan.actionType → matrix activity type (ย้อนกลับ เพื่อให้ synthetic mark ลงคอลัมน์ที่ถูก + dedup ได้)
+  // the rule itself is in matrix-letters.rules.ts (planActionLetter), shared with the Activity Calendar
   private visitActionToMatrix(actionType: string | null | undefined, status: string): string {
-    if (actionType === 'call') return 'call';
-    if (actionType === 'visit_us' || actionType === 'bring_customer' || actionType === 'other') return actionType;
-    return status === 'done' ? 'visit' : 'plan';
+    return planActionLetter(actionType, status);
   }
 
   // ── Fix (#PHASE2x-matrix-sync-dedup) ──────────────────────────────────────────

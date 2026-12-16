@@ -25,7 +25,7 @@ import MeetingLogView from './MeetingLogView';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Download, DeleteOutline } from '@mui/icons-material';
-import { officeVisitsApi, OfficeVisit, purposeEmoji, purposeLabel } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisit } from '../api/officeVisits';
 import { statusLabel } from '../utils/status';
 import { formatDate, formatDateTime } from '../utils/format';
 import { confirmAction } from '../components/confirm';
@@ -55,6 +55,11 @@ import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import { planTypeLabel } from '../utils/reportTypes';
+import { MATRIX_META, PLAN_MATRIX_TYPES, matrixCode, matrixLabel, textOn } from '../utils/matrixActivity';
+import { type PlanCard } from '../utils/planCard';
+import PlanCardInfo, { usePlanCards } from '../components/PlanCardInfo';
+import CalendarOfficeVisitDialog from '../components/CalendarOfficeVisitDialog';
+import { type MoveWhat } from '../utils/officeVisitMove';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -214,11 +219,16 @@ function saleUserId(a: { sourceType?: string; sale?: { id: string } }) {
 function getColor(apptType: string, meetingType?: string) {
   // gallery appointments store their meeting mode in apptType
   if (GALLERY_MODES.includes(apptType)) return meetingModeColor(apptType);
-  // สีตรงกับ Matrix (V เขียว · C ม่วง · B ชมพู)
-  if (apptType === 'site_visit') return '#16A34A';
-  if (apptType === 'call') return '#7030A0';
-  if (apptType === 'bring_customer') return '#E91E63';
+  // สีตรงกับ Matrix (V เขียว · C ม่วง · B ชมพู) - the Matrix's own table (utils/matrixActivity.ts), so the
+  // green of V is the Matrix's green and not a second one (owner, 2026-12-15)
+  if (apptType === 'site_visit') return MATRIX_META.visit.color;
+  if (apptType === 'call') return MATRIX_META.call.color;
+  if (apptType === 'bring_customer') return MATRIX_META.bring_customer.color;
   return MEETING_TYPES.find(m => m.key === meetingType)?.color ?? '#2563EB';
+}
+/** A row's colour: a visit plan's Agency Matrix colour when the server sent one, else by its kind. */
+function rowColor(a: { sourceType?: string; color?: string | null; apptType: string; meetingType?: string }) {
+  return (a.sourceType === 'site_visit' && a.color) || getColor(a.apptType, a.meetingType);
 }
 function getMonthGrid(year: number, month: number): Date[] {
   const first = new Date(year, month, 1);
@@ -280,6 +290,10 @@ interface CalendarEvent {
   // event on another day; `visitId` is the one to open.
   visitId?: string; nextAction?: string; plannedOn?: string; statusLabel?: string;
   category?: string; // the page's one category list - decided by the server
+  // ── site_visit only (owner, 2026-12-15) ──
+  // The Agency Matrix letter the server gave the plan; `color` is that letter's Matrix colour.
+  // `employeeId` finds the seller's face when the seller has no login (`saleId` is a user id).
+  matrixLetter?: string; employeeId?: string;
 }
 interface Appointment {
   id: string; sourceType?: string; apptNo: string; status: string; apptType: string; meetingType: string;
@@ -303,6 +317,8 @@ interface Appointment {
   plannedCommunicationType?: string | null; communicationPlatform?: string | null; communicationAt?: string | null;
   cancelNote?: string | null; nextActionType?: string | null; nextActionAt?: string | null;
   planReport?: { summary?: string | null; conversation?: string | null; problems?: string | null; actionPlan?: string | null; interestLevel?: string | null; nextVisitDate?: string | null; recipientName?: string | null; createdAt?: string | null } | null;
+  // a plan's Agency Matrix letter and colour, and its card (owner, 2026-12-15) - api plan-card.ts
+  matrixLetter?: string | null; color?: string | null; planCard?: PlanCard | null; employeeId?: string | null;
 }
 interface DashboardData {
   total: number; confirmed: number; pending: number; cancelled: number;
@@ -428,7 +444,12 @@ export default function AppointmentPage() {
   };
   const [detail, setDetail] = useState<Appointment | null>(null);
   const [ovDetail, setOvDetail] = useState<OfficeVisit | null>(null);
-  const openOfficeVisit = (id: string) => { officeVisitsApi.get(id).then(setOvDetail).catch((e) => toast.error(errMsg(e))); };
+  // Which calendar entry opened it: the visit, or the next plan written on it (that one is moved as
+  // the next plan - components/CalendarOfficeVisitDialog.tsx).
+  const [ovOpenedFrom, setOvOpenedFrom] = useState<MoveWhat>('visit');
+  const openOfficeVisit = (id: string, from: MoveWhat = 'visit') => {
+    officeVisitsApi.get(id).then((v) => { setOvOpenedFrom(from); setOvDetail(v); }).catch((e) => toast.error(errMsg(e)));
+  };
   // แก้ site-visit plan ในปฏิทินโดยตรง (สถานะ / เลื่อนวัน) — docx 114
   const [planEditId, setPlanEditId] = useState<string | null>(null);
   const [taskEdit, setTaskEdit] = useState<CalendarEvent | null>(null);
@@ -448,7 +469,7 @@ export default function AppointmentPage() {
     switch (ev.sourceType) {
       case 'appointment': openAppointment(ev.id, ev.meetingMode); break;
       case 'office_visit': openOfficeVisit(ev.id); break;
-      case 'next_plan': openOfficeVisit(ev.visitId ?? ev.id); break;
+      case 'next_plan': openOfficeVisit(ev.visitId ?? ev.id, 'next_plan'); break;
       case 'site_visit': setPlanEditId(ev.id); break;
       case 'task': setTaskEdit(ev); break;
       default: return; // an unknown source does nothing rather than opening the wrong dialog
@@ -475,6 +496,8 @@ export default function AppointmentPage() {
   const [dayDetailOpen, setDayDetailOpen] = useState(false);
   const [dayDetailDate, setDayDetailDate] = useState<string | null>(null);
   const [dayDetailEvents, setDayDetailEvents] = useState<CalendarEvent[]>([]);
+  // The cards of the plans on the opened day, read when the day is opened - never for the month.
+  const dayCards = usePlanCards(dayDetailOpen ? dayDetailEvents.filter((e) => e.sourceType === 'site_visit').map((e) => e.id) : []);
   const [agencyDetailOpen, setAgencyDetailOpen] = useState(false);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
 
@@ -808,13 +831,28 @@ export default function AppointmentPage() {
   const RowStatus = ({ a }: { a: { status: string; meetingMode?: string | null } }) =>
     a.meetingMode ? <GalleryStatusChip status={a.status} /> : <StatusChip s={a.status} />;
 
+  /**
+   * The seller's face on every calendar entry (owner, 2026-12-15: "show the seller's photo on each
+   * activity"). A plan is found by its employee id, the rest by the user id; initials when no photo.
+   */
+  const SellerFace = ({ ev, size = 14 }: { ev: CalendarEvent; size?: number }) => (ev.saleName ? (
+    <Avatar src={staffPhotoFor(photos, { employeeId: ev.employeeId, userId: ev.saleId, name: ev.saleName })} alt="" title={ev.saleName}
+      sx={{ width: size, height: size, fontSize: Math.round(size * 0.5), flexShrink: 0, bgcolor: 'grey.300', color: 'text.secondary', border: '1px solid rgba(255,255,255,0.85)' }}>
+      {initialsOf(ev.saleName)}
+    </Avatar>
+  ) : null);
+
+  // A plan carries its Agency Matrix letter and colour (owner, 2026-12-15); the text colour follows
+  // the block, because the Matrix's U is a yellow that white text cannot be read on.
   const EventChip = ({ ev }: { ev: CalendarEvent }) => (
     <Box
       sx={{
-        bgcolor: ev.color, color: '#fff', borderRadius: 0.5, px: 0.5, py: 0.15, mb: 0.25, fontSize: 10, fontWeight: 600,
+        bgcolor: ev.color, color: textOn(ev.color), borderRadius: 0.5, px: 0.5, py: 0.15, mb: 0.25, fontSize: 10, fontWeight: 600,
         overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', display: 'flex', gap: 0.25, alignItems: 'center'
       }}
     >
+      <SellerFace ev={ev} />
+      {ev.matrixLetter && <span style={{ fontWeight: 800 }} title={matrixLabel(ev.matrixLetter)}>{matrixCode(ev.matrixLetter)}</span>}
       {ev.startTime && <span>{ev.startTime}</span>}
       <span onClick={e => { e.stopPropagation(); openCalendarEvent(ev); }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.sourceType === 'next_plan' ? [ev.title, ev.statusLabel, ev.nextAction, ev.plannedOn ? `from visit ${ev.plannedOn}` : ''].filter(Boolean).join(' • ') : ev.title}>
         {ev.title}
@@ -1106,7 +1144,9 @@ export default function AppointmentPage() {
                       <Box key={a.id} display="flex" gap={2} alignItems="flex-start"
                         sx={{ p: 1.5, border: '1px solid #E2E8F0', borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }}
                         onClick={() => openRow(a)}>
-                        <Box sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', borderRadius: 1, px: 1.5, py: 0.75, minWidth: 96, textAlign: 'center', flexShrink: 0 }}>
+                        {/* a plan in its Agency Matrix colour, sent by the server (owner, 2026-12-15) */}
+                        <Box sx={{ bgcolor: rowColor(a), color: textOn(rowColor(a)), borderRadius: 1, px: 1.5, py: 0.75, minWidth: 96, textAlign: 'center', flexShrink: 0 }}>
+                          {isPlan && a.matrixLetter && <Typography variant="caption" display="block" fontWeight={800}>{matrixCode(a.matrixLetter)} · {matrixLabel(a.matrixLetter)}</Typography>}
                           <Typography variant="caption" display="block" fontWeight={600}>{a.apptDate ? formatDate(a.apptDate) : ''}</Typography>
                           {t.mainLabel && <Typography variant="caption" display="block" sx={{ opacity: 0.9 }}>{t.mainLabel}</Typography>}
                           <Typography variant="body1" fontWeight={800} lineHeight={1.2}>{t.main || 'No time set'}</Typography>
@@ -1123,10 +1163,13 @@ export default function AppointmentPage() {
                             {isPlan && a.priority && a.priority !== 'medium' && ` · ${humanKey(a.priority)} priority`}
                           </Typography>
                           <Stack direction="row" spacing={2.5} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-                            {a.sale && <StaffName name={a.sale.name} userId={saleUserId(a)} size={40} sub="Sales" bold />}
+                            {a.sale && <StaffName name={a.sale.name} userId={saleUserId(a)} employeeId={isPlan ? a.employeeId : undefined} size={40} sub="Sales" bold />}
                             {a.closer && <StaffName name={a.closer.name} userId={a.closer.id} size={40} sub="Closer" bold />}
                             {a.createdBy && a.createdBy.id !== a.sale?.id && <StaffName name={a.createdBy.name} userId={a.createdBy.id} size={40} sub="Booked by" />}
                           </Stack>
+                          {isPlan && a.planCard && (
+                            <PlanCardInfo card={a.planCard} planId={a.id} agencyId={a.agency?.id} agencyName={a.agency?.name} />
+                          )}
                           <OverviewSection title="Plan" lines={sec.plan} empty="Nothing written on the plan" />
                           <OverviewSection
                             title={sec.reported ? `Report${sec.reportAt ? ` · written ${sec.reportAt}` : ''}` : 'Report'}
@@ -1246,6 +1289,14 @@ export default function AppointmentPage() {
                   );
                 })}
               </Stack>
+              {/* A visit plan is painted as the Agency Matrix paints it (owner, 2026-12-15). */}
+              <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap alignItems="center">
+                <Typography variant="caption" sx={{ mr: 0.5 }}>Visit plans, as on the Agency Matrix:</Typography>
+                {PLAN_MATRIX_TYPES.map((t) => (
+                  <Chip key={t} size="small" label={`${MATRIX_META[t].code} · ${MATRIX_META[t].label}`}
+                    sx={{ bgcolor: MATRIX_META[t].color, color: textOn(MATRIX_META[t].color), fontWeight: 600, fontSize: 11 }} />
+                ))}
+              </Stack>
             </Stack>
           </Paper>
 
@@ -1322,7 +1373,8 @@ export default function AppointmentPage() {
                           const hPx = Math.max(((eh - 7) * 2 + (em >= 30 ? 1 : 0) - ((sh - 7) * 2 + (sm >= 30 ? 1 : 0))) * SLOT_HEIGHT, SLOT_HEIGHT);
                           return (
                             <Box key={ev.id} onClick={() => openCalendarEvent(ev)}
-                              sx={{ position: 'absolute', top: topPx, left: 2, right: 2, height: hPx, bgcolor: ev.color, color: '#fff', borderRadius: 0.5, p: 0.5, fontSize: 11, fontWeight: 600, overflow: 'hidden', cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
+                              sx={{ position: 'absolute', top: topPx, left: 2, right: 2, height: hPx, bgcolor: ev.color, color: textOn(ev.color), borderRadius: 0.5, p: 0.5, fontSize: 11, fontWeight: 600, overflow: 'hidden', cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
+                              <Box component="span" sx={{ display: 'inline-flex', verticalAlign: 'middle', mr: 0.5 }}><SellerFace ev={ev} size={16} /></Box>
                               {ev.startTime} {ev.title}
                             </Box>
                           );
@@ -1366,8 +1418,11 @@ export default function AppointmentPage() {
                       const hPx = Math.max(((eh - 7) * 2 + (em >= 30 ? 1 : 0) - ((sh - 7) * 2 + (sm >= 30 ? 1 : 0))) * SLOT_HEIGHT, SLOT_HEIGHT);
                       return (
                         <Box key={ev.id} onClick={() => openCalendarEvent(ev)}
-                          sx={{ position: 'absolute', top: topPx, left: 4, right: 4, height: hPx, bgcolor: ev.color, color: '#fff', borderRadius: 0.5, p: 1, cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
-                          <Typography variant="body2" fontWeight={700}>{ev.title}</Typography>
+                          sx={{ position: 'absolute', top: topPx, left: 4, right: 4, height: hPx, bgcolor: ev.color, color: textOn(ev.color), borderRadius: 0.5, p: 1, cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
+                          <Stack direction="row" spacing={0.75} alignItems="center">
+                            <SellerFace ev={ev} size={20} />
+                            <Typography variant="body2" fontWeight={700}>{ev.title}</Typography>
+                          </Stack>
                           <Typography variant="caption">{ev.startTime}–{ev.endTime}{ev.meetingRoom && ` · ${ev.meetingRoom}`}</Typography>
                         </Box>
                       );
@@ -1488,7 +1543,7 @@ export default function AppointmentPage() {
                         </Typography>
                         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mt={0.75}>
                           <Chip label={categoryLabel(a)}
-                            size="small" sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', fontWeight: 600 }} />
+                            size="small" sx={{ bgcolor: rowColor(a), color: textOn(rowColor(a)), fontWeight: 600 }} />
                           {a.meetingRoom && <Typography variant="caption" color="text.secondary">🚪 {a.meetingRoom}</Typography>}
                           {a.sale?.name && <Typography variant="caption" color="text.secondary"><StaffName name={a.sale.name} userId={saleUserId(a)} inline variant="caption" size={18} /></Typography>}
                         </Stack>
@@ -1518,7 +1573,7 @@ export default function AppointmentPage() {
                         </TableCell>
                         <TableCell>
                           <Chip label={categoryLabel(a)}
-                            size="small" sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', fontWeight: 600 }} />
+                            size="small" sx={{ bgcolor: rowColor(a), color: textOn(rowColor(a)), fontWeight: 600 }} />
                         </TableCell>
                         <TableCell><RowStatus a={a} /></TableCell>
                         <TableCell><Tooltip title="Report"><IconButton size="small" aria-label={`Open ${a.apptNo}`}><Assignment /></IconButton></Tooltip></TableCell>
@@ -1564,48 +1619,9 @@ export default function AppointmentPage() {
         <DialogActions><Button onClick={() => setLocDlgOpen(false)}>Close</Button></DialogActions>
       </Dialog>
 
-      {/* ── OFFICE VISIT DETAIL (Walk-in / customer visits office) ── */}
-      <Dialog open={!!ovDetail} maxWidth="sm" fullWidth onClose={() => setOvDetail(null)}>
-        {ovDetail && (
-          <>
-            <DialogTitle sx={{ pr: 6 }}>
-              {purposeEmoji(ovDetail.purpose)} {ovDetail.customerName}
-              <Chip size="small" label={purposeLabel(ovDetail.purpose)} sx={{ ml: 1 }} variant="outlined" />
-              <IconButton aria-label="Close" onClick={() => setOvDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
-            </DialogTitle>
-            <DialogContent dividers>
-              <Stack spacing={1}>
-                <Typography variant="body2" color="text.secondary">{ovDetail.visitNo} · {formatDateTime(ovDetail.visitAt)}</Typography>
-                {ovDetail.agencyName && <Typography variant="body2">🏢 {ovDetail.agencyName}</Typography>}
-                {ovDetail.saleName && <Typography variant="body2">Sales: <StaffName name={ovDetail.saleName} userId={ovDetail.saleId} inline /></Typography>}
-                {ovDetail.customerPhone && <Typography variant="body2">📞 {ovDetail.customerPhone}</Typography>}
-                {ovDetail.note && <Typography variant="body2">📝 {ovDetail.note}</Typography>}
-                {ovDetail.result && <Typography variant="body2">✅ Result: {ovDetail.result}</Typography>}
-                {ovDetail.nextAction && <Typography variant="body2">➡️ Next appointment: {ovDetail.nextAction}</Typography>}
-                <Typography variant="body2" color="text.secondary">Recorded by: {ovDetail.createdByName ? <StaffName name={ovDetail.createdByName} userId={ovDetail.createdById} inline size={20} /> : '-'} · {ovDetail.status === 'completed' ? 'Completed' : 'Checked In'}</Typography>
-                {ovDetail.photos?.length > 0 && (
-                  <>
-                    <Divider sx={{ my: 1 }} />
-                    <Typography variant="subtitle2">📷 Photos ({ovDetail.photos.length})</Typography>
-                    <Grid container spacing={1}>
-                      {ovDetail.photos.map((ph, i) => (
-                        <Grid item xs={6} sm={4} key={i}>
-                          <Box component="a" href={ph.url} target="_blank" rel="noreferrer"
-                            sx={{ display: 'block', position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
-                            <Box component="img" src={ph.url} alt={ph.name}
-                              sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
-                          </Box>
-                        </Grid>
-                      ))}
-                    </Grid>
-                  </>
-                )}
-              </Stack>
-            </DialogContent>
-            <DialogActions><Button onClick={() => setOvDetail(null)}>Close</Button></DialogActions>
-          </>
-        )}
-      </Dialog>
+      {/* ── OFFICE VISIT (Walk-in / customer visits office) - open, update, @mention, task, move (2026-12-15) ── */}
+      <CalendarOfficeVisitDialog visit={ovDetail} from={ovOpenedFrom} onClose={() => setOvDetail(null)}
+        onChanged={() => { fetchEvents(); fetchDashboard(); }} />
 
       {/* ── PLAN QUICK-EDIT (site-visit plan clicked in calendar) ── */}
       {planEditId && (
@@ -1892,7 +1908,17 @@ export default function AppointmentPage() {
                       ) : (
                         <Typography variant="caption" color="text.secondary">{ev.startTime} • {ev.title}{ev.photoCount ? ` • 📷 ${ev.photoCount}` : ''}</Typography>
                       )}
-                      {ev.saleName && <Typography variant="caption" display="block" color="text.secondary"><StaffName name={ev.saleName} userId={ev.saleId} inline variant="caption" size={18} /></Typography>}
+                      {ev.saleName && <Typography variant="caption" display="block" color="text.secondary"><StaffName name={ev.saleName} userId={ev.saleId} employeeId={ev.employeeId} inline variant="caption" size={18} /></Typography>}
+                      {ev.sourceType === 'site_visit' && (
+                        <>
+                          {ev.matrixLetter && (
+                            <Chip size="small" label={`${matrixCode(ev.matrixLetter)} · ${matrixLabel(ev.matrixLetter)}`}
+                              sx={{ mt: 0.5, height: 20, fontSize: 11, fontWeight: 600, bgcolor: ev.color, color: textOn(ev.color) }} />
+                          )}
+                          <PlanCardInfo card={dayCards.cards[ev.id]} loading={dayCards.loading} planId={ev.id}
+                            agencyId={ev.agencyId} agencyName={ev.agencyName} />
+                        </>
+                      )}
                     </Box>
                     <Button
                       size="small"
@@ -1964,6 +1990,8 @@ function PlanQuickEditDialog({ planId, onClose, onSaved }: { planId: string; onC
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  // the plan's card (owner, 2026-12-15): read for this one plan when its dialog opens
+  const card = usePlanCards([planId]);
 
   useEffect(() => {
     api.get(`/visits/plans/${planId}`).then((r) => {
@@ -1986,7 +2014,7 @@ function PlanQuickEditDialog({ planId, onClose, onSaved }: { planId: string; onC
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>Edit plan{plan?.agency?.name ? ` — ${plan.agency.name}` : ''}</DialogTitle>
       <DialogContent dividers>
         {!plan && !err && <Typography variant="body2" color="text.secondary">Loading…</Typography>}
@@ -1995,6 +2023,8 @@ function PlanQuickEditDialog({ planId, onClose, onSaved }: { planId: string; onC
             <Typography variant="caption" color="text.secondary">
               {plan.planDate ? formatDate(plan.planDate) : ''}{plan.note ? ` · ${plan.note}` : ''}
             </Typography>
+            <PlanCardInfo card={card.cards[planId]} loading={card.loading} planId={planId}
+              agencyId={plan.agencyId ?? plan.agency?.id} agencyName={plan.agency?.name} />
             <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} fullWidth>
               {PLAN_STATUSES.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
             </TextField>

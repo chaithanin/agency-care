@@ -1,4 +1,5 @@
 import { AppointmentController } from '../../src/appointment/appointment.controller';
+import { ACTIVITY_META } from '../../src/agency-matrix/matrix-letters.rules';
 import {
   NEXT_PLAN_STATUS_COLOR, nextPlanColor, nextPlanOnCalendar,
 } from '../../src/office-visit/next-plan.rules';
@@ -214,17 +215,18 @@ describe('the parts that would have failed quietly', () => {
 describe('the colour cannot be mistaken for another source', () => {
   it('no next-plan colour is one the other four sources already use', () => {
     // The calendar reads by colour before it reads by text. These are the literals in
-    // appointment.controller.ts: office-visit purposes, site-visit green, task priorities and the
-    // appointment palette.
+    // appointment.controller.ts: office-visit purposes, task priorities and the appointment palette -
+    // and, since 2026-12-15, a visit plan in its Agency Matrix colour (P, C, V, U, B, O ...), which
+    // replaced the one site-visit green (#16A34A) this list used to hold.
     const taken = new Set([
       '#0EA5E9', '#2563EB', '#059669', '#7C3AED', '#D97706', '#64748B', // office visit purposes
-      '#16A34A', // site visit
+      ...Object.values(ACTIVITY_META).map((m) => m.color), // site visits, and old-form V / C / B
       '#DC2626', '#EA580C', '#0284C7', // task priorities
       '#7030A0', '#E91E63', '#0F766E', '#0369A1', '#B45309', '#9333EA', '#BE123C', // appointments
     ]);
     for (const c of Object.values(NEXT_PLAN_STATUS_COLOR)) expect(taken.has(c)).toBe(false);
     // Control: the set really does hold colours, so the loop is not comparing against nothing.
-    expect(taken.has('#16A34A')).toBe(true);
+    expect(taken.has(ACTIVITY_META.visit.color)).toBe(true);
   });
 
   it('every status has its own colour and an unknown one still gets a colour', () => {
