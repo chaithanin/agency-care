@@ -11,6 +11,7 @@ import { OFF_AT_DEPLOY_2026_09, OFF_AT_DEPLOY_MARKER, seedRows } from '../notifi
 import { CRON_LEASE_TABLE, useCronLockDb } from '../common/cron-lock';
 import { runCallAgencyBackfill } from '../calling/agency-phone-index';
 import { runHoldingExpiryBangkokFix } from '../holding/holding-expiry-fixup';
+import { applyMaterialsInventoryMigrations } from '../inventory/materials-inventory.migrations';
 
 /** The pool, in one place so a test can read it without a database. */
 export const POOL_SIZE = 3;
@@ -3300,6 +3301,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // after the documents table: the tags hang off it
     await this.ensureDocumentTags();
     await this.ensureTargetList();
+    await applyMaterialsInventoryMigrations(this).catch((e) => this.logger.warn(`materials-inventory: ${(e as Error).message}`));
   }
 
   /**

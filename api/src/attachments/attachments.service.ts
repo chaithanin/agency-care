@@ -24,6 +24,8 @@ import { mayManageRecords } from '../common/mgmt-records-access';
 import { AuditService } from '../audit/audit.service';
 import { auditQuietly } from '../audit/audit-changes';
 import { PRIVATE_TASK_SELECT, maySeeTask, taskViewer } from '../task/task-private.rules';
+// Materials inventory photos: the inventory's own rule, asked rather than copied.
+import { DAMAGE_REF_TYPE, MATERIALS_FILE_KINDS, type MaterialsFileKind, materialsFileRefusal } from '../inventory/materials-inventory.rules';
 
 /** Record kinds whose own service decides who counts as management; see `assertRecordAccess`. */
 // `approval_request` (2026-11-18): a request is between its requester, its approver and the people
@@ -41,7 +43,7 @@ const MGMT_RECORD_ENTITIES: readonly string[] = ['company_document', 'meeting'];
  * entityId = the record - so the page's and the record's History show it. Other kinds keep the
  * generic `attachment` row on removal only, as before.
  */
-export const FILES_IN_RECORD_HISTORY: readonly string[] = ['company_document', 'meeting'];
+export const FILES_IN_RECORD_HISTORY: readonly string[] = ['company_document', 'meeting', 'posm_item', 'inventory_asset'];
 /** The kinds whose files may be copied to other records of the same kind (see `copyTo`). */
 export const COPYABLE: readonly string[] = ['visit_plan'];
 /** One "Create Visit Plans" request makes at most 300 plans (plan-spread.rules MAX_SPREAD_AGENCIES). */
@@ -124,6 +126,11 @@ export class AttachmentsService {
     // own rule for everybody else, so for them the shortcut is skipped and the rule below decides.
     // Before this a closer could read and attach files on any advertising or material request,
     // while the request itself answered them "not found".
+    // The materials inventory's photos are decided by the inventory's roles before that shortcut:
+    // a closer keeps the media list (item photos) but does not keep stock (asset and damage photos).
+    if ((MATERIALS_FILE_KINDS as readonly string[]).includes(entity)) {
+      return this.assertMaterialsAccess(actor, entity as MaterialsFileKind, entityId, mode);
+    }
     if (isAttachManager(actor.role) && !SELF_GOVERNED.includes(entity)) {
       // ... except a task kept private from this manager: its files are as private as it is
       if (entity === 'task') await this.assertTaskSeen(actor, entityId);
@@ -291,6 +298,28 @@ export class AttachmentsService {
     // agency_promotion, promotion_template and notification_template are management records: they
     // belong to nobody in particular, so there is no owner rule to fall back on.
     throw new ForbiddenException('Only a manager can work with files on this record');
+  }
+
+  /**
+   * An item of the media list, an asset, or a damage write-off (the ledger row marked `inv_damage`).
+   * The record must exist; reading follows stock (everybody signed in), changing follows the
+   * record's own keepers. The roles are the permanent ones, as the Inventory page decides them.
+   */
+  private async assertMaterialsAccess(actor: AttachActor, kind: MaterialsFileKind, entityId: string, mode: 'read' | 'write') {
+    const found = kind === 'posm_item'
+      ? await this.db.posmItem.findUnique({ where: { id: entityId }, select: { id: true } })
+      : kind === 'inventory_asset'
+      ? await this.db.invAsset.findUnique({ where: { id: entityId }, select: { id: true } })
+      : await this.db.stockTransaction.findFirst({ where: { id: entityId, refType: DAMAGE_REF_TYPE }, select: { id: true } });
+    if (!found) throw new NotFoundException(kind === 'posm_item' ? 'Item not found' : kind === 'inventory_asset' ? 'Asset not found' : 'Damage record not found');
+    if (mode === 'read') return;
+    if (!actor.userId) throw new ForbiddenException('Sign in again to work with files');
+    // Agency Support is a POSITION, not a role, and it keeps the stock - as on material requests above.
+    const employee = actor.employeeId
+      ? await this.db.employee.findUnique({ where: { id: actor.employeeId }, select: { position: true } }).catch(() => null)
+      : null;
+    const refusal = materialsFileRefusal(kind, mode, { userId: actor.userId, role: actor.permanentRole ?? actor.role ?? undefined, position: employee?.position });
+    if (refusal) throw new ForbiddenException(refusal);
   }
 
   /**
