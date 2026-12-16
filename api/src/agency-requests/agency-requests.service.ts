@@ -19,8 +19,9 @@ import {
   APPROVAL_STAGES, CLOSED_STAGES, MAX_QUERY, NOT_SENT, REQUEST_KINDS,
   type ActivityEntry, type Answer, type PersonRef, type RequestKind, type RequestRecord, type RequestRow, type StatusFilter, type Viewer,
   adStepText, approvalStepText, approvalSteps, compareRows, inRange, inSight, isOpenStage, likePattern, matchesQuery, materialStepText,
-  mergeActivity, rowKey, stageMatches, toRow,
+  mergeActivity, rowKey, stageMatches, toRow, withAgencyContact,
 } from './agency-requests.rules';
+import { agencyContactDefault } from './agency-request-types.rules';
 
 /** The help requests this page lists: General Request Support (help-request.service.ts HELP_CATEGORIES). */
 const SUPPORT_CATEGORY = 'general_support';
@@ -122,19 +123,21 @@ export class AgencyRequestsService {
     const now = new Date();
 
     const settled = await Promise.allSettled(kinds.map((k) => this.load(k, viewer, { status, range })));
-    const records: RequestRecord[] = [];
+    const loaded: RequestRecord[] = [];
     const capped: RequestKind[] = [];
     const failed: { kind: RequestKind; error: string }[] = [];
     settled.forEach((s, i) => {
       if (s.status === 'fulfilled') {
         // the rule and the filter, row by row, whatever the database let through
-        records.push(...s.value.rows.filter((r) => inSight(r, viewer) && stageMatches(r.kind, r.stage, status)));
+        loaded.push(...s.value.rows.filter((r) => inSight(r, viewer) && stageMatches(r.kind, r.stage, status)));
         if (s.value.capped) capped.push(kinds[i]);
       } else {
         this.logger.warn(`agency requests: ${kinds[i]} not loaded - ${(s.reason as Error)?.message ?? s.reason}`);
         failed.push({ kind: kinds[i], error: 'Could not be loaded' });
       }
     });
+    // who to contact, before the search, so a contact's name finds its requests (2026-12-15)
+    const records = await this.withContacts(loaded, viewer);
 
     let rows: RequestRow[];
     if (q) {
@@ -194,6 +197,39 @@ export class AgencyRequestsService {
     if (!uniq.length) return new Map<string, { name: string; code: string | null }>();
     const rows = await this.prisma.agency.findMany({ where: { id: { in: uniq } }, select: { id: true, name: true, code: true } }).catch(() => []);
     return new Map(rows.map((a) => [a.id, { name: a.name, code: a.code }]));
+  }
+
+  /**
+   * Each row's contact: the one kept on the request, else the agency's own - for somebody who may
+   * see that agency (agency-requests.rules.ts `withAgencyContact`). Never fails the list.
+   */
+  private async withContacts(records: RequestRecord[], viewer: Seer): Promise<RequestRecord[]> {
+    const wanted = [...new Set(records
+      .filter((r) => !r.contactName && !r.contactPhone && r.agencyId && (viewer.all || viewer.agencyIds.has(r.agencyId)))
+      .map((r) => r.agencyId as string))];
+    const rows = wanted.length
+      ? await this.prisma.agency.findMany({
+        where: { id: { in: wanted } }, select: { id: true, contactName: true, managerName: true, ownerName: true, phone: true },
+      }).catch((e) => {
+        this.logger.warn(`agency contacts not read: ${(e as Error).message}`);
+        return [];
+      })
+      : [];
+    const contactOf = new Map(rows.map((a) => [a.id, agencyContactDefault(a)]));
+    return records.map((r) => withAgencyContact(r, r.agencyId ? contactOf.get(r.agencyId) : null, viewer));
+  }
+
+  /** The names of these request types (2026-12-15). Never fails the list: a missing name reads as no type. */
+  private async typeNames(ids: (string | null | undefined)[]): Promise<Map<string, string>> {
+    const uniq = [...new Set(ids.filter((x): x is string => !!x))];
+    if (!uniq.length) return new Map();
+    try {
+      const rows = await this.prisma.agencyRequestType.findMany({ where: { id: { in: uniq } }, select: { id: true, name: true } });
+      return new Map(rows.map((t) => [t.id, t.name]));
+    } catch (e) {
+      this.logger.warn(`request type names not read: ${(e as Error).message}`);
+      return new Map();
+    }
   }
 
   /** The people holding each request's Management task: who it waits on now. */
@@ -276,6 +312,7 @@ export class AgencyRequestsService {
           canOpen: viewer.all || r.createdById === viewer.userId,
           searchText: [r.campaignType, r.objective, r.rejectReason, ...steps.flatMap((s) => [s.byName, s.note])].filter(Boolean).join('\n'),
           historyIds: [r.id],
+          details: r.objective ?? null,
         };
       }),
     };
@@ -343,6 +380,7 @@ export class AgencyRequestsService {
           searchText: [r.purpose, r.note, r.deliverTo, r.rejectReason, r.receivedBy, ...items.map((i) => i.code),
             ...steps.flatMap((s) => [s.byName, s.note])].filter(Boolean).join('\n'),
           historyIds: [r.id],
+          details: [r.purpose, r.note].filter(Boolean).join(' · ') || null,
         };
       }),
     };
@@ -365,12 +403,13 @@ export class AgencyRequestsService {
     const rows = await this.prisma.helpRequest.findMany({ where: { AND: and }, orderBy: { createdAt: 'desc' }, take: KIND_CAP });
     if (!rows.length) return { rows: [], capped: false };
     const teamIds = [...new Set(rows.map((r) => r.recipientTeamId).filter((x): x is string => !!x))];
-    const [names, ags, teams] = await Promise.all([
+    const [names, ags, teams, typeName] = await Promise.all([
       this.userNames(rows.flatMap((r) => [r.requesterId, r.recipientUserId, r.acceptedById])),
       this.agencies(rows.map((r) => r.agencyId)),
       teamIds.length
         ? this.prisma.team.findMany({ where: { id: { in: teamIds } }, select: { id: true, name: true } }).catch(() => [])
         : Promise.resolve([] as { id: string; name: string }[]),
+      this.typeNames(rows.map((r) => r.requestTypeId)),
     ]);
     const teamName = new Map(teams.map((t) => [t.id, t.name]));
     return {
@@ -404,6 +443,12 @@ export class AgencyRequestsService {
           canOpen: viewer.helpHandler || r.requesterId === viewer.userId,
           searchText: [r.description, r.rejectReason].filter(Boolean).join('\n'),
           historyIds: [r.id],
+          // its type, details and contact (2026-12-15); a request made before has none of them
+          typeId: r.requestTypeId ?? null,
+          typeName: r.requestTypeId ? typeName.get(r.requestTypeId) ?? null : null,
+          details: r.description ?? null,
+          contactName: r.contactName ?? null,
+          contactPhone: r.contactPhone ?? null,
         };
       }),
     };
@@ -466,6 +511,7 @@ export class AgencyRequestsService {
             || t.assignedToId === viewer.employeeId || t.assigneeIds.includes(viewer.employeeId)))),
           searchText: [first.description, ...g.tasks.map((t) => t.reason)].filter(Boolean).join('\n'),
           historyIds: g.tasks.map((t) => t.id),
+          details: first.description ?? null,
         };
       }),
     };
@@ -611,8 +657,9 @@ export class AgencyRequestsService {
     // not found rather than forbidden: a guessed id should not learn that it exists
     if (!record || !(inSight(record, viewer) || record.canOpen)) throw new NotFoundException('Request not found');
     const entries = await this.timeline(record);
+    const [withContact] = await this.withContacts([record], viewer);
     return {
-      request: toRow(record, new Date()),
+      request: toRow(withContact, new Date()),
       entries: entries.map((e) => ({ ...e, at: e.at ? e.at.toISOString() : null })),
     };
   }

@@ -544,7 +544,11 @@ export class VisitService {
       where,
       orderBy: [{ planDate: 'asc' }, { createdAt: 'asc' }],
       include: {
-        agency: { select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, zone: true } },
+        // the chat channels too (owner, 2026-12-15): the list's Chat column links the LINE group, WhatsApp and WeChat
+        agency: { select: {
+          id: true, code: true, name: true, phone: true, latitude: true, longitude: true, zone: true,
+          groupChatLink: true, lineOa: true, lineId: true, whatsapp: true, wechat: true,
+        } },
         employee: { select: { id: true, code: true, name: true } },
         // Who else was there (owner, 2026-10-05) — the list a visit appears in two reports because of.
         attendees: { select: { employeeId: true, role: true, employee: { select: { id: true, name: true, code: true } } } },

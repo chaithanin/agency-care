@@ -1,4 +1,4 @@
-import type { AgeLevel, StatusFilter, UnifiedKind, UnifiedRequest, Urgency } from '../api/agencyRequests';
+import type { AgeLevel, RequestType, StatusFilter, UnifiedKind, UnifiedRequest, Urgency } from '../api/agencyRequests';
 import type { ChipColor } from './status';
 import { statusColor } from './status';
 
@@ -118,6 +118,12 @@ export interface SupportListRow {
   overdue?: boolean;
   attachments?: unknown[] | null;
   createdAt: string;
+  /** Details, a type a manager added, and who to contact (2026-12-15). */
+  description?: string | null;
+  requestTypeId?: string | null;
+  requestTypeName?: string | null;
+  contactName?: string | null;
+  contactPhone?: string | null;
 }
 
 const SUPPORT_STATUS_LABEL: Record<string, string> = {
@@ -197,6 +203,66 @@ export function listLine(rows: Pick<UnifiedRequest, 'open' | 'ageLevel'>[], capp
   if (capped.length) parts.push(`showing the newest of ${capped.map((k) => UNIFIED_KIND_LABEL[k].toLowerCase()).join(', ')}`);
   return parts.join(' · ');
 }
+
+// ─── types, contact, opened (owner, 2026-12-15) ──────────────────────────────
+//
+// "More categories; the opened date; urgent / normal; custom types; details; the contact person
+// and phone." The five kinds stay as they are; a General Request Support request may carry a type a
+// manager added, and that type is what its row is called.
+
+/** What a row is called in the Type column: its own type, else its kind. */
+export function requestTypeLabel(r: Pick<UnifiedRequest, 'kind' | 'typeName'>): string {
+  return r.typeName?.trim() || UNIFIED_KIND_LABEL[r.kind];
+}
+
+/** "Khun Somchai · 081 234 5678" - empty when there is neither. */
+export function contactText(c: { contactName?: string | null; contactPhone?: string | null }): string {
+  return [c.contactName, c.contactPhone].map((x) => (x ?? '').trim()).filter(Boolean).join(' · ');
+}
+
+/** A phone as a `tel:` link: its digits and a leading +. Null when there is no digit to call. */
+export function telHref(phone: string | null | undefined): string | null {
+  const raw = String(phone ?? '').trim();
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return null;
+  return `tel:${raw.startsWith('+') ? '+' : ''}${digits}`;
+}
+
+/**
+ * Who to contact at an agency, from its record: the main contact, else its manager, else its owner;
+ * and its phone. What the request form starts from. The same rule as the server's
+ * `agencyContactDefault` (api/src/agency-requests/agency-request-types.rules.ts).
+ */
+export function agencyContactDefault(a: { contactName?: string | null; managerName?: string | null; ownerName?: string | null; phone?: string | null } | null | undefined) {
+  const pick = (...v: (string | null | undefined)[]) => v.map((x) => (x ?? '').trim()).find(Boolean) || '';
+  return { name: pick(a?.contactName, a?.managerName, a?.ownerName), phone: pick(a?.phone) };
+}
+
+/**
+ * The Type filter of the All list: every kind, then every type a manager added that is in use or
+ * named on a row loaded. `''` is everything; `kind:x` one kind (its typed requests included);
+ * `type:id` one type.
+ */
+export function typeFilterOptions(rows: Pick<UnifiedRequest, 'typeId' | 'typeName'>[], types: Pick<RequestType, 'id' | 'name' | 'active'>[] = []) {
+  const kinds = (Object.keys(UNIFIED_KIND_LABEL) as UnifiedKind[]).map((k) => ({ value: `kind:${k}`, label: UNIFIED_KIND_LABEL[k] }));
+  const named = new Map<string, string>();
+  for (const t of types) if (t.active) named.set(t.id, t.name);
+  for (const r of rows) if (r.typeId && r.typeName && !named.has(r.typeId)) named.set(r.typeId, r.typeName);
+  const custom = [...named].map(([id, name]) => ({ value: `type:${id}`, label: name }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }));
+  return [{ value: '', label: 'All types' }, ...kinds, ...custom];
+}
+
+export function matchesTypeFilter(r: Pick<UnifiedRequest, 'kind' | 'typeId'>, filter: string): boolean {
+  if (!filter) return true;
+  if (filter.startsWith('kind:')) return r.kind === filter.slice(5);
+  if (filter.startsWith('type:')) return r.typeId === filter.slice(5);
+  return true;
+}
+
+/** The types the request form offers: the ones in use, by name. */
+export const activeTypes = <T extends Pick<RequestType, 'active' | 'name'>>(types: T[]) =>
+  types.filter((t) => t.active).sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 
 // ─── the material request form ────────────────────────────────────────────────
 

@@ -7,7 +7,7 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import { errMsg } from '../../api/client';
 import { agencyRequestsApi, type RequestActivity, type UnifiedKind, type UnifiedRequest } from '../../api/agencyRequests';
-import { UNIFIED_KIND_LABEL, stageColor, workPathFor } from '../../utils/agencyRequests';
+import { UNIFIED_KIND_LABEL, contactText, stageColor, telHref, workPathFor } from '../../utils/agencyRequests';
 import { agoText, bangkokDateTime } from '../../utils/activityHistory';
 import LoadError from '../LoadError';
 import StaffName from '../StaffName';
@@ -29,8 +29,12 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Who asked, who must answer, how long, how urgent. */
+/**
+ * Who asked, who must answer, how long, how urgent - and (2026-12-15) when it was opened, who to
+ * contact about it and what the requester wrote.
+ */
 export function RequestFacts({ r }: { r: UnifiedRequest }) {
+  const phone = r.contactPhone ? telHref(r.contactPhone) : null;
   return (
     <Grid container spacing={1.25}>
       <Fact label="Asked by"><AskedByCell person={r.askedBy} /></Fact>
@@ -42,6 +46,21 @@ export function RequestFacts({ r }: { r: UnifiedRequest }) {
           {r.urgency && <Typography variant="caption" color="text.secondary" sx={{ minWidth: 0 }}>{r.urgencyWhy}</Typography>}
         </Stack>
       </Fact>
+      <Fact label="Opened"><Typography variant="body2">{bangkokDateTime(r.createdAt)}</Typography></Fact>
+      {contactText(r) && (
+        <Fact label={r.contactFrom === 'agency' ? 'Contact (from the agency record)' : 'Contact'}>
+          <Typography variant="body2" sx={{ wordBreak: 'break-word' }}>
+            {r.contactName}{r.contactName && r.contactPhone ? ' · ' : ''}
+            {r.contactPhone && (phone ? <a href={phone}>{r.contactPhone}</a> : r.contactPhone)}
+          </Typography>
+        </Fact>
+      )}
+      {r.details && (
+        <Grid item xs={12}>
+          <Typography variant="caption" color="text.secondary" display="block">Details</Typography>
+          <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{r.details}</Typography>
+        </Grid>
+      )}
     </Grid>
   );
 }
@@ -136,6 +155,7 @@ export function RequestActivityDrawer({ target, onClose, actions }: {
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
             {target && <Chip size="small" variant="outlined" label={UNIFIED_KIND_LABEL[target.kind]} />}
+            {r?.typeName && <Chip size="small" variant="outlined" color="primary" label={r.typeName} />}
             {r && <Chip size="small" color={stageColor(r)} label={r.stageLabel} />}
             {r?.historyMatch && <Chip size="small" variant="outlined" color="info" label="Found in its history" />}
           </Stack>
