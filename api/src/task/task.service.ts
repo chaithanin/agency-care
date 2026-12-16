@@ -43,6 +43,7 @@ import {
 } from './task-private.rules';
 import { departmentForNewTask } from './task-department.rules';
 import { needsFollowUpWhen, taskWhenProblem } from './task-due.rules';
+import { SALES_SELF_ONLY, assignsOthersAsSales } from './task-people.rules';
 
 /** May this person see this task? The list's rule, for one task — it lives in task-sight.ts. */
 export { canSeeTask } from './task-sight';
@@ -167,15 +168,15 @@ export class TaskService {
     const callerEmp = await this.callerEmployee(user.id);
     const assignedToId = dto.assignedToId ?? callerEmp.id;
 
-    // closer/sales can only assign to self or their team members
-    if (user.activeRole === 'sales' && assignedToId !== callerEmp.id) {
-      throw new ForbiddenException('Sales can only create tasks for themselves');
+    // closer/sales can only assign to self or their team members - the rule is task-people.rules.ts
+    if (assignsOthersAsSales(user, callerEmp.id, [assignedToId])) {
+      throw new ForbiddenException(SALES_SELF_ONLY);
     }
 
     // งานชิ้นเดียวหลายคนรับผิดชอบร่วมกัน — assignedToId คือเจ้าของหลัก, assigneeIds รวมทุกคน (มีเจ้าของหลักด้วยเสมอ)
     const assigneeIds = [...new Set([assignedToId, ...(dto.assigneeIds ?? [])])];
-    if (user.activeRole === 'sales' && assigneeIds.some((id) => id !== callerEmp.id)) {
-      throw new ForbiddenException('Sales can only create tasks for themselves');
+    if (assignsOthersAsSales(user, callerEmp.id, assigneeIds)) {
+      throw new ForbiddenException(SALES_SELF_ONLY);
     }
 
     const baseData = {
@@ -700,6 +701,12 @@ export class TaskService {
     // Workflow auto-chain: completing a workflow step spawns the next step's task
     if (nextStatus === 'done' && task.workflowInstanceId != null && task.workflowStep != null) {
       this.workflow.advanceOnTaskDone(task.workflowInstanceId, task.workflowStep).catch(() => {});
+    }
+    // A main task counts a cancelled sub-task as finished (workflow/workflow-subtasks.rules.ts). A
+    // workflow run step by step is left as it was: settleSubtasks does nothing for it.
+    if (nextStatus === 'cancelled' && task.workflowInstanceId != null) {
+      const instanceId = task.workflowInstanceId;
+      Promise.resolve().then(() => this.workflow.settleSubtasks(instanceId)).catch(() => {});
     }
     return updated;
   }

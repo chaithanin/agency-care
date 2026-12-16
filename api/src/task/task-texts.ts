@@ -14,6 +14,8 @@ export const TASK_TEXT = {
   visitFollowUp: 'Follow up within 3 days of the visit',
   noVisit45Days: 'No visit to this agency for more than 45 days. Schedule one this week.',
   workflowStep: (instanceName: string, step: number) => `Workflow: ${instanceName} - step ${step}`,
+  /** A main task's sub-task (workflow/workflow-subtasks.rules.ts). */
+  workflowSubtask: (mainTitle: string, n: number, total: number) => `Main task: ${mainTitle} - sub-task ${n} of ${total}`,
 } as const;
 
 /**
