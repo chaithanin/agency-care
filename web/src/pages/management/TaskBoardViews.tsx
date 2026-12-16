@@ -100,7 +100,7 @@ export function PipelineView({ base, params, reload, picked, onPick, empty, quer
   return (
     <Box aria-busy={busy} sx={paler(busy)}>
       <TaskPeople people={data.people} picked={picked} onPick={onPick} />
-      {data.total === 0 ? empty : <TaskPipeline columns={data.columns} query={query} focus={data.focus ?? picked} onMore={each < 200 ? () => setEach((n) => Math.min(200, n + 40)) : undefined} />}
+      {data.total === 0 ? empty : <TaskPipeline columns={data.columns} query={query} focus={data.focus ?? picked} onChanged={retry} onMore={each < 200 ? () => setEach((n) => Math.min(200, n + 40)) : undefined} />}
     </Box>
   );
 }

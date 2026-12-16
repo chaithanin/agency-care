@@ -51,7 +51,7 @@ export class CustomerLeadController {
 
     // The owner filter only narrows now: the sight is applied on top of it, so it cannot widen a
     // seller's view the way it could when 'me' was the only fence.
-    return this.svc.list({ ...q, scope, employeeId, teamId, sight, segment: q.segment as Segment });
+    return this.svc.list({ ...q, scope, employeeId, teamId, sight, viewerId: req.user.id, segment: q.segment as Segment });
   }
 
   // distinct filter option values (Type/Source/Group/Classification/Owner/Tags)

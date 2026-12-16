@@ -6,12 +6,14 @@ import {
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import PersonAddAlt1RoundedIcon from '@mui/icons-material/PersonAddAlt1Rounded';
 import PersonRemoveRoundedIcon from '@mui/icons-material/PersonRemoveRounded';
+import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import { api, errMsg } from '../api/client';
 import PersonChip from './PersonChip';
 import LoadError from './LoadError';
 import SearchField, { NoMatchRow, useTextFilter } from './SearchField';
 import { confirmAction } from './confirm';
 import { toast } from './toast';
+import TargetHistoryDialog from './manager/TargetHistory';
 
 /**
  * Monthly targets for a team and for each seller (owner, 2026-12-05: "option to add target for sales
@@ -85,6 +87,7 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
   const [others, setOthers] = useState<Other[]>([]);
   const [toAdd, setToAdd] = useState<Other | null>(null);
   const [listing, setListing] = useState(''); // the person whose place on the list is being saved
+  const [history, setHistory] = useState<{ id: string; name: string } | null>(null); // whose past months are open (2026-12-15, #5)
 
   const fields = useCallback((r: TargetRow) => [r.name, r.seller?.code, r.seller?.position, r.seller?.team], []);
   const search = useTextFilter<TargetRow>(fields);
@@ -304,6 +307,7 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
                     </TableCell>
                     <TableCell>Seller</TableCell>
                     {FIELDS.map((f) => <TableCell key={f.key} align="right">{f.label}</TableCell>)}
+                    <TableCell align="right">History</TableCell>
                     <TableCell align="right">Remove</TableCell>
                   </TableRow>
                 </TableHead>
@@ -326,6 +330,14 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
                       </TableCell>
                       {FIELDS.map((f) => <TableCell key={f.key} align="right">{box(s, f, 'No target')}</TableCell>)}
                       <TableCell align="right" padding="checkbox">
+                        {/* their targets and results month by month; reading it keeps what was typed here */}
+                        <Tooltip title={`Target history of ${s.name}`}>
+                          <IconButton aria-label={`Target history of ${s.name}`} onClick={() => setHistory({ id: s.id, name: s.name })}>
+                            <HistoryRoundedIcon />
+                          </IconButton>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell align="right" padding="checkbox">
                         <Tooltip title={changed.length ? 'Save or undo the numbers you typed first' : `Take ${s.name} off the target list`}>
                           <span>
                             <IconButton aria-label={`Take ${s.name} off the target list`} disabled={saving || !!listing || !!changed.length}
@@ -338,9 +350,9 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
                     </TableRow>
                   ))}
                   {!sellers.length && (
-                    <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>Nobody is on the target list for {monthText(period)}. Add somebody above.</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>Nobody is on the target list for {monthText(period)}. Add somebody above.</TableCell></TableRow>
                   )}
-                  {!!sellers.length && !shown.length && <NoMatchRow query={search.query} cols={6} what="seller" onClear={() => search.setQuery('')} />}
+                  {!!sellers.length && !shown.length && <NoMatchRow query={search.query} cols={7} what="seller" onClear={() => search.setQuery('')} />}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -366,6 +378,7 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
           {saving ? 'Saving…' : 'Save'}
         </Button>
       </DialogActions>
+      {history && <TargetHistoryDialog employeeId={history.id} name={history.name} until={period} onClose={() => setHistory(null)} />}
     </Dialog>
   );
 }

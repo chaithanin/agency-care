@@ -51,6 +51,8 @@ export interface TaskRow {
   quick?: QuickMove[];
   /** False when this person may read the task in a list but not write on it. */
   canComment?: boolean;
+  /** Whether this person may add files to it: the attachments' own rule (task-quick.rules.ts `mayAttach`). */
+  canAttach?: boolean;
 }
 
 export interface Written { kind: 'comment' | 'report'; text: string; at: string | null; byName: string | null; byPhoto: string | null }

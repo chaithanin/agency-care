@@ -3,7 +3,9 @@ import { Link as RouterLink } from 'react-router-dom';
 import { Box, Chip, Link, Stack, Typography } from '@mui/material';
 import WrittenReport from './WrittenReport';
 import { formatDate } from '../utils/format';
-import { KEPT_BACK, NOT_RECORDED, assignedText, calendarDay, contactLines, talksText, type LeadBrief } from '../utils/leadBrief';
+import { KEPT_BACK, NOT_RECORDED, appointmentLine, assignedText, calendarDay, contactLines, talksText, type LeadBrief } from '../utils/leadBrief';
+import { statusLabel } from '../utils/status';
+import { businessToday } from '../utils/today';
 
 /**
  * What is known about a lead (2026-12-08): nationality, contacted or not and when, what was discussed,
@@ -46,6 +48,24 @@ export function NextStep({ next: n }: { next: LeadBrief['next'] }) {
   );
 }
 
+/** The appointments of yesterday and today (owner, 2026-12-15), each opening its day on the calendar. */
+export function LeadAppointments({ brief: b }: { brief: LeadBrief }) {
+  if (b.restricted) return <Quiet>{KEPT_BACK}</Quiet>;
+  const list = b.appointments ?? [];
+  if (!list.length) return <Quiet>None yesterday or today</Quiet>;
+  const today = businessToday();
+  return (
+    <Stack gap={0.25}>
+      {list.map((a) => (
+        <Link key={a.id} component={RouterLink} to={calendarDay(a.date)} {...stay} title="Open this day on the calendar"
+          variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+          {appointmentLine(a, today, statusLabel)}
+        </Link>
+      ))}
+    </Stack>
+  );
+}
+
 export function LeadPipeline({ brief: b }: { brief: LeadBrief }) {
   if (b.restricted) return <Quiet>{KEPT_BACK}</Quiet>;
   if (!b.deal) return <Quiet>No deal yet</Quiet>;
@@ -72,6 +92,7 @@ export default function LeadBriefView({ brief: b }: { brief: LeadBrief }) {
       {part('Assigned', assignedText(b.assigned) + (b.assigned.rule ? ` (${b.assigned.rule})` : '') + (b.assigned.at ? ` · ${formatDate(b.assigned.at)}` : ''))}
       {part('Next plan', <LeadNext brief={b} />)}
       {part('Pipeline', <LeadPipeline brief={b} />)}
+      {!!b.appointments?.length && part("Yesterday's and today's appointments", <LeadAppointments brief={b} />, true)}
       {part('What was discussed', <LeadDiscussed brief={b} lines={12} />, true)}
     </Box>
   );

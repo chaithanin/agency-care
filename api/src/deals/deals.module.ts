@@ -3,6 +3,7 @@ import { DealsController } from './deals.controller';
 import { DealsService } from './deals.service';
 import { DealsScheduler } from './deals.scheduler';
 import { SellerLinkService } from './seller-link.service';
+import { SoldReportService } from './sold-report.service';
 import { DepartedDealsService } from './departed-deals.service';
 import { DealCalendarService } from './deal-calendar.service';
 import { HoldFollowUpController, HoldFollowUpService } from './hold-follow-up.service';
@@ -17,7 +18,7 @@ import { TaskModule } from '../task/task.module';
 @Module({
   imports: [PrismaModule, NotificationModule, CommissionModule, TagModule, TaskModule],
   controllers: [DealsController, HoldFollowUpController],
-  providers: [DealsService, DealsScheduler, SellerLinkService, DepartedDealsService, DealCalendarService, HoldFollowUpService],
+  providers: [DealsService, DealsScheduler, SellerLinkService, DepartedDealsService, DealCalendarService, SoldReportService, HoldFollowUpService],
   exports: [DealsService, SellerLinkService], // ให้ customer-lead สร้าง deal อัตโนมัติตอนสร้าง lead
 })
 export class DealsModule {}

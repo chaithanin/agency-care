@@ -41,8 +41,9 @@ describe('how the seller was given, beside the seller', () => {
     expect(assignedChip({ how: 'automatic', by: 'Zoho', at: null })).toEqual({ label: 'Auto', hint: 'Automatic, from Zoho' });
     expect(assignedChip({ how: 'automatic', by: null, at: null, rule: 'Russian-speaking' })!.hint).toBe('Automatic, by the online rules (Russian-speaking)');
     const manual = assignedChip({ how: 'by_person', by: 'Nina', at: '2026-12-10T03:00:00Z' })!;
-    expect(manual).toEqual({ label: 'Manual', hint: `Manual, by Nina · ${formatDateTime('2026-12-10T03:00:00Z')}` });
-    expect(assignedChip({ how: 'registration', by: 'Kim', at: null })).toEqual({ label: 'Registered', hint: 'Manual, chosen by Kim who registered the customer' });
+    // who entered it, on the mark itself (owner, 2026-12-15, #36)
+    expect(manual).toEqual({ label: 'Manual · Nina', hint: `Manual, by Nina · ${formatDateTime('2026-12-10T03:00:00Z')}` });
+    expect(assignedChip({ how: 'registration', by: 'Kim', at: null })).toEqual({ label: 'Registered · Kim', hint: 'Manual, chosen by Kim who registered the customer' });
     expect(assignedChip({ how: 'nobody', by: null, at: null })).toBeNull();
     expect(assignedChip({ how: 'not_recorded', by: null, at: null })).toBeNull();
     expect(assignedChip(undefined)).toBeNull();
@@ -98,10 +99,13 @@ describe('the customer page', () => {
 
   it('the page shows them, and the card of who contacted the customer on Home', () => {
     const page = web('pages', 'CustomerDetailPage.tsx');
-    expect(page).toMatch(/fallbacksFor\(c, 'phone'\)/);
-    expect(page).toMatch(/fallbacksFor\(c, 'email'\)/);
+    expect(page).toMatch(/value=\{c\.phone \|\| foundElsewhere\('phone'\)\}/);
+    expect(page).toMatch(/value=\{c\.email \|\| foundElsewhere\('email'\)\}/);
     expect(page).toMatch(/Zoho sent no phone or email for this lead/);
-    expect(page).toMatch(/countryHintText\(c\.countryHint\)/);
+    // the value found elsewhere and the country are drawn by the components the list shares (2026-12-15)
+    expect(page).toMatch(/<FoundElsewhere found=\{fallbacksFor\(c, kind\)\} \/>/);
+    expect(page).toMatch(/<LeadNationality countryHint=\{c\.countryHint\} \/>/);
+    expect(web('components', 'LeadNationality.tsx')).toMatch(/countryHintText\(countryHint\)/);
     expect(page).toMatch(/lastContactedText\(lastContactedOf\(c\)\)/);
     expect(page).toMatch(/Has anyone contacted this customer\?/);
   });

@@ -77,7 +77,8 @@ describe('Agency Performance — project, sold units, sellers', () => {
     expect(deals).toMatch(/COALESCE\(b\.booking_date, vd\.expected_close_date\)::date <= \$\{today\}::date/);
     expect(deals).toMatch(/Prisma\.sql`AND b\.agency_id IS NULL`/);
     // `q` added 2026-11-30 (the search box): the drill-down takes the row's search as well.
-    expect(controller).toMatch(/performanceDeals\(agencyId \|\| null, years, project, q, sellerId\)/);
+    // `sellerRole` joined it on 2026-12-15 (agency-performance-seller-role.spec.ts)
+    expect(controller).toMatch(/performanceDeals\(agencyId \|\| null, years, project, q, sellerId, sellerRole\)/);
   });
 
   it('both routes are declared above `:id`, or Nest would read "performance" as an agency id', () => {

@@ -12,7 +12,8 @@
  * month a target belongs to, what a deal's stage change means for "booked / holding / closed /
  * cancelled", and how far a seller is against a target. Pure functions, so a test can load them.
  */
-import { holdingSideOf } from '../deals/holding-bucket.rules';
+import { bangkokToday } from '../common/day-range';
+import { holdingSideOf, type HoldingSide } from '../deals/holding-bucket.rules';
 import { MangoSaleRow, bySeller, sellerKeyOf } from '../integrations/mango-re/mango-sales.rules';
 
 /** 'YYYY-MM' of a 'YYYY-MM-DD' day. Targets are monthly, so a range reads the month it ends in. */
@@ -82,6 +83,33 @@ export function targetFigure(actual: number, target: number | null | undefined, 
   return {
     actual, target: target ?? null, pct: achievement(actual, target), pace: targetPace(actual, target, asOf),
     expected: target ? Math.max(1, Math.round(target * monthElapsedShare(asOf))) : null,
+  };
+}
+
+/** The month `n` months after `period` ('YYYY-MM'); before it when `n` is negative. */
+export function addMonths(period: string, n: number): string {
+  return new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 1 + n, 1)).toISOString().slice(0, 7);
+}
+
+/** The `n` months that end with `period` ('YYYY-MM'), oldest first: the months of a target history. */
+export function monthsEndingAt(period: string, n: number): string[] {
+  const out: string[] = [];
+  for (let i = Math.max(1, n) - 1; i >= 0; i--) out.push(addMonths(period, -i));
+  return out;
+}
+
+/**
+ * How a person did against one target over the months of their history (owner, 2026-12-15, #5: "see
+ * each person's history and performance"): the finished months that had that target, how many of them
+ * it was met, and the average share of it made. A month with no target is not a month missed, and the
+ * month still running is not judged until it ends - its share so far is on its own row.
+ */
+export function targetRecord(months: readonly { finished: boolean; fig: { pct: number | null; pace: TargetPace } }[]) {
+  const judged = months.filter((m) => m.finished && m.fig.pct !== null);
+  return {
+    months: judged.length,
+    met: judged.filter((m) => m.fig.pace === 'met').length,
+    average: judged.length ? Math.round(judged.reduce((n, m) => n + (m.fig.pct ?? 0), 0) / judged.length) : null,
   };
 }
 
@@ -216,6 +244,61 @@ export function callsBySeller(
   return [...by.values()].sort((a, b) => (b.calls + b.texts) - (a.calls + a.texts) || b.log - a.log || a.employeeId.localeCompare(b.employeeId));
 }
 
+/** The period's other work under a seller's face in the Calls section (owner, 2026-12-15, #9). */
+export interface SellerWork {
+  /** "We visited agency": visits made to an agency's office (work kind visit_agency). */
+  visits: number;
+  /** "Agency brought customer": a customer who came, with an agency on the record (have_customer). */
+  agencyBrought: number;
+  /** Rooms sold in Mango, and their value (sold). */
+  sold: number; soldValue: number;
+  /** Rooms put on hold or reserved (holding). */
+  holding: number;
+}
+type WorkLike = { people: readonly string[]; kinds: readonly string[]; agencyId: string | null; value: number | null };
+
+/**
+ * Each seller's calls with the rest of their period beside them (owner, 2026-12-15, #9: "add rows for
+ * we visited agency, agency brought customer, sold and holding"). Counted from the work ledger's items,
+ * person by person as the sellers' table counts them (work-ledger.rules.ts `byPerson`), so a number here
+ * is the number in that table and opens the same records (`GET /manager-report/work`). "Agency brought
+ * customer" is the table's Have customer with an agency on the record: a customer who walked in by
+ * themselves is not one an agency brought.
+ *
+ * The callers keep their order. A seller of the report with work and no call is added after them, the
+ * busiest first, so a seller who only visited is not missing from the section. `may` is who the reader
+ * may see the work of: a colleague who went along on a plan has their calls shown, and their work only
+ * when the reader may open it (manager-report.service.ts `reachFor`).
+ */
+export function withSellerWork(
+  rows: readonly SellerCalls[], sellers: readonly string[], items: readonly WorkLike[], may: (employeeId: string) => boolean,
+): (SellerCalls & Partial<SellerWork>)[] {
+  const ids = new Set([...rows.map((r) => r.employeeId), ...sellers].filter(may));
+  const by = new Map<string, SellerWork>();
+  for (const id of ids) by.set(id, { visits: 0, agencyBrought: 0, sold: 0, soldValue: 0, holding: 0 });
+  for (const i of items) {
+    const visit = i.kinds.includes('visit_agency');
+    const brought = !!i.agencyId && i.kinds.includes('have_customer');
+    const sold = i.kinds.includes('sold');
+    const holding = i.kinds.includes('holding');
+    if (!visit && !brought && !sold && !holding) continue;
+    for (const p of i.people) {
+      const w = by.get(p);
+      if (!w) continue;
+      if (visit) w.visits++;
+      if (brought) w.agencyBrought++;
+      if (holding) w.holding++;
+      if (sold) { w.sold++; w.soldValue = Math.round((w.soldValue + (i.value ?? 0)) * 100) / 100; }
+    }
+  }
+  const busy = (w: SellerWork) => w.visits + w.agencyBrought + w.sold + w.holding;
+  const calling = new Set(rows.map((r) => r.employeeId));
+  const added = [...new Set(sellers)].filter((id) => !calling.has(id) && by.has(id) && busy(by.get(id)!) > 0)
+    .sort((a, b) => busy(by.get(b)!) - busy(by.get(a)!) || a.localeCompare(b))
+    .map((employeeId): SellerCalls => ({ employeeId, calls: 0, callsMissing: 0, texts: 0, textsMissing: 0, planned: 0, log: 0, outbound: 0, missed: 0 }));
+  return [...rows, ...added].map((r) => ({ ...r, ...(by.get(r.employeeId) ?? {}) }));
+}
+
 /**
  * Where the other end of a call came from, for the icon beside it (2026-12-10: "add the lead source,
  * social media icon"). An agency is an agency; a customer is the channel they came on (Facebook, LINE
@@ -272,6 +355,8 @@ export function ledgerVisitRow(
     agencyId: string | null; written: string | null; reportState: string | null;
   },
   names: { person: ReadonlyMap<string, string>; agency: ReadonlyMap<string, string> },
+  /** What the row is, when it is not a visit: a C ticked on the Matrix is a call (2026-12-15, #4). */
+  type?: string,
 ) {
   const appointment = i.source === 'appointment';
   return {
@@ -286,7 +371,7 @@ export function ledgerVisitRow(
     photos: 0,
     agencyId: i.agencyId,
     agency: (i.agencyId && names.agency.get(i.agencyId)) || '—',
-    type: appointment ? 'Appointment · We Visit the Agency' : 'Agency Matrix · V',
+    type: type ?? (appointment ? 'Appointment · We Visit the Agency' : 'Agency Matrix · V'),
     status: 'done',
     outcome: null,
     done: true,
@@ -299,6 +384,114 @@ export function ledgerVisitRow(
     recipient: null,
     link: appointment ? `/appointments?appointment=${i.recordId}` : i.agencyId ? `/agencies/${i.agencyId}` : '/agency-matrix',
   };
+}
+
+// ─── the four tiles of the day (owner, 2026-12-15, backlog #4) ────────────────────────────────
+//
+// Visits by the day the visit really happened; Calls as every call, the phone log and the C ticks on
+// the Agency Matrix included, texts apart; Sold from Mango by book date (unchanged); On hold as the
+// deals that were on hold on those days, not the board as it stands today.
+
+/** The Bangkok day a visit really happened: its check-in, else (made without one) the day it was planned for. */
+export function visitDayOf(p: { planDate: Date; checkin?: { checkinAt?: Date | null } | null }): string {
+  const at = p.checkin?.checkinAt;
+  return at ? bangkokToday(at) : p.planDate.toISOString().slice(0, 10);
+}
+
+/**
+ * The visits no plan holds (an appointment that took place, a V on the Matrix), less any a plan visit
+ * already counts on the day it really happened: same agency, day and person. The work ledger already
+ * kept each of them once against the plans by their plan day; this keeps them once against the day of
+ * the check-in, for a plan checked in on another day than it was planned for.
+ */
+export function visitsNoPlanHolds<T extends { agencyId: string | null; date: string; people: readonly string[] }>(
+  others: readonly T[], planVisits: readonly { agencyId: string | null; day: string; people: readonly string[] }[],
+): T[] {
+  const seen = new Set<string>();
+  for (const p of planVisits) for (const id of p.people) seen.add(`${p.agencyId}|${p.day}|${id}`);
+  return others.filter((o) => !o.agencyId || !o.people.some((id) => seen.has(`${o.agencyId}|${o.date}|${id}`)));
+}
+
+/**
+ * Every call once (owner, 2026-12-15: "count every call, including the phone log and the Agency
+ * Matrix call ticks"). The phone log counts every call it holds; a call reported by a seller (a call
+ * plan made, or C ticked on the Matrix with no plan behind it) is the same call as a logged OUTBOUND
+ * call of the same seller, agency and day, so each report uses up one such logged call - the rule the
+ * work ledger keeps (work-ledger.rules.ts `withoutRepeats`). What is left of the reports is added to
+ * the log: `unmatched`, in the order given (plans first, so a plan is matched before a tick).
+ */
+export function reportsWithoutLoggedCall<T extends { owner: string | null; agencyId: string | null; day: string }>(
+  reports: readonly T[],
+  logged: readonly { employeeId: string | null; agencyId: string | null; day: string; direction: string | null }[],
+): { unmatched: T[]; matched: number } {
+  const left = new Map<string, number>();
+  for (const c of logged) {
+    if (!c.employeeId || !c.agencyId || c.direction === 'inbound') continue;
+    const k = `${c.employeeId}|${c.agencyId}|${c.day}`;
+    left.set(k, (left.get(k) ?? 0) + 1);
+  }
+  const unmatched: T[] = [];
+  let matched = 0;
+  for (const r of reports) {
+    const k = `${r.owner}|${r.agencyId}|${r.day}`;
+    const n = r.owner && r.agencyId ? left.get(k) ?? 0 : 0;
+    if (n > 0) { left.set(k, n - 1); matched++; } else unmatched.push(r);
+  }
+  return { unmatched, matched };
+}
+
+/** One stage change of a deal (lead_status_history). */
+export interface StageChange { changedAt: Date; oldStage: string | null; oldSubStatus: string | null; newStage: string; newSubStatus: string | null }
+/** A stretch of a deal's life on one side of the Holding / Reservation bucket (null: not in it, or not known). */
+export interface HoldSegment { side: HoldingSide | null; from: Date; to: Date | null; how: 'history' | 'stage date' }
+
+/**
+ * Where a deal stood, stretch by stretch, from what is stored (2026-12-15, #4: "the deals that were on
+ * hold on that day, not today's state"):
+ *
+ *  - its stage history: the stage before the first change since the deal was created, then each change;
+ *  - a change no history row recorded (restoring a deal, an import) shows only as the deal's stage date
+ *    (`stageChangedAt`): its current stage is taken to have begun then;
+ *  - a deal with no history at all: its current stage since its stage date (or its creation), and
+ *    before that not known - so not counted as on hold.
+ */
+export function holdSegments(
+  d: { status: string; subStatus?: string | null; createdAt?: Date | null; stageChangedAt?: Date | null },
+  history: readonly StageChange[],
+): HoldSegment[] {
+  const born = d.createdAt ?? new Date(0);
+  const now = holdingSideOf(d.status, d.subStatus);
+  const rows = [...history].sort((a, b) => a.changedAt.getTime() - b.changedAt.getTime());
+  const segs: Omit<HoldSegment, 'to'>[] = [];
+  if (rows.length) {
+    segs.push({ side: holdingSideOf(rows[0].oldStage, rows[0].oldSubStatus), from: born, how: 'history' });
+    for (const r of rows) segs.push({ side: holdingSideOf(r.newStage, r.newSubStatus), from: r.changedAt, how: 'history' });
+    const last = rows[rows.length - 1].changedAt;
+    if (now !== segs[segs.length - 1].side) {
+      const at = d.stageChangedAt && d.stageChangedAt.getTime() > last.getTime() ? d.stageChangedAt : last;
+      segs.push({ side: now, from: at, how: 'stage date' });
+    }
+  } else {
+    const since = d.stageChangedAt ?? born;
+    if (since.getTime() > born.getTime()) segs.push({ side: null, from: born, how: 'stage date' });
+    segs.push({ side: now, from: since, how: 'stage date' });
+  }
+  return segs.map((s, i) => ({ ...s, to: segs[i + 1]?.from ?? null }));
+}
+
+/**
+ * Was the deal on hold at any time in [from, to) - Holding, or the bucket with no side chosen, as the
+ * board's "holding" counts (crm360 `hrHolding`)? The latest such stretch, when it began and ended
+ * (null: it has not); or null.
+ */
+export function onHoldDuring(
+  segments: readonly HoldSegment[], from: Date, to: Date,
+): { since: Date; until: Date | null; side: 'holding' | 'unsorted'; how: HoldSegment['how'] } | null {
+  const held = segments.filter((s) => (s.side === 'holding' || s.side === 'unsorted')
+    && (s.to === null || s.to.getTime() > s.from.getTime()) // a stretch of no length (a history row older than the deal)
+    && s.from.getTime() < to.getTime() && (s.to === null || s.to.getTime() > from.getTime()));
+  const last = held[held.length - 1];
+  return last ? { since: last.from, until: last.to, side: last.side as 'holding' | 'unsorted', how: last.how } : null;
 }
 
 /** Group 'YYYY-MM-DD' rows by day, oldest first, filling the days with nothing as zeros. */

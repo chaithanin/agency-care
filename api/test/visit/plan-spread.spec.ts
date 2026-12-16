@@ -130,20 +130,20 @@ describe('the rows that are created', () => {
   it('carry their own day, category and content', () => {
     const { items, problems } = normalisePlanItems([
       { agencyId: 'a1', planDate: '2026-11-16', workflowTemplate: 'routine_visit', note: ' Bring the new price list ' },
-      { agencyId: 'a2', planDate: '2026-11-17', workflowTemplate: 'call_appointment' },
+      { agencyId: 'a2', planDate: '2026-11-17', workflowTemplate: 'call_appointment', plannedCommunicationType: 'call' },
     ]);
     expect(problems).toEqual([]);
     expect(items).toEqual([
       { agencyId: 'a1', planDate: '2026-11-16', workflowTemplate: 'routine_visit', note: 'Bring the new price list' },
-      { agencyId: 'a2', planDate: '2026-11-17', workflowTemplate: 'call_appointment' },
+      { agencyId: 'a2', planDate: '2026-11-17', workflowTemplate: 'call_appointment', plannedCommunicationType: 'call' },
     ]);
   });
 
   it('a row that is not a real date is REPORTED, with its number', () => {
     // A plan for eleven agencies that quietly creates ten is the worst outcome available.
     const { items, problems } = normalisePlanItems([
-      { agencyId: 'a1', planDate: '2026-11-16' },
-      { agencyId: 'a2', planDate: '2026-02-30' },
+      { agencyId: 'a1', planDate: '2026-11-16', workflowTemplate: 'routine_visit' },
+      { agencyId: 'a2', planDate: '2026-02-30', workflowTemplate: 'routine_visit' },
     ]);
     expect(items).toHaveLength(1);
     expect(problems).toEqual(['Row 2: "2026-02-30" is not a date']);
@@ -153,17 +153,29 @@ describe('the rows that are created', () => {
     expect(normalisePlanItems([{ planDate: '2026-11-16' }]).problems).toEqual(['Row 1: no agency']);
   });
 
-  it('an unknown category is left unset rather than stored', () => {
-    // The list page keys its Category column off this value; one it has never heard of renders
-    // as nothing at all.
-    const { items } = normalisePlanItems([{ agencyId: 'a1', planDate: '2026-11-16', workflowTemplate: 'onboarding; DROP' }]);
-    expect(items[0]).not.toHaveProperty('workflowTemplate');
+  // Changed 2026-12-15 (owner: "category must be required"): an unknown or missing category used to
+  // be left unset and the row saved; now the row is REPORTED and nothing is created.
+  it('an unknown category, or none, is reported with its row number, and nothing is created', () => {
+    const { items, problems } = normalisePlanItems([
+      { agencyId: 'a1', planDate: '2026-11-16', workflowTemplate: 'onboarding; DROP' },
+      { agencyId: 'a2', planDate: '2026-11-16' },
+      { agencyId: 'a3', planDate: '2026-11-16', workflowTemplate: '   ' },
+    ]);
+    expect(items).toEqual([]);
+    expect(problems).toEqual(['Row 1: "onboarding; DROP" is not a category', 'Row 2: Choose the category of the plan', 'Row 3: Choose the category of the plan']);
+  });
+
+  it('a Call / Text row without Call or Text is reported', () => {
+    const { items, problems } = normalisePlanItems([{ agencyId: 'a1', planDate: '2026-11-16', workflowTemplate: 'call_appointment' }]);
+    expect(items).toEqual([]);
+    expect(problems).toEqual(['Row 1: Choose Call or Text for a Call / Text plan']);
   });
 
   it('the same agency on the same day twice is one plan', () => {
+    const v = 'routine_visit';
     const { items } = normalisePlanItems([
-      { agencyId: 'a1', planDate: '2026-11-16' }, { agencyId: 'a1', planDate: '2026-11-16' },
-      { agencyId: 'a1', planDate: '2026-11-17' }, // a different day is a different visit
+      { agencyId: 'a1', planDate: '2026-11-16', workflowTemplate: v }, { agencyId: 'a1', planDate: '2026-11-16', workflowTemplate: v },
+      { agencyId: 'a1', planDate: '2026-11-17', workflowTemplate: v }, // a different day is a different visit
     ]);
     expect(items).toHaveLength(2);
   });
@@ -321,7 +333,7 @@ function makeSvc(opts: { existing?: AnyRow[]; offDays?: string[]; scheduleThrows
 describe('creating the reviewed layout', () => {
   const items = [
     { agencyId: 'a1', planDate: '2026-11-16', workflowTemplate: 'routine_visit', note: 'Bring the price list' },
-    { agencyId: 'a2', planDate: '2026-11-17', workflowTemplate: 'call_appointment' },
+    { agencyId: 'a2', planDate: '2026-11-17', workflowTemplate: 'call_appointment', plannedCommunicationType: 'text' },
   ];
 
   it('writes one plan per row, each with its own day, category and content', async () => {

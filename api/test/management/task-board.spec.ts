@@ -413,6 +413,38 @@ describe('the quick buttons and the chat on each row', () => {
     expect([rows.get('late')!.quick, rows.get('late')!.canComment]).toEqual([[], true]);
     expect([rows.get('today')!.quick, rows.get('today')!.canComment]).toEqual([['start', 'done'], true]);
   });
+
+  // owner, 2026-12-15 (28): Attach on each card, where the task's files would take the file
+  it('Attach where the files take this person: management and closers, the people on it, whoever made it', async () => {
+    const attach = async (who: never, kind: 'board' | 'sales' = 'board') =>
+      Object.fromEntries((await world(MORE()).svc.list(who, {}, kind)).rows.map((r) => [r.id, (r as Row).canAttach]));
+    expect(Object.values(await attach(OTHER)).every((x) => x === true)).toBe(true);
+    expect(Object.values(await attach(user('u-ben', 'closer'), 'sales')).every((x) => x === true)).toBe(true);
+    expect(await attach(ANN)).toMatchObject({ late: true, shared: true, done: true, assigned: true });
+  });
+
+  it("the cards of Home, My task plan and Sellers' tasks get the same buttons, and are not added to", async () => {
+    const tasks = [...MORE(), task('made-by-ann', ['e-ben'], { createdById: 'u-ann', status: 'pending' })];
+    const { svc } = world(tasks);
+    const rows = [{ id: 'today', title: 'x' }, { id: 'late', title: 'y' }, { id: 'made-by-ann', title: 'z' }, { id: 'gone', title: 'kept' }];
+    const ann = await svc.quickFor(ANN, rows);
+    expect(ann.map((r) => r.id)).toEqual(['today', 'late', 'made-by-ann', 'gone']);
+    expect(ann.map((r) => [(r as Row).quick, (r as Row).canComment, (r as Row).canAttach])).toEqual([
+      [[], false, false], // Ben's: Ann reads it and no more
+      [['start', 'done'], true, true],
+      [[], false, true], // she made it: her files may go on it, as on its page
+      [undefined, undefined, undefined], // not a task it can read: left as it came
+    ]);
+    const ben = new Map((await svc.quickFor(user('u-ben', 'closer'), rows)).map((r) => [r.id, r as Row]));
+    // his team's task: comment and files, as the task page lets him; the moves stay the worker's
+    expect([ben.get('late')!.quick, ben.get('late')!.canComment, ben.get('late')!.canAttach]).toEqual([[], true, true]);
+    expect(await svc.quickFor(ANN, [])).toEqual([]);
+  });
+
+  it('a search on Home carries them too', async () => {
+    const found = await world(MORE()).svc.found(ANN, { q: 'lagoon' }, [], 6);
+    expect(found.rows.map((r) => [r.id, (r as Row).quick, (r as Row).canAttach])).toEqual([['late', ['start', 'done'], true], ['private', ['start', 'done'], true], ['shared', ['start', 'done'], true], ['done', [], true]]);
+  });
 });
 
 describe("the sales team's tasks (a copy of All tasks for Sales)", () => {

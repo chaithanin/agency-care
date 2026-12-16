@@ -155,16 +155,45 @@ export interface PerformanceSeller { employeeId: string; userId: string | null; 
  *   - a deal imported before the seller's name resolved keeps it in `imported_seller_name`
  *
  * Being the Closer is not selling - the same rule as `deals.service.salespersonOr`.
+ *
+ * Unless the reader asks for it (owner, 2026-12-15, #41: a seller who closes for others showed "No
+ * deals" for 2026). `role` is the Seller / Closer / Both switch on the page:
+ *
+ *   seller   the deals above, and nothing else - the default, what the page always counted
+ *   closer   the deals they closed: `bookings.closer_id` (a USER id), or a co-closer on the linked
+ *            lead's `closer_ids` (EMPLOYEE ids; a few rows hold user ids) - `deals.service.closerOr`.
+ *            An import keeps no closer's name, so a closer is found by id only
+ *   both     either. It is ONE condition on each deal, not two lists added up, so a deal where the
+ *            same person is both the seller and the closer is still one deal
  */
-export function performanceSellerSql(seller: PerformanceSeller | null) {
+export const PERFORMANCE_SELLER_ROLES = ['seller', 'closer', 'both'] as const;
+export type PerformanceSellerRole = (typeof PERFORMANCE_SELLER_ROLES)[number];
+
+/** `?sellerRole=` as the report reads it: absent is the seller, anything else unknown is refused. */
+export function performanceSellerRole(raw?: string | null): PerformanceSellerRole {
+  const v = (raw ?? '').trim().toLowerCase();
+  if (!v) return 'seller';
+  if ((PERFORMANCE_SELLER_ROLES as readonly string[]).includes(v)) return v as PerformanceSellerRole;
+  throw new BadRequestException('Count the deals of a person as the seller, the closer or both.');
+}
+
+/** `countAs`: the deals the person sold, closed, or either (the name is not `role`: no user role is tested here). */
+export function performanceSellerSql(seller: PerformanceSeller | null, countAs: PerformanceSellerRole = 'seller') {
   if (!seller) return Prisma.empty;
   const uid = seller.userId ?? '__no_login__';
-  return Prisma.sql`AND (
+  const sold = Prisma.sql`(
          b.sale_id = ${uid}
       OR EXISTS (SELECT 1 FROM customer_leads cl
                   WHERE cl.id = b.lead_id AND (${seller.employeeId} = ANY(cl.owner_ids) OR ${uid} = ANY(cl.owner_ids)))
       OR (b.sale_id IS NULL AND lower(trim(b.imported_seller_name)) = lower(trim(${seller.name})))
     )`;
+  if (countAs === 'seller') return Prisma.sql`AND ${sold}`;
+  const closed = Prisma.sql`(
+         b.closer_id = ${uid}
+      OR EXISTS (SELECT 1 FROM customer_leads cc
+                  WHERE cc.id = b.lead_id AND (${seller.employeeId} = ANY(cc.closer_ids) OR ${uid} = ANY(cc.closer_ids)))
+    )`;
+  return countAs === 'closer' ? Prisma.sql`AND ${closed}` : Prisma.sql`AND (${sold} OR ${closed})`;
 }
 
 @Injectable()
@@ -2957,7 +2986,7 @@ export class AgencyService {
    * No `dataScope` filter, deliberately: legacy Venio deals are most of 2023 and 2024.
    * `deleted_at IS NULL` is NOT optional — a deleted deal must not count for anybody.
    */
-  async performance(years?: string, project?: string, q?: string, sold?: string, sellerId?: string) {
+  async performance(years?: string, project?: string, q?: string, sold?: string, sellerId?: string, sellerRole?: string) {
     /**
      * Years are filtered in the RULES, not in this query, on purpose.
      *
@@ -2999,10 +3028,11 @@ export class AgencyService {
      */
     const today = bangkokToday();
     const projectSql = performanceProjectSql(project);
+    const role = performanceSellerRole(sellerRole);
     const { seller, rest } = await this.performanceSeller(sellerId, q);
     q = rest;
     // every query below takes the seller with the search, so all the figures count the same deals
-    const searchSql = Prisma.sql`${performanceSearchSql(q)} ${performanceSellerSql(seller)}`;
+    const searchSql = Prisma.sql`${performanceSearchSql(q)} ${performanceSellerSql(seller, role)}`;
     const [rows, counts] = await Promise.all([
       this.prisma.$queryRaw<Array<{ agencyId: string | null; agencyName: string | null; year: number; deals: bigint }>>`
         SELECT b.agency_id                                                            AS "agencyId",
@@ -3149,6 +3179,8 @@ export class AgencyService {
       q: performanceSearchWords(q).join(' ') || null,
       /** The salesperson the figures are narrowed to (picked, or the name typed in the search). */
       seller: seller ? { employeeId: seller.employeeId, name: seller.name } : null,
+      /** Their deals as the seller, the closer or both (2026-12-15, #41); 'seller' when nobody is picked. */
+      sellerRole: role,
       /** The sold filter as applied, and how many agencies it left out for an uncountable won deal. */
       soldFilter,
       soldUncountedLeftOut,
@@ -3202,7 +3234,7 @@ export class AgencyService {
    * see the units they sold for us, and the data we have"). Same date rule, years and project as the
    * row, so the list adds up to the number that was clicked. Won deals first.
    */
-  async performanceDeals(agencyId: string | null, years?: string, project?: string, q?: string, sellerId?: string) {
+  async performanceDeals(agencyId: string | null, years?: string, project?: string, q?: string, sellerId?: string, sellerRole?: string) {
     const selected = (years ?? '')
       .split(',')
       .map((y) => Number.parseInt(y.trim(), 10))
@@ -3210,8 +3242,9 @@ export class AgencyService {
     const today = bangkokToday();
     const projectSql = performanceProjectSql(project);
     // The row's own search and seller too, so the list adds up to the number that was clicked.
+    const role = performanceSellerRole(sellerRole);
     const { seller, rest } = await this.performanceSeller(sellerId, q);
-    const searchSql = Prisma.sql`${performanceSearchSql(rest)} ${performanceSellerSql(seller)}`;
+    const searchSql = Prisma.sql`${performanceSearchSql(rest)} ${performanceSellerSql(seller, role)}`;
     const agencySql = agencyId ? Prisma.sql`AND b.agency_id = ${agencyId}` : Prisma.sql`AND b.agency_id IS NULL`;
     const yearSql = selected.length
       ? Prisma.sql`AND EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))::int IN (${Prisma.join(selected)})`

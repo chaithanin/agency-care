@@ -8,6 +8,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
 import { AgencyMatrixService } from '../agency-matrix/agency-matrix.service';
+import { ACTIVITY_META, matrixColor, planMatrixLetter } from '../agency-matrix/matrix-letters.rules';
+import { planCardsFor } from './plan-card';
 import { bangkokToday, businessDayStart, dayStringOr } from '../common/day-range';
 import {
   activityCategoryKeys, activityCategoryOf, appointmentCategory, appointmentCategoryWhere, planCategory, planCategoryWhere,
@@ -42,10 +44,11 @@ function taskPriorityColor(priority?: string): string {
 }
 
 function apptColor(apptType: string, meetingType?: string): string {
-  // สีตรงกับ Matrix (V เขียว · C ม่วง · B ชมพู)
-  if (apptType === 'site_visit') return '#16A34A';
-  if (apptType === 'call') return '#7030A0';
-  if (apptType === 'bring_customer') return '#E91E63';
+  // สีตรงกับ Matrix (V เขียว · C ม่วง · B ชมพู) - read from the Matrix's own table, so the two cannot
+  // drift: V was a second green (#16A34A) here while the Matrix drew #70AD47 (owner, 2026-12-15).
+  if (apptType === 'site_visit') return ACTIVITY_META.visit.color;
+  if (apptType === 'call') return ACTIVITY_META.call.color;
+  if (apptType === 'bring_customer') return ACTIVITY_META.bring_customer.color;
   // gallery appointments store their meeting mode in apptType
   if (apptType === 'marina_office') return '#0F766E';
   if (apptType === 'online_meeting') return '#0369A1';
@@ -57,6 +60,9 @@ function apptColor(apptType: string, meetingType?: string): string {
   };
   return map[meetingType ?? ''] ?? '#2563EB';
 }
+
+/** The most plan cards one request reads: a busy calendar day, many times over. */
+export const PLAN_CARDS_MAX = 200;
 
 // #all-appointments — valid VisitPlan.status (VisitStatus enum) members. A status filter that is NOT
 // one of these (e.g. the Appointment-only checked_in/completed/no_show) can never match a VisitPlan,
@@ -251,6 +257,9 @@ export class AppointmentController {
       }).catch(() => [] as any[]),
     ]);
 
+    // The plan's card (owner, 2026-12-15): who made it and when, the agency's logo and note, the topic
+    // planned and the last one talked about - plan-card.ts, a few queries for the whole list.
+    const cards = await planCardsFor(this.db as never, sight, plansInRange as any[]);
     const planItems = (plansInRange as any[]).map((p) => ({
       id: p.id,
       sourceType: 'site_visit' as const,
@@ -260,11 +269,16 @@ export class AppointmentController {
       meetingType: p.actionType ?? 'visit',
       workflowTemplate: p.workflowTemplate ?? null,
       category: planCategory(p),
+      // The Agency Matrix letter and its colour, so the Overview paints a plan as the Matrix does.
+      matrixLetter: planMatrixLetter(p),
+      color: matrixColor(planMatrixLetter(p)),
+      planCard: cards.get(p.id) ?? null,
       apptDate: p.planDate,
       startTime: null,
       endTime: null,
       agency: p.agency,
       sale: p.employee?.user ? { id: p.employee.user.id, name: p.employee.user.name } : undefined,
+      employeeId: p.employeeId ?? null,
       // The plan's own words, shown in full on the Overview list. `planTime` is a bare "HH:MM"
       // (Bangkok) - see the VisitPlan model - so it is sent as it is, never turned into an instant.
       planTime: p.planTime ?? null,
@@ -544,7 +558,12 @@ export class AppointmentController {
             agencyName: v.agency.name,
             saleId: v.employee?.userId,
             saleName: v.employee?.user?.name,
-            color: '#16A34A',
+            // the seller's photo is looked up by either id; a seller with no login has only this one
+            employeeId: v.employeeId,
+            // Painted as the Agency Matrix paints the same plan (owner, 2026-12-15): P blue until it
+            // is done, then V green, C purple, U yellow, B pink... Every plan used to be one green.
+            matrixLetter: planMatrixLetter(v),
+            color: matrixColor(planMatrixLetter(v)),
           })),
         ...filteredOffice.map((o) => ({
           id: o.id,
@@ -644,6 +663,36 @@ export class AppointmentController {
       console.error('Calendar endpoint error:', error);
       throw error;
     }
+  }
+
+  /**
+   * The cards of the plans on one calendar day, or in one plan's dialog (owner, 2026-12-15: "the plan
+   * card should show the agency history, notes, files, logo, last topic, planned topic, and who made
+   * the plan and when") - the light part, appointment/plan-card.ts.
+   *
+   * Its own route rather than more fields on /calendar: a month can hold hundreds of plans and the
+   * calendar only draws a chip for each, so a card is read when somebody opens one. The agency's
+   * history and the plan's files are heavier still and come from their own routes, when asked for.
+   *
+   * Only plans in the caller's sight are answered (the calendar's own rule). An id outside it is not
+   * refused, it is simply not in the answer - so the route cannot confirm that a plan exists.
+   * Declared before `@Get(':id')`, which would otherwise take "plan-cards" for an appointment id.
+   */
+  @Get('plan-cards')
+  async planCards(@Query('ids') ids?: string, @CurrentUser() user?: RequestUser) {
+    const list = [...new Set(String(ids ?? '').split(',').map((s) => s.trim()).filter(Boolean))].slice(0, PLAN_CARDS_MAX);
+    if (!list.length) return { cards: {} };
+    const sight = await this.sightOf(user);
+    const planSight = visitPlanSightWhere(sight);
+    const plans = await this.db.visitPlan.findMany({
+      where: { id: { in: list }, ...(planSight ? { AND: [planSight] } : {}) },
+      select: {
+        id: true, agencyId: true, planDate: true, createdById: true, createdAt: true,
+        purpose: true, actionType: true, requestDetails: true, note: true,
+      },
+    });
+    const cards = await planCardsFor(this.db as never, sight, plans);
+    return { cards: Object.fromEntries(cards) };
   }
 
   @Get()
@@ -760,6 +809,9 @@ export class AppointmentController {
       meetingType: p.actionType ?? 'visit',
       workflowTemplate: p.workflowTemplate ?? null, // #all-appointments — canonical Category discriminator
       category: planCategory(p),
+      // the Agency Matrix letter and colour, as on the calendar and the Overview (owner, 2026-12-15)
+      matrixLetter: planMatrixLetter(p),
+      color: matrixColor(planMatrixLetter(p)),
       apptDate: p.planDate,
       startTime: null,
       endTime: null,

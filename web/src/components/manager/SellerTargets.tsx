@@ -4,6 +4,7 @@ import {
   useMediaQuery, useTheme,
 } from '@mui/material';
 import FlagRoundedIcon from '@mui/icons-material/FlagRounded';
+import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import DrillDown from '../DrillDown';
 import PersonChip from '../PersonChip';
 import { RowNoCell, RowNoHead, RowNoText } from '../RowNo';
@@ -43,14 +44,14 @@ const PACE: Record<Pace, { label: string; color: 'success' | 'info' | 'error' | 
   behind: { label: 'Behind', color: 'error' },
   no_target: { label: 'No target', color: 'default' },
 };
-/** The three targets, and the work each one counts. */
-const TARGETS = [
+/** The three targets, and the work each one counts (the target history reads them too, TargetHistory.tsx). */
+export const TARGETS = [
   { key: 'sales', label: 'Sales', kind: 'sold', money: true, means: 'rooms booked in Mango this month, at the net price' },
   { key: 'visits', label: 'Agency visits', kind: 'visit_agency', money: false, means: "visits made to an agency's office this month" },
   { key: 'calls', label: 'Calls', kind: 'call_agency', money: false, means: "calls made to agencies this month, from the sellers' reports and the phone log" },
 ] as const;
 
-function TargetCell({ t, money, asOf, label, onClick }: { t: TargetFig; money?: boolean; asOf: string; label: string; onClick: () => void }) {
+export function TargetCell({ t, money, asOf, label, onClick }: { t: TargetFig; money?: boolean; asOf: string; label: string; onClick: () => void }) {
   const fmt = (n: number) => (money ? formatMoneyShort(n) : num(n));
   const m = PACE[t.pace];
   return (
@@ -130,12 +131,14 @@ const WORK: { kind: string; label: string; bucket?: string }[] = [
   { kind: 'sold', label: 'Sold' },
 ];
 
-export function SellersTable({ sellers, period, range, month, asOf, today, hasTeams, onRange, onSet, onOpen, onNotMade, onPerson, onLog, onLeads, onTasks }: {
+export function SellersTable({ sellers, period, range, month, asOf, today, hasTeams, onRange, onSet, onOpen, onNotMade, onPerson, onLog, onLeads, onTasks, onHistory }: {
   sellers: SellerRow[]; period: string; range: { from: string; to: string }; month: { from: string; to: string }; asOf: string; today: string; hasTeams: boolean;
   onRange: (from: string, to: string) => void; onSet?: () => void;
   onOpen: (o: WorkListOpen) => void;
   onNotMade: (s: SellerRow, bucket: string, label: string, n: number) => void;
   onPerson: (id: string) => void; onLog: (s: SellerRow) => void; onLeads: (s: SellerRow) => void; onTasks: (s: SellerRow, filter: 'open' | 'overdue') => void;
+  /** Their targets and results of the months before (2026-12-15, #5). */
+  onHistory?: (s: SellerRow) => void;
 }) {
   const phone = useMediaQuery(useTheme().breakpoints.down('md'));
   const [team, setTeam] = useState('');
@@ -182,9 +185,17 @@ export function SellersTable({ sellers, period, range, month, asOf, today, hasTe
     { label: 'Tasks open / overdue', cell: tasks },
   ];
   const name = (s: SellerRow) => (
-    <Box component="button" type="button" onClick={() => onPerson(s.employeeId)} aria-label={`Show the report for ${s.name}`}
-      sx={{ cursor: 'pointer', border: 0, p: 0, bgcolor: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left' }}>
-      <PersonChip name={s.name} photoUrl={s.photoUrl} sub={[s.code, s.team].filter(Boolean).join(' · ') || undefined} size={32} bold />
+    <Box>
+      <Box component="button" type="button" onClick={() => onPerson(s.employeeId)} aria-label={`Show the report for ${s.name}`}
+        sx={{ cursor: 'pointer', border: 0, p: 0, bgcolor: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left' }}>
+        <PersonChip name={s.name} photoUrl={s.photoUrl} sub={[s.code, s.team].filter(Boolean).join(' · ') || undefined} size={32} bold />
+      </Box>
+      {onHistory && (
+        <Link component="button" type="button" underline="hover" onClick={() => onHistory(s)} aria-label={`Target history of ${s.name}`}
+          sx={{ display: 'flex', alignItems: 'center', gap: 0.5, fontSize: 13, mt: 0.5 }}>
+          <HistoryRoundedIcon sx={{ fontSize: 16 }} />Target history
+        </Link>
+      )}
     </Box>
   );
   const sticky = { position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper' } as const;

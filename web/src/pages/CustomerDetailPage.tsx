@@ -41,9 +41,11 @@ import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
-import { countryHintText, fallbacksFor, fromCaption, lastContactedOf, lastContactedText, officeVisitPrefillOf, zohoSentNothing, type ContactFallback } from '../utils/leadDetails';
+import { fallbacksFor, lastContactedOf, lastContactedText, officeVisitPrefillOf, zohoSentNothing } from '../utils/leadDetails';
+import FoundElsewhere from '../components/FoundElsewhere';
+import LeadNationality from '../components/LeadNationality';
 import { assignedText, type LeadBrief } from '../utils/leadBrief';
-import { LeadContacted, LeadDiscussed, LeadNext, LeadPipeline } from '../components/LeadBriefView';
+import { LeadAppointments, LeadContacted, LeadDiscussed, LeadNext, LeadPipeline } from '../components/LeadBriefView';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
@@ -141,6 +143,8 @@ export default function CustomerDetailPage() {
 
   const stageIdx = PIPELINE.indexOf(c.primaryType);
 
+  // Values found elsewhere for a blank field, each with where it came from. Nothing found: null, so the row shows the usual "—".
+  const foundElsewhere = (kind: 'phone' | 'email') => (fallbacksFor(c, kind).length ? <FoundElsewhere found={fallbacksFor(c, kind)} /> : null);
   const InfoRow = ({ label, value }: { label: string; value?: any }) => (
     <Stack direction="row" justifyContent="space-between" sx={{ py: 0.5 }}>
       <Typography variant="caption" color="text.secondary">{label}</Typography>
@@ -224,10 +228,8 @@ export default function CustomerDetailPage() {
                   <Grid item xs={6}><InfoRow label="Interested In" value={(Array.isArray(c.interestedProjects) && c.interestedProjects.length) ? c.interestedProjects.join(', ') : c.interestedIn} /></Grid>
                   <Grid item xs={6}><InfoRow label="Sales" value={c.ownerName} /></Grid>
                   <Grid item xs={6}><InfoRow label="Closer" value={c.closerName} /></Grid>
-                  <Grid item xs={6}><InfoRow label="Nationality" value={c.nationality || (c.countryHint
-                    // no nationality recorded: the country Zoho or respond.io knows, labelled as a country (2026-12-12)
-                    ? <Tooltip title={`Country from ${c.countryHint.from}. The nationality is not recorded.`}><Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>{countryHintText(c.countryHint)}</Box></Tooltip>
-                    : null)} /></Grid>
+                  {/* no nationality recorded: the country Zoho or respond.io knows, labelled as a country (2026-12-12) */}
+                  <Grid item xs={6}><InfoRow label="Nationality" value={c.nationality || (c.countryHint ? <LeadNationality countryHint={c.countryHint} /> : null)} /></Grid>
                   <Grid item xs={6}><InfoRow label="Agency" value={c.agency?.id
                     ? <Box component="span" onClick={() => navigate(`/agencies/${c.agency.id}`)}
                         sx={{ color: 'primary.main', cursor: 'pointer', textDecoration: 'underline' }}>{c.agency.name}</Box>
@@ -354,12 +356,12 @@ export default function CustomerDetailPage() {
               <Tooltip title={c.email || 'no email'}><span><IconButton size="small" aria-label={c.email ? `Email ${c.email}` : 'No email address'} disabled={!c.email} onClick={() => c.email && (window.location.href = `mailto:${c.email}`)}><EmailIcon fontSize="small" color={c.email ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
             </Stack>
             {/* blank here, known elsewhere (the Facebook lead form, respond.io, WhatsApp): shown with where from (2026-12-12) */}
-            <InfoRow label="Telephone" value={c.phone || foundElsewhere(fallbacksFor(c, 'phone'))} />
+            <InfoRow label="Telephone" value={c.phone || foundElsewhere('phone')} />
             {zohoSentNothing(c) && (
               <Typography variant="caption" color="text.disabled" sx={{ display: 'block', textAlign: 'right', mt: -0.25 }}>Zoho sent no phone or email for this lead</Typography>
             )}
             <InfoRow label="Mobile" value={c.mobile} />
-            <InfoRow label="Email" value={c.email || foundElsewhere(fallbacksFor(c, 'email'))} />
+            <InfoRow label="Email" value={c.email || foundElsewhere('email')} />
             <InfoRow label="Source Of Customer" value={c.source} />
             {/* from Zoho (owner, 2026-12-08): shown only when Zoho has them */}
             {c.zohoPlace?.city && <InfoRow label="City" value={c.zohoPlace.city} />}
@@ -391,21 +393,6 @@ export default function CustomerDetailPage() {
   );
 }
 
-/** Values found elsewhere for a blank field, each with where it came from. Nothing found: null, so the row shows the usual "—". */
-function foundElsewhere(found: ContactFallback[]) {
-  if (!found.length) return null;
-  return (
-    <Box component="span" sx={{ display: 'block' }}>
-      {found.map((f) => (
-        <Box component="span" key={`${f.kind}-${f.value}`} sx={{ display: 'block' }}>
-          {f.value}
-          <Box component="span" sx={{ display: 'block', fontWeight: 400, color: 'text.secondary', fontSize: 11 }}>{fromCaption(f.from)}</Box>
-        </Box>
-      ))}
-    </Box>
-  );
-}
-
 /**
  * "Has anyone contacted this customer?" (Nina, 2026-12-12), from the same brief the Dashboard and
  * Online Leads read (api/src/common/lead-brief.ts): contacted or not, first and last and by whom, how
@@ -429,6 +416,7 @@ function WhoContacted({ brief: b }: { brief: LeadBrief | null }) {
           {part('Seller assigned', assignedText(b.assigned) + (b.assigned.rule ? ` (${b.assigned.rule})` : '') + (b.assigned.at ? ` · ${formatDate(b.assigned.at)}` : ''))}
           {part('Next step', <LeadNext brief={b} />)}
           {part('Deal', <LeadPipeline brief={b} />)}
+          {part("Yesterday's and today's appointments", <LeadAppointments brief={b} />, true)}
           {part(`What was discussed${b.discussed.length ? ` (last ${b.discussed.length})` : ''}`, <LeadDiscussed brief={b} lines={12} />, true)}
         </Box>
       )}

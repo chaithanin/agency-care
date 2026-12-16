@@ -12,6 +12,7 @@ import { formatDate } from '../../utils/format';
 import { BIG, DOCUMENT_CATEGORIES, dayText, meetingTypeMeta, tasksOf, type TaskRow } from './mgmt';
 import { carrySearch, pagesFound, type MgmtSearch } from './mgmtSearch';
 import TaskCard, { Face } from './TaskCard';
+import TaskQuick from './TaskQuick';
 
 interface Group<T> { total: number; rows: T[] }
 interface Found {
@@ -96,7 +97,7 @@ export default function MgmtResults({ search }: { search: MgmtSearch }) {
 
             {found.tasks.total > 0 && (
               <Section title="Tasks" total={found.tasks.total} shown={found.tasks.rows.length} seeAll={all('/management/tasks')}>
-                <Stack spacing={1.5}>{found.tasks.rows.map((t) => <TaskCard key={t.id} t={t} query={q} />)}</Stack>
+                <Stack spacing={1.5}>{found.tasks.rows.map((t) => <TaskCard key={t.id} t={t} query={q} extra={<TaskQuick t={t} onChanged={() => setAgain((n) => n + 1)} />} />)}</Stack>
               </Section>
             )}
 
