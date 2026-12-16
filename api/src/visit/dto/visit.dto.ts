@@ -79,15 +79,15 @@ export class CreatePlanDto {
   @IsRealDate()
   recurringUntil?: string;
 
-  // #PHASE3A — optional at creation; omitted/null preserves templateFor()'s existing inference.
+  // The category. Optional to the validator so the refusal is the service's own words: a new plan
+  // without one is refused by VisitService.createPlan (owner, 2026-12-15; plan-category.rules.ts).
   @IsOptional()
   @IsIn(Object.keys(WORKFLOW_TEMPLATES))
   workflowTemplate?: string;
 
   /**
-   * Call or text, chosen on the plan form (owner, 2026-11-30). Optional so an old client or the
-   * mobile app that does not send it still creates the plan (it stays null and reads "Call / Text").
-   * Only 'call' | 'text'; VisitService refuses it on a plan that is not Call / Text.
+   * Call or text, chosen on the plan form (owner, 2026-11-30). Only 'call' | 'text'; VisitService
+   * refuses it on a plan that is not Call / Text, and refuses a Call / Text plan without it (2026-12-15).
    */
   @IsOptional()
   @IsIn(CALL_OR_TEXT as unknown as string[], { message: 'plannedCommunicationType must be call or text' })

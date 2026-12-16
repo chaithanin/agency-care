@@ -140,7 +140,9 @@ export class ReportService {
     for (const e of emps) {
       if (e.userId) withStaffRecord.add(e.userId);
       answersTo(`e:${e.id}`, e.name, e.user?.name);
-      const url = (e.user?.photoUrl ?? e.photoUrl ?? '').trim();
+      // The login's photo first, then the staff record's. A login photo that is an empty string is
+      // no photo: `??` let it hide the staff record's (2026-12-15, Dashboard faces).
+      const url = [e.user?.photoUrl, e.photoUrl].map((u) => (u ?? '').trim()).find(Boolean) ?? '';
       if (!url) continue;
       faceOf.set(`e:${e.id}`, url);
       byEmployee[e.id] = url;

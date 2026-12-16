@@ -135,9 +135,11 @@ describe('assignment is refused, before anything is written', () => {
     expect(guard).toContain('throw new BadRequestException(dayOffError(');
   });
 
+  // Changed 2026-12-15: the older "every agency on one day" bulk is refused for having no category,
+  // so the bulk that remains is the items one, which checks every date it would write.
   it('a bulk create for many agencies is checked too', () => {
-    expect(svc).toContain('// AC-07 - one date, many agencies: if the seller is off, none of them are created.');
-    expect(svc).toContain('await this.assertNotOnDayOff(dto.employeeId, [planDate], who?.name ?? undefined);');
+    expect(svc).toContain('await this.assertNotOnDayOff(dto.employeeId, dates, who?.name ?? undefined);');
+    expect(svc).toContain('send the plans as items, each with its category');
   });
 
   it('it asks the database once for the whole set of dates', () => {

@@ -219,11 +219,15 @@ describe('path 1 — POST /visits/plans (VisitService.createPlan)', () => {
     expect(rows.every((r: any) => r.plannedCommunicationType === 'call')).toBe(true);
   });
 
-  it('omitted: the plan is still created and the column is left alone (old clients, mobile)', async () => {
+  // Changed 2026-12-15 (owner: "category must be required", the report showed "Call or text not
+  // chosen"): a Call / Text plan without the choice used to be created with the column left alone; now
+  // it is refused, before anything is read or written. No client of this endpoint omits it.
+  it('omitted on a Call / Text plan: refused with 400, and nothing is written', async () => {
     const prisma = visitPrisma();
-    await visitService(prisma).createPlan({ ...BASE, workflowTemplate: 'call_appointment' } as any, MANAGER);
-    expect(prisma.visitPlan.create).toHaveBeenCalledTimes(1);
-    expect('plannedCommunicationType' in prisma.visitPlan.create.mock.calls[0][0].data).toBe(false);
+    await expect(visitService(prisma).createPlan({ ...BASE, workflowTemplate: 'call_appointment' } as any, MANAGER))
+      .rejects.toThrow('Choose Call or Text for a Call / Text plan');
+    expect(prisma.visitPlan.create).not.toHaveBeenCalled();
+    expect(prisma.agency.findUnique).not.toHaveBeenCalled();
   });
 
   it('refused with 400 on a plan that is not Call / Text — and nothing is written', async () => {
@@ -241,11 +245,19 @@ describe('path 2 — POST /visits/plans/bulk with items (Add Plans for Multiple 
   it('normalisePlanItems keeps the choice on a Call / Text row', () => {
     const { items, problems } = normalisePlanItems([
       { agencyId: 'a1', planDate: '2026-12-01', workflowTemplate: 'call_appointment', plannedCommunicationType: 'text' },
-      { agencyId: 'a2', planDate: '2026-12-01', workflowTemplate: 'call_appointment' },
+      { agencyId: 'a2', planDate: '2026-12-01', workflowTemplate: 'call_appointment', plannedCommunicationType: 'call' },
       { agencyId: 'a3', planDate: '2026-12-01', workflowTemplate: 'routine_visit' },
     ]);
     expect(problems).toEqual([]);
-    expect(items.map((i) => i.plannedCommunicationType)).toEqual(['text', undefined, undefined]);
+    expect(items.map((i) => i.plannedCommunicationType)).toEqual(['text', 'call', undefined]);
+  });
+
+  // Changed 2026-12-15: a Call / Text row without the choice used to be saved without it.
+  it('a Call / Text row without the choice fails the request with the row named', () => {
+    expect(normalisePlanItems([
+      { agencyId: 'a1', planDate: '2026-12-01', workflowTemplate: 'routine_visit' },
+      { agencyId: 'a2', planDate: '2026-12-01', workflowTemplate: 'call_appointment' },
+    ]).problems).toEqual(['Row 2: Choose Call or Text for a Call / Text plan']);
   });
 
   it('a bad value, or a choice on a non-Call / Text row, fails the request with the row named', () => {
@@ -254,7 +266,7 @@ describe('path 2 — POST /visits/plans/bulk with items (Add Plans for Multiple 
     expect(normalisePlanItems([
       { agencyId: 'a1', planDate: '2026-12-01' },
       { agencyId: 'a2', planDate: '2026-12-01', workflowTemplate: 'routine_visit', plannedCommunicationType: 'call' },
-    ]).problems).toEqual(['Row 2: Call or Text can only be chosen for a Call / Text plan']);
+    ]).problems).toEqual(['Row 1: Choose the category of the plan', 'Row 2: Call or Text can only be chosen for a Call / Text plan']);
   });
 
   it('bulkCreate writes it on the row', async () => {
@@ -341,10 +353,14 @@ describe('path 4 — POST /agency-matrix/mark (the Matrix C / P cell template se
     expect(prisma.visitPlan.update.mock.calls[0][0].data.plannedCommunicationType).toBe('call');
   });
 
-  it('omitted (the mobile app): the plan is created with null, as before', async () => {
+  // Changed 2026-12-15: a Call / Text template without the choice used to make a plan with null. The
+  // Matrix's selector always sends it, so it is refused now. A mark with NO template (a letter mark)
+  // is not affected by this rule.
+  it('omitted with the Call / Text template: refused before the mark is written', async () => {
     const prisma = matrixPrisma();
-    await (matrix(prisma) as any).upsertMark(MANAGER, body({ ...TPL }));
-    expect(prisma.visitPlan.create.mock.calls[0][0].data.plannedCommunicationType).toBeNull();
+    await expect((matrix(prisma) as any).upsertMark(MANAGER, body({ ...TPL }))).rejects.toThrow('Choose Call or Text for a Call / Text plan');
+    expect(prisma.agencyActivityMark.upsert).not.toHaveBeenCalled();
+    expect(prisma.visitPlan.create).not.toHaveBeenCalled();
   });
 
   it('refuses a bad value, or a choice without the Call / Text template, before the mark is written', async () => {
@@ -364,7 +380,7 @@ describe('count the writers — no other VisitPlan writer can create a call_appo
    */
   const CARRIES_IT: Record<string, number> = {
     'agency-matrix/agency-matrix.service.ts': 1,   // syncVisitPlan — the Matrix template selector
-    'visit/visit.service.ts': 4,                    // createPlan single + recurring, bulkCreate items, (+ below)
+    'visit/visit.service.ts': 3,                    // createPlan single + recurring, bulkCreate items, (+ below)
     'seller-follow-up/seller-follow-up.service.ts': 1, // the next step of a report says call or text (followUpPlanShape)
   };
   const CANNOT_BE_CALL_TEXT = [
@@ -388,18 +404,18 @@ describe('count the writers — no other VisitPlan writer can create a call_appo
     expect(new Set(writers.keys())).toEqual(new Set([...Object.keys(CARRIES_IT), ...CANNOT_BE_CALL_TEXT]));
   });
 
-  it('visit.service.ts: 3 call_appointment-capable writes carry the field; the 4th (old bulk shape) and the call-confirm reschedule write no template', () => {
+  // Changed 2026-12-15: the old one-day bulk shape is refused (no category), so its write is gone; and
+  // the call-confirm "rescheduled" copy now keeps the original's category AND its Call or Text, so it
+  // is a Call / Text plan only when the original was one, with the same choice.
+  it('visit.service.ts: 3 call_appointment-capable writes carry the field; the call-confirm reschedule copies the original\'s', () => {
     const src = read('api/src/visit/visit.service.ts');
     // createPlan single + recurring share baseData, which carries it
     expect(src).toMatch(/\.\.\.\(callOrText\.value \? \{ plannedCommunicationType: callOrText\.value \} : \{\}\),\n    \};/);
     expect(src).toMatch(/\.\.\.\(i\.plannedCommunicationType \? \{ plannedCommunicationType: i\.plannedCommunicationType \} : \{\}\)/);
-    // old-shape bulk (agencyIds on one date) and the call-confirm "rescheduled" copy set no workflowTemplate,
-    // so they can never be call_appointment
-    const oldBulk = src.slice(src.indexOf('data: dto.agencyIds.map('), src.indexOf('skipDuplicates: true,\n    });\n    await this.auditPlan(userId'));
-    expect(oldBulk).not.toMatch(/workflowTemplate/);
+    expect(src).not.toContain('data: dto.agencyIds.map(');
     const confirm = src.slice(src.indexOf('const newPlan = await this.prisma.visitPlan.create('), src.indexOf('rescheduledPlanId = newPlan.id'));
-    expect(confirm).not.toMatch(/workflowTemplate/);
-    expect(writers.get('visit/visit.service.ts')).toBe(5);
+    expect(confirm).toMatch(/workflowTemplate: plan\.workflowTemplate,\s*plannedCommunicationType: plan\.plannedCommunicationType,/);
+    expect(writers.get('visit/visit.service.ts')).toBe(4);
   });
 
   it('the writers that cannot make a Call / Text plan really set no workflowTemplate', () => {

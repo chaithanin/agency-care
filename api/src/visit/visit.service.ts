@@ -23,6 +23,7 @@ import { CheckedFollowUp, FollowUpOf, SellerFollowUpService } from '../seller-fo
 import { assertNotOnDayOff } from '../staff-schedule/day-off.guard';
 import { dayKey } from '../staff-schedule/day-off.rules';
 import { coVisitorIds, normalisePlanItems, planGuidance, spreadPlan, validDay } from './plan-spread.rules';
+import { NO_PLAN_CATEGORY, planCategoryProblem } from './plan-category.rules';
 import { randomUUID } from 'crypto';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager, planAccess } from './visit-access';
@@ -195,6 +196,9 @@ export class VisitService {
     // written: a bad value, or a choice on a plan that is not Call / Text, is the caller's mistake.
     const callOrText = checkCallOrText(dto.plannedCommunicationType, dto.workflowTemplate);
     if (callOrText.error) throw new BadRequestException(callOrText.error);
+    // and the category itself, which every plan a person makes must say (owner, 2026-12-15)
+    const noCategory = planCategoryProblem(dto);
+    if (noCategory) throw new BadRequestException(noCategory);
     const userId = user.id;
     const [agency, employee] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: dto.agencyId } }),
@@ -219,12 +223,11 @@ export class VisitService {
       isRecurring: dto.isRecurring ?? false,
       recurringFreq: dto.recurringFreq,
       recurringUntil: dto.recurringUntil ? new Date(dto.recurringUntil) : undefined,
-      // #PHASE3A — undefined when omitted → Prisma leaves the column untouched (null), same as
-      // note/actionType/customerType above; templateFor() keeps inferring exactly as it does today.
+      // required since 2026-12-15 (plan-category.rules.ts): the category the report prints
       workflowTemplate: dto.workflowTemplate,
       // who entered it (2026-12-12) - the person, even when the plan is for somebody else
       createdById: userId,
-      // Omitted by an old client → left null, and the plan reads "Call / Text" as it always has.
+      // required with the Call / Text template, refused with any other (above)
       ...(callOrText.value ? { plannedCommunicationType: callOrText.value } : {}),
     };
 
@@ -267,19 +270,19 @@ export class VisitService {
     return { created: dates.length, pendingWarning };
   }
 
-  // Bulk create — หลาย agency วันเดียวกัน
+  // Bulk create — หลาย agency
   async bulkCreate(dto: {
-    agencyIds: string[];
+    agencyIds?: string[];
     employeeId: string;
-    planDate: string;
+    planDate?: string;
     actionType?: string;
     requestDetails?: string;
     priority?: string;
     note?: string;
     /**
-     * Per-agency rows: its own day, category and content. When present, this is the plan — the
-     * single `planDate` / `agencyIds` shape above is the older "everything on one day" form and is
-     * left working exactly as it was.
+     * Per-agency rows: its own day, category and content. This is the plan. The single `planDate` /
+     * `agencyIds` shape above is the older "everything on one day" form: it has no category, and
+     * since 2026-12-15 it is refused (plan-category.rules.ts).
      */
     items?: unknown[];
     /** Other people who get every one of these plans, as attendees (owner, 2026-12-12). Items shape only. */
@@ -298,37 +301,9 @@ export class VisitService {
       }, userId, actorName);
     }
     if (!dto.agencyIds?.length) return { created: 0 };
-    if (!dto.employeeId) throw new BadRequestException('Please select a seller');
-    const pendingWarning = await this.checkPendingReports(dto.employeeId); // ⭐ เฟส 2 — เตือน report ค้าง (ไม่บล็อก)
-    const dateStr = dto.planDate || (dto as { date?: string }).date;
-    const planDate = dateStr ? new Date(dateStr) : new Date(NaN);
-    if (isNaN(planDate.getTime())) throw new BadRequestException('Please provide a valid date');
-    // AC-07 - one date, many agencies: if the seller is off, none of them are created.
-    const who = await this.prisma.employee.findUnique({ where: { id: dto.employeeId }, select: { name: true } }).catch(() => null);
-    await this.assertNotOnDayOff(dto.employeeId, [planDate], who?.name ?? undefined);
-    const result = await this.prisma.visitPlan.createMany({
-      data: dto.agencyIds.map((agencyId) => ({
-        agencyId,
-        employeeId: dto.employeeId,
-        planDate,
-        actionType: dto.actionType ?? 'visit',
-        requestDetails: dto.requestDetails,
-        priority: dto.priority ?? 'medium',
-        note: dto.note,
-        isRecurring: false,
-        createdById: userId ?? null,
-      })),
-      skipDuplicates: true,
-    });
-    await this.auditPlan(userId, 'create', dto.employeeId, { after: { employeeId: dto.employeeId, agencyCount: dto.agencyIds.length, planDate: dto.planDate, actionType: dto.actionType ?? 'visit', created: result.count } });
-    this.realtime.emitChange('plans', { employeeId: dto.employeeId });
-    // a bulk plan is ONE summary to each chosen person
-    if (userId) {
-      void this.planCreated?.planned({ id: userId, name: actorName }, dto.agencyIds.map((agencyId) => ({
-        agencyId, employeeId: dto.employeeId, planDate, actionType: dto.actionType ?? 'visit', employeeName: who?.name,
-      })), { via: 'bulk', total: result.count });
-    }
-    return { created: result.count, pendingWarning };
+    // The older "every agency on one day" shape carries no category, and no screen sends it any more:
+    // a plan without a category is refused (owner, 2026-12-15; plan-category.rules.ts).
+    throw new BadRequestException(`${NO_PLAN_CATEGORY}: send the plans as items, each with its category`);
   }
 
   /**
@@ -1584,6 +1559,11 @@ export class VisitService {
             employeeId: plan.employeeId,
             planDate: new Date(dto.rescheduledTo),
             status: 'pending',
+            // the same activity on another day: it keeps the category, and Call or Text, it had (2026-12-15)
+            actionType: plan.actionType,
+            workflowTemplate: plan.workflowTemplate,
+            plannedCommunicationType: plan.plannedCommunicationType,
+            purpose: plan.purpose ?? [],
             note: `Rescheduled from ${plan.planDate.toISOString().slice(0, 10)}`,
             // the person who moved it entered the new date (2026-12-12)
             createdById: user.id,

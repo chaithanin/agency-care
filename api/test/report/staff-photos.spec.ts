@@ -46,6 +46,15 @@ describe('the staff photo directory', () => {
     expect(out.byUser).toEqual({ u1: 'https://x/staff.jpg' });
   });
 
+  it('a blank login photo does not hide the staff record\'s (2026-12-15, the Dashboard\'s faces)', async () => {
+    const out = await svc([
+      { id: 'e1', userId: 'u1', photoUrl: 'https://x/staff.jpg', user: { photoUrl: '' } },
+      { id: 'e2', userId: 'u2', photoUrl: 'https://x/e2.jpg', user: { photoUrl: '   ' } },
+    ]).staffPhotos();
+    expect(out.byEmployee).toEqual({ e1: 'https://x/staff.jpg', e2: 'https://x/e2.jpg' });
+    expect(out.byUser).toEqual({ u1: 'https://x/staff.jpg', u2: 'https://x/e2.jpg' });
+  });
+
   it('leaves out anyone with no photo, and treats blanks as no photo', async () => {
     // An empty string reaching an <img src> renders a broken image where initials belong.
     const out = await svc([

@@ -68,6 +68,8 @@ function planBody(workflowTemplate?: string) {
     activityType: 'plan',
     status: 'planned',
     ...(workflowTemplate ? { workflowTemplate } : {}),
+    // the Matrix's selector always sends Call or Text with Call / Text; required since 2026-12-15
+    ...(workflowTemplate === 'call_appointment' ? { plannedCommunicationType: 'call' } : {}),
     // no preCheck — exactly what createPlanWithTemplate() sends
   };
 }

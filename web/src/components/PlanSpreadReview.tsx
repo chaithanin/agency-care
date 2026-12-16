@@ -74,9 +74,9 @@ export default function PlanSpreadReview({ rows, layout, agencyName, onChange }:
                       color={r.duplicate ? 'text.disabled' : undefined} title={r.duplicate ? 'Already planned for this day' : undefined}>
                       {agencyName(r.agencyId)}
                     </Typography>
-                    <TextField select size="small" label="Category" value={r.category} disabled={r.duplicate}
+                    <TextField select size="small" label="Category" required value={r.category} disabled={r.duplicate} error={!r.category}
                       onChange={(e) => patch(r.agencyId, r.day, { category: e.target.value })} sx={{ width: { sm: 160 } }}>
-                      <MenuItem value=""><em>Not set</em></MenuItem>
+                      {/* no "Not set": every plan says what it is (owner, 2026-12-15) */}
                       {PLAN_CATEGORY_OPTIONS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
                     </TextField>
                     {r.category === CALL_TEXT_TEMPLATE && (

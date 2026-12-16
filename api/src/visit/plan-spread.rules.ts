@@ -29,6 +29,7 @@
 
 import { checkCallOrText, CallOrText } from '../common/call-or-text';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
+import { NO_PLAN_CATEGORY, planCategoryProblem } from './plan-category.rules';
 
 /** Past this a single request stops being a plan somebody reviewed and becomes an import. */
 export const MAX_SPREAD_AGENCIES = 300;
@@ -141,12 +142,12 @@ export function spreadPlan(input: SpreadInput): SpreadResult {
 export interface PlanItem {
   agencyId: string;
   planDate: string;
-  workflowTemplate?: PlanCategory;
+  workflowTemplate: PlanCategory;
   priority?: (typeof PLAN_PRIORITIES)[number];
   /** The content of the plan, as written. */
   note?: string;
   actionType?: string;
-  /** Call or text, for a Call / Text row (2026-11-30). Absent on a row from an old client. */
+  /** Call or text: required on a Call / Text row (2026-11-30; refused without since 2026-12-15). */
   plannedCommunicationType?: CallOrText;
 }
 
@@ -182,17 +183,20 @@ export function normalisePlanItems(value: unknown): { items: PlanItem[]; problem
     const cat = text(r.workflowTemplate, 40);
     const pri = text(r.priority, 10);
     const category = cat && (PLAN_CATEGORIES as readonly string[]).includes(cat) ? (cat as PlanCategory) : undefined;
-    // Unlike an unknown category (left unset, below), a bad call-or-text choice is REFUSED: it is a
-    // value the person picked on this row, and dropping it would save a plan that says less than
-    // they chose — the "eleven rows saved as ten" failure this function exists to prevent.
+    // Every row says what it is (owner, 2026-12-15; plan-category.rules.ts): a row with no category,
+    // or one this list does not know, is refused - stored, it would print no category on the report.
+    if (!category) { problems.push(`Row ${i + 1}: ${cat ? `"${cat}" is not a category` : NO_PLAN_CATEGORY}`); return; }
+    // A bad call-or-text choice is REFUSED too: it is a value the person picked on this row, and
+    // dropping it would save a plan that says less than they chose — the "eleven rows saved as ten"
+    // failure this function exists to prevent. And a Call / Text row must say which of the two.
     const callOrText = checkCallOrText(r.plannedCommunicationType, category);
     if (callOrText.error) { problems.push(`Row ${i + 1}: ${callOrText.error}`); return; }
+    const noCategory = planCategoryProblem({ workflowTemplate: category, plannedCommunicationType: callOrText.value });
+    if (noCategory) { problems.push(`Row ${i + 1}: ${noCategory}`); return; }
     items.push({
       agencyId,
       planDate,
-      // An unknown category is left unset rather than stored: the list page keys its Category
-      // column off this, and a value it has never heard of renders as nothing at all.
-      ...(category ? { workflowTemplate: category } : {}),
+      workflowTemplate: category,
       ...(pri && (PLAN_PRIORITIES as readonly string[]).includes(pri) ? { priority: pri as PlanItem['priority'] } : {}),
       ...(text(r.note, 4000) ? { note: text(r.note, 4000) } : {}),
       ...(text(r.actionType, 60) ? { actionType: text(r.actionType, 60) } : {}),
