@@ -247,6 +247,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
       { to: '/agency-care/promotions', label: 'Agency Promotions', icon: <LocalOfferRoundedIcon /> },
       { to: '/agency-care/promotion-templates', label: 'Promotion Templates', icon: <MenuBookRoundedIcon /> },
+      { to: '/agency-care/discount-requests', label: 'Discount Requests', icon: <PercentRoundedIcon /> },
+      { to: '/agency-care/activity', label: 'Agency Activity', icon: <InsightsRoundedIcon /> },
     ] },
     { key: 'activity', label: 'Activity', items: [
       // Action Plan (formerly Visits) is the one record set — Site Visit Report and Visit Summary Report fold into it
