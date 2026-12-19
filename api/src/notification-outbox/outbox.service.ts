@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { ChannelSet, channelList, resolveChannels, unavailableChannels } from './channels';
 import { EVENT_KEYS, GROUP_LABELS, NOTIFICATION_EVENTS } from './events';
 
@@ -15,6 +16,7 @@ export class OutboxService {
     private prisma: PrismaService,
     private notif: NotificationService,
     private line: LineService,
+    private realtime: RealtimeGateway,
   ) {}
 
   /**
@@ -30,6 +32,8 @@ export class OutboxService {
     title: string;
     body: string;
     link?: string;
+    /** also pop the live balloon toast (notify:new) for a System notification — for events that need attention now */
+    live?: boolean;
   }): Promise<{ deduped: boolean; channels: string[] }> {
     if (!EVENT_KEYS.has(input.eventKey)) return { deduped: false, channels: [] };
 
@@ -54,7 +58,10 @@ export class OutboxService {
     if (chosen.system) {
       await this.prisma.inAppNotification.create({
         data: { userId: input.targetUserId, title: input.title, body: input.body, type: input.eventKey, link: input.link ?? null },
-      }).then(() => { systemSent = true; }).catch(() => {});
+      }).then((n) => {
+        systemSent = true;
+        if (input.live) this.realtime.emitToUser(input.targetUserId, 'notify:new', { id: n.id, title: input.title, body: input.body, type: input.eventKey, link: input.link ?? null });
+      }).catch(() => {});
     }
     if (chosen.line && target?.employee?.lineUserId) {
       lineSent = await this.line.pushText(target.employee.lineUserId, `${input.title}\n${input.body}`).catch(() => false);
@@ -74,7 +81,7 @@ export class OutboxService {
    * not undo or fail the business action that raised it. Recipients are sent to in
    * parallel; only the event key and ref are logged (no names, emails or LINE ids).
    */
-  async emit(eventKey: string, userIds: string[], msg: { refId: string; title: string; body: string; link?: string }): Promise<number> {
+  async emit(eventKey: string, userIds: string[], msg: { refId: string; title: string; body: string; link?: string; live?: boolean }): Promise<number> {
     if (!userIds.length) return 0;
     const results = await Promise.allSettled(userIds.map((targetUserId) => this.notify({ eventKey, targetUserId, ...msg })));
     const failed = results.filter((r) => r.status === 'rejected').length;
