@@ -1,7 +1,9 @@
 /**
- * The 28 notification events across every module (Baseline v1.0 · module 8).
+ * The notification events across every module (Baseline v1.0 · module 8).
  *
- * Lead 3 · Task 4 · Inventory 6 · Construction 5 · Promotion 5 · Training 5 = 28.
+ * Lead 3 · Task 4 · Inventory 6 · Construction 5 · Promotion 5 · Training 5 = 28,
+ * plus Agency (Booking) 4 — agency activity coming from the Booking system
+ * (docs/AGENCY_QUOTATION_DISCOUNT_REQUIREMENTS.md AC-01, AC-05).
  * Each module calls NotificationOutboxService.notify() with one of these keys when
  * the thing happens. Kept here as data so the settings screen and the seed share
  * one source of truth.
@@ -9,7 +11,7 @@
 
 export interface EventDef {
   key: string;
-  group: 'lead' | 'task' | 'inventory' | 'construction' | 'promotion' | 'training';
+  group: 'lead' | 'task' | 'inventory' | 'construction' | 'promotion' | 'training' | 'agency';
   label: string;
   description?: string;
   defaultSystem?: boolean;
@@ -52,6 +54,13 @@ export const NOTIFICATION_EVENTS: EventDef[] = [
   { key: 'attempt_failed', group: 'training', label: 'Course not passed' },
   { key: 'course_updated', group: 'training', label: 'Course updated to a new version' },
   { key: 'certificate_issued', group: 'training', label: 'Certificate issued' },
+  // ── Agency activity from Booking (4) ──
+  // Only discount requests are on by default; the activity feed would be noise for most people.
+  // Anyone can turn a row on for themselves in Notification Settings, or an admin per role.
+  { key: 'agency_discount_requested', group: 'agency', label: 'Agency requested a discount', defaultSystem: true },
+  { key: 'agency_quotation_issued', group: 'agency', label: 'Agency issued a quotation', defaultSystem: false },
+  { key: 'agency_pricelist_downloaded', group: 'agency', label: 'Agency downloaded a price list', defaultSystem: false },
+  { key: 'agency_login', group: 'agency', label: 'Agency logged in to Booking', defaultSystem: false },
 ];
 
 export const EVENT_KEYS = new Set(NOTIFICATION_EVENTS.map((e) => e.key));
@@ -59,4 +68,5 @@ export const EVENT_KEYS = new Set(NOTIFICATION_EVENTS.map((e) => e.key));
 export const GROUP_LABELS: Record<EventDef['group'], string> = {
   lead: 'Lead', task: 'Task', inventory: 'Inventory',
   construction: 'Construction', promotion: 'Promotion', training: 'Training',
+  agency: 'Agency (Booking)',
 };

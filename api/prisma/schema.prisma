@@ -427,6 +427,7 @@ model Agency {
 
   agencyPromotions AgencyPromotion[]
   bookingEvents    BookingEvent[]
+  discountRequests AgencyDiscountRequest[]
 
   @@index([zone])
   @@index([province])
@@ -4685,7 +4686,50 @@ model BookingEvent {
   @@index([agencyId])
   @@index([status])
   @@index([occurredAt])
+  @@index([type, occurredAt])
   @@map("booking_events")
+}
+
+/// คำขอส่วนลดจากเอเจนซี่ (Booking → event agency.discount_requested) — docs/AGENCY_QUOTATION_DISCOUNT_REQUIREMENTS.md AC-01..03
+/// ผลอนุมัติส่งกลับ Booking ผ่านคิว delivery_* (outbox ในแถวเดียวกัน — 1 คำขอมีผลอนุมัติได้ครั้งเดียว)
+model AgencyDiscountRequest {
+  id                String    @id @default(cuid())
+  requestId         String    @unique @map("request_id") // requestId ของ Booking
+  eventId           String    @map("event_id") // booking_events.id ที่สร้างคำขอนี้
+  agencyId          String?   @map("agency_id")
+  agencyRef         String?   @map("agency_ref") // รหัส/ชื่อเอเจนซี่ตามที่ Booking ส่งมา
+  agencyUserName    String?   @map("agency_user_name") // byUser.name (ผู้กดขอ)
+  quotationNo       String?   @map("quotation_no")
+  project           String    @default("")
+  roomCode          String    @default("") @map("room_code")
+  quota             String?
+  standardPrice     Decimal?  @map("standard_price") @db.Decimal(14, 2)
+  requestedDiscount Decimal   @map("requested_discount") @db.Decimal(14, 2) // บาท
+  customerName      String?   @map("customer_name")
+  requestedAt       DateTime  @map("requested_at")
+  status            String    @default("pending") // pending | approved | rejected | adjusted
+  approvedDiscount  Decimal?  @map("approved_discount") @db.Decimal(14, 2)
+  decisionReason    String?   @map("decision_reason")
+  decidedById       String?   @map("decided_by_id")
+  decidedByName     String?   @map("decided_by_name")
+  decidedAt         DateTime? @map("decided_at")
+  usedQuotationNo   String?   @map("used_quotation_no") // ใบเสนอราคาที่ Booking ออกจากคำขอนี้ (agency.quotation_issued.discountRequestId)
+  // ── ส่งผลอนุมัติกลับ Booking (outbox) ──
+  decisionEventId   String?   @unique @map("decision_event_id")
+  deliveryStatus    String    @default("none") @map("delivery_status") // none | pending | sending | failed | delivered | decided_in_booking | dead_letter | not_configured
+  deliveryAttempts  Int       @default(0) @map("delivery_attempts")
+  deliveryNextAt    DateTime? @map("delivery_next_at")
+  deliveryError     String?   @map("delivery_error")
+  deliveredAt       DateTime? @map("delivered_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  agency Agency? @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+
+  @@index([status, requestedAt])
+  @@index([agencyId, requestedAt])
+  @@index([deliveryStatus, deliveryNextAt])
+  @@map("agency_discount_requests")
 }
 
 // ── Phase 2 · Financial ──────────────────────────────────────────────────────
