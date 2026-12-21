@@ -11,13 +11,22 @@ import {
   summariseEvents, reprocessPlan, unmatchedNotice, shortNote, foldAgencySales,
   NEEDS_ATTENTION, type BookingQueue,
 } from './booking-events.rules';
+import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { DISCOUNT_RESOURCE, DiscountRequestService } from './discount-request.service';
+import { AgencyActivityService } from './agency-activity.service';
+import {
+  AGENCY_ACTIVITY_TYPES, STATUS_CHANGED, activityColumns, discountOf, discountRequestIdOf, isAgencyActivityType, parseDiscountRequest, type ActivityPayload,
+} from './agency-activity.rules';
 
 export const BOOKING_EVENT_UNMATCHED = 'booking_event_unmatched';
 
-/** payload ที่ระบบ Booking (booking.chaithanin.com) ส่งมา — เวอร์ชัน 1 */
+/**
+ * payload ที่ระบบ Booking (booking.chaithanin.com) ส่งมา — เวอร์ชัน 1
+ * type: booking.status_changed | booking.ping | agency.* (กิจกรรมเอเจนซี่ ดู agency-activity.rules.ts) | ชนิดอื่นที่ยังไม่รู้จัก (เก็บไว้เฉย ๆ)
+ */
 export interface BookingEventPayload {
   id: string;
-  type: 'booking.status_changed' | 'booking.ping';
+  type: string;
   version: number;
   source: string;
   occurredAt: string;
@@ -46,6 +55,7 @@ export interface HandleResult {
 }
 
 const SALE_STATUS = 'Booked';
+export const ACTIVITY_RESOURCE = 'agency-activity';
 
 @Injectable()
 export class BookingWebhookService {
@@ -56,9 +66,17 @@ export class BookingWebhookService {
     private readonly agencyScore: AgencyScoreService,
     private readonly config: ConfigService,
     private readonly notify: NotificationService,
+    private readonly discounts: DiscountRequestService,
+    private readonly activity: AgencyActivityService,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
-  /** รับ event: เก็บ (idempotent ตาม id) แล้วอัปเดตยอดขายของเอเจนซี่ */
+  /**
+   * รับ event: เก็บ (idempotent ตาม id) แล้วประมวลผลตามชนิด
+   * - booking.status_changed → อัปเดตยอดขายของเอเจนซี่
+   * - agency.* → กิจกรรมเอเจนซี่ (+ คำขอส่วนลด) — docs/AGENCY_QUOTATION_DISCOUNT_REQUIREMENTS.md
+   * - ชนิดอื่น → เก็บไว้ สถานะ ignored (ไม่ทิ้ง ไม่ตอบ 500)
+   */
   async handle(payload: BookingEventPayload): Promise<HandleResult> {
     const existing = await this.prisma.bookingEvent.findUnique({ where: { id: payload.id } });
     if (existing) {
@@ -66,12 +84,13 @@ export class BookingWebhookService {
       // halfway. Reporting that as a duplicate is how an event used to be orphaned for good:
       // Booking's retry saw "already have it" and stopped, and nothing ever processed the row.
       if (existing.status === 'received') {
-        const result = await this.process(existing.id);
+        const result = await this.process(existing.id, { fromWebhook: true });
         return { ok: true, eventId: payload.id, duplicate: true, ...result };
       }
       return { ok: true, eventId: payload.id, duplicate: true, status: existing.status as BookingEventStatus, agencyId: existing.agencyId };
     }
     const occurredAt = new Date(payload.occurredAt);
+    if (payload.type !== STATUS_CHANGED) return this.handleOther(payload, isNaN(occurredAt.getTime()) ? new Date() : occurredAt);
     const event = await this.prisma.bookingEvent.create({
       data: {
         id: payload.id,
@@ -95,9 +114,50 @@ export class BookingWebhookService {
     return { ok: true, eventId: payload.id, duplicate: false, ...result };
   }
 
-  /** ประมวลผล event ที่เก็บไว้แล้ว (เรียกซ้ำได้ เช่น หลังเพิ่มเอเจนซี่ที่ยังจับคู่ไม่ได้) */
-  async process(eventId: string): Promise<{ status: BookingEventStatus; agencyId: string | null; note?: string }> {
+  /** กิจกรรมเอเจนซี่ / ชนิดที่ยังไม่รู้จัก — คอลัมน์ที่ไม่เกี่ยว (from/to status) เก็บเป็นค่าว่าง payload เต็มอยู่ใน payload */
+  private async handleOther(payload: BookingEventPayload, occurredAt: Date): Promise<HandleResult> {
+    const cols = activityColumns(payload as unknown as ActivityPayload);
+    try {
+      await this.prisma.bookingEvent.create({
+        data: {
+          id: payload.id,
+          type: payload.type.slice(0, 100),
+          reason: typeof payload.reason === 'string' ? payload.reason.slice(0, 100) : '',
+          occurredAt,
+          project: cols.project,
+          roomCode: cols.roomCode,
+          fromStatus: '',
+          toStatus: '',
+          quota: cols.quota,
+          price: cols.price != null ? new Prisma.Decimal(cols.price) : null,
+          agencyRef: cols.agencyRef,
+          saleName: null,
+          bookingRef: null,
+          payload: payload as unknown as Prisma.InputJsonValue,
+          status: 'received',
+        },
+      });
+    } catch (e) {
+      // ส่งซ้ำพร้อมกัน 2 ครั้ง → ครั้งหลังชน primary key = ซ้ำ ไม่ใช่ error
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        const dup = await this.prisma.bookingEvent.findUnique({ where: { id: payload.id } });
+        return { ok: true, eventId: payload.id, duplicate: true, status: (dup?.status ?? 'received') as BookingEventStatus, agencyId: dup?.agencyId ?? null };
+      }
+      throw e;
+    }
+    const result = await this.process(payload.id, { fromWebhook: true });
+    return { ok: true, eventId: payload.id, duplicate: false, ...result };
+  }
+
+  /**
+   * ประมวลผล event ที่เก็บไว้แล้ว (เรียกซ้ำได้ เช่น หลังเพิ่มเอเจนซี่ที่ยังจับคู่ไม่ได้)
+   *
+   * `fromWebhook` = Booking is waiting for the answer to this very request. Only agency activity
+   * reads it: it tells people about the event, and an error is handed back so Booking sends again.
+   */
+  async process(eventId: string, opts: { fromWebhook?: boolean } = {}): Promise<{ status: BookingEventStatus; agencyId: string | null; note?: string }> {
     const event = await this.prisma.bookingEvent.findUniqueOrThrow({ where: { id: eventId } });
+    if (event.type !== STATUS_CHANGED) return this.processActivity(event, !!opts.fromWebhook);
     const payload = event.payload as unknown as BookingEventPayload;
     const isSale = event.toStatus === SALE_STATUS && event.fromStatus !== SALE_STATUS;
     const isReversal = event.fromStatus === SALE_STATUS && event.toStatus !== SALE_STATUS;
@@ -177,6 +237,61 @@ export class BookingWebhookService {
     }
   }
 
+  /**
+   * กิจกรรมเอเจนซี่: จับคู่เอเจนซี่ (กติกาเดียวกับ event การจอง) → processed / unmatched
+   * agency.discount_requested สร้างคำขอส่วนลดเสมอแม้ยังจับคู่เอเจนซี่ไม่ได้ (ผู้อนุมัติยังต้องเห็น)
+   * ชนิดที่ไม่รู้จัก → ignored (เก็บไว้ ไม่ทำอะไร)
+   */
+  private async processActivity(
+    event: { id: string; type: string; status: string; agencyId: string | null; agencyRef: string | null; occurredAt: Date; payload: Prisma.JsonValue },
+    fromWebhook: boolean,
+  ): Promise<{ status: BookingEventStatus; agencyId: string | null; note?: string }> {
+    const finish = async (status: BookingEventStatus, agencyId: string | null, note?: string) => {
+      await this.prisma.bookingEvent.update({
+        where: { id: event.id },
+        data: { status, agencyId, note: note ?? null, processedAt: new Date() },
+      });
+      if (status === 'processed' || status === 'unmatched') this.realtime.emitChange(ACTIVITY_RESOURCE);
+      return { status, agencyId, note };
+    };
+    if (event.status === 'processed') return { status: 'processed', agencyId: event.agencyId };
+    if (!isAgencyActivityType(event.type)) return finish('ignored', null, `unknown event type ${event.type} — stored only`);
+
+    const payload = (event.payload ?? {}) as unknown as ActivityPayload;
+    try {
+      const agency = await this.matchAgency([event.agencyRef, payload?.byUser?.isAgency ? payload.byUser.name : null]);
+      const agencyId = agency?.id ?? null;
+      if (event.type === 'agency.discount_requested') {
+        const parsed = parseDiscountRequest(payload);
+        if (!parsed.ok) {
+          this.logger.warn(`booking event ${event.id}: invalid discount request (${parsed.error}) - stored only, nobody was told`);
+          return finish('failed', agencyId, `invalid discount request: ${parsed.error}`);
+        }
+        await this.discounts.ingest(parsed.value, { eventId: event.id, occurredAt: event.occurredAt, agencyId, agencyName: agency?.name ?? null });
+      } else {
+        // ใบเสนอราคาที่ออกจากคำขอส่วนลด → ปิด/ผูกเลขใบกับคำขอฝั่งเรา (idempotent ทำซ้ำได้)
+        const usedRequestId = event.type === 'agency.quotation_issued' ? discountRequestIdOf(payload) : null;
+        if (usedRequestId) {
+          await this.discounts.markUsedByQuotation(usedRequestId, {
+            eventId: event.id, quotationNo: payload.quotationNo ? String(payload.quotationNo) : null, discount: discountOf(payload),
+          });
+        }
+        // a second send of the same event tells nobody twice: the outbox keeps one per event and person
+        if (fromWebhook) this.activity.notifyActivity(event.type, event.id, payload, agency?.name ?? null);
+      }
+      return agency
+        ? finish('processed', agencyId)
+        : finish('unmatched', null, event.agencyRef ? `no agency with code/name "${event.agencyRef}"` : 'event has no agency reference');
+    } catch (e) {
+      // The row stays `received` and the controller answers 500, so Booking sends the event again
+      // (1, 5, 15 ... minutes, 10 times) and handle() finishes it. Answering 200 here would lose a
+      // discount request for good: Booking stops, and the agency waits for an answer nobody owes.
+      if (fromWebhook) throw e;
+      this.logger.error(`booking event ${event.id} failed: ${(e as Error).message}`);
+      return finish('failed', event.agencyId, (e as Error).message.slice(0, 500));
+    }
+  }
+
   /** จับคู่เอเจนซี่จากรหัสหรือชื่อ (ไม่สนตัวพิมพ์ใหญ่/เล็ก) ตามลำดับที่ส่งมา */
   async matchAgency(refs: (string | null | undefined)[]) {
     for (const raw of refs) {
@@ -239,9 +354,15 @@ export class BookingWebhookService {
     });
   }
 
-  /** Counts by status, plus how many events are still waiting on a person. */
+  /**
+   * Counts by status, plus how many events are still waiting on a person.
+   *
+   * Units only. Since 2026-12-21 the same table also keeps what agencies do in Booking (logins,
+   * price lists, quotations, discount requests), and a login under a name we do not know is not a
+   * sale credited to nobody.
+   */
   async summary(): Promise<BookingQueue> {
-    const groups = await this.prisma.bookingEvent.groupBy({ by: ['status'], _count: { _all: true } });
+    const groups = await this.prisma.bookingEvent.groupBy({ by: ['status'], where: { type: STATUS_CHANGED }, _count: { _all: true } });
     const counts: Record<string, number> = {};
     for (const g of groups) counts[g.status] = g._count._all;
     const last = await this.prisma.bookingEvent.findFirst({ orderBy: { receivedAt: 'desc' }, select: { receivedAt: true } });
@@ -265,7 +386,7 @@ export class BookingWebhookService {
     note: string; occurredAt: string;
   }[]> {
     const rows = await this.prisma.bookingEvent.findMany({
-      where: { status: { in: NEEDS_ATTENTION } },
+      where: { type: STATUS_CHANGED, status: { in: NEEDS_ATTENTION } },
       orderBy: { occurredAt: 'desc' },
       take: Math.min(Math.max(limit, 1), 500),
       select: {
@@ -310,8 +431,10 @@ export class BookingWebhookService {
 
   /** ประมวลผลซ้ำทุก event ที่ยังจับคู่ไม่ได้ (หลังเพิ่ม/แก้ชื่อเอเจนซี่) */
   async reprocessUnmatched(ids?: string[], userId?: string): Promise<{ scanned: number; processed: number; skipped: number }> {
+    // The page counts sales, so the answer does too; the agencies' activity is matched beside them.
+    if (!ids?.length) await this.rematchActivity();
     const rows = await this.prisma.bookingEvent.findMany({
-      where: ids?.length ? { id: { in: ids } } : { status: { in: NEEDS_ATTENTION } },
+      where: ids?.length ? { id: { in: ids } } : { type: STATUS_CHANGED, status: { in: NEEDS_ATTENTION } },
       orderBy: { occurredAt: 'asc' },
       select: { id: true, status: true },
     });
@@ -335,6 +458,35 @@ export class BookingWebhookService {
   }
 
   /**
+   * Gives the agency activity that matched nobody to its agency, once the register knows the name.
+   *
+   * By name rather than by event: an agency under an unknown name logs in every day, so there are
+   * few names and many events. Nobody is notified - what happened is old news by now.
+   */
+  async rematchActivity(): Promise<number> {
+    const waiting = { status: 'unmatched', type: { in: [...AGENCY_ACTIVITY_TYPES] } };
+    const names = await this.prisma.bookingEvent.groupBy({ by: ['agencyRef'], where: { ...waiting, agencyRef: { not: null } }, _count: { _all: true } });
+    if (!names.length) return 0;
+    const agencies = await this.matchAgencies(names.map((n) => n.agencyRef));
+    let matched = 0;
+    for (const { agencyRef } of names) {
+      const agency = agencies.get(String(agencyRef ?? '').trim().toLowerCase());
+      if (!agency) continue;
+      const [events] = await this.prisma.$transaction([
+        this.prisma.bookingEvent.updateMany({ where: { ...waiting, agencyRef }, data: { status: 'processed', agencyId: agency.id, note: null, processedAt: new Date() } }),
+        this.prisma.agencyDiscountRequest.updateMany({ where: { agencyId: null, agencyRef }, data: { agencyId: agency.id } }),
+      ]);
+      matched += events.count;
+    }
+    if (matched) {
+      this.logger.log(`rematchActivity: ${matched} agency activity event(s) now matched`);
+      this.realtime.emitChange(ACTIVITY_RESOURCE);
+      this.realtime.emitChange(DISCOUNT_RESOURCE);
+    }
+    return matched;
+  }
+
+  /**
    * Tells the people who can act, once a day.
    *
    * An unmatched event is a unit sold that no agency has been credited for, and
@@ -345,6 +497,8 @@ export class BookingWebhookService {
   @Cron('40 8 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async announceUnmatched(): Promise<number> {
+    // first, so an agency whose name was corrected yesterday has its activity by this morning
+    await this.rematchActivity().catch((e) => this.logger.warn(`rematchActivity failed: ${(e as Error).message}`));
     const q = await this.summary();
     const notice = unmatchedNotice(q);
     /**

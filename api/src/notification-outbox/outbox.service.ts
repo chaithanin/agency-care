@@ -6,6 +6,7 @@ import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { ChannelSet, applicablePref, canManageNotifications, channelList, resolveChannels, unavailableChannels } from './channels';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { EVENT_KEYS, GROUP_LABELS, NOTIFICATION_EVENTS } from './events';
 import { UserRole } from '@prisma/client';
 
@@ -22,6 +23,8 @@ export class OutboxService {
     private gate: NotificationGate,
     // Optional so the specs that build this service by hand keep working (History, 2026-12-01).
     @Optional() private audit?: AuditService,
+    // Optional for the same reason: only `live` uses it, to pop the toast at once.
+    @Optional() private realtime?: RealtimeGateway,
   ) {}
 
   /** The three channel ticks only - never anything else the body carried. */
@@ -42,6 +45,8 @@ export class OutboxService {
     title: string;
     body: string;
     link?: string;
+    /** also pop the live balloon toast (notify:new) for a System notification — for events that need attention now */
+    live?: boolean;
   }): Promise<{ deduped: boolean; channels: string[] }> {
     if (!EVENT_KEYS.has(input.eventKey)) return { deduped: false, channels: [] };
     // switched off for everyone on the Notification Center page → nothing is claimed or sent
@@ -76,7 +81,10 @@ export class OutboxService {
     if (chosen.system && (await this.gate.channelOn('in_app'))) {
       await this.prisma.inAppNotification.create({
         data: { userId: input.targetUserId, title: input.title, body: input.body, type: input.eventKey, link: input.link ?? null },
-      }).then(() => { systemSent = true; }).catch(() => {});
+      }).then((n) => {
+        systemSent = true;
+        if (input.live) this.realtime?.emitToUser(input.targetUserId, 'notify:new', { id: n.id, title: input.title, body: input.body, type: input.eventKey, link: input.link ?? null });
+      }).catch(() => {});
     }
     if (chosen.line && target?.employee?.lineUserId) {
       lineSent = await this.line.pushText(target.employee.lineUserId, `${input.title}\n${input.body}`).catch(() => false);
@@ -96,7 +104,7 @@ export class OutboxService {
    * not undo or fail the business action that raised it. Recipients are sent to in
    * parallel; only the event key and ref are logged (no names, emails or LINE ids).
    */
-  async emit(eventKey: string, userIds: string[], msg: { refId: string; title: string; body: string; link?: string }): Promise<number> {
+  async emit(eventKey: string, userIds: string[], msg: { refId: string; title: string; body: string; link?: string; live?: boolean }): Promise<number> {
     if (!userIds.length) return 0;
     const results = await Promise.allSettled(userIds.map((targetUserId) => this.notify({ eventKey, targetUserId, ...msg })));
     const failed = results.filter((r) => r.status === 'rejected').length;

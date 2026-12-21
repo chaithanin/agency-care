@@ -279,6 +279,13 @@ $ENV_VARS += ",ASSISTANT_ENABLED=true"
 # in a supported region. See api/src/assistant/gemini-call.ts.
 $ENV_VARS += ",GEMINI_RELAY_URL=https://gemini-relay-1027220843311.asia-southeast1.run.app"
 
+# Where the answer to an agency's discount request is sent (2026-12-21, AC-03). A person presses
+# Approve, Adjust or Reject on the Discount Requests page and the result goes to Booking, signed with
+# BOOKING_WEBHOOK_SECRET (above). Nothing is sent on its own. Delete the line and deploy to stop:
+# decisions are then kept here and marked "Not sent", and an administrator can send them later.
+# See docs/BOOKING_INTEGRATION.md section 8.
+$ENV_VARS += ",BOOKING_BASE_URL=https://booking.chaithanin.com"
+
 # Events (CEMS) inside Agency Care (2026-12-12). These were set by hand on the Events canary
 # (agency-care-01570-woq); they live HERE now because --set-env-vars replaces the whole set, and a
 # deploy without them turned the module off and dropped the ticket key. See docs/EVENTS_MODULE.md.

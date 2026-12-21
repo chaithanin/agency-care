@@ -5,6 +5,19 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Discount requests and agency activity from Booking (AC-01 to AC-07)
+
+- An agency presses **Request Discount** in Booking and the request arrives in Agency Care at once, on a new page, **Agency → Discount Requests**. Managers, admins and closers approve it, change the figure or reject it with a reason. The answer goes back to Booking by itself, and the row says whether it arrived. The Agency Support department can look, not decide.
+- **Agency → Agency Activity**, also new: what each agency did in Booking (logins, price lists, quotations, discount requests, bookings) by day or by month, with Export CSV.
+- **Notifications:** a discount request rings in the app for the people above. A login, a price list download and an issued quotation each have a switch on the Notification Center page, and start Off.
+- First merged as #618 into `main`, which is not deployed. Brought to the deployed branch with these differences:
+  - The **Booking Events** page and its 08:40 message still count units sold and nothing else. A login under a name we do not know is not a sale credited to nobody.
+  - The Sale & Agency Status report reads room changes only, so a quotation for a booked room cannot hide its status.
+  - If the server cannot finish taking in a request, Booking is told to send it again. Before, it was marked failed and nobody saw it.
+  - Activity under a name we did not know joins its agency the morning after the name is corrected.
+- **Schema:** one new table, `agency_discount_requests`, and one index on `booking_events`. Both are made when the server starts.
+- **Setting:** `BOOKING_BASE_URL`, now in `deploy.ps1`. Without it decisions are kept here and not sent.
+
 ## Unreleased — A photo whose file is gone says so
 
 - Opening a lead's photo evidence could answer with a server error (seen on production on 16 Dec 2026, and since 25 Nov). The file was saved on the server's own disk while the private bucket was missing from the settings, and was lost at the next restart. Those files cannot be brought back; new ones have gone to the private bucket since that was fixed.

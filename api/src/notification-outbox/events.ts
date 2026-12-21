@@ -1,8 +1,10 @@
 /**
- * The 28 notification events across every module (Baseline v1.0 · module 8).
+ * The notification events across every module (Baseline v1.0 · module 8).
  *
  * Lead 3 · Task 4 · Inventory 6 · Construction 5 · Promotion 5 · Training 5 = 28,
- * plus Appointments 4 (Gallery Appointments) and Scheduled reminders 6 = 38.
+ * plus Appointments 4 (Gallery Appointments) and Scheduled reminders 6 = 38,
+ * plus Agency (Booking) 4 — what agencies do in the Booking system
+ * (docs/AGENCY_QUOTATION_DISCOUNT_REQUIREMENTS.md AC-01, AC-05).
  * Each module calls NotificationOutboxService.notify() with one of these keys when
  * the thing happens. Kept here as data so the settings screen and the seed share
  * one source of truth.
@@ -10,7 +12,7 @@
 
 export interface EventDef {
   key: string;
-  group: 'lead' | 'task' | 'inventory' | 'construction' | 'promotion' | 'training' | 'appointment' | 'scheduled';
+  group: 'lead' | 'task' | 'inventory' | 'construction' | 'promotion' | 'training' | 'appointment' | 'scheduled' | 'agency';
   label: string;
   description?: string;
   defaultSystem?: boolean;
@@ -74,6 +76,14 @@ export const NOTIFICATION_EVENTS: EventDef[] = [
   { key: 'monthly_line_reminder', group: 'scheduled', label: "This week's plan (1st, 8th, 15th, 22nd · 08:45)", defaultSystem: false, defaultLine: true },
   { key: 'weekly_price_list', group: 'scheduled', label: 'Weekly price list (Monday 09:00)', defaultSystem: false, defaultLine: true },
   { key: 'weekly_email_alert', group: 'scheduled', label: 'Weekly pending-plans report (Monday 09:05)', defaultSystem: false, defaultEmail: true },
+  // ── Agency activity from Booking (4) ──
+  // Discount requests are on. The other three would be noise for most people, so their company
+  // switches start Off on the Notification Center page (notification-gate/registry.ts); one switch
+  // there turns them on for everyone who can open the Agency Activity page.
+  { key: 'agency_discount_requested', group: 'agency', label: 'Agency requested a discount', defaultSystem: true },
+  { key: 'agency_quotation_issued', group: 'agency', label: 'Agency issued a quotation', defaultSystem: true },
+  { key: 'agency_pricelist_downloaded', group: 'agency', label: 'Agency downloaded a price list', defaultSystem: true },
+  { key: 'agency_login', group: 'agency', label: 'Agency logged in to Booking', defaultSystem: true },
 ];
 
 export const EVENT_KEYS = new Set(NOTIFICATION_EVENTS.map((e) => e.key));
@@ -83,4 +93,5 @@ export const GROUP_LABELS: Record<EventDef['group'], string> = {
   construction: 'Construction', promotion: 'Promotion', training: 'Training',
   appointment: 'Appointments',
   scheduled: 'Scheduled reminders',
+  agency: 'Agency (Booking)',
 };

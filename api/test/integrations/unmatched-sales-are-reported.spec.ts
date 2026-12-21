@@ -38,10 +38,12 @@ function svc(q: Queue, admins = 2) {
   const notify = {
     createInAppFor: jest.fn(async (_k: string, uid: string) => { sent.push(uid); return null; }),
   };
-  // (prisma, agencyScore, config, notify) — four, in that order. My first guess had seven in the
+  // (prisma, agencyScore, config, notify), then the three that agency activity brought on 2026-12-21
+  // (discounts, activity, realtime). My first guess, when there were four, had seven in the
   // wrong order, so `this.notify` was a different object and the "admin(s) told" assertion caught it.
   const s = new BookingWebhookService(
     prisma as never, {} as never, { get: () => 'secret' } as never, notify as never,
+    {} as never, {} as never, { emitChange: () => undefined } as never,
   );
   // summary() reads the database; the shape it returns is what this method branches on.
   jest.spyOn(s, 'summary').mockResolvedValue(q as never);

@@ -57,7 +57,7 @@ export class BookingWebhookController {
       return res.status(400).json({ ok: false, message: 'Invalid event payload' });
     }
     if (payload.type === 'booking.ping') return res.json({ ok: true, eventId: payload.id, pong: true });
-    if (payload.type !== 'booking.status_changed') return res.json({ ok: true, eventId: payload.id, status: 'ignored', note: `unknown event type ${payload.type}` });
+    // ทุกชนิด (รวมชนิดที่ยังไม่รู้จัก) ถูกเก็บลง booking_events — ชนิดที่ไม่รู้จักได้สถานะ ignored
 
     try {
       const result = await this.service.handle(payload);
