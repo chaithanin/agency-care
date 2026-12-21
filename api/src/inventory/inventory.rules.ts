@@ -125,3 +125,58 @@ export function resolveTransfer(input: TransferInput, destBalance = 0): Transfer
 export function totalOnHand(balances: { qty: number }[]): number {
   return balances.reduce((sum, b) => sum + b.qty, 0);
 }
+
+/**
+ * The only moves a person may type in by hand on the Inventory page.
+ *
+ * `distribution` is stock handed to an agency and must carry proof — it is written by the
+ * distribution log, which requires a file. `transfer` has its own endpoint (two legs, one
+ * transaction). Letting `POST /inventory/transactions` take either meant the ledger could be told
+ * "this left for an agency" with nothing behind it.
+ */
+export const MANUAL_TXN_TYPES = ['receive', 'issue', 'return', 'adjustment'] as const;
+export type ManualTxnType = (typeof MANUAL_TXN_TYPES)[number];
+
+export interface ManualMove {
+  itemId: string;
+  locationId: string;
+  type: ManualTxnType;
+  qty: number;
+  note?: string;
+}
+
+export const MAX_MANUAL_NOTE = 500;
+
+/**
+ * What an HTTP caller of `POST /inventory/transactions` is allowed to say, and nothing else.
+ *
+ * The request body is untyped at runtime, so everything the caller sent used to reach the ledger:
+ * a `refType` and `refId` of their choosing (making a hand-typed move look like a purchase receipt
+ * or a handout) and any transaction type. This keeps the five fields the screen sends and drops
+ * the rest. `refType`/`refId` are set by the system — modules that post for themselves call the
+ * service directly and are not affected.
+ */
+export function manualMoveInput(body: unknown): { ok: true; move: ManualMove } | { ok: false; error: string } {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const itemId = text(b.itemId);
+  const locationId = text(b.locationId);
+  if (!itemId) return { ok: false, error: 'itemId is required' };
+  if (!locationId) return { ok: false, error: 'locationId is required' };
+  const type = b.type;
+  if (type === 'transfer') return { ok: false, error: 'Use the transfer endpoint for transfers' };
+  if (type === 'distribution') return { ok: false, error: 'A distribution must be recorded in the distribution log, with proof' };
+  if (typeof type !== 'string' || !(MANUAL_TXN_TYPES as readonly string[]).includes(type)) {
+    return { ok: false, error: `type must be one of ${MANUAL_TXN_TYPES.join(', ')}` };
+  }
+  const qty = b.qty;
+  if (typeof qty !== 'number' || !Number.isFinite(qty) || !Number.isInteger(qty)) {
+    return { ok: false, error: 'Quantity must be a whole number' };
+  }
+  let note: string | undefined;
+  if (b.note !== undefined && b.note !== null && b.note !== '') {
+    if (typeof b.note !== 'string') return { ok: false, error: 'note must be text' };
+    note = b.note.trim().slice(0, MAX_MANUAL_NOTE) || undefined;
+  }
+  return { ok: true, move: { itemId, locationId, type: type as ManualTxnType, qty, ...(note ? { note } : {}) } };
+}
