@@ -90,6 +90,7 @@ const GROUPS = [
     ['Promotions', '/promotions', 'Promotions and the projects they apply to, narrowed by search words, category, status, project or the days they run (From and To); a promotion with no end date runs on every day from its start.', ''],
     ['Promotion Messages', '/promotion-messages', 'The message recipients receive, with a preview of exactly what they get.', ''],
     ['Marketing Materials', '/inventory', 'Leaflets, gifts and other marketing stock — not property units.', ''],
+    ['Material Requisitions', '/marketing-requisitions', 'Requests from agencies for marketing materials: the ones waiting for your approval, everything (management and the people who hand over or record payment), reports and downloads for management and Finance, and the administrators\' settings. Opens on its own page; an account with no part in the flow is told so.', ''],
     ['Selling Quota', '/selling-quota', 'Campaign quotas. Reserved and Sold units are locked to their campaign because the customer already agreed to its terms; only Available units can move.', ''],
     ['Construction', '/construction', 'The construction schedule, recorded by round.', ''],
     ['Master Data', '/master-data', 'The lists the rest of the app chooses from: Visit Type, Task Type, Agency Type, Priority and Reason Code, plus Regions and Branches.', ''],
