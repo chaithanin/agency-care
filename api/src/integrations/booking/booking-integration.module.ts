@@ -5,6 +5,7 @@ import { BookingWebhookController } from './booking-webhook.controller';
 import { BookingWebhookService } from './booking-webhook.service';
 import { AgencyActivityController } from './agency-activity.controller';
 import { AgencyActivityService } from './agency-activity.service';
+import { AgencyActivityScheduler } from './agency-activity.scheduler';
 import { DiscountRequestService } from './discount-request.service';
 import { DiscountDecisionOutboxService } from './discount-decision-outbox.service';
 
@@ -16,7 +17,7 @@ import { DiscountDecisionOutboxService } from './discount-decision-outbox.servic
 @Module({
   imports: [AgencyModule, NotificationOutboxModule],
   controllers: [BookingWebhookController, AgencyActivityController],
-  providers: [BookingWebhookService, AgencyActivityService, DiscountRequestService, DiscountDecisionOutboxService],
+  providers: [BookingWebhookService, AgencyActivityService, AgencyActivityScheduler, DiscountRequestService, DiscountDecisionOutboxService],
   exports: [BookingWebhookService],
 })
 export class BookingIntegrationModule {}

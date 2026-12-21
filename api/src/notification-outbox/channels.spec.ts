@@ -36,17 +36,17 @@ describe('notification channels — a channel you cannot use is dropped', () => 
   });
 });
 
-describe('notification catalogue — 28 baseline events across 6 groups + 4 agency (Booking) events', () => {
-  it('has 32 events', () => {
-    expect(NOTIFICATION_EVENTS.length).toBe(32);
+describe('notification catalogue — 28 baseline events across 6 groups + 5 agency (Booking) events', () => {
+  it('has 33 events', () => {
+    expect(NOTIFICATION_EVENTS.length).toBe(33);
   });
-  it('splits 3/4/6/5/5/5/4', () => {
+  it('splits 3/4/6/5/5/5/5', () => {
     const by = (g: string) => NOTIFICATION_EVENTS.filter((e) => e.group === g).length;
-    expect([by('lead'), by('task'), by('inventory'), by('construction'), by('promotion'), by('training'), by('agency')]).toEqual([3, 4, 6, 5, 5, 5, 4]);
+    expect([by('lead'), by('task'), by('inventory'), by('construction'), by('promotion'), by('training'), by('agency')]).toEqual([3, 4, 6, 5, 5, 5, 5]);
   });
-  it('agency events: only discount requests are on by default (logins etc. would be noise)', () => {
+  it('agency events: only discount requests and the daily summary are on by default (logins etc. would be noise)', () => {
     const on = NOTIFICATION_EVENTS.filter((e) => e.group === 'agency' && e.defaultSystem !== false).map((e) => e.key);
-    expect(on).toEqual(['agency_discount_requested']);
+    expect(on).toEqual(['agency_discount_requested', 'agency_daily_summary']);
     expect(NOTIFICATION_EVENTS.filter((e) => e.group === 'agency').every((e) => !e.defaultLine && !e.defaultEmail)).toBe(true);
   });
   it('channelList flattens a set to keys', () => {

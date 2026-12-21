@@ -383,6 +383,10 @@ export interface AgencyActivityRow extends Record<ActivityMetric, number> {
   lastLoginAt: Date | null;
   lastActivityAt: Date | null;
   discount: { pending: number; approved: number; adjusted: number; rejected: number };
+  /** รายงานรายเดือนเชิงมูลค่า (B-01..B-07) — มีเฉพาะในรายงานรายเดือน */
+  value?: ValueMetrics;
+  /** บัญชี Booking ของเอเจนซี่นี้ที่ถูกระงับอยู่ตอนนี้ (C-08) */
+  suspendedAccounts?: SuspendedAccount[];
 }
 
 /** key ของเอเจนซี่: ที่จับคู่ได้ใช้ agencyId, ที่ยังจับคู่ไม่ได้รวมตามค่าที่ Booking ส่งมา (ไม่สนตัวพิมพ์) */
@@ -463,6 +467,8 @@ function csvCell(v: unknown): string {
 export const MONTHLY_CSV_HEADERS = [
   'Month', 'Agency Code', 'Agency', 'Matched', 'Logins', 'Price List Downloads', 'Quotations Issued', 'Quotations Downloaded',
   'Discount Requests', 'Discount Pending', 'Discount Approved', 'Discount Adjusted', 'Discount Rejected', 'Bookings',
+  'Quotation Value (THB)', 'Discount Requested (THB)', 'Discount Approved (THB)', 'Avg Discount %',
+  'Bookings from Quotations', 'Quotation to Booking %', 'Booking Value (THB)',
 ];
 
 /** CSV ของรายงานรายเดือน — มี BOM ให้ Excel อ่านภาษาไทยได้ */
@@ -472,7 +478,275 @@ export function monthlyCsv(month: string, rows: AgencyActivityRow[]): string {
     lines.push([
       month, r.agencyCode ?? '', r.agencyName, r.matched ? 'yes' : 'no', r.logins, r.priceListDownloads, r.quotationsIssued,
       r.quotationsDownloaded, r.discountRequests, r.discount.pending, r.discount.approved, r.discount.adjusted, r.discount.rejected, r.bookings,
+      r.value?.quotationValue, r.value?.requestedDiscount, r.value?.approvedDiscount, r.value?.avgDiscountPct,
+      r.value?.bookingsFromQuotes, r.value?.conversionPct, r.value?.bookingValue,
     ].map(csvCell).join(','));
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
+// ── สรุปกิจกรรมรายวัน (A-01..A-07, docs/AGENCY_QUOTATION_DISCOUNT_REQUIREMENTS.md) ─────────
+
+/** แสดงรายเอเจนซี่ในแจ้งเตือนสรุปไม่เกินกี่ราย */
+export const DAILY_SUMMARY_TOP = 5;
+
+/** refId ของสรุปประจำวัน — คงที่ต่อวัน ทำให้ outbox กันส่งซ้ำต่อผู้รับต่อวัน (A-07) */
+export function dailySummaryRefId(date: string): string {
+  return `agency-daily:${date}`;
+}
+
+/** วันที่ไทยของ "เมื่อวาน" เทียบกับเวลาที่ระบุ */
+export function bangkokYesterday(now: Date = new Date()): string {
+  return bangkokDate(new Date(now.getTime() - DAY_MS));
+}
+
+function plural(n: number, word: string): string {
+  if (word === 'agency') return `${n} ${n === 1 ? 'agency' : 'agencies'}`;
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * ข้อความสรุปกิจกรรมของเมื่อวาน — คืน null เมื่อไม่มีอะไรต้องบอก
+ * (ไม่มีกิจกรรมเลย และไม่มีคำขอส่วนลดค้าง)
+ * - หัวข้อ = ตัวเลขรวม (A-02)
+ * - เนื้อหา = เอเจนซี่ที่มีกิจกรรมมากสุดไม่เกิน 5 ราย + จำนวนที่เหลือ (A-03)
+ * - คำขอส่วนลดที่ยังรออนุมัติทั้งหมด ไม่ใช่เฉพาะของเมื่อวาน (A-04)
+ */
+export function dailySummaryMessage(
+  date: string,
+  rows: AgencyActivityRow[],
+  pendingDiscounts: number,
+): { title: string; body: string; link: string } | null {
+  const active = rows.filter((r) => ACTIVITY_METRICS.some((m) => r[m] > 0));
+  if (!active.length && pendingDiscounts <= 0) return null;
+  const t = activityTotals(active);
+  const head = [
+    plural(active.length, 'agency'),
+    plural(t.quotationsIssued, 'quotation'),
+    plural(t.discountRequests, 'discount request'),
+    plural(t.bookings, 'booking'),
+  ];
+  const lines = active.slice(0, DAILY_SUMMARY_TOP).map((r) => {
+    const parts = [
+      r.logins && plural(r.logins, 'login'),
+      r.priceListDownloads && `${r.priceListDownloads} price list`,
+      r.quotationsIssued && plural(r.quotationsIssued, 'quotation'),
+      r.discountRequests && plural(r.discountRequests, 'discount request'),
+      r.bookings && plural(r.bookings, 'booking'),
+    ].filter(Boolean);
+    return `${r.agencyName}: ${parts.join(', ')}`;
+  });
+  const more = active.length - lines.length;
+  if (more > 0) lines.push(`and ${more === 1 ? '1 more agency' : `${more} more agencies`}`);
+  if (!active.length) lines.push('No agency activity yesterday.');
+  if (pendingDiscounts > 0) lines.push(`${plural(pendingDiscounts, 'discount request')} waiting for a decision`);
+  return {
+    title: `Agency activity ${date}: ${head.join(' · ')}`,
+    body: lines.join('\n'),
+    link: pendingDiscounts > 0 && !active.length
+      ? '/agency-care/discount-requests?status=pending'
+      : `/agency-care/activity?from=${date}&to=${date}`,
+  };
+}
+
+// ── รายงานเชิงมูลค่า (B-01..B-10) ────────────────────────────────────────────
+
+/** การจองนับว่า "มาจากใบเสนอราคา" เมื่อเอเจนซี่เดียวกันออกใบของห้องนั้นไม่เกินกี่วันก่อนจอง (B-05) */
+export const QUOTE_TO_BOOKING_DAYS = 30;
+
+/** ใบเสนอราคาที่ออก (agency.quotation_issued) — 1 แถวต่อเลขใบ */
+export interface QuoteRow {
+  agencyId: string | null;
+  agencyRef: string | null;
+  quotationNo: string | null;
+  project: string;
+  roomCode: string;
+  price: number | null;
+  discount: number | null;
+  occurredAt: Date;
+}
+
+/** การจอง (booking.status_changed → Booked) */
+export interface SaleRow {
+  agencyId: string | null;
+  agencyRef: string | null;
+  project: string;
+  roomCode: string;
+  occurredAt: Date;
+}
+
+export interface DiscountValueRow {
+  agencyId: string | null;
+  agencyRef: string | null;
+  status: string;
+  requestedDiscount: number;
+  approvedDiscount: number | null;
+  standardPrice: number | null;
+}
+
+export interface ValueMetrics {
+  /** B-01 มูลค่าใบเสนอราคา (ราคา − ส่วนลด) */
+  quotationValue: number;
+  /** B-02 ส่วนลดที่ขอ */
+  requestedDiscount: number;
+  /** B-03 ส่วนลดที่อนุมัติ (approved + adjusted) */
+  approvedDiscount: number;
+  /** B-04 % ส่วนลดเฉลี่ย = ส่วนลดที่อนุมัติ ÷ ราคามาตรฐาน (เฉพาะคำขอที่รู้ราคา) — null ถ้าไม่มี */
+  avgDiscountPct: number | null;
+  /** B-05 การจองที่มีใบเสนอราคาก่อน ≤ 30 วัน */
+  bookingsFromQuotes: number;
+  /** B-06 % ใบเสนอราคา → จอง — null ถ้าไม่มีใบเสนอราคา */
+  conversionPct: number | null;
+  /** B-07 มูลค่าการจองตามใบเสนอราคาล่าสุดก่อนจอง */
+  bookingValue: number;
+}
+
+export function emptyValueMetrics(): ValueMetrics {
+  return { quotationValue: 0, requestedDiscount: 0, approvedDiscount: 0, avgDiscountPct: null, bookingsFromQuotes: 0, conversionPct: null, bookingValue: 0 };
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+const sameRoom = (q: { project: string; roomCode: string }, s: { project: string; roomCode: string }) =>
+  !!q.roomCode && q.roomCode.toLowerCase() === s.roomCode.toLowerCase()
+  && (!q.project || !s.project || q.project.toLowerCase() === s.project.toLowerCase());
+const netOf = (q: QuoteRow) => Math.max(0, (q.price ?? 0) - (q.discount ?? 0));
+
+type ValueAcc = ValueMetrics & { quotes: number; pctNum: number; pctBase: number };
+const newAcc = (): ValueAcc => ({ ...emptyValueMetrics(), quotes: 0, pctNum: 0, pctBase: 0 });
+function finish(m: ValueAcc): ValueMetrics {
+  return {
+    quotationValue: Math.round(m.quotationValue),
+    requestedDiscount: Math.round(m.requestedDiscount),
+    approvedDiscount: Math.round(m.approvedDiscount),
+    avgDiscountPct: m.pctBase > 0 ? round1((m.pctNum / m.pctBase) * 100) : null,
+    bookingsFromQuotes: m.bookingsFromQuotes,
+    conversionPct: m.quotes > 0 ? round1((m.bookingsFromQuotes / m.quotes) * 100) : null,
+    bookingValue: Math.round(m.bookingValue),
+  };
+}
+
+/**
+ * รวมยอดเชิงมูลค่าต่อเอเจนซี่ (key เดียวกับ aggregateActivity) + ยอดรวมทั้งเดือน
+ * - quotesInMonth = ใบที่ออกในเดือน (มูลค่า B-01 และตัวหาร B-06) นับเลขใบละครั้ง
+ * - quotesForMatch = ใบที่ออกตั้งแต่ 30 วันก่อนต้นเดือนถึงสิ้นเดือน (ใช้จับคู่กับการจอง)
+ * - การจองจับคู่กับใบของเอเจนซี่เดียวกัน ห้องเดียวกัน ออกก่อนจองไม่เกิน 30 วัน ใช้ใบล่าสุด (B-05, B-07)
+ *   ใบของเอเจนซี่อื่นไม่นับ
+ * - ส่วนลดที่ปรับตัวเลข (adjusted) ใช้ตัวเลขที่อนุมัติ ไม่ใช่ที่ขอ (B-03)
+ * - % ในยอดรวมคิดใหม่จากผลรวม ไม่ใช่เฉลี่ยของแต่ละแถว (B-09)
+ * ทุกยอดเป็นบาทจำนวนเต็ม (ปัดเศษตอนจบ)
+ */
+export function valueMetricsByAgency(input: {
+  quotesInMonth: QuoteRow[];
+  quotesForMatch: QuoteRow[];
+  sales: SaleRow[];
+  discounts: DiscountValueRow[];
+}): { byAgency: Map<string, ValueMetrics>; totals: ValueMetrics } {
+  const acc = new Map<string, ValueAcc>();
+  const total = newAcc();
+  const get = (agencyId: string | null, agencyRef: string | null) => {
+    const key = agencyKey(agencyId, agencyRef);
+    let m = acc.get(key);
+    if (!m) { m = newAcc(); acc.set(key, m); }
+    return m;
+  };
+  const add = (field: 'quotationValue' | 'requestedDiscount' | 'approvedDiscount' | 'bookingValue' | 'bookingsFromQuotes' | 'quotes' | 'pctNum' | 'pctBase', m: ValueAcc, n: number) => {
+    m[field] += n;
+    total[field] += n;
+  };
+
+  const seen = new Set<string>();
+  for (const q of input.quotesInMonth) {
+    if (q.quotationNo) {
+      const id = `${agencyKey(q.agencyId, q.agencyRef)}|${q.quotationNo}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+    }
+    const m = get(q.agencyId, q.agencyRef);
+    add('quotationValue', m, netOf(q));
+    add('quotes', m, 1);
+  }
+
+  const windowMs = QUOTE_TO_BOOKING_DAYS * DAY_MS;
+  for (const sale of input.sales) {
+    const key = agencyKey(sale.agencyId, sale.agencyRef);
+    let best: QuoteRow | null = null;
+    for (const q of input.quotesForMatch) {
+      if (agencyKey(q.agencyId, q.agencyRef) !== key || !sameRoom(q, sale)) continue;
+      const dt = sale.occurredAt.getTime() - q.occurredAt.getTime();
+      if (dt < 0 || dt > windowMs) continue;
+      if (!best || q.occurredAt > best.occurredAt) best = q;
+    }
+    if (!best) continue;
+    const m = get(sale.agencyId, sale.agencyRef);
+    add('bookingsFromQuotes', m, 1);
+    add('bookingValue', m, netOf(best));
+  }
+
+  for (const d of input.discounts) {
+    const m = get(d.agencyId, d.agencyRef);
+    add('requestedDiscount', m, d.requestedDiscount);
+    if (d.status === 'approved' || d.status === 'adjusted') {
+      const amount = d.approvedDiscount ?? d.requestedDiscount;
+      add('approvedDiscount', m, amount);
+      if (d.standardPrice && d.standardPrice > 0) { add('pctNum', m, amount); add('pctBase', m, d.standardPrice); }
+    }
+  }
+
+  return { byAgency: new Map([...acc].map(([k, m]) => [k, finish(m)])), totals: finish(total) };
+}
+
+/** % เปลี่ยนจากเดือนก่อน — null ถ้าเดือนก่อนเป็น 0 (เทียบไม่ได้) */
+export function changePct(current: number, previous: number): number | null {
+  if (!previous) return null;
+  return round1(((current - previous) / previous) * 100);
+}
+
+// ── สถานะบัญชี Booking ของเอเจนซี่ (C-07, C-08) ───────────────────────────────
+
+/** Booking ส่งเมื่อ Admin ระงับ/เปิดบัญชีเอเจนซี่คืน — ไม่ใช่กิจกรรม ไม่นับในรายงาน */
+export const ACCOUNT_EVENT_TYPES = ['agency.account_suspended', 'agency.account_reactivated'] as const;
+export type AccountEventType = (typeof ACCOUNT_EVENT_TYPES)[number];
+
+export function isAccountEventType(type: unknown): type is AccountEventType {
+  return typeof type === 'string' && (ACCOUNT_EVENT_TYPES as readonly string[]).includes(type);
+}
+
+export interface AccountEventRow {
+  type: string;
+  agencyId: string | null;
+  agencyRef: string | null;
+  occurredAt: Date;
+  payload: { byUser?: { id?: string; name?: string } | null; by?: { name?: string } | null; reason?: string | null } | null;
+}
+
+export interface SuspendedAccount {
+  userId: string;
+  name: string;
+  since: Date;
+  reason: string | null;
+  by: string | null;
+}
+
+/**
+ * บัญชีที่ "ตอนนี้" ถูกระงับ ต่อเอเจนซี่ (key เดียวกับ aggregateActivity)
+ * ใช้ event ล่าสุดของแต่ละบัญชี (ตามเวลาที่เกิด) — ระงับแล้วเปิดคืน = ไม่นับ
+ */
+export function suspendedAccountsByAgency(rows: AccountEventRow[]): Map<string, SuspendedAccount[]> {
+  const latest = new Map<string, AccountEventRow>();
+  for (const r of rows) {
+    if (!isAccountEventType(r.type)) continue;
+    const uid = String(r.payload?.byUser?.id ?? '').trim().toLowerCase();
+    if (!uid) continue;
+    const cur = latest.get(uid);
+    if (!cur || r.occurredAt > cur.occurredAt) latest.set(uid, r);
+  }
+  const out = new Map<string, SuspendedAccount[]>();
+  for (const [uid, r] of latest) {
+    if (r.type !== 'agency.account_suspended') continue;
+    const key = agencyKey(r.agencyId, r.agencyRef);
+    const list = out.get(key) ?? [];
+    list.push({ userId: uid, name: String(r.payload?.byUser?.name ?? uid), since: r.occurredAt, reason: r.payload?.reason ?? null, by: r.payload?.by?.name ?? null });
+    out.set(key, list);
+  }
+  return out;
 }

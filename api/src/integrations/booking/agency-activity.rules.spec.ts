@@ -3,6 +3,9 @@ import {
   activityTotals, aggregateActivity, agencyKey, bangkokDate, bangkokMonth, bangkokMonthRange, bangkokRange, buildDecisionBody,
   classifyDelivery, closeFromIssuedQuotation, decisionEventId, discountRequestIdOf, decisionUrl, deliveryBackoffMs, isAgencyActivityType, isSaleTransition, monthlyCsv,
   parseDiscountRequest, roomCodeOf, signPayload, validateDecision, MAX_DELIVERY_ATTEMPTS,
+  bangkokYesterday, changePct, dailySummaryMessage, dailySummaryRefId, valueMetricsByAgency, DAILY_SUMMARY_TOP,
+  isAccountEventType, suspendedAccountsByAgency,
+  type QuoteRow, type SaleRow,
 } from './agency-activity.rules';
 
 describe('event types', () => {
@@ -264,6 +267,150 @@ describe('monthlyCsv', () => {
     expect(csv.startsWith('\uFEFF"Month","Agency Code","Agency"')).toBe(true);
     const lines = csv.replace('\uFEFF', '').trim().split('\r\n');
     expect(lines).toHaveLength(2);
-    expect(lines[1]).toBe('"2026-12","","\'=HYPERLINK(""x"")","no","2","0","0","0","0","0","0","0","0","0"');
+    expect(lines[1]).toBe('"2026-12","","\'=HYPERLINK(""x"")","no","2","0","0","0","0","0","0","0","0","0","","","","","","",""');
+  });
+});
+
+describe('daily summary (A-01..A-07)', () => {
+  const agencies = new Map(Array.from({ length: 7 }, (_, i) => [`a${i}`, { code: `AG-00${i}`, name: `Agency ${i}` }]));
+  const row = (i: number, logins: number, extra: Partial<Record<string, number>> = {}) => ({
+    agencyId: `a${i}`, agencyRef: `AG-00${i}`, type: 'agency.login', count: logins,
+    ...extra,
+  });
+
+  it('yesterday in Bangkok time, and a stable ref per day', () => {
+    // 2026-12-21 00:30 Bangkok = 2026-12-20 17:30 UTC → yesterday is 2026-12-20
+    expect(bangkokYesterday(new Date('2026-12-20T17:30:00Z'))).toBe('2026-12-20');
+    expect(bangkokYesterday(new Date('2026-12-21T01:30:00Z'))).toBe('2026-12-20');
+    expect(dailySummaryRefId('2026-12-20')).toBe('agency-daily:2026-12-20');
+  });
+
+  it('nothing to report → no message', () => {
+    expect(dailySummaryMessage('2026-12-20', [], 0)).toBeNull();
+  });
+
+  it('totals in the title, top 5 agencies, "N more", and all pending requests', () => {
+    const rows = aggregateActivity(
+      [
+        ...Array.from({ length: 7 }, (_, i) => row(i, 7 - i)),
+        { agencyId: 'a0', agencyRef: 'AG-000', type: 'agency.quotation_issued', count: 3 },
+        { agencyId: 'a1', agencyRef: 'AG-001', type: 'agency.discount_requested', count: 1 },
+        { agencyId: 'a0', agencyRef: 'AG-000', type: 'booking.status_changed', count: 1 },
+      ],
+      [],
+      agencies,
+    );
+    const msg = dailySummaryMessage('2026-12-20', rows, 4)!;
+    expect(msg.title).toBe('Agency activity 2026-12-20: 7 agencies · 3 quotations · 1 discount request · 1 booking');
+    const lines = msg.body.split('\n');
+    expect(lines).toHaveLength(DAILY_SUMMARY_TOP + 2);
+    expect(lines[0]).toBe('Agency 0: 7 logins, 3 quotations, 1 booking');
+    expect(lines[5]).toBe('and 2 more agencies');
+    expect(lines[6]).toBe('4 discount requests waiting for a decision');
+    expect(msg.link).toBe('/agency-care/activity?from=2026-12-20&to=2026-12-20');
+  });
+
+  it('no activity but requests still waiting → reminds and links to the pending list', () => {
+    const msg = dailySummaryMessage('2026-12-20', [], 1)!;
+    expect(msg.title).toBe('Agency activity 2026-12-20: 0 agencies · 0 quotations · 0 discount requests · 0 bookings');
+    expect(msg.body).toBe('No agency activity yesterday.\n1 discount request waiting for a decision');
+    expect(msg.link).toBe('/agency-care/discount-requests?status=pending');
+  });
+
+  it('agencies with only discount-table rows (no events) are not listed as active', () => {
+    const rows = aggregateActivity([], [{ agencyId: 'a1', agencyRef: 'AG-001', status: 'pending', count: 1 }], agencies);
+    expect(dailySummaryMessage('2026-12-20', rows, 0)).toBeNull();
+  });
+});
+
+describe('value metrics (B-01..B-09)', () => {
+  const d = (s: string) => new Date(s);
+  const quote = (over: Partial<QuoteRow>): QuoteRow => ({
+    agencyId: 'a1', agencyRef: 'AG-001', quotationNo: 'Q1', project: 'Project LOVEIT', roomCode: 'A101',
+    price: 3_000_000, discount: null, occurredAt: d('2026-12-05T03:00:00Z'), ...over,
+  });
+  const sale = (over: Partial<SaleRow>): SaleRow => ({
+    agencyId: 'a1', agencyRef: 'AG-001', project: 'Project LOVEIT', roomCode: 'A101', occurredAt: d('2026-12-10T03:00:00Z'), ...over,
+  });
+
+  it('quotation value counts each quotation once, net of its discount', () => {
+    const q = [quote({}), quote({}), quote({ quotationNo: 'Q2', roomCode: 'A102', price: 2_000_000, discount: 50_000 })];
+    const { byAgency, totals } = valueMetricsByAgency({ quotesInMonth: q, quotesForMatch: q, sales: [], discounts: [] });
+    expect(byAgency.get('id:a1')).toMatchObject({ quotationValue: 4_950_000, conversionPct: 0, bookingsFromQuotes: 0 });
+    expect(totals.quotationValue).toBe(4_950_000);
+  });
+
+  it('a booking counts as from a quotation only for the same agency, same room, within 30 days before', () => {
+    const inWindow = quote({ quotationNo: 'Q1', occurredAt: d('2026-11-15T03:00:00Z'), price: 3_000_000 });
+    const latest = quote({ quotationNo: 'Q3', occurredAt: d('2026-12-08T03:00:00Z'), price: 3_000_000, discount: 30_000 });
+    const tooOld = quote({ quotationNo: 'Q0', roomCode: 'B201', occurredAt: d('2026-10-01T03:00:00Z') });
+    const otherAgency = quote({ agencyId: 'a2', agencyRef: 'AG-002', quotationNo: 'X1', roomCode: 'C301' });
+    const after = quote({ quotationNo: 'Q9', roomCode: 'D401', occurredAt: d('2026-12-20T03:00:00Z') });
+    const r = valueMetricsByAgency({
+      quotesInMonth: [latest, otherAgency, after],
+      quotesForMatch: [inWindow, latest, tooOld, otherAgency, after],
+      sales: [
+        sale({}), // A101 → latest quotation (Q3) wins
+        sale({ roomCode: 'B201' }), // quotation older than 30 days
+        sale({ roomCode: 'C301' }), // quoted by another agency
+        sale({ roomCode: 'D401', occurredAt: d('2026-12-15T03:00:00Z') }), // quoted after the booking
+        sale({ roomCode: 'a101', project: '' }), // case-insensitive room, project unknown → still matches
+      ],
+      discounts: [],
+    });
+    expect(r.byAgency.get('id:a1')).toMatchObject({ bookingsFromQuotes: 2, bookingValue: 5_940_000 });
+    // 2 bookings from quotes ÷ 2 quotations issued by a1 in the month
+    expect(r.byAgency.get('id:a1')!.conversionPct).toBe(100);
+    expect(r.byAgency.get('id:a2')).toMatchObject({ bookingsFromQuotes: 0, conversionPct: 0 });
+    expect(r.totals).toMatchObject({ bookingsFromQuotes: 2, conversionPct: 66.7 });
+  });
+
+  it('discounts: requested sums all, approved uses the adjusted figure, % only where the price is known', () => {
+    const r = valueMetricsByAgency({
+      quotesInMonth: [], quotesForMatch: [], sales: [],
+      discounts: [
+        { agencyId: 'a1', agencyRef: 'AG-001', status: 'approved', requestedDiscount: 30_000, approvedDiscount: 30_000, standardPrice: 3_000_000 },
+        { agencyId: 'a1', agencyRef: 'AG-001', status: 'adjusted', requestedDiscount: 50_000, approvedDiscount: 20_000, standardPrice: 2_000_000 },
+        { agencyId: 'a1', agencyRef: 'AG-001', status: 'rejected', requestedDiscount: 99_000, approvedDiscount: null, standardPrice: 1_000_000 },
+        { agencyId: 'a1', agencyRef: 'AG-001', status: 'pending', requestedDiscount: 10_000, approvedDiscount: null, standardPrice: null },
+        { agencyId: 'a1', agencyRef: 'AG-001', status: 'approved', requestedDiscount: 5_000, approvedDiscount: null, standardPrice: null },
+      ],
+    });
+    expect(r.byAgency.get('id:a1')).toMatchObject({ requestedDiscount: 194_000, approvedDiscount: 55_000, avgDiscountPct: 1, conversionPct: null });
+  });
+
+  it('change vs last month', () => {
+    expect(changePct(150, 100)).toBe(50);
+    expect(changePct(2, 3)).toBe(-33.3);
+    expect(changePct(5, 0)).toBeNull();
+  });
+});
+
+describe('suspended Booking accounts (C-07, C-08)', () => {
+  const ev = (type: string, uid: string, at: string, over: Record<string, unknown> = {}) => ({
+    type, agencyId: 'a1', agencyRef: 'AG-001', occurredAt: new Date(at),
+    payload: { byUser: { id: uid, name: uid.toUpperCase() }, by: { name: 'Boss' }, reason: type.endsWith('suspended') ? 'On hold' : null },
+    ...over,
+  });
+
+  it('account events are not activity', () => {
+    expect(isAccountEventType('agency.account_suspended')).toBe(true);
+    expect(isAccountEventType('agency.login')).toBe(false);
+    expect(isAgencyActivityType('agency.account_suspended')).toBe(false);
+  });
+
+  it('uses the latest event per account, whatever order they arrive in', () => {
+    const map = suspendedAccountsByAgency([
+      ev('agency.account_suspended', 'u1', '2026-12-01T00:00:00Z'),
+      ev('agency.account_reactivated', 'u1', '2026-12-05T00:00:00Z'),
+      ev('agency.account_suspended', 'u2', '2026-12-10T00:00:00Z'),
+      ev('agency.account_reactivated', 'u3', '2026-12-02T00:00:00Z'),
+      ev('agency.account_suspended', 'u3', '2026-12-20T00:00:00Z'),
+      ev('agency.account_suspended', 'u4', '2026-12-20T00:00:00Z', { agencyId: null, agencyRef: 'Unknown Co' }),
+      ev('agency.login', 'u5', '2026-12-20T00:00:00Z'),
+    ]);
+    expect(map.get('id:a1')!.map((a) => a.userId).sort()).toEqual(['u2', 'u3']);
+    expect(map.get('id:a1')!.find((a) => a.userId === 'u2')).toMatchObject({ name: 'U2', reason: 'On hold', by: 'Boss', since: new Date('2026-12-10T00:00:00Z') });
+    expect(map.get('ref:unknown co')).toHaveLength(1);
   });
 });

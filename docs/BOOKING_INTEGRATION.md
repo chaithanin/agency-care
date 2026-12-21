@@ -123,6 +123,7 @@ envelope: `{ id, type, version: 1, source, occurredAt, agency, byUser: { id, nam
 | `agency.quotation_issued` | `quo:<quotationNo>` | `quotationNo`, `project`, `room`, `quota`, `price`, `discount`, `customerName`, `discountRequestId` | นับใบเสนอราคา · แจ้งเตือน `agency_quotation_issued` (ปิด) · ถ้ามี `discountRequestId` → ผูกเลขใบกับคำขอ และถ้าคำขอฝั่งเรายัง `pending` (ตัดสินในหน้า Booking) ปิดเป็น approved/adjusted ตาม `discount` สถานะส่ง `decided_in_booking` |
 | `agency.quotation_downloaded` | `quodl:<quotationNo>:<unix-ms>` | `quotationNo`, `project`, `room`, `quota`, `price`, `discount`, `customerName`, `format` | นับดาวน์โหลด/พิมพ์ใบเสนอราคา |
 | `agency.discount_requested` | `qreq:<requestId>` | `requestId`, `quotationNo`, `project`, `room`, `quota`, `price`, `requestedDiscount`, `customerName` | สร้างแถวใน `agency_discount_requests` (idempotent ตาม `requestId`) · แจ้งเตือน `agency_discount_requested` แบบเด้งทันที (เปิดเป็นค่าเริ่มต้น) |
+| `agency.account_suspended` / `agency.account_reactivated` | `acsus:<userId>:<ms>` / `acreact:<userId>:<ms>` | `by`, `reason` | ไม่ใช่กิจกรรม ไม่นับในรายงาน ไม่แจ้งเตือน · ใช้แสดงป้าย Suspended (event ล่าสุดของแต่ละบัญชี) |
 
 - `quotationNo` เก็บตามที่ Booking ส่ง (มี prefix `No. ` เช่น `No. LV0019122612`)
 - `price = 0` (Booking หาห้องไม่เจอ) ถือว่า "ไม่รู้ราคามาตรฐาน"

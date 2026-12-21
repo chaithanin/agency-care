@@ -7,7 +7,7 @@ import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { DiscountRequestService } from './discount-request.service';
 import { AgencyActivityService } from './agency-activity.service';
 import {
-  STATUS_CHANGED, activityColumns, discountOf, discountRequestIdOf, isAgencyActivityType, parseDiscountRequest, type ActivityPayload,
+  STATUS_CHANGED, activityColumns, discountOf, discountRequestIdOf, isAccountEventType, isAgencyActivityType, parseDiscountRequest, type ActivityPayload,
 } from './agency-activity.rules';
 
 /**
@@ -224,13 +224,15 @@ export class BookingWebhookService {
       return { status, agencyId, note };
     };
     if (event.status === 'processed') return { status: 'processed', agencyId: event.agencyId };
-    if (!isAgencyActivityType(event.type)) return finish('ignored', null, `unknown event type ${event.type} — stored only`);
+    if (!isAgencyActivityType(event.type) && !isAccountEventType(event.type)) return finish('ignored', null, `unknown event type ${event.type} — stored only`);
 
     const payload = (event.payload ?? {}) as unknown as ActivityPayload;
     try {
       const agency = await this.matchAgency([event.agencyRef, payload?.byUser?.isAgency ? payload.byUser.name : null]);
       const agencyId = agency?.id ?? null;
-      if (event.type === 'agency.discount_requested') {
+      if (isAccountEventType(event.type)) {
+        // C-07: ระงับ/เปิดบัญชีคืน — เก็บไว้แสดงป้าย Suspended เท่านั้น ไม่แจ้งเตือน ไม่นับในรายงาน
+      } else if (event.type === 'agency.discount_requested') {
         const parsed = parseDiscountRequest(payload);
         if (!parsed.ok) return finish('failed', agencyId, `invalid discount request: ${parsed.error}`);
         await this.discounts.ingest(parsed.value, { eventId: event.id, occurredAt: event.occurredAt, agencyId, agencyName: agency?.name ?? null });
