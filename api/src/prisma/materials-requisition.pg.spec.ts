@@ -16,7 +16,7 @@ const d = url ? describe : describe.skip;
 
 const NEW_TABLES = [
   'material_request_items', 'material_request_approvals', 'material_role_assignments', 'material_request_payments',
-  'material_request_issues', 'material_settings', 'booking_sync_runs', 'booking_sso_jti',
+  'material_request_issues', 'material_settings', 'booking_sync_runs', 'booking_sso_jti', 'booking_user_projects',
 ];
 const TOUCHED = ['users', 'projects', 'posm_items', 'stock_locations', 'material_requests', 'stock_distributions'];
 

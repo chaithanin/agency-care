@@ -1,4 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { flow2HeldByItem } from '../material-requisition/reservation';
+import { flow2Ids, isFlow2 } from '../material-requisition/flow2.shared';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
@@ -104,6 +106,7 @@ export class MaterialRequestService implements OnModuleInit {
     // What is already promised to approved requests, so the form shows what can still be asked
     // for rather than what is merely on the shelf.
     const promised = promisedByItem(await this.prisma.materialRequest.findMany({ where: { stage: 'approved' }, select: { items: true } }));
+    for (const [id, qty] of Object.entries(await flow2HeldByItem(this.prisma))) promised[id] = (promised[id] ?? 0) + qty;
     return {
       items: items.map((i) => {
         const held = promised[i.id] ?? 0;
@@ -130,6 +133,9 @@ export class MaterialRequestService implements OnModuleInit {
     }
     if (q.agencyId) where.agencyId = q.agencyId;
     if (!seesAllMaterialRequests(actor) || q.scope === 'mine') where.createdById = actor.userId;
+    // Flow-2 requests (the agencies' Marketing Materials requisitions) have their own screens and their own rules.
+    const flow2 = await flow2Ids(this.prisma);
+    if (flow2.length) where.id = { notIn: flow2 };
 
     const rows = await this.prisma.materialRequest.findMany({ where, orderBy: { createdAt: 'desc' }, take: 500 });
     if (!rows.length) return [];
@@ -167,6 +173,8 @@ export class MaterialRequestService implements OnModuleInit {
   private async load(actor: MaterialActor, id: string) {
     const r = await this.prisma.materialRequest.findUnique({ where: { id } });
     if (!r || !canSeeMaterialRequest(actor, r)) throw new NotFoundException('Request not found');
+    // A flow-2 request is not decided here: the old Approve/Deliver would skip its second level, its payment check and its partial hand-overs.
+    if (await isFlow2(this.prisma, id)) throw new NotFoundException('Request not found');
     return r;
   }
 
@@ -235,7 +243,10 @@ export class MaterialRequestService implements OnModuleInit {
     ]);
     const inStock: Record<string, number> = {};
     for (const b of balances) inStock[b.itemId] = (inStock[b.itemId] ?? 0) + b.qty;
-    return freeStockLines(items, inStock, promisedByItem(approved));
+    const promised = promisedByItem(approved);
+    // what the agencies' marketing requisitions (flow 2) hold counts too
+    for (const [id, qty] of Object.entries(await flow2HeldByItem(db as never))) promised[id] = (promised[id] ?? 0) + qty;
+    return freeStockLines(items, inStock, promised);
   }
 
   private async onHand(items: RequestItem[], locationId: string): Promise<Record<string, number>> {

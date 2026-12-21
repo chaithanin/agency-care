@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { flow2Ids } from '../material-requisition/flow2.shared';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
@@ -324,6 +325,9 @@ export class AgencyRequestsService {
     const and: Prisma.MaterialRequestWhereInput[] = [{ stage: this.stageWhere('materials', opts.status) }];
     if (opts.range) and.push({ createdAt: opts.range });
     if (opts.ids) and.push({ id: { in: opts.ids } });
+    // flow-2 requisitions are shown on their own screens
+    const flow2 = await flow2Ids(this.prisma);
+    if (flow2.length) and.push({ id: { notIn: flow2 } });
     if (!viewer.all && !opts.unscoped) {
       and.push({ OR: [
         { agencyId: { in: [...viewer.agencyIds] } }, { createdById: viewer.userId }, { deliveredById: viewer.userId },

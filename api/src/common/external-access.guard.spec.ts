@@ -23,7 +23,21 @@ import {
  */
 
 /** Every route an external account may call. Adding a line is a security decision — review it. */
-const EXTERNAL_ROUTE_ALLOWLIST = ['GET /api/auth/me'];
+const EXTERNAL_ROUTE_ALLOWLIST = [
+  'GET /api/auth/me',
+  // The agency's own API (Marketing Materials). Gated again by @Roles('agency_user') and AgencyPortalGuard, and off
+  // (404) until AGENCY_PORTAL_ENABLED is set.
+  'GET /api/agency-portal/v1/projects',
+  'GET /api/agency-portal/v1/materials',
+  'GET /api/agency-portal/v1/requisitions',
+  'POST /api/agency-portal/v1/requisitions',
+  'GET /api/agency-portal/v1/requisitions/:id',
+  'PATCH /api/agency-portal/v1/requisitions/:id',
+  'POST /api/agency-portal/v1/requisitions/:id/submit',
+  'POST /api/agency-portal/v1/requisitions/:id/cancel',
+  'POST /api/agency-portal/v1/requisitions/:id/receive',
+  'POST /api/agency-portal/v1/requisitions/:id/copy',
+];
 
 const EXTERNAL = { id: 'u1', role: 'agency_user', activeRole: 'agency_user' };
 const STAFF = { id: 'u2', role: 'staff', activeRole: 'staff' };

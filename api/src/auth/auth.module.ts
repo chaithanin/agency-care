@@ -12,6 +12,7 @@ import { LineRichMenuModule } from '../line-rich-menu/line-rich-menu.module';
 @Module({
   imports: [PassportModule, JwtModule.register({}), LineRichMenuModule],
   controllers: [AuthController],
+  exports: [AuthService],
   providers: [
     AuthService,
     JwtStrategy,
