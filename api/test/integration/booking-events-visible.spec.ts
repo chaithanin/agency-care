@@ -124,6 +124,8 @@ function make(rows: Row[], opts: { agency?: { id: string; totalUnitsSold?: numbe
 
   const service = new BookingWebhookService(
     prisma as never, score as never, config as never, notify as never,
+    // agencies' own activity in Booking (2026-12-21): not what these tests are about
+    {} as never, {} as never, { emitChange: () => undefined } as never,
   );
   return { service, store, transactions, notified };
 }

@@ -124,6 +124,9 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/agency-matrix(?:\/|$)/, label: 'Agency matrix', entities: ['agency_matrix'] },
   { re: /^\/agency-care\/promotions\/(?!create(?:\/|$))([^/]+)/, label: 'Agency promotions', entities: ['agency_promotion', 'promotion_template'], record: ['agency_promotion'] },
   { re: /^\/agency-care\/promotion/, label: 'Agency promotions', entities: ['agency_promotion', 'promotion_template'] },
+  { re: /^\/agency-care\/discount-requests(?:\/|$)/, label: 'Discount requests', entities: ['agency_discount_request'] },
+  // what agencies do in Booking: kept in booking_events, not in the audit log
+  { re: /^\/agency-care\/activity(?:\/|$)/, label: 'Agency activity', entities: NONE },
   { re: /^\/agency-scores(?:\/|$)/, label: 'Agency scores', entities: ['agency_score'] },
   { re: /^\/agency-acquisition(?:\/|$)/, label: 'Acquisition', entities: ['agency_lead'] },
   // the onboardings, and the checklist topics managers keep (2026-12-15)
@@ -267,6 +270,7 @@ export function linkOf(entity: string, id: string | null | undefined, pipeline?:
     case 'visit_plan': return `/visits/${e}`;
     case 'ad_draft': return `/marketing/drafts/${e}`;
     case 'agency_promotion': return `/agency-care/promotions/${e}`;
+    case 'agency_discount_request': return '/agency-care/discount-requests?status=all';
     // Agency side, field work and marketing (owner, 2026-12-01): the module's list page.
     case 'agency_lead': return '/agencies?section=acquisition';
     case 'agency_score': return '/agencies?section=scores';

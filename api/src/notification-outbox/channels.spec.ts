@@ -1,4 +1,5 @@
 import { channelList, resolveChannels, unavailableChannels } from './channels';
+import { NOTIFICATIONS } from '../notification-gate/registry';
 import { NOTIFICATION_EVENTS } from './events';
 
 const evd = { system: true, line: false, email: false };
@@ -36,20 +37,29 @@ describe('notification channels — a channel you cannot use is dropped', () => 
   });
 });
 
-describe('notification catalogue — the Baseline 28, 4 appointment, 6 scheduled and 3 expense events, across 8 groups', () => {
+describe('notification catalogue — the Baseline 28, 4 appointment, 6 scheduled, 3 expense and 4 agency (Booking) events, across 9 groups', () => {
   // 38 until 2026-10-02, when expenses gained submitted / approved / rejected: approving an expense
   // used to tell nobody. They sit in the task group, which is where approvals already live.
   // 43 since 2026-11-27: Online Sale's 1-hour first answer (online_lead_response_due, online_lead_overdue), lead group
-  it('has 43 events', () => {
-    expect(NOTIFICATION_EVENTS.length).toBe(43);
+  // 47 since 2026-12-21: what agencies do in Booking (agency group)
+  it('has 47 events', () => {
+    expect(NOTIFICATION_EVENTS.length).toBe(47);
   });
-  it('splits 3/7/6/5/5/5 (Baseline + expenses) + 4 appointment + 6 scheduled', () => {
+  it('splits 3/7/6/5/5/5 (Baseline + expenses) + 4 appointment + 6 scheduled + 4 agency', () => {
     const by = (g: string) => NOTIFICATION_EVENTS.filter((e) => e.group === g).length;
-    expect([by('lead'), by('task'), by('inventory'), by('construction'), by('promotion'), by('training'), by('appointment'), by('scheduled')]).toEqual([5, 7, 6, 5, 5, 5, 4, 6]);
+    expect([by('lead'), by('task'), by('inventory'), by('construction'), by('promotion'), by('training'), by('appointment'), by('scheduled'), by('agency')]).toEqual([5, 7, 6, 5, 5, 5, 4, 6, 4]);
   });
   it('the three expense events are there, each able to be switched off', () => {
     const keys = NOTIFICATION_EVENTS.filter((e) => e.key.startsWith('expense_')).map((e) => e.key);
     expect(keys).toEqual(['expense_submitted', 'expense_approved', 'expense_rejected']);
+  });
+  it('agency events: only discount requests start switched on (logins etc. would be noise)', () => {
+    const agency = NOTIFICATION_EVENTS.filter((e) => e.group === 'agency');
+    const switches = new Map(NOTIFICATIONS.map((n) => [n.key, n]));
+    expect(agency.filter((e) => switches.get(e.key)?.defaultOn).map((e) => e.key)).toEqual(['agency_discount_requested']);
+    // each has its own switch, and turning it on is enough: in-app needs no second setting
+    expect(agency.every((e) => switches.get(e.key)?.kind === 'auto' && e.defaultSystem)).toBe(true);
+    expect(agency.every((e) => !e.defaultLine && !e.defaultEmail)).toBe(true);
   });
   it('keys are unique', () => {
     expect(new Set(NOTIFICATION_EVENTS.map((e) => e.key)).size).toBe(NOTIFICATION_EVENTS.length);

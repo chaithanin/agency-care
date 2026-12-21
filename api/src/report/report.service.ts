@@ -1481,7 +1481,9 @@ export class ReportService {
       ? live.taken.filter((r) => r.agencyId && within(r.since))
         .map((r) => ({ agencyId: r.agencyId, project: r.project, roomCode: [r.building, r.room].filter(Boolean).join(' '), toStatus: r.state === 'sold' ? CTN_BOOKED : r.status ?? r.state, occurredAt: r.since ?? new Date(0).toISOString() }))
       : await this.prisma.bookingEvent.findMany({
-        where: { agencyId: { in: ids }, occurredAt: instants },
+        // units only: the table also keeps the agencies' own activity, and a quotation for a room
+        // that is already booked would replace its status with nothing
+        where: { type: 'booking.status_changed', agencyId: { in: ids }, occurredAt: instants },
         select: { agencyId: true, project: true, roomCode: true, toStatus: true, occurredAt: true },
         take: 20000,
       }).catch(reads.emptyOn('the CTN booking events'));
