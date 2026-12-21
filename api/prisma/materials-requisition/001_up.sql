@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS "material_settings" ( "key" TEXT NOT NULL, "value" TE
 CREATE TABLE IF NOT EXISTS "booking_sync_runs" ( "id" TEXT NOT NULL, "kind" TEXT NOT NULL CHECK ("kind" IN ('projects','agency_users')), "started_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "finished_at" TIMESTAMP(3), "status" TEXT NOT NULL DEFAULT 'running' CHECK ("status" IN ('running','ok','failed')), "fetched" INTEGER NOT NULL DEFAULT 0, "created" INTEGER NOT NULL DEFAULT 0, "updated" INTEGER NOT NULL DEFAULT 0, "deactivated" INTEGER NOT NULL DEFAULT 0, "unmatched" INTEGER NOT NULL DEFAULT 0, "detail" JSONB, "error" TEXT, CONSTRAINT "booking_sync_runs_pkey" PRIMARY KEY ("id"));
 -- booking_sso_jti
 CREATE TABLE IF NOT EXISTS "booking_sso_jti" ( "jti" TEXT NOT NULL, "expires_at" TIMESTAMP(3) NOT NULL, "used_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "booking_sso_jti_pkey" PRIMARY KEY ("jti"));
+-- booking_user_projects
+CREATE TABLE IF NOT EXISTS "booking_user_projects" ( "booking_user_id" TEXT NOT NULL, "project_key" TEXT NOT NULL, "project_code" TEXT, "project_id" TEXT REFERENCES "projects"("id"), "project_name" TEXT NOT NULL, "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "booking_user_projects_pkey" PRIMARY KEY ("booking_user_id","project_key"));
 -- users.booking_user_id unique
 CREATE UNIQUE INDEX IF NOT EXISTS "users_booking_user_id_key" ON "users"("booking_user_id");
 -- users.agency_id
@@ -54,6 +56,8 @@ CREATE INDEX IF NOT EXISTS "material_request_payments_request_id_idx" ON "materi
 CREATE INDEX IF NOT EXISTS "material_request_issues_request_id_idx" ON "material_request_issues"("request_id");
 -- role assignment lookup
 CREATE INDEX IF NOT EXISTS "material_role_assignments_lookup_idx" ON "material_role_assignments"("role_key","is_active","agency_id","project_id");
+-- booking_user_projects.project_id
+CREATE INDEX IF NOT EXISTS "booking_user_projects_project_id_idx" ON "booking_user_projects"("project_id");
 -- sso jti expiry
 CREATE INDEX IF NOT EXISTS "booking_sso_jti_expires_at_idx" ON "booking_sso_jti"("expires_at");
 -- append-only function

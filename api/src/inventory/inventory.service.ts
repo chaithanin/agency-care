@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { assertFlow2PromisesKept } from '../material-requisition/reservation';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -342,6 +343,12 @@ export class InventoryService {
    * transfers do not spend stock and are not asked.
    */
   private async assertPromisesKept(tx: Prisma.TransactionClient, dto: PostMove): Promise<void> {
+    await this.assertLegacyPromisesKept(tx, dto);
+    // And the marketing requisitions of the agencies (flow 2), which hold stock per warehouse: same lock, taken above.
+    await assertFlow2PromisesKept(tx, { itemId: dto.itemId, locationId: dto.locationId, type: dto.type, qty: dto.qty, refType: dto.refType, refId: dto.refId });
+  }
+
+  private async assertLegacyPromisesKept(tx: Prisma.TransactionClient, dto: PostMove): Promise<void> {
     await tx.$executeRawUnsafe(STOCK_PROMISE_LOCK);
     // A material request's own delivery is not refused for its own promise: it closes the
     // request (stage -> delivered) in this same transaction before any stock moves, so by the

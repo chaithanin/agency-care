@@ -1,5 +1,7 @@
 -- Marketing Materials Requisition — P1 ROLLBACK. DESTROYS data in the new tables/columns. Back up first; needs approval.
 BEGIN;
+-- drop booking_user_projects
+DROP TABLE IF EXISTS "booking_user_projects";
 -- drop booking_sso_jti
 DROP TABLE IF EXISTS "booking_sso_jti";
 -- drop booking_sync_runs

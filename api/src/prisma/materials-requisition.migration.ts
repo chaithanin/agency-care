@@ -5,7 +5,7 @@
  *
  * ── What this does and does not do ────────────────────────────────────────────
  *
- * It adds nullable / defaulted columns to six existing tables and creates eight new tables. It
+ * It adds nullable / defaulted columns to six existing tables and creates nine new tables. It
  * never drops, renames, retypes or rewrites anything that exists, and it writes no row into an
  * existing table. Requests already in the system keep `flow_version = 1` and are untouched.
  *
@@ -222,6 +222,18 @@ export const MATERIALS_REQUISITION_UP: MigrationStep[] = [
       CONSTRAINT "booking_sso_jti_pkey" PRIMARY KEY ("jti"))`),
   },
 
+  {
+    what: 'booking_user_projects',
+    sql: q(`CREATE TABLE IF NOT EXISTS "booking_user_projects" (
+      "booking_user_id" TEXT NOT NULL,
+      "project_key" TEXT NOT NULL,
+      "project_code" TEXT,
+      "project_id" TEXT REFERENCES "projects"("id"),
+      "project_name" TEXT NOT NULL,
+      "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "booking_user_projects_pkey" PRIMARY KEY ("booking_user_id","project_key"))`),
+  },
+
   // ── indexes ────────────────────────────────────────────────────────────────
   { what: 'users.booking_user_id unique', sql: q(`CREATE UNIQUE INDEX IF NOT EXISTS "users_booking_user_id_key" ON "users"("booking_user_id")`) },
   { what: 'users.agency_id', sql: q(`CREATE INDEX IF NOT EXISTS "users_agency_id_idx" ON "users"("agency_id")`) },
@@ -236,6 +248,7 @@ export const MATERIALS_REQUISITION_UP: MigrationStep[] = [
   { what: 'payments by request', sql: q(`CREATE INDEX IF NOT EXISTS "material_request_payments_request_id_idx" ON "material_request_payments"("request_id")`) },
   { what: 'issues by request', sql: q(`CREATE INDEX IF NOT EXISTS "material_request_issues_request_id_idx" ON "material_request_issues"("request_id")`) },
   { what: 'role assignment lookup', sql: q(`CREATE INDEX IF NOT EXISTS "material_role_assignments_lookup_idx" ON "material_role_assignments"("role_key","is_active","agency_id","project_id")`) },
+  { what: 'booking_user_projects.project_id', sql: q(`CREATE INDEX IF NOT EXISTS "booking_user_projects_project_id_idx" ON "booking_user_projects"("project_id")`) },
   { what: 'sso jti expiry', sql: q(`CREATE INDEX IF NOT EXISTS "booking_sso_jti_expires_at_idx" ON "booking_sso_jti"("expires_at")`) },
 
   // ── append-only history (the new tables only) ──────────────────────────────
@@ -268,7 +281,7 @@ export const MATERIALS_REQUISITION_UP: MigrationStep[] = [
 /** Reverse order. DESTROYS the new tables' data and the new columns. Never run by the application. */
 export const MATERIALS_REQUISITION_DOWN: MigrationStep[] = [
   ...[
-    'booking_sso_jti', 'booking_sync_runs', 'material_settings', 'material_request_issues',
+    'booking_user_projects', 'booking_sso_jti', 'booking_sync_runs', 'material_settings', 'material_request_issues',
     'material_request_payments', 'material_role_assignments', 'material_request_approvals', 'material_request_items',
   ].map((t): MigrationStep => ({ what: `drop ${t}`, sql: `DROP TABLE IF EXISTS "${t}"` })),
   { what: 'drop append-only function', sql: `DROP FUNCTION IF EXISTS "material_append_only"()` },
