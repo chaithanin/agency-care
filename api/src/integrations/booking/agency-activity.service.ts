@@ -5,8 +5,10 @@ import { OutboxService } from '../../notification-outbox/outbox.service';
 import { DiscountRequestService } from './discount-request.service';
 import {
   AGENCY_ACTIVITY_TYPES, SALE_STATUS, STATUS_CHANGED, activityTotals, aggregateActivity, bangkokDate, bangkokMonth,
-  bangkokMonthRange, bangkokRange, monthlyCsv, roomCodeOf,
-  type ActivityPayload, type AgencyActivityType, type DiscountCountRow, type EventCountRow,
+  bangkokMonthRange, bangkokRange, bangkokYesterday, changePct, dailySummaryMessage, dailySummaryRefId, discountOf, monthlyCsv, roomCodeOf, valueMetricsByAgency,
+  QUOTE_TO_BOOKING_DAYS, ACCOUNT_EVENT_TYPES, suspendedAccountsByAgency,
+  type ActivityPayload, type AgencyActivityRow, type AgencyActivityType, type DiscountCountRow, type DiscountValueRow, type EventCountRow,
+  type AccountEventRow, type QuoteRow, type SaleRow, type SuspendedAccount, type ValueMetrics,
 } from './agency-activity.rules';
 
 /** ช่วงวันที่ยาวสุดที่ดูได้ในหน้ากิจกรรม (กัน query ใหญ่เกินไป) */
@@ -121,6 +123,31 @@ export class AgencyActivityService {
     return { rows, totals: activityTotals(rows) };
   }
 
+  /**
+   * C-08: บัญชี Booking ที่ถูกระงับอยู่ตอนนี้ ต่อเอเจนซี่ (key เดียวกับแถวรายงาน)
+   * อ่านจาก event agency.account_suspended / agency.account_reactivated ทั้งหมด (มีน้อย ไม่จำกัดช่วงเวลา)
+   */
+  async suspendedAccounts(agencyId?: string): Promise<Map<string, SuspendedAccount[]>> {
+    const rows = await this.prisma.bookingEvent.findMany({
+      where: { type: { in: [...ACCOUNT_EVENT_TYPES] }, ...(agencyId ? { agencyId } : {}) },
+      select: { type: true, agencyId: true, agencyRef: true, occurredAt: true, payload: true },
+      orderBy: { occurredAt: 'asc' },
+      take: 5000,
+    }).catch(() => []);
+    return suspendedAccountsByAgency(rows as unknown as AccountEventRow[]);
+  }
+
+  /** C-08: บัญชีที่ถูกระงับของเอเจนซี่เดียว (หน้าโปรไฟล์เอเจนซี่) */
+  async accountStatus(agencyId: string) {
+    const map = await this.suspendedAccounts(agencyId);
+    return { agencyId, suspended: [...map.values()].flat() };
+  }
+
+  private async withAccounts<T extends AgencyActivityRow>(rows: T[]): Promise<T[]> {
+    const suspended = await this.suspendedAccounts();
+    return rows.map((r) => (suspended.has(r.key) ? { ...r, suspendedAccounts: suspended.get(r.key) } : r));
+  }
+
   /** AC-04 / AC-06: สรุปกิจกรรมต่อเอเจนซี่ ช่วงวันที่ไทย from..to (ค่าเริ่มต้น = วันนี้) */
   async summary(params: ActivityFilter & { from?: string; to?: string }) {
     const from = params.from || bangkokDate();
@@ -129,7 +156,7 @@ export class AgencyActivityService {
     if (!range.ok) throw new BadRequestException(range.error);
     if (range.days > MAX_RANGE_DAYS) throw new BadRequestException(`date range must be at most ${MAX_RANGE_DAYS} days`);
     const { rows, totals } = await this.aggregate(range.start, range.end, params);
-    return { from, to, timezone: 'Asia/Bangkok', rows, totals };
+    return { from, to, timezone: 'Asia/Bangkok', rows: await this.withAccounts(rows), totals };
   }
 
   /** AC-04 / AC-06: timeline ของกิจกรรม (รวมการจอง) ตามช่วงวันที่ / เอเจนซี่ / ชนิด */
@@ -175,17 +202,108 @@ export class AgencyActivityService {
     };
   }
 
-  /** AC-07: รายงานรายเดือนต่อเอเจนซี่ */
+  /**
+   * A-01..A-07: สรุปกิจกรรมของเมื่อวาน (วันที่ไทย) ส่งให้ผู้รับเดียวกับแจ้งเตือนคำขอส่วนลด
+   * (role admin / closer / manager / super_admin + แผนก Agency Support) — เปิด/ปิดได้รายคนที่ Notification Settings
+   * กันส่งซ้ำด้วย refId ต่อวัน (unique ใน notification outbox) จึงรันซ้ำได้ปลอดภัย
+   */
+  async sendDailySummary(date: string = bangkokYesterday()): Promise<{ date: string; sent: number; skipped?: 'nothing_to_report' }> {
+    const range = bangkokRange(date, date);
+    if (!range.ok) throw new BadRequestException(range.error);
+    const [{ rows }, pending] = await Promise.all([
+      this.aggregate(range.start, range.end, {}),
+      this.prisma.agencyDiscountRequest.count({ where: { status: 'pending' } }),
+    ]);
+    const msg = dailySummaryMessage(date, rows, pending);
+    if (!msg) return { date, sent: 0, skipped: 'nothing_to_report' };
+    const ids = await this.discounts.recipientUserIds();
+    const sent = await this.outbox.emit('agency_daily_summary', ids, { refId: dailySummaryRefId(date), ...msg });
+    return { date, sent };
+  }
+
+  /** B-01..B-07: ยอดเชิงมูลค่าในช่วง [start, end) ต่อเอเจนซี่ (key เดียวกับ aggregate) + ยอดรวม */
+  private async valueMetrics(start: Date, end: Date, f: ActivityFilter) {
+    const agencyWhere = this.agencyWhere(f);
+    const matchFrom = new Date(start.getTime() - QUOTE_TO_BOOKING_DAYS * 86_400_000);
+    const quoteSelect = { agencyId: true, agencyRef: true, project: true, roomCode: true, price: true, occurredAt: true, payload: true } as const;
+    const [quotes, sales, discounts] = await Promise.all([
+      this.prisma.bookingEvent.findMany({
+        where: { AND: [agencyWhere, { type: 'agency.quotation_issued', occurredAt: { gte: matchFrom, lt: end } }] },
+        select: quoteSelect,
+      }),
+      this.prisma.bookingEvent.findMany({
+        where: { AND: [agencyWhere, { type: STATUS_CHANGED, toStatus: SALE_STATUS, fromStatus: { not: SALE_STATUS }, occurredAt: { gte: start, lt: end } }] },
+        select: { agencyId: true, agencyRef: true, project: true, roomCode: true, occurredAt: true },
+      }),
+      this.prisma.agencyDiscountRequest.findMany({
+        where: { AND: [this.discountWhere(f), { requestedAt: { gte: start, lt: end } }] },
+        select: { agencyId: true, agencyRef: true, status: true, requestedDiscount: true, approvedDiscount: true, standardPrice: true },
+      }),
+    ]);
+    const toQuote = (q: (typeof quotes)[number]): QuoteRow => {
+      const p = (q.payload ?? {}) as unknown as ActivityPayload;
+      return {
+        agencyId: q.agencyId, agencyRef: q.agencyRef, quotationNo: p.quotationNo ?? null, project: q.project, roomCode: q.roomCode,
+        price: q.price === null ? null : Number(q.price), discount: discountOf(p), occurredAt: q.occurredAt,
+      };
+    };
+    const all = quotes.map(toQuote);
+    return valueMetricsByAgency({
+      quotesInMonth: all.filter((q) => q.occurredAt >= start),
+      quotesForMatch: all,
+      sales: sales as SaleRow[],
+      discounts: discounts.map((d): DiscountValueRow => ({
+        agencyId: d.agencyId, agencyRef: d.agencyRef, status: d.status,
+        requestedDiscount: Number(d.requestedDiscount),
+        approvedDiscount: d.approvedDiscount === null ? null : Number(d.approvedDiscount),
+        standardPrice: d.standardPrice === null ? null : Number(d.standardPrice),
+      })),
+    });
+  }
+
+  /** AC-07 + B-01..B-09: รายงานรายเดือนต่อเอเจนซี่ เรียงตามมูลค่าการจอง เทียบยอดรวมกับเดือนก่อน */
   async monthly(params: ActivityFilter & { month?: string }) {
     const month = params.month || bangkokMonth();
     const range = bangkokMonthRange(month);
     if (!range.ok) throw new BadRequestException(range.error);
-    const { rows, totals } = await this.aggregate(range.start, range.end, params);
-    return { month, timezone: 'Asia/Bangkok', rows, totals };
+    const prevMonth = previousMonth(month);
+    const prevRange = bangkokMonthRange(prevMonth);
+    const [{ rows, totals }, value, prev, prevValue] = await Promise.all([
+      this.aggregate(range.start, range.end, params),
+      this.valueMetrics(range.start, range.end, params),
+      prevRange.ok ? this.aggregate(prevRange.start, prevRange.end, params) : null,
+      prevRange.ok ? this.valueMetrics(prevRange.start, prevRange.end, params) : null,
+    ]);
+    const empty: ValueMetrics = { quotationValue: 0, requestedDiscount: 0, approvedDiscount: 0, avgDiscountPct: null, bookingsFromQuotes: 0, conversionPct: null, bookingValue: 0 };
+    const withValue: AgencyActivityRow[] = rows
+      .map((r) => ({ ...r, value: value.byAgency.get(r.key) ?? empty }))
+      .sort((a, b) => b.value.bookingValue - a.value.bookingValue || b.value.quotationValue - a.value.quotationValue);
+    const change = prev && prevValue
+      ? {
+        month: prevMonth,
+        quotationsIssued: changePct(totals.quotationsIssued, prev.totals.quotationsIssued),
+        bookings: changePct(totals.bookings, prev.totals.bookings),
+        quotationValue: changePct(value.totals.quotationValue, prevValue.totals.quotationValue),
+        approvedDiscount: changePct(value.totals.approvedDiscount, prevValue.totals.approvedDiscount),
+        bookingValue: changePct(value.totals.bookingValue, prevValue.totals.bookingValue),
+      }
+      : null;
+    return {
+      month, timezone: 'Asia/Bangkok', quoteToBookingDays: QUOTE_TO_BOOKING_DAYS,
+      rows: await this.withAccounts(withValue), totals: { ...totals, value: value.totals },
+      previous: prev && prevValue ? { month: prevMonth, totals: { ...prev.totals, value: prevValue.totals } } : null,
+      change,
+    };
   }
 
   async monthlyCsv(params: ActivityFilter & { month?: string }) {
     const report = await this.monthly(params);
     return { filename: `agency-activity-${report.month}.csv`, body: monthlyCsv(report.month, report.rows) };
   }
+}
+
+/** เดือนก่อนหน้าของ YYYY-MM (ไม่ตรวจรูปแบบ — ผู้เรียกตรวจแล้ว) */
+function previousMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
 }

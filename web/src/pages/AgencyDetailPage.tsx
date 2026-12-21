@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
-  CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead,
+  CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead, Alert,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import EditIcon from '@mui/icons-material/Edit';
@@ -20,12 +20,38 @@ import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import AgencyPromotionsTab from '../components/promotion/AgencyPromotionsTab';
 import AgencyVisitsTab from '../components/AgencyVisitsTab';
 import AgencyLastVisitCard from '../components/AgencyLastVisitCard';
-import { formatDate as fmtDate, formatMoney } from '../utils/format';
+import { formatDate as fmtDate, formatDateTime, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 
 const OFFICE_LABEL: Record<string, string> = {
   physical_office: 'Physical Office', booth: 'Booth', non_physical: 'Non-Physical',
 };
+/**
+ * C-08: Booking accounts of this agency that an admin suspended (from the Booking webhook).
+ * Shows nothing when there are none, or when the viewer cannot see agency activity.
+ */
+function BookingSuspensionBanner({ agencyId }: { agencyId: string }) {
+  const [rows, setRows] = useState<{ userId: string; name: string; since: string; reason: string | null; by: string | null }[]>([]);
+  useEffect(() => {
+    api.get('/agency-care/activity/accounts', { params: { agencyId } })
+      .then((r) => setRows(r.data?.suspended ?? []))
+      .catch(() => setRows([]));
+  }, [agencyId]);
+  if (!rows.length) return null;
+  return (
+    <Alert severity="error" sx={{ mb: 2 }}>
+      <Typography variant="body2" fontWeight={700}>
+        {rows.length === 1 ? 'A Booking account of this agency is suspended' : `${rows.length} Booking accounts of this agency are suspended`}
+      </Typography>
+      {rows.map((a) => (
+        <Typography key={a.userId} variant="caption" display="block">
+          {a.name} ({a.userId}) — since {formatDateTime(a.since)}{a.by ? ` by ${a.by}` : ''}{a.reason ? ` · ${a.reason}` : ''}
+        </Typography>
+      ))}
+    </Alert>
+  );
+}
+
 const yn = (v?: boolean | null) => (v === true ? 'Yes' : v === false ? 'No' : '—');
 
 const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Commission', 'Promotions', 'Documents'] as const;
@@ -74,6 +100,8 @@ export default function AgencyDetailPage() {
         <Button variant="outlined" startIcon={<GridViewIcon />} onClick={() => navigate('/agency-matrix')}>Matrix</Button>
         <Button variant="contained" startIcon={<EditIcon />} onClick={() => navigate(`/agencies/${id}/form`)}>Edit</Button>
       </Stack>
+
+      {id && <BookingSuspensionBanner agencyId={id} />}
 
       <Grid container spacing={2}>
         <Grid item xs={12} md={8}>

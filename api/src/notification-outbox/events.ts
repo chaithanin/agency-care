@@ -54,13 +54,14 @@ export const NOTIFICATION_EVENTS: EventDef[] = [
   { key: 'attempt_failed', group: 'training', label: 'Course not passed' },
   { key: 'course_updated', group: 'training', label: 'Course updated to a new version' },
   { key: 'certificate_issued', group: 'training', label: 'Certificate issued' },
-  // ── Agency activity from Booking (4) ──
-  // Only discount requests are on by default; the activity feed would be noise for most people.
+  // ── Agency activity from Booking (5) ──
+  // Only discount requests and the daily summary are on by default; the activity feed would be noise for most people.
   // Anyone can turn a row on for themselves in Notification Settings, or an admin per role.
   { key: 'agency_discount_requested', group: 'agency', label: 'Agency requested a discount', defaultSystem: true },
   { key: 'agency_quotation_issued', group: 'agency', label: 'Agency issued a quotation', defaultSystem: false },
   { key: 'agency_pricelist_downloaded', group: 'agency', label: 'Agency downloaded a price list', defaultSystem: false },
   { key: 'agency_login', group: 'agency', label: 'Agency logged in to Booking', defaultSystem: false },
+  { key: 'agency_daily_summary', group: 'agency', label: 'Agency activity — daily summary (08:30)', defaultSystem: true },
 ];
 
 export const EVENT_KEYS = new Set(NOTIFICATION_EVENTS.map((e) => e.key));

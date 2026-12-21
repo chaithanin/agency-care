@@ -1686,6 +1686,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ['visit_escalate', 'Escalate No Plan', '0 10 * * *', false],
       ['visit_sla', 'Pending Reports (SLA)', '0 14 * * *', false],
       ['deal_digest', 'Deals to Follow Up', '5 8 * * *', false],
+      ['agency_daily_summary', 'Agency Activity Daily Summary', '30 8 * * *', false],
       ['dpc_l1', 'Daily Planning · L1 Notify Sales', '30 7 * * *', true],
       ['dpc_l2', 'Daily Planning · L2 Notify Manager', '45 7 * * *', true],
       ['dpc_l3', 'Daily Planning · L3 Re-alert', '0 8 * * *', true],

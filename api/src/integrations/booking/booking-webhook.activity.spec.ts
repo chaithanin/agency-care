@@ -56,6 +56,15 @@ const envelope = (over: Row = {}) => ({
 });
 
 describe('agency activity events', () => {
+  it('agency.account_suspended → stored and matched, no notification (C-07)', async () => {
+    const { svc, events, activity, discounts } = setup();
+    const res = await svc.handle(envelope({ id: 'acsus:ag1:1', type: 'agency.account_suspended', by: { id: 'boss', name: 'Boss' }, reason: 'On hold' }) as any);
+    expect(res).toMatchObject({ status: 'processed', agencyId: 'a1' });
+    expect(events.get('acsus:ag1:1')).toMatchObject({ type: 'agency.account_suspended', agencyRef: 'AG-001', status: 'processed' });
+    expect(activity.notifyActivity).not.toHaveBeenCalled();
+    expect(discounts.ingest).not.toHaveBeenCalled();
+  });
+
   it('agency.login → stored with empty room/status columns, matched, processed, notifier called once', async () => {
     const { svc, events, activity, realtime } = setup();
     const res = await svc.handle(envelope({ type: 'agency.login' }) as any);

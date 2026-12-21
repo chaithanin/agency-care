@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Param, Post, Query, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Param, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { CurrentUser, Roles } from '../../auth/guards';
 import { AgencyActivityService } from './agency-activity.service';
@@ -17,6 +17,7 @@ type User = { id: string; name?: string; role?: string; deptCode?: string };
  * GET  /api/agency-care/activity/summary?from=&to=&agencyId=&q=      (วันที่ไทย YYYY-MM-DD ค่าเริ่มต้น = วันนี้)
  * GET  /api/agency-care/activity/events?from=&to=&agencyId=&q=&type=&limit=
  * GET  /api/agency-care/activity/monthly?month=YYYY-MM&agencyId=&q=&format=csv
+ * GET  /api/agency-care/activity/accounts?agencyId=                บัญชี Booking ที่ถูกระงับของเอเจนซี่ (C-08)
  */
 @Controller('agency-care')
 export class AgencyActivityController {
@@ -81,6 +82,13 @@ export class AgencyActivityController {
   ) {
     this.assertView(user);
     return this.activity.events({ from, to, agencyId, q, type, limit: Number(limit) || undefined });
+  }
+
+  @Get('activity/accounts')
+  accounts(@CurrentUser() user: User, @Query('agencyId') agencyId?: string) {
+    this.assertView(user);
+    if (!agencyId) throw new BadRequestException('agencyId is required');
+    return this.activity.accountStatus(agencyId);
   }
 
   @Get('activity/monthly')
