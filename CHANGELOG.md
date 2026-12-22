@@ -5,6 +5,17 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Move, hide and show the columns of every table
+
+- The owner asked for it on every page with a table (21 Dec 2026). **Drag a heading** to move its column. **Columns** hides or shows a column and moves it with arrows, for touch screens and the keyboard. The button is in the top bar, and appears at the right end of a table's heading row when the mouse is there. On touch screens it sits on a thin strip above the headings. **Reset** puts a table back.
+- It covers every table with headings in the staff app, dialogs included. Nobody's tables change until they change one.
+- What a person chooses is kept in that browser, for that person and that page: it does not follow them to another computer. A column added to a page later shows up where the page has it.
+- Export PDF and Export CSV in the top bar follow the screen, so a hidden column is left out. The few pages that build their own export still export all of their columns.
+- Columns fixed to the edge of a table while it scrolls stay there, and tick boxes cannot be hidden. On a phone, tables shown as cards keep the page's order.
+- Not covered: printed documents (purchase requests, quotations) and the day grid of Agency Matrix.
+- The **Deals** list had column settings of its own. It now uses these, and what people had chosen there is carried over.
+- For developers: the theme makes MUI's tables draw with `web/src/components/table/ColumnTable.tsx`; the rules are in `web/src/utils/columnLayout.ts`. A page needs no code for it. No schema change.
+
 ## Unreleased — Discount requests and agency activity from Booking (AC-01 to AC-07)
 
 - An agency presses **Request Discount** in Booking and the request arrives in Agency Care at once, on a new page, **Agency → Discount Requests**. Managers, admins and closers approve it, change the figure or reject it with a reason. The answer goes back to Booking by itself, and the row says whether it arrived. The Agency Support department can look, not decide.

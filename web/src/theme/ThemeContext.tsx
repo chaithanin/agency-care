@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import { ThemeProvider, createTheme, responsiveFontSizes, CssBaseline, Box } from '@mui/material';
 import { BLUR, EASE, FONT_STACK, GLASS, RADIUS } from './glass';
+import { ColumnTable, ColumnTableHead, ColumnTableRow } from '../components/table/ColumnTable';
 
 type ThemeMode = 'light' | 'dark';
 
@@ -254,6 +255,12 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
           outlined: { borderColor: g.line2 },
         },
       },
+      // Every table's columns can be dragged, hidden and shown (owner, 2026-12-21). These three draw
+      // the same <table>, <thead> and <tr> and keep the cells in the reader's order; `Layout` turns
+      // it on. `component` is a real prop of all three that MUI leaves out of these types.
+      MuiTable: { defaultProps: { component: ColumnTable } as object },
+      MuiTableHead: { defaultProps: { component: ColumnTableHead } as object },
+      MuiTableRow: { defaultProps: { component: ColumnTableRow } as object },
       MuiTableCell: {
         styleOverrides: {
           root: { borderColor: g.line },
