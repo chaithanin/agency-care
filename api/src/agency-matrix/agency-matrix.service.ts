@@ -12,7 +12,8 @@ import { CALL_TEXT_TEMPLATE_KEY, checkCallOrText } from '../common/call-or-text'
 import { NO_CALL_OR_TEXT } from '../visit/plan-category.rules';
 import { REPORT_ONLY_KEYS, REPORT_ONLY_TYPES, reportOnlyType } from '../common/report-types';
 import { notReportOnlyWhere } from '../common/reporting-metrics';
-import { FIELD_VISIT_POSITIONS } from '../common/positions';
+import { FIELD_VISIT_POSITIONS, SUPPORT_MANAGER_POSITIONS } from '../common/positions';
+import { readSellerRows } from '../assignment/agency-sellers';
 import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
@@ -25,6 +26,7 @@ import {
   HISTORY_CAP, HISTORY_DEFAULT_DAYS, HISTORY_MAX_DAYS, MatrixScope, PlanEvidence, RecordedActivity, TAG_WORDS,
   historyMatches, historyWords, inMatrixScope, matrixTarget, unplannedActivityIds,
 } from './agency-matrix.rules';
+import { type CellBy, PARTNER_LETTERS, partnerCells, partnersByAgency } from './partner-visits.rules';
 
 /** One cell of the grid: a mark of its own, or a plan, appointment or task shown in its column. */
 export interface MatrixCell {
@@ -49,6 +51,11 @@ export interface MatrixCell {
   taskId: string | null;
   /** Done with no plan made before it — see `unplannedActivityIds`. Only a mark of its own can be. */
   unplanned: boolean;
+  /**
+   * Set only on the agency's OTHER seller's done work (owner, 2026-12-22 — partner-visits.rules.ts):
+   * who did it. Such a cell is read-only and has no plan or task id; absent on the seller's own cells.
+   */
+  by?: CellBy | null;
 }
 
 /** The agency columns a row of the grid needs. */
@@ -220,10 +227,14 @@ export class AgencyMatrixService {
     return null;
   }
 
-  /** เลือกเซล default (ที่มี agency) เมื่อ manager ไม่ได้ระบุ — กันหน้าเปล่า */
+  /**
+   * เลือกเซล default (ที่มี agency) เมื่อ manager ไม่ได้ระบุ — กันหน้าเปล่า
+   * A seller's row: a support manager also has rows in agency_assignments but is never a seller
+   * (assignment/agency-sellers.rules.ts), so their grid is not the one to open on.
+   */
   private async defaultEmployeeId(): Promise<string | null> {
     const a = await this.prisma.agencyAssignment.findFirst({
-      where: { isActive: true },
+      where: { isActive: true, employee: { position: { notIn: [...SUPPORT_MANAGER_POSITIONS] } } },
       select: { employeeId: true },
       orderBy: { agency: { name: 'asc' } },
     });
@@ -295,6 +306,9 @@ export class AgencyMatrixService {
     const from = new Date(dayKeys[0] + 'T00:00:00.000Z');
     const to = new Date(dayKeys[dayKeys.length - 1] + 'T00:00:00.000Z');
     const { cells, taskAgencies } = await this.cellsFor(user, employee, from, to);
+    // The agency's other seller's done work, on the agencies this seller looks after (2026-12-22).
+    // An extra: if it cannot be read the grid still opens, with the seller's own cells.
+    const partner = await this.partnerCellsFor(employeeId, agencies.map((a) => a!.id), from, to, cells).catch(() => [] as MatrixCell[]);
     // A task given under an agency the seller does not look after still gets its row, so the task is seen.
     const listed = new Set(agencies.map((a) => a!.id));
     for (const ag of taskAgencies) {
@@ -311,11 +325,58 @@ export class AgencyMatrixService {
         return { date: d, dow: dt.getUTCDay(), dom: dt.getUTCDate() };
       }),
       agencies,
-      marks: cells,
+      marks: partner.length ? [...cells, ...partner] : cells,
       meta: ACTIVITY_META,
-      // The header's "N activities without a plan" for the days on screen.
+      // The header's "N activities without a plan" for the days on screen. The seller's own: the
+      // other seller's cells are never flagged.
       unplannedCount: cells.filter((c) => c.unplanned).length,
     };
+  }
+
+  /**
+   * The other seller's DONE work on this seller's agencies (owner, 2026-12-22: visits are planned
+   * for the main seller only, but a visit by either counts for the agency and shows on the Matrix of
+   * both). Their done plans and done marks, drawn read-only with `by` — no plan id, no task id, an id
+   * no write path knows — and never where this seller has a cell of their own for that agency, day
+   * and letter. Which people and which cells: partner-visits.rules.ts.
+   *
+   * The grid only. The history search (`history`) stays the seller's own record: who the partner is
+   * is today's assignment, and the search reads a year back, long before some pairs existed. A
+   * history row opens its day on the grid, where the partner's cells are shown.
+   */
+  private async partnerCellsFor(
+    employeeId: string, agencyIds: string[], from: Date, to: Date, own: MatrixCell[],
+  ): Promise<MatrixCell[]> {
+    if (!agencyIds.length) return [];
+    const partners = partnersByAgency(await readSellerRows(this.prisma, agencyIds), employeeId);
+    if (!partners.size) return [];
+    const partnerIds = [...new Set([...partners.values()].flat().map((p) => p.employeeId))];
+    const partnerAgencyIds = [...partners.keys()];
+    const [marks, plans, people] = await Promise.all([
+      this.prisma.agencyActivityMark.findMany({
+        where: {
+          employeeId: { in: partnerIds }, agencyId: { in: partnerAgencyIds }, date: { gte: from, lte: to },
+          status: 'done', activityType: { in: [...PARTNER_LETTERS] },
+        },
+        select: { id: true, agencyId: true, employeeId: true, date: true, activityType: true, status: true, note: true, purpose: true, customerName: true, createdAt: true },
+      }),
+      this.prisma.visitPlan.findMany({
+        where: { employeeId: { in: partnerIds }, agencyId: { in: partnerAgencyIds }, planDate: { gte: from, lte: to }, status: 'done' },
+        select: { id: true, agencyId: true, employeeId: true, planDate: true, actionType: true, status: true, workflowTemplate: true, note: true, createdAt: true },
+      }),
+      this.prisma.employee.findMany({ where: { id: { in: partnerIds } }, select: { id: true, name: true } }),
+    ]);
+    return partnerCells({
+      partners,
+      names: new Map(people.map((p) => [p.id, p.name])),
+      own,
+      marks: marks.map((m) => ({ ...m, date: ymd(m.date) })),
+      plans: plans.map((p) => ({ ...p, date: ymd(p.planDate), status: String(p.status) })),
+    }).map((c) => ({
+      ...c,
+      reason: null, tags: [], hasPhoto: false, photoUrl: null, latitude: null, longitude: null,
+      substituteForId: null, preCheck: null, visitPlanId: null, taskId: null, unplanned: false,
+    }));
   }
 
   /**
@@ -534,6 +595,9 @@ export class AgencyMatrixService {
    * a past activity is found exactly as the grid would draw it — marks, plans, appointments and
    * tasks, with the same "done without a plan" flag. Whose history is decided by the same rule as
    * the grid: a seller searches their own, a closer their team's, management anybody's.
+   *
+   * The seller's own cells only: the other seller's work that the grid shows beside them
+   * (`partnerCellsFor`, 2026-12-22) is not searched here.
    */
   async history(
     user: RequestUser,

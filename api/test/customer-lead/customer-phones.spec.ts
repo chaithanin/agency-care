@@ -133,7 +133,10 @@ describe('#11 the table: additive, idempotent, the model\'s mirror', () => {
     const body = svc.slice(svc.indexOf('private async applyPendingMigrations()'));
     const line = "await applyCustomerPhonesMigrations(this).then(() => this.logger.log('Customer phones table ready')).catch((e) => this.logger.error(`Customer phones table: ${(e as Error).message}`));";
     expect(body.split(line)).toHaveLength(2);
-    expect(body.slice(body.indexOf(line) + line.length).trim()).toBe('}\n}');
+    // nothing but later start-up changes after it (the agency seller role column, 2026-12-22, is one)
+    const after = body.slice(body.indexOf(line) + line.length).split('\n').map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('//') && !/^await apply\w+Migrations\(this\)\.then\(/.test(l));
+    expect(after.join('\n')).toBe('}\n}');
   });
 });
 

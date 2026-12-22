@@ -5,6 +5,18 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Two people look after one agency: a main seller and a co-seller
+
+- The owner asked for it (22 Dec 2026) and chose a **main seller** plus a **co-seller**, not two equal sellers. The agency form now has **Main seller** and **Co-seller** in place of Assigned Seller, saved together in one step.
+- **The main seller** gets the units sold and the commission, the onboarding, the monthly visit plans, the tasks they make and the visit target. The co-seller's own target does not count the agency, so it is not counted twice. A transfer moves the main seller. Plans, auto-assign and transfers keep the co-seller.
+- **The co-seller** sees and works the agency and every customer registered to it, without becoming those customers' seller. The main seller of such an agency sees them all too. An agency with one seller is as before: its seller sees their own customers there. A visit by either person counts for the agency, and Agency Matrix shows it in both people's grid.
+- **Adding somebody** (Add seller, bulk assign, a share request, restoring a person's agencies) makes them the main seller if the agency has none, and the co-seller otherwise. An agency that has both takes nobody else until one is taken off. Bulk assign moves the customers only where the person becomes the main seller. Taking the main seller off makes the co-seller the main seller.
+- The agency list marks the co-seller "(co)". The agency page, its card and its info window name both. A transfer request says "Share — add as co-seller".
+- Agencies that already had two sellers keep them: the one assigned first is the main seller. A few may have more than two. They keep them until somebody saves the agency form, which then keeps the two it names.
+- Agency Support managers are on the same table but are not sellers. They take no seat, and a published plan or a transfer no longer takes them off.
+- **Schema:** one new column, `agency_assignments.role` (`main` or `co`, default `main`). It is added when the server starts, and every row there today reads `main`. To undo: `ALTER TABLE "agency_assignments" DROP COLUMN IF EXISTS "role";`.
+- For developers: the rules are in `api/src/assignment/agency-sellers.rules.ts`, the writes in `agency-sellers.ts`. `PUT /assignments/sellers` sets both seats. The agency list and detail send each row's `seat`.
+
 ## Unreleased — Move, hide and show the columns of every table
 
 - The owner asked for it on every page with a table (21 Dec 2026). **Drag a heading** to move its column. **Columns** hides or shows a column and moves it with arrows, for touch screens and the keyboard. The button is in the top bar, and appears at the right end of a table's heading row when the mouse is there. On touch screens it sits on a thin strip above the headings. **Reset** puts a table back.

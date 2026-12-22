@@ -103,17 +103,23 @@ describe('onAgencyTransferred', () => {
 
 function transfer(kind: 'transfer' | 'share', active: string[]) {
   const calls: Row[] = [];
-  const assignments = active.map((employeeId) => ({ agencyId: 'ag1', employeeId, isActive: true }));
+  // in the order they were given the agency: the first is the main seller, the next the co-seller
+  const assignments = active.map((employeeId, i) => ({ agencyId: 'ag1', employeeId, isActive: true, role: 'main', assignedAt: new Date(2026, 0, 1 + i) }));
   const tx = {
     agencyAssignment: {
-      findMany: async () => assignments.filter((a) => a.isActive).map((a) => ({ employeeId: a.employeeId })),
-      updateMany: async () => { assignments.forEach((a) => { a.isActive = false; }); return { count: assignments.length }; },
+      findMany: async () => assignments.filter((a) => a.isActive).map((a) => ({ ...a, employee: { position: 'sales' } })),
+      updateMany: async (q: { where: { employeeId?: { in: string[] } } }) => {
+        const ended = assignments.filter((a) => a.isActive && (q.where.employeeId?.in ?? []).includes(a.employeeId));
+        ended.forEach((a) => { a.isActive = false; });
+        return { count: ended.length };
+      },
       upsert: async () => ({}),
     },
     agencyTransferRequest: { update: async () => ({}) },
   };
   const prisma = {
     agencyTransferRequest: { findUnique: async () => ({ id: 'tr1', agencyId: 'ag1', kind, status: 'pending', toEmployeeId: 'emp-new', fromEmployeeId: active[0] ?? null }) },
+    employee: { findUnique: async () => ({ position: 'sales' }) },
     $transaction: async (fn: (t: unknown) => Promise<unknown>) => fn(tx),
   };
   const onboardingSvc = {
@@ -127,10 +133,11 @@ const manager = { id: 'u-mgr', role: 'manager', activeRole: 'manager' } as never
 
 describe('approving a transfer', () => {
   it('tells the onboarding who the agency was taken from, then fills an empty seat as before', async () => {
+    // the main seller is taken from; the co-seller stays (2026-12-22) and so is not outgoing
     const { svc, calls } = transfer('transfer', ['emp-old', 'emp-other']);
     await svc.approve(manager, 'tr1');
     expect(calls).toEqual([
-      { fn: 'transferred', args: ['ag1', ['emp-old', 'emp-other'], 'emp-new', 'u-mgr'] },
+      { fn: 'transferred', args: ['ag1', ['emp-old'], 'emp-new', 'u-mgr'] },
       { fn: 'assigned', args: [['ag1'], 'u-mgr'] },
     ]);
   });
@@ -155,8 +162,11 @@ describe('approving a transfer', () => {
 
   it('who is outgoing is read inside the transaction that ends their assignments', () => {
     const s = readFileSync(join(__dirname, '../../src/agency-transfer/agency-transfer.service.ts'), 'utf8');
-    const read = s.indexOf('const active = await tx.agencyAssignment.findMany(');
-    const end = s.indexOf('await tx.agencyAssignment.updateMany(');
+    const tx = s.indexOf('await this.prisma.$transaction(async (tx) => {');
+    const read = s.indexOf('const before = await readSellerRows(tx, req.agencyId);');
+    const end = s.indexOf('await applySellerChange(tx, req.agencyId, change, before);');
+    expect(tx).toBeGreaterThan(0);
+    expect(read).toBeGreaterThan(tx);
     expect(read).toBeGreaterThan(0);
     expect(read).toBeLessThan(end);
   });

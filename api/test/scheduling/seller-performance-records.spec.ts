@@ -87,7 +87,9 @@ describe('the page\'s figures, narrowed to one agency', () => {
     expect(db.visitPlan.groupBy.mock.calls[0][0].where).toMatchObject({ status: 'done', agencyId: 'ag1' });
     expect(db.agencyAssignment.groupBy.mock.calls[0][0].where).toEqual({ isActive: true, agencyId: 'ag1' });
     expect(db.agency.groupBy.mock.calls[0][0].where).toMatchObject({ id: 'ag1' });
-    expect(db.agencyAssignment.findMany.mock.calls[0][0].where).toEqual({ isActive: true, agencyId: 'ag1', employeeId: 'e1' });
+    // first the agency's sellers, to count the agencies a person is MAIN seller of (2026-12-22), then their own
+    expect(db.agencyAssignment.findMany.mock.calls[0][0].where).toEqual({ isActive: true, agencyId: 'ag1' });
+    expect(db.agencyAssignment.findMany.mock.calls[1][0].where).toEqual({ isActive: true, agencyId: 'ag1', employeeId: 'e1' });
     expect(db.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ employeeId: 'e1', agencyId: 'ag1' }); // the week strip
     expect(out.agency).toEqual({ id: 'ag1', code: 'AG1', name: 'Siam Homes' });
     expect(out.range).toEqual({ from: '2026-08-01', to: '2026-08-31' });

@@ -8,6 +8,7 @@ import { applyAudienceTermsMigrations } from '../agency-promotion/audience-terms
 import { applyTaskDepartmentTrainingMigrations } from '../task/task-department-training.migrations';
 import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journey.migrations';
 import { applyCustomerPhonesMigrations } from '../customer-lead/customer-phones.migrations';
+import { applySellerRoleMigrations } from '../assignment/seller-role.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { MATERIALS_REQUISITION_ENV, MATERIALS_REQUISITION_UP, materialsMigrationEnabled } from './materials-requisition.migration';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
@@ -6483,5 +6484,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await applyAgencyWechatMigrations(this).then(() => this.logger.log('Agency WeChat column ready')).catch((e) => this.logger.error(`Agency WeChat column: ${(e as Error).message}`));
     // A customer's further phone numbers (#11, owner 2026-12-15): one new table, additive only (customer-lead/customer-phones.migrations.ts)
     await applyCustomerPhonesMigrations(this).then(() => this.logger.log('Customer phones table ready')).catch((e) => this.logger.error(`Customer phones table: ${(e as Error).message}`));
+    // Main and co-seller of an agency (owner, 2026-12-22). One column with a default; undo in the file.
+    await applySellerRoleMigrations(this).then(() => this.logger.log('Agency seller role column ready')).catch((e) => this.logger.error(`Agency seller role column: ${(e as Error).message}`));
   }
 }

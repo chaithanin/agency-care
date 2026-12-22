@@ -23,6 +23,8 @@ import { AssignSource, AssignedBy, Face, assignPeopleIds, assignedByOf, plansNee
 import { dealSightWhere, officeVisitSightWhere, sightIds, sightService } from '../common/sight-ids';
 import { respondIoHidden } from '../common/feature-flags';
 import { workVisibility } from '../common/work-visibility';
+import { mainSellerByAgency } from '../assignment/agency-sellers.rules';
+import { readSellerRows } from '../assignment/agency-sellers';
 import { LeadForm, ONLINE_DEFAULT_DAYS, OnlineRow, onlineCard, onlineFeedSql, onlineSourcesFor } from './feed-online.rules';
 
 const DAY = 86400000;
@@ -798,6 +800,8 @@ export class HomeService {
       }),
     ]);
 
+    // Each agency's main seller, from ALL its sellers - the main seller may be outside these teams.
+    const mainByAgency = mainSellerByAgency(await readSellerRows(this.prisma, [...new Set(assignments.map((a) => a.agencyId))]));
     const agenciesByEmployee = new Map<string, Set<string>>();
     const employeesByAgency = new Map<string, string[]>();
     for (const a of assignments) {
@@ -823,10 +827,11 @@ export class HomeService {
       if (!target) continue;
       /**
        * An agency with two assigned sellers would otherwise count its units twice. The deal is
-       * credited to ONE of them - the first assignment - so the team total equals the real number
+       * credited to ONE of them - its MAIN seller (owner, 2026-12-22: the main seller gets the sales
+       * credit; it used to be whichever row came first) - so the team total equals the real number
        * of units. Attributing it to both would double a figure people compare against Mango.
        */
-      const owner = owners[0];
+      const owner = mainByAgency.get(d.agencyId) ?? owners[0];
       target.set(owner, (target.get(owner) ?? 0) + units);
     }
 

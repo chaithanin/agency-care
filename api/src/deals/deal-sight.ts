@@ -50,7 +50,7 @@ export async function dealInSight(prisma: PrismaService, s: Sight, d: DealKeys):
   if (!d.leadId) return false;
   if (s.dealLeadIds.includes(d.leadId)) return true;
   const lead = await prisma.customerLead
-    .findUnique({ where: { id: d.leadId }, select: { id: true, ownerIds: true, closerIds: true, teamId: true } })
+    .findUnique({ where: { id: d.leadId }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true } })
     .catch(() => null);
   return !!lead && leadInSight(s, lead);
 }

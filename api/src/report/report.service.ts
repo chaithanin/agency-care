@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { mainSellerId } from '../assignment/agency-sellers.rules';
 import { SELLING_POSITIONS, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
 import { RoomSalesService } from '../work-ledger/room-sales.service';
@@ -1176,7 +1177,7 @@ export class ReportService {
     // Agency commission (deal values)
     const commissions = await this.prisma.agencyCommission.findMany({
       where: { periodDate: { gte, lte }, ...(agenciesSeen ? { agency: agenciesSeen } : {}) },
-      include: { agency: { select: { id: true, name: true, assignments: { select: { employeeId: true, isActive: true } } } } },
+      include: { agency: { select: { id: true, name: true, assignments: { select: { employeeId: true, isActive: true, role: true, assignedAt: true, employee: { select: { position: true } } } } } } },
     });
 
     // Total agencies count
@@ -1351,7 +1352,9 @@ export class ReportService {
     let unpostedCommissionValue = 0;
     let unpostedCommissionRows = 0;
     for (const c of commissions) {
-      const assignedEmpId = c.agency.assignments.find((a) => a.isActive)?.employeeId;
+      // The agency's MAIN seller (owner, 2026-12-22: the main seller gets the commission); it used to
+      // be whichever active row came first, which could be a co-seller or a support manager.
+      const assignedEmpId = mainSellerId(c.agency.assignments) ?? undefined;
       const s = assignedEmpId ? sellerMap.get(assignedEmpId) : undefined;
       if (s) {
         s.dealValue += Number(c.amount);

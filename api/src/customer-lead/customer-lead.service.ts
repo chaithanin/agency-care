@@ -578,7 +578,7 @@ export class CustomerLeadService {
     const typedKeys = [...new Set([...phoneKeys(params.phone), ...phoneKeys(params.mobile)])];
     let phoneDuplicates: { id: string; name: string; phone: string }[] = [];
     if (phones.length || typedKeys.length) {
-      const select = { id: true, name: true, phone: true, mobile: true, ownerIds: true, closerIds: true, teamId: true } as const;
+      const select = { id: true, name: true, phone: true, mobile: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true } as const;
       const rows = phones.length ? await this.prisma.customerLead.findMany({
         where: {
           ...(params.excludeId ? { id: { not: params.excludeId } } : {}),
@@ -977,7 +977,7 @@ export class CustomerLeadService {
     const role = user.role ?? user.activeRole ?? '';
     if (['manager', 'super_admin', 'admin'].includes(role)) return true;
     const lead = await this.prisma.customerLead.findUnique({
-      where: { id }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, leadType: true },
+      where: { id }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true, leadType: true },
     });
     if (!lead) throw new NotFoundException('Lead not found');
     const s = await this.sight.sightFor(user, { deals: false });

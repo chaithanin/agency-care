@@ -257,12 +257,12 @@ export class WorkflowService {
     if (!sight.all) {
       let ok = false;
       if (entity === 'lead') {
-        const lead = await this.prisma.customerLead.findUnique({ where: { id: entityId }, select: { id: true, ownerIds: true, closerIds: true, teamId: true } });
+        const lead = await this.prisma.customerLead.findUnique({ where: { id: entityId }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true } });
         ok = !!lead && leadInSight(sight, lead);
       } else if (entity === 'deal') {
         const deal = await this.prisma.booking.findUnique({ where: { id: entityId }, select: { saleId: true, closerId: true, createdById: true, leadId: true } });
         const lead = deal?.leadId
-          ? await this.prisma.customerLead.findUnique({ where: { id: deal.leadId }, select: { id: true, ownerIds: true, closerIds: true, teamId: true } })
+          ? await this.prisma.customerLead.findUnique({ where: { id: deal.leadId }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true } })
           : null;
         ok = !!deal && ([deal.saleId, deal.closerId, deal.createdById].some((id) => !!id && sight.userIds.includes(id)) || (!!lead && leadInSight(sight, lead)));
       }

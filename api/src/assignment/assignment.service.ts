@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { isAssignerPosition } from '../common/positions';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
@@ -9,6 +9,8 @@ import type { RequestUser } from '../common/current-user.decorator';
 import { assertMayAssign, assertMayUnassign } from './assignment-sight';
 import { BULK_MANAGERS_ONLY, NOT_YOUR_SELLER, managesAssignments, sellerInSight } from './assignment.rules';
 import { sightService } from '../common/sight-ids';
+import { addSeller, removeSeller, setSellers, type SellerRole } from './agency-sellers.rules';
+import { applySellerChange, readSellerRows } from './agency-sellers';
 
 @Injectable()
 export class AssignmentService {
@@ -68,6 +70,22 @@ export class AssignmentService {
     return assertMayUnassign(this.prisma, user, [agencyId]);
   }
 
+  /**
+   * The agency form's two sellers: each person named as an assignment (never yourself, only an active
+   * seller, an agency theirs or without a seller), and, when the agency has sellers already, the
+   * agency must be theirs to change - as for taking one off. Nothing for a manager.
+   */
+  async assertMaySetSellers(user: RequestUser, agencyId: string, employeeIds: (string | null | undefined)[]) {
+    const held = new Set((await this.prisma.agencyAssignment.findMany({
+      where: { agencyId, isActive: true }, select: { employeeId: true },
+    })).map((r) => r.employeeId));
+    // Only the people who are NEW to the agency are an assignment: saving the form with yourself
+    // already on it as main seller is not assigning an agency to yourself.
+    const added = [...new Set(employeeIds.filter(Boolean) as string[])].filter((id) => !held.has(id));
+    if (added.length) await assertMayAssign(this.prisma, user, added.map((employeeId) => ({ agencyId, employeeId })));
+    if (held.size) await assertMayUnassign(this.prisma, user, [agencyId]);
+  }
+
   /** `POST /assignments/bulk` also rewrites every customer's seller at the agency: managers only. */
   assertMayBulkAssign(user: RequestUser) {
     if (!managesAssignments(user)) throw new ForbiddenException(BULK_MANAGERS_ONLY);
@@ -116,25 +134,37 @@ export class AssignmentService {
   // มอบหมาย agency ให้ employee (upsert: ถ้าเคยมีแล้ว set active)
   // bulk assign agency→seller (จาก Excel import) + ตั้ง owner ให้ CustomerLead ที่ผูก agency นั้น
   async bulkAssign(items: { agencyId: string; employeeId: string }[], userId?: string) {
-    let assigned = 0, ownersSet = 0;
+    let assigned = 0, ownersSet = 0, full = 0;
     const assignedIds: string[] = [];
+    const added: { agencyId: string; employeeId: string }[] = [];
+    const positions = new Map((await this.prisma.employee.findMany({
+      where: { id: { in: [...new Set(items.map((i) => i.employeeId).filter(Boolean))] } },
+      select: { id: true, position: true },
+    }).catch(() => [] as { id: string; position: string | null }[])).map((e) => [e.id, e.position as string | null]));
     for (const it of items) {
       if (!it.agencyId || !it.employeeId) continue;
       try {
-        await this.prisma.agencyAssignment.upsert({
-          where: { agencyId_employeeId: { agencyId: it.agencyId, employeeId: it.employeeId } },
-          create: { agencyId: it.agencyId, employeeId: it.employeeId, isActive: true },
-          update: { isActive: true, assignedAt: new Date() },
-        });
+        // Added the way "Add seller" adds (owner, 2026-12-22: a main seller and a co-seller): main
+        // if the agency has none, co if it has no co, and skipped - counted in `full` - when it has
+        // both. It never takes anybody off, as before.
+        const before = await readSellerRows(this.prisma, it.agencyId);
+        const change = addSeller(before, { employeeId: it.employeeId, position: positions.get(it.employeeId) ?? null });
+        if ('error' in change) { full++; continue; }
+        await this.prisma.$transaction((tx) => applySellerChange(tx, it.agencyId, change, before));
         // ร้านที่ map ให้เซล = ร้าน priority → ตั้ง focus (จัดตารางงานก่อน)
         await this.prisma.agency.update({ where: { id: it.agencyId }, data: { isFocus: true } }).catch(() => {});
         assigned++;
         assignedIds.push(it.agencyId);
-        const r = await this.prisma.customerLead.updateMany({
-          where: { agencyId: it.agencyId },
-          data: { ownerIds: [it.employeeId] },
-        });
-        ownersSet += r.count;
+        added.push(it);
+        // The agency's customers go to its MAIN seller. A co-seller sees them through the agency
+        // (common/customer-sight.ts) and must not take them away from the main seller.
+        if (change.set.some((w) => w.employeeId === it.employeeId && w.role === 'main')) {
+          const r = await this.prisma.customerLead.updateMany({
+            where: { agencyId: it.agencyId },
+            data: { ownerIds: [it.employeeId] },
+          });
+          ownersSet += r.count;
+        }
       } catch { /* skip failed */ }
     }
     // This is the spreadsheet path - the one the owner's "new agencies come to Onboarding with
@@ -144,13 +174,18 @@ export class AssignmentService {
     // One 'assign' row per agency, the same shape `assign` writes: the agency's assignment history
     // (history() below) and its History drawer read these, so an uploaded mapping must not be the
     // one way to give an agency a seller that leaves no trace (owner, 2026-12-01).
-    void auditAssignments(this.prisma, this.audit, userId, 'assign',
-      items.filter((it) => it.agencyId && it.employeeId && assignedIds.includes(it.agencyId)), 'bulk_assign').catch(() => 0);
+    void auditAssignments(this.prisma, this.audit, userId, 'assign', added, 'bulk_assign').catch(() => 0);
     if (assignedIds.length) this.changed(assignedIds);
-    return { assigned, ownersSet };
+    return { assigned, ownersSet, full };
   }
 
-  async assign(agencyId: string, employeeId: string, userId?: string) {
+  /**
+   * Add somebody to the agency (owner, 2026-12-22): its main seller when it has none, else its
+   * co-seller, refused when it has both (agency-sellers.rules.ts `addSeller`). `role: 'main'` makes
+   * them the main seller and the main seller before them the co-seller; it is still refused when
+   * the agency has two other people.
+   */
+  async assign(agencyId: string, employeeId: string, userId?: string, wanted?: SellerRole) {
     const [agency, employee] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: agencyId } }),
       this.prisma.employee.findUnique({ where: { id: employeeId } }),
@@ -158,16 +193,17 @@ export class AssignmentService {
     if (!agency) throw new NotFoundException('Agency not found');
     if (!employee) throw new NotFoundException('Employee not found');
 
-    const res = await this.prisma.agencyAssignment.upsert({
-      where: { agencyId_employeeId: { agencyId, employeeId } },
-      create: { agencyId, employeeId, isActive: true },
-      update: { isActive: true, assignedAt: new Date() },
-    });
+    const before = await readSellerRows(this.prisma, agencyId);
+    const change = addSeller(before, { employeeId, position: employee.position }, wanted);
+    if ('error' in change) throw new BadRequestException(change.error);
+    await this.prisma.$transaction((tx) => applySellerChange(tx, agencyId, change, before));
+    const res = await this.prisma.agencyAssignment.findUnique({ where: { agencyId_employeeId: { agencyId, employeeId } } });
+    const role = change.set.find((w) => w.employeeId === employeeId)?.role ?? 'main';
 
     // ประวัติการมอบหมาย — AgencyAssignment เก็บแค่สถานะปัจจุบัน จึงต้อง log แยกไว้ที่ audit
     // ไม่งั้นย้าย seller แล้วรู้ไม่ได้เลยว่าใครเคยดูแลร้านนี้มาก่อน
     void this.audit.log(userId ?? employeeId, 'assign', 'agency', agencyId, {
-      agencyName: agency.name, employeeId, employeeName: employee.name,
+      agencyName: agency.name, employeeId, employeeName: employee.name, role,
     });
 
     // A seller was given an agency: an onboarding with nobody on it gets this seller, and a new
@@ -185,10 +221,9 @@ export class AssignmentService {
   }
 
   async unassign(agencyId: string, employeeId: string, userId?: string) {
-    await this.prisma.agencyAssignment.updateMany({
-      where: { agencyId, employeeId },
-      data: { isActive: false },
-    });
+    // Taking the main seller off makes the co-seller the main seller (agency-sellers.rules.ts).
+    const before = await readSellerRows(this.prisma, agencyId);
+    await this.prisma.$transaction((tx) => applySellerChange(tx, agencyId, removeSeller(before, employeeId), before));
     const [agency, employee] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true } }),
       this.prisma.employee.findUnique({ where: { id: employeeId }, select: { name: true } }),
@@ -198,6 +233,47 @@ export class AssignmentService {
     });
     this.changed([agencyId]);
     return { ok: true };
+  }
+
+  /**
+   * The agency form's "Main seller" and "Co-seller" (owner, 2026-12-22): exactly these two, or one,
+   * or none. Sellers not named are taken off; support managers are left alone. One History row per
+   * person who came, went or changed seat.
+   */
+  async setSellers(agencyId: string, next: { mainId: string | null; coId: string | null }, userId?: string) {
+    const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true, name: true } });
+    if (!agency) throw new NotFoundException('Agency not found');
+    const named = [next.mainId, next.coId].filter(Boolean) as string[];
+    const people = named.length
+      ? await this.prisma.employee.findMany({ where: { id: { in: named } }, select: { id: true, name: true } })
+      : [];
+    if (people.length !== new Set(named).size) throw new NotFoundException('Employee not found');
+
+    const before = await readSellerRows(this.prisma, agencyId);
+    const change = setSellers(before, next);
+    if ('error' in change) throw new BadRequestException(change.error);
+    await this.prisma.$transaction((tx) => applySellerChange(tx, agencyId, change, before));
+
+    const was = new Map(before.map((r) => [r.employeeId, r.role === 'co' ? 'co' : 'main']));
+    const names = new Map(people.map((p) => [p.id, p.name]));
+    const gone = change.end.length
+      ? await this.prisma.employee.findMany({ where: { id: { in: change.end } }, select: { id: true, name: true } }).catch(() => [])
+      : [];
+    for (const g of gone) names.set(g.id, g.name);
+    const log = (action: 'assign' | 'unassign', employeeId: string, role?: string) =>
+      void this.audit.log(userId ?? employeeId, action, 'agency', agencyId, {
+        agencyName: agency.name, employeeId, employeeName: names.get(employeeId) ?? null, via: 'agency_form', ...(role ? { role } : {}),
+      })?.catch(() => {});
+    for (const id of change.end) log('unassign', id);
+    for (const w of change.set) if (was.get(w.employeeId) !== w.role) log('assign', w.employeeId, w.role);
+
+    if (change.set.length) {
+      await this.onboarding.onSellerAssigned(agencyId, userId).catch((e) =>
+        this.logger.warn(`onboarding onSellerAssigned(${agencyId}) failed: ${(e as Error).message}`),
+      );
+    }
+    this.changed([agencyId]);
+    return { ok: true, mainId: change.set.find((w) => w.role === 'main')?.employeeId ?? null, coId: change.set.find((w) => w.role === 'co')?.employeeId ?? null };
   }
 
   /**
@@ -220,6 +296,7 @@ export class AssignmentService {
       at: l.createdAt,
       by: l.user?.name ?? '',
       employeeName: (l.metadata as any)?.employeeName ?? '',
+      role: (l.metadata as any)?.role ?? null,
     }));
   }
 

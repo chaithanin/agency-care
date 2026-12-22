@@ -125,7 +125,9 @@ export default function AgencyCard({ agencyId, onClose, onSaved, initialTab = 0 
   if (!agencyId) return null;
 
   // `assignments[].employee` is the Employee relation (agency.service `get`) - an EMPLOYEE id.
-  const sellers: { id: string; name: string }[] = (data?.assignments ?? []).filter((a: any) => a.employee).map((a: any) => a.employee);
+  // main seller first, then the co-seller (owner, 2026-12-22), as the server sends them
+  const sellers: { id: string; name: string; seat?: 'main' | 'co' | null }[] = (data?.assignments ?? [])
+    .filter((a: any) => a.employee).map((a: any) => ({ ...a.employee, seat: a.seat ?? null }));
   const T = (k: string, label: string, extra?: any) => (
     <Grid item xs={12} sm={6} {...(extra?.grid ?? {})}>
       <TextField size="small" fullWidth label={label} value={form[k] ?? ''}
@@ -227,7 +229,12 @@ export default function AgencyCard({ agencyId, onClose, onSaved, initialTab = 0 
                 <Field label="Property types" value={data.propertyTypes} />
                 <Field label="Main projects" value={data.mainProjects} />
                 <Field label="Assigned seller" value={sellers.length
-                  ? <Stack spacing={0.5}>{sellers.map((e) => <StaffName key={e.id} name={e.name} employeeId={e.id} size={20} />)}</Stack>
+                  ? <Stack spacing={0.5}>{sellers.map((e) => (
+                    <Stack key={e.id} direction="row" spacing={0.5} alignItems="center">
+                      <StaffName name={e.name} employeeId={e.id} size={20} />
+                      {e.seat === 'co' && <Typography variant="caption" color="text.secondary">(co-seller)</Typography>}
+                    </Stack>
+                  ))}</Stack>
                   : ''} />
               </Grid>
 

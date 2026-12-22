@@ -68,7 +68,7 @@ describe('which agencies a seller sees', () => {
 });
 
 describe('CustomerSightService.sightFor', () => {
-  function make(o: { emp?: { id: string; teamId?: string | null; position?: string | null } | null; deals?: { leadId: string | null; agencyId: string | null }[]; leads?: string[] }) {
+  function make(o: { emp?: { id: string; teamId?: string | null; position?: string | null } | null; deals?: { leadId: string | null; agencyId: string | null }[]; leads?: string[]; agencies?: string[] }) {
     const calls: unknown[] = [];
     const prisma = {
       employee: {
@@ -79,6 +79,8 @@ describe('CustomerSightService.sightFor', () => {
       // the teams this employee is set as the leader of
       team: { findMany: async () => (o.leads ?? []).map((id) => ({ id })) },
       booking: { findMany: async (args: unknown) => { calls.push(args); return o.deals ?? []; } },
+      // the agencies assigned to them, main or co-seller (2026-12-22): their customers are in sight
+      agencyAssignment: { findMany: async () => (o.agencies ?? []).map((agencyId) => ({ agencyId })) },
     };
     const svc = new CustomerSightService(prisma as never, new WorkVisibilityService(prisma as never));
     return { svc, calls };
@@ -91,9 +93,9 @@ describe('CustomerSightService.sightFor', () => {
   });
 
   it("a seller: themselves, and their deals' customers and agencies", async () => {
-    const { svc } = make({ emp: { id: 'e-me', teamId: 't1' }, deals: [{ leadId: 'L9', agencyId: 'A9' }, { leadId: null, agencyId: 'A9' }] });
+    const { svc } = make({ emp: { id: 'e-me', teamId: 't1' }, deals: [{ leadId: 'L9', agencyId: 'A9' }, { leadId: null, agencyId: 'A9' }], agencies: ['A1', 'A1', 'A2'] });
     const s = await svc.sightFor({ id: 'u-me', role: 'sales' } as never);
-    expect(s).toEqual({ all: false, employeeIds: ['e-me'], userIds: ['u-me'], teamIds: [], dealLeadIds: ['L9'], dealAgencyIds: ['A9'] });
+    expect(s).toEqual({ all: false, employeeIds: ['e-me'], userIds: ['u-me'], teamIds: [], dealLeadIds: ['L9'], dealAgencyIds: ['A9'], agencyIds: ['A1', 'A2'] });
   });
 
   it('the leader set on a team sees it, whatever their role', async () => {

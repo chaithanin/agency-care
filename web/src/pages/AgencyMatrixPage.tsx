@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   Box, Typography, Paper, Stack, TextField, MenuItem, Button, IconButton, Chip,
   Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert,
@@ -82,6 +82,11 @@ interface Mark {
   taskId?: string | null; // a task given under this agency (2026-12-05) → the cell opens the task
   /** Done with no plan made before it (2026-12-09) — the server decides; see agency-matrix.rules.ts. */
   unplanned?: boolean;
+  /**
+   * The agency's other seller's done work (2026-12-22: a visit by either seller shows on the Matrix
+   * of both) — who did it. Read-only: the cell shows who, and a click opens nothing.
+   */
+  by?: { id: string; name: string; seat?: 'main' | 'co' | null } | null;
 }
 
 // #12 — ONE shared master Purpose list (17 items) used across Plan / Call / LINE / Visit Agency,
@@ -251,6 +256,7 @@ export default function AgencyMatrixPage() {
     });
   }, [data, query, onlyUnplanned]);
   const unplannedCount = data?.unplannedCount ?? (data?.marks ?? []).filter((m) => m.unplanned).length;
+  const hasPartnerCells = useMemo(() => (data?.marks ?? []).some((m) => m.by), [data]);
   const filtering = !!query.trim() || onlyUnplanned;
 
   // สรุปว่า agency ในตารางนี้เป็นสำนักงานแบบไหนบ้าง — โชว์ในช่องว่างใต้หัว "Agency"
@@ -277,6 +283,8 @@ export default function AgencyMatrixPage() {
   // existing VisitPlan workflow (never a duplicate); everything else opens the cell dialog (empty
   // Plan → template selection; cancelled cell → reason view; other activity types → record dialog).
   const openCell = (agency: Agency, day: Day, type: ActType, mk?: Mark) => {
+    // the other seller's work (2026-12-22) is theirs: its tooltip says who, and a click changes nothing
+    if (mk?.by) return;
     // a task given under this agency opens the task: details, conversation, history (2026-12-05)
     if (mk?.taskId) {
       nav(`/management/tasks/${mk.taskId}`);
@@ -389,6 +397,13 @@ export default function AgencyMatrixPage() {
               sx={{ fontWeight: 700, '& .MuiChip-icon': { ml: 0.75 } }} />
           </Tooltip>
         )}
+        {/* The agency's other seller's done work on these days (2026-12-22): faded, dashed, read-only. */}
+        {hasPartnerCells && (
+          <Tooltip title="Done by the agency's other seller (its main seller or co-seller). Faded with a dashed border and read-only — hover a cell to see who.">
+            <Chip size="small" variant="outlined" label="Dashed = done by the other seller"
+              sx={{ fontWeight: 700, borderStyle: 'dashed' }} />
+          </Tooltip>
+        )}
         {!!data?.onboarding?.rows.length && <OnboardingLegend />}
         <Box flex={1} />
         {!isMobile && (
@@ -463,13 +478,15 @@ export default function AgencyMatrixPage() {
                   {TYPES.map((t) => {
                     const mk = markMap.get(`${ag.id}|${selDay.date}|${t}`);
                     return (
-                      <Box key={t} onClick={() => openCell(ag, selDay, t, mk)}
-                        role="button" aria-label={`${META[t].label}: ${mk ? mk.status : 'no record'}${mk?.hasPhoto ? ', with photo' : ''}${mk?.unplanned ? ', done without a plan' : ''}`}
-                        sx={{ flex: 1, textAlign: 'center', py: 1, borderRadius: 1.5, cursor: 'pointer', fontWeight: 800, fontSize: 14,
-                          position: 'relative', border: '1px solid', borderColor: 'divider',
-                          ...(mk ? cellStyle(mk, t) : { color: META[t].color }) }}>
-                        {mk ? <CellFace mk={mk} t={t} /> : META[t].code}
-                      </Box>
+                      <PartnerTip key={t} mk={mk} t={t}>
+                        <Box onClick={() => openCell(ag, selDay, t, mk)}
+                          role="button" aria-label={`${META[t].label}: ${mk?.by ? partnerTip(mk, t) : mk ? mk.status : 'no record'}${mk?.hasPhoto ? ', with photo' : ''}${mk?.unplanned ? ', done without a plan' : ''}`}
+                          sx={{ flex: 1, textAlign: 'center', py: 1, borderRadius: 1.5, cursor: 'pointer', fontWeight: 800, fontSize: 14,
+                            position: 'relative', border: '1px solid', borderColor: 'divider',
+                            ...(mk ? cellStyle(mk, t) : { color: META[t].color }) }}>
+                          {mk ? <CellFace mk={mk} t={t} /> : META[t].code}
+                        </Box>
+                      </PartnerTip>
                     );
                   })}
                 </Stack>
@@ -562,18 +579,20 @@ export default function AgencyMatrixPage() {
                   {daysSlice.map((d) => TYPES.map((t, i) => {
                     const mk = markMap.get(`${ag.id}|${d.date}|${t}`);
                     return (
-                      <Box component="td" key={d.date + t}
-                        onClick={() => openCell(ag, d, t, mk)}
-                        aria-label={`${ag.name}, day ${d.dom}, ${META[t].label}: ${mk ? mk.status : 'no record'}${mk?.tags?.length ? ', has follow-up tags' : ''}${mk?.unplanned ? ', done without a plan' : ''}`}
-                        sx={{ ...cellBase, position: 'relative', borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', ...cellStyle(mk, t) }}>
-                        {mk && <CellFace mk={mk} t={t} />}
-                        {mk?.tags && mk.tags.length > 0 && (
-                          <Box title="Has follow-up tags" sx={{ position: 'absolute', top: 1, right: 1, width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
-                        )}
-                        {i === 0 && onb.cells.get(`${ag.id}|${d.date}`) && (
-                          <OnboardingDayMark cell={onb.cells.get(`${ag.id}|${d.date}`)!} row={onb.rows.get(ag.id)} />
-                        )}
-                      </Box>
+                      <PartnerTip key={d.date + t} mk={mk} t={t}>
+                        <Box component="td"
+                          onClick={() => openCell(ag, d, t, mk)}
+                          aria-label={`${ag.name}, day ${d.dom}, ${META[t].label}: ${mk?.by ? partnerTip(mk, t) : mk ? mk.status : 'no record'}${mk?.tags?.length ? ', has follow-up tags' : ''}${mk?.unplanned ? ', done without a plan' : ''}`}
+                          sx={{ ...cellBase, position: 'relative', borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', ...cellStyle(mk, t) }}>
+                          {mk && <CellFace mk={mk} t={t} />}
+                          {mk?.tags && mk.tags.length > 0 && (
+                            <Box title="Has follow-up tags" sx={{ position: 'absolute', top: 1, right: 1, width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
+                          )}
+                          {i === 0 && onb.cells.get(`${ag.id}|${d.date}`) && (
+                            <OnboardingDayMark cell={onb.cells.get(`${ag.id}|${d.date}`)!} row={onb.rows.get(ag.id)} />
+                          )}
+                        </Box>
+                      </PartnerTip>
                     );
                   }))}
                 </Box>
@@ -1476,6 +1495,27 @@ function CellFace({ mk, t }: { mk: Mark; t: ActType }) {
   );
 }
 
+/** Who did a cell of the agency's other seller (2026-12-22), for its tooltip and its label. */
+function partnerTip(mk: Mark, t: ActType): string {
+  const who = mk.by?.name || 'the other seller';
+  const seat = mk.by?.seat === 'main' ? ' (main seller)' : mk.by?.seat === 'co' ? ' (co-seller)' : '';
+  return `${t === 'visit' ? 'Visited' : `${META[t].label} done`} by ${who}${seat}`;
+}
+
+/**
+ * The other seller's cell gets a tooltip saying who did it (a tap shows it on a phone); every other
+ * cell is returned exactly as it is.
+ */
+function PartnerTip({ mk, t, children }: { mk?: Mark; t: ActType; children: ReactElement }) {
+  if (!mk?.by) return children;
+  return (
+    <Tooltip arrow describeChild enterTouchDelay={0}
+      title={<>{partnerTip(mk, t)}{mk.note ? <Box component="span" sx={{ display: 'block', opacity: 0.85 }}>{mk.note}</Box> : null}</>}>
+      {children}
+    </Tooltip>
+  );
+}
+
 // ─────────── history search ───────────
 interface HistoryRow extends Mark { agency: { id: string; code: string; name: string; phone: string | null } | null }
 interface HistoryResp {
@@ -1645,6 +1685,8 @@ const unplannedDot = {
 function cellStyle(mk: Mark | undefined, t: ActType) {
   if (!mk) return {};
   const c = META[t].color;
+  // the agency's other seller's done work (2026-12-22): faded and dashed, and not a button
+  if (mk.by) return { bgcolor: `${c}14`, color: c, outline: `1px dashed ${c}`, outlineOffset: '-2px', cursor: 'default' };
   if (mk.status === 'cancelled') return { bgcolor: '#EEE', color: '#B0593E' };
   if (mk.status === 'done') return { bgcolor: c, color: t === 'visit_us' ? '#000' : '#fff' };
   // planned

@@ -133,7 +133,7 @@ export default function NewTransferRequestDialog({
               {/* ownerId is the active assignment's Employee id (agency.service `options`) - an EMPLOYEE id. */}
               {agency.inSight === false
                 ? 'Not one of your agencies, so who holds it is not shown here. The approver sees it.'
-                : <>Currently held by {agency.ownerName
+                : <>Main seller now: {agency.ownerName
                   ? <StaffName name={agency.ownerName} employeeId={agency.ownerId} inline variant="inherit" bold size={18} />
                   : <strong>nobody</strong>}</>}
             </Alert>
@@ -159,9 +159,15 @@ export default function NewTransferRequestDialog({
             <Typography variant="caption" color="text.secondary">Request type</Typography>
             <ToggleButtonGroup exclusive size="small" value={kind}
               onChange={(_, v) => { if (v) setKind(v); }}>
-              <ToggleButton value="transfer">Transfer — move it across</ToggleButton>
-              <ToggleButton value="share">Share — both keep it</ToggleButton>
+              <ToggleButton value="transfer">Transfer — new main seller</ToggleButton>
+              <ToggleButton value="share">Share — add as co-seller</ToggleButton>
             </ToggleButtonGroup>
+            {/* owner, 2026-12-22: an agency has a main seller and at most one co-seller */}
+            <Typography variant="caption" color="text.secondary">
+              {kind === 'transfer'
+                ? 'The new person becomes the main seller; a co-seller, if there is one, stays.'
+                : 'The new person becomes the co-seller. An agency that already has one is refused.'}
+            </Typography>
           </Stack>
 
           <TextField label="Reason" value={reason} onChange={(e) => setReason(e.target.value)}

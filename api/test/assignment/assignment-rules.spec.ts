@@ -74,6 +74,8 @@ function world() {
   db.agencyAssignment.createMany = jest.fn(async () => ({ count: 0 }));
   db.agency.update = jest.fn(async () => ({}));
   db.customerLead = { updateMany: jest.fn(async () => ({ count: 0 })) };
+  // main and co-seller changes are written in one transaction (2026-12-22); the fake runs it on itself
+  db.$transaction = jest.fn(async (fn: any) => (typeof fn === 'function' ? fn(db) : Promise.all(fn)));
   return db as any;
 }
 

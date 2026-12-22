@@ -238,7 +238,8 @@ describe('units sold means the same thing here as everywhere else', () => {
   });
 
   it('a deal is credited to ONE seller, so a shared agency is not counted twice', () => {
-    expect(svc).toContain('const owner = owners[0];');
+    // the agency's MAIN seller (2026-12-22: a main seller and a co-seller), else the first as before
+    expect(svc).toContain('const owner = mainByAgency.get(d.agencyId) ?? owners[0];');
   });
 
   it('the period is stated, like every other count in this product', () => {

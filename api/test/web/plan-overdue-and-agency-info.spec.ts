@@ -83,7 +83,8 @@ describe('the agency popup shows what it is opened for', () => {
 
   it('and actually returned, not merely counted', () => {
     // counting it and then returning the bare agency is the same as not counting it
-    expect(AGENCY).toMatch(/return \{ \.\.\.agency, visitsThisMonth \};/);
+    // (with each seller's seat since 2026-12-22: main seller and co-seller)
+    expect(AGENCY).toMatch(/return \{ \.\.\.agency, assignments: withSeats\(agency\.assignments\), visitsThisMonth \};/);
   });
 
   it('and its tags, read the way the agency list reads them', () => {

@@ -8,6 +8,8 @@ import { businessInstants, dayRangeFilter } from '../common/day-range';
 import { isTaskOverdue } from '../task/task-overdue.rules';
 import { buildStaffGroups } from './staff-groups.rules';
 import { seenBy } from '../task/task-private.rules';
+import { addSeller, sellerRoles } from '../assignment/agency-sellers.rules';
+import { applySellerChange, readSellerRows } from '../assignment/agency-sellers';
 
 /**
  * A `position` query turned into a where-clause, or nothing at all.
@@ -371,20 +373,29 @@ export class EmployeeService {
   // ── รายการ agency ที่เคยถูกปลด (isActive=false) ของพนักงานคนนี้ — สำหรับกู้คืน ──
   // แต่ละร้านมี flag `conflict` = ตอนนี้ถูก assign ให้คนอื่นอยู่หรือยัง (กัน double-assign ตอน restore)
   async releasedAgencies(id: string) {
-    await this.get(id);
+    const emp = await this.get(id);
     const rows = await this.prisma.agencyAssignment.findMany({
       where: { employeeId: id, isActive: false },
       select: { agencyId: true, assignedAt: true, agency: { select: { id: true, name: true, code: true } } },
       orderBy: { agency: { name: 'asc' } },
     });
     const agencyIds = rows.map((r) => r.agencyId);
-    const activeElsewhere = agencyIds.length
-      ? await this.prisma.agencyAssignment.findMany({
-          where: { agencyId: { in: agencyIds }, isActive: true, NOT: { employeeId: id } },
-          select: { agencyId: true, employee: { select: { id: true, name: true } } },
-        })
+    // Main and co-seller (owner, 2026-12-22): an agency can take this person back while it has a free
+    // seat - as main seller if it has none, as co-seller beside its main seller. Only an agency that
+    // has both is a conflict now; `conflictWith` names its main seller.
+    const current = agencyIds.length ? await readSellerRows(this.prisma, agencyIds) : [];
+    const holders = current.length
+      ? await this.prisma.employee.findMany({ where: { id: { in: [...new Set(current.map((r) => r.employeeId))] } }, select: { id: true, name: true } })
       : [];
-    const conflictBy = new Map(activeElsewhere.map((a) => [a.agencyId, a.employee]));
+    const nameOf = new Map(holders.map((h) => [h.id, h]));
+    const conflictBy = new Map<string, { id: string; name: string } | null>();
+    const seatOf = new Map<string, 'main' | 'co'>();
+    for (const agencyId of agencyIds) {
+      const before = current.filter((r) => r.agencyId === agencyId && r.employeeId !== id);
+      const change = addSeller(before, { employeeId: id, position: (emp as { position?: string | null }).position ?? null });
+      if ('error' in change) conflictBy.set(agencyId, nameOf.get(sellerRoles(before).main?.employeeId ?? '') ?? null);
+      else seatOf.set(agencyId, change.set.find((w) => w.employeeId === id)?.role ?? 'main');
+    }
 
     // Audit-log reconstruction of the employee's ACTUAL book: a released row is a permanent
     // historical marker (any past assign→unassign/auto-assign churn leaves one), so the raw list is
@@ -415,6 +426,7 @@ export class EmployeeService {
       releasedAt: r.assignedAt,
       conflict: conflictBy.has(r.agencyId),
       conflictWith: conflictBy.get(r.agencyId) ?? null,
+      seat: seatOf.get(r.agencyId) ?? null,
       suggested: suggested.has(r.agencyId),
     }));
   }
@@ -431,27 +443,23 @@ export class EmployeeService {
       },
       select: { agencyId: true, agency: { select: { name: true } } },
     });
-    const ids = inactive.map((r) => r.agencyId);
-    const activeElsewhere = ids.length
-      ? await this.prisma.agencyAssignment.findMany({
-          where: { agencyId: { in: ids }, isActive: true, NOT: { employeeId: id } },
-          select: { agencyId: true },
-        })
-      : [];
-    const conflictSet = new Set(activeElsewhere.map((a) => a.agencyId));
-    const toRestore = inactive.filter((r) => !conflictSet.has(r.agencyId));
-    if (toRestore.length) {
-      await this.prisma.agencyAssignment.updateMany({
-        where: { employeeId: id, agencyId: { in: toRestore.map((r) => r.agencyId) }, isActive: false },
-        data: { isActive: true },
+    // Each agency takes this person back as main seller if it has none, as co-seller if it has a
+    // main seller only, and not at all when it has both (owner, 2026-12-22: two people per agency).
+    // Before, any other active seller made it a conflict.
+    const conflictSet = new Set<string>();
+    let restored = 0;
+    for (const r of inactive) {
+      const before = await readSellerRows(this.prisma, r.agencyId);
+      const change = addSeller(before, { employeeId: id, position: (emp as { position?: string | null }).position ?? null });
+      if ('error' in change) { conflictSet.add(r.agencyId); continue; }
+      await this.prisma.$transaction((tx) => applySellerChange(tx, r.agencyId, change, before));
+      restored++;
+      void this.audit.log(currentUserId ?? id, 'restore', 'agency', r.agencyId, {
+        agencyName: r.agency?.name ?? null, employeeId: id, employeeName: emp.name,
+        role: change.set.find((w) => w.employeeId === id)?.role ?? 'main',
       });
-      for (const r of toRestore) {
-        void this.audit.log(currentUserId ?? id, 'restore', 'agency', r.agencyId, {
-          agencyName: r.agency?.name ?? null, employeeId: id, employeeName: emp.name,
-        });
-      }
     }
-    return { ok: true, restored: toRestore.length, skipped: Array.from(conflictSet) };
+    return { ok: true, restored, skipped: Array.from(conflictSet) };
   }
 
   // Reset/ปลด agency ทั้งหมดของเซลคืน pool โดยไม่ปิดใช้งาน (เซลยัง active)
