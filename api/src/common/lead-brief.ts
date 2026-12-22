@@ -258,7 +258,7 @@ export const READS_EVERYTHING: LeadReader = { everything: true, sight: { all: tr
 
 export function mayReadLead(
   r: LeadReader,
-  lead: { id: string; ownerIds?: string[] | null; closerIds?: string[] | null; teamId?: string | null },
+  lead: { id: string; ownerIds?: string[] | null; closerIds?: string[] | null; teamId?: string | null; agencyId?: string | null },
   deals: Array<{ saleId?: string | null; closerId?: string | null; createdById?: string | null }> = [],
 ): boolean {
   if (r.everything) return true;
@@ -366,7 +366,7 @@ async function readChunk(
       where: { id: inLeads },
       select: {
         id: true, nationality: true, qualPurpose: true, status: true, ownerIds: true, closerIds: true, ownerName: true, teamId: true,
-        dataSource: true, note: true, createdAt: true, firstContactedAt: true, lastContactedAt: true, nextFollowUpAt: true,
+        agencyId: true, dataSource: true, note: true, createdAt: true, firstContactedAt: true, lastContactedAt: true, nextFollowUpAt: true,
       },
     }),
     db.customerRecord.findMany({

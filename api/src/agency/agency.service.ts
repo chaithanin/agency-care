@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { sellerRoles, withSeats } from '../assignment/agency-sellers.rules';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { SELLING_POSITIONS } from '../common/positions';
@@ -314,20 +315,23 @@ export class AgencyService {
         id: true, code: true, name: true, customerAlias: true,
         assignments: {
           where: { isActive: true },
-          select: { employee: { select: { id: true, name: true } } },
-          take: 1,
+          select: { employeeId: true, role: true, assignedAt: true, employee: { select: { id: true, name: true, position: true } } },
         },
       },
     });
-    const yours = rows.map((a) => ({
-      id: a.id,
-      code: a.code as string | null,
-      name: a.name,
-      alias: a.customerAlias,
-      ownerId: a.assignments[0]?.employee?.id ?? null,
-      ownerName: a.assignments[0]?.employee?.name ?? null,
-      inSight: true,
-    }));
+    // The owner is the agency's MAIN seller (owner, 2026-12-22: main and co-seller).
+    const yours = rows.map((a) => {
+      const main = sellerRoles(a.assignments).main;
+      return {
+        id: a.id,
+        code: a.code as string | null,
+        name: a.name,
+        alias: a.customerAlias,
+        ownerId: main?.employee?.id ?? null,
+        ownerName: main?.employee?.name ?? null,
+        inSight: true,
+      };
+    });
     if (!mine || !term || yours.length >= 30) return yours;
 
     // Somebody else's agency, for a transfer request: which one it is, and nothing about it.
@@ -446,7 +450,7 @@ export class AgencyService {
       include: {
         assignments: {
           where: { isActive: true },
-          include: { employee: { select: { id: true, name: true, code: true } } },
+          include: { employee: { select: { id: true, name: true, code: true, position: true } } },
         },
         visitPlans: {
           where: { status: 'done', ...notReportOnlyWhere() },
@@ -484,11 +488,14 @@ export class AgencyService {
     return agencies.map((a) => {
       const { totalCommission, totalBonus } = totalsFor(totals, a.id);
       const owners = a.assignments.map((x) => x.employeeId);
+      // Main seller first, then the co-seller, each with its seat (owner, 2026-12-22).
+      const assignments = withSeats(a.assignments);
       return {
         ...a,
+        assignments,
         // 'mine' = assigned to them; 'team' = somebody else holds it (their team's, or a deal's agency)
         ownership: myEmployeeId && owners.includes(myEmployeeId) ? 'mine' : 'team',
-        ownerNames: a.assignments.map((x) => x.employee?.name).filter(Boolean),
+        ownerNames: assignments.map((x) => x.employee?.name).filter(Boolean),
         lastVisitDate: a.visitPlans[0]?.planDate?.toISOString().slice(0, 10) ?? null,
         completedVisits: a._count.visitPlans,
         callCount: a._count.tasks,
@@ -543,7 +550,7 @@ export class AgencyService {
       include: {
         assignments: {
           where: { isActive: true },
-          include: { employee: { select: { id: true, name: true, code: true } } },
+          include: { employee: { select: { id: true, name: true, code: true, position: true } } },
         },
       },
     });
@@ -561,7 +568,8 @@ export class AgencyService {
     const visitsThisMonth = await this.prisma.visitPlan.count({
       where: { agencyId: id, status: 'done', planDate: { gte: monthStart, lt: nextMonth }, ...notReportOnlyWhere() },
     }).catch(() => 0);
-    return { ...agency, visitsThisMonth };
+    // Main seller first, then the co-seller, each with its seat (owner, 2026-12-22).
+    return { ...agency, assignments: withSeats(agency.assignments), visitsThisMonth };
   }
 
   // ── พนักงานในออฟฟิศของ agency ────────────────────────────────────────────
@@ -1672,8 +1680,8 @@ export class AgencyService {
       const ids = [...new Set(leadIds.filter((x): x is string => !!x))];
       if (sight.all || !ids.length) return new Set(ids);
       const leads = await this.prisma.customerLead.findMany({
-        where: { id: { in: ids } }, select: { id: true, ownerIds: true, closerIds: true, teamId: true },
-      }).catch(soft<{ id: string; ownerIds: string[]; closerIds: string[]; teamId: string | null }>('customer sight'));
+        where: { id: { in: ids } }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true },
+      }).catch(soft<{ id: string; ownerIds: string[]; closerIds: string[]; teamId: string | null; agencyId: string | null }>('customer sight'));
       return new Set(leads.filter((l) => leadInSight(sight, l)).map((l) => l.id));
     };
 
@@ -1720,7 +1728,7 @@ export class AgencyService {
           where,
           select: {
             id: true, name: true, createdAt: true, primaryType: true, leadType: true, status: true,
-            ownerIds: true, ownerName: true, closerIds: true, teamId: true,
+            ownerIds: true, ownerName: true, closerIds: true, teamId: true, agencyId: true,
           },
           orderBy: { createdAt: 'desc' },
           take,
@@ -2304,8 +2312,8 @@ export class AgencyService {
       const ovLeadIds = sight.all ? [] : [...new Set((officeVisits as any[]).map((o) => o.leadId).filter(Boolean))] as string[];
       const ovSeen = new Set(ovLeadIds.length
         ? (await this.prisma.customerLead.findMany({
-          where: { id: { in: ovLeadIds } }, select: { id: true, ownerIds: true, closerIds: true, teamId: true },
-        }).catch(() => [] as { id: string; ownerIds: string[]; closerIds: string[]; teamId: string | null }[]))
+          where: { id: { in: ovLeadIds } }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true },
+        }).catch(() => [] as { id: string; ownerIds: string[]; closerIds: string[]; teamId: string | null; agencyId: string | null }[]))
           .filter((l) => leadInSight(sight, l)).map((l) => l.id)
         : []);
       for (const o of officeVisits as any[]) {
@@ -2356,7 +2364,7 @@ export class AgencyService {
         select: {
           id: true, name: true, primaryType: true, leadType: true, phone: true, createdAt: true, dealStages: true, dataScope: true, venioDealNo: true,
           // whose customer it is, for the viewer's sight (timeline-sight.rules)
-          ownerIds: true, closerIds: true, teamId: true,
+          ownerIds: true, closerIds: true, teamId: true, agencyId: true,
         },
         orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
@@ -2432,8 +2440,8 @@ export class AgencyService {
     // Every lead of this agency, not only the fifty newest shown as entries above: a photo belongs
     // on the history however old the lead it was taken for.
     const agencyLeads = await this.prisma.customerLead.findMany({
-      where: { agencyId }, select: { id: true, name: true, ownerIds: true, closerIds: true, teamId: true }, take: 2000,
-    }).catch(() => [] as { id: string; name: string; ownerIds: string[]; closerIds: string[]; teamId: string | null }[]);
+      where: { agencyId }, select: { id: true, name: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true }, take: 2000,
+    }).catch(() => [] as { id: string; name: string; ownerIds: string[]; closerIds: string[]; teamId: string | null; agencyId: string | null }[]);
     // Only the photos of customers this viewer may see: a photo is the customer's own record
     // (timeline-sight.rules), and the page could not open another seller's anyway.
     const photoLeadIds = agencyLeads.filter((l) => leadInSight(sight, l)).map((l) => l.id);
@@ -2478,8 +2486,8 @@ export class AgencyService {
     const customerIds = [...agencyLeadIds, ...dealLeadIds];
     // The customers among them this viewer may see; read once, unreadable = none (the safe answer).
     const seenIds = sight.all || !customerIds.length ? customerIds : (await this.prisma.customerLead.findMany({
-      where: { id: { in: customerIds } }, select: { id: true, ownerIds: true, closerIds: true, teamId: true },
-    }).catch(soft<{ id: string; ownerIds: string[]; closerIds: string[]; teamId: string | null }>('customer sight')))
+      where: { id: { in: customerIds } }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true },
+    }).catch(soft<{ id: string; ownerIds: string[]; closerIds: string[]; teamId: string | null; agencyId: string | null }>('customer sight')))
       .filter((l) => leadInSight(sight, l)).map((l) => l.id);
     const seen = new Set(seenIds);
     const dealsSeen = deals.filter((d) => dealInSight(sight, d, seen));
@@ -2819,7 +2827,7 @@ export class AgencyService {
     const agency = await this.prisma.agency.findUnique({
       where: { id },
       include: {
-        assignments: { where: { isActive: true }, include: { employee: true }, take: 1 },
+        assignments: { where: { isActive: true }, include: { employee: true } },
         addedBy: { select: { id: true } },
       },
     });
@@ -2844,7 +2852,8 @@ export class AgencyService {
     );
 
     // Phase 1: Welcome email + LINE greeting
-    const assigneeEmployee = agency.assignments[0]?.employee ?? null;
+    // The seller in charge is the agency's MAIN seller (owner, 2026-12-22), never a support manager.
+    const assigneeEmployee = sellerRoles(agency.assignments).main?.employee ?? null;
     const assigneeName = assigneeEmployee?.name ?? 'Our team';
     await this.sendWelcomeEmail(
       { name: agency.name, email: agency.email, code: agency.code },

@@ -2,6 +2,8 @@ import { onAnyTaskWhere, onTaskWhere, peopleOnTask } from '../task/task-people.r
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { SELLING_POSITIONS } from '../common/positions';
+import { mainSellerRows } from '../assignment/agency-sellers.rules';
+import type { Prisma } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
@@ -115,6 +117,20 @@ export class SchedulingService {
     return { y, m, gte, lt, ...instants(gte, lt) };
   }
 
+  /**
+   * How many agencies each person is the MAIN seller of, among the assignments `where` picks (it picks
+   * agencies, so every seller of each agency is read and the main seller is decided from all of them).
+   */
+  private async mainAgencyCounts(where: Prisma.AgencyAssignmentWhereInput): Promise<Map<string, number>> {
+    const rows = await this.prisma.agencyAssignment.findMany({
+      where,
+      select: { agencyId: true, employeeId: true, role: true, isActive: true, assignedAt: true, employee: { select: { position: true } } },
+    });
+    const out = new Map<string, number>();
+    for (const r of mainSellerRows(rows)) out.set(r.employeeId, (out.get(r.employeeId) ?? 0) + 1);
+    return out;
+  }
+
   // ===== กฎ 9 + 6: Team Dashboard =====
   async teamDashboard(year?: number, month?: number) {
     const { y, m, gte, lt } = this.ym(year, month);
@@ -129,13 +145,9 @@ export class SchedulingService {
       _count: { _all: true },
     });
     const doneMap = new Map(doneByEmp.map((d) => [d.employeeId, d._count._all]));
-    // นับ agency ที่มอบหมายต่อเซลส์
-    const assignByEmp = await this.prisma.agencyAssignment.groupBy({
-      by: ['employeeId'],
-      where: { isActive: true },
-      _count: { _all: true },
-    });
-    const assignMap = new Map(assignByEmp.map((a) => [a.employeeId, a._count._all]));
+    // นับ agency ที่มอบหมายต่อเซลส์ - as MAIN seller (owner, 2026-12-22): the visit target is the main
+    // seller's, so an agency two people look after is counted once, not twice.
+    const assignMap = await this.mainAgencyCounts({ isActive: true });
 
     const rows = teams.map((t) => {
       const salesIds = t.members.filter((mb) => mb.position === 'sales').map((mb) => mb.id);
@@ -597,6 +609,10 @@ export class SchedulingService {
     ]);
     const doneMap = new Map(doneByEmp.map((d) => [d.employeeId, d._count._all]));
     const assignMap = new Map(assignByEmp.map((a) => [a.employeeId, a._count._all]));
+    // The visit target counts only the agencies a person is MAIN seller of (owner, 2026-12-22); the
+    // agencies they look after, and their coverage, still count the co-seller's agencies too - a visit
+    // by either person counts for the agency.
+    const mainMap = await this.mainAgencyCounts(where.assigned);
     const addedMap = new Map(addedByEmp.map((a) => [a.addedById!, a._count._all]));
     const planMap = new Map(plans.map((p) => [p.employeeId, p]));
 
@@ -617,7 +633,7 @@ export class SchedulingService {
     const plan = planMap.get(sel.id);
     const visitsDone = doneMap.get(sel.id) || 0;
     const agencies = assignMap.get(sel.id) || 0;
-    const visitTarget = plan?.visitTarget ?? agencies * RULES.VISITS_PER_AGENCY;
+    const visitTarget = plan?.visitTarget ?? (mainMap.get(sel.id) || 0) * RULES.VISITS_PER_AGENCY;
     const newAgencies = addedMap.get(sel.id) || 0;
     const newAgencyTarget = plan?.newAgencyTarget ?? RULES.NEW_AGENCY_TARGET;
 

@@ -31,12 +31,17 @@ export function inListOrder<T extends { id: string }>(shown: T[], all: T[], sele
 /**
  * What the bulk assignment does to customers, said before it is done. The one bulk assignment there
  * is (`POST /assignments/bulk`, the spreadsheet mapping's) gives every customer registered to the
- * agency to the new seller as their only seller. That is unchanged; it is said plainly, and has to
- * be ticked, because it is easy to miss and has no undo.
+ * agency to the new seller as their only seller - since 2026-12-22 only where the new seller becomes
+ * the agency's MAIN seller (an agency with none); beside a main seller they become the co-seller and
+ * the customers stay where they are. It is said plainly, and has to be ticked, because it is easy to
+ * miss and has no undo.
  */
 export const customersMoveWarning = (agencies: number, seller: string) =>
-  `Customers move too. Every customer registered to ${agencies === 1 ? 'this agency' : `these ${agencies} agencies`} will be given to ${seller}: ` +
-  `${seller} becomes each customer's only seller, and the seller they have now is taken off them. The customers' current sellers are not kept, so this cannot be undone from here.`;
+  `Customers move too. Every customer registered to ${agencies === 1 ? 'this agency' : `these ${agencies} agencies`} will be given to ${seller} ` +
+  `wherever ${seller} becomes the main seller: ${seller} becomes each customer's only seller, and the seller they have now is taken off them. ` +
+  `The customers' current sellers are not kept, so this cannot be undone from here.`;
 
 export const ASSIGN_KEEPS_SELLERS =
-  'The seller is added to each agency - sellers already on an agency stay on it - and each agency is marked as Focus.';
+  'The seller is added to each agency - sellers already on an agency stay on it - and each agency is marked as Focus. ' +
+  'An agency with no main seller gets them as its main seller; one with a main seller gets them as its co-seller, and its customers stay. ' +
+  'An agency that already has both is left out.';

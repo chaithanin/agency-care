@@ -7,6 +7,8 @@ import { RequestUser } from '../common/current-user.decorator';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { ADMIN_ROLES, can } from '../common/role-access';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
+import { SELLERS_FULL, addSeller, giveToMain, orderSellers, sellerRoles } from '../assignment/agency-sellers.rules';
+import { applySellerChange, readSellerRows } from '../assignment/agency-sellers';
 
 /**
  * ขอโอน/ดึง agency จากคนอื่น (Pull Agency) — Sales ขอ, Manager อนุมัติ
@@ -44,7 +46,10 @@ export class AgencyTransferService {
   async request(user: RequestUser, dto: { agencyId: string; toEmployeeId?: string; reason?: string; kind?: string }) {
     const agency = await this.prisma.agency.findUnique({
       where: { id: dto.agencyId },
-      select: { id: true, name: true, assignments: { where: { isActive: true }, select: { employeeId: true } } },
+      select: {
+        id: true, name: true,
+        assignments: { where: { isActive: true }, select: { employeeId: true, role: true, assignedAt: true, employee: { select: { position: true } } } },
+      },
     });
     if (!agency) throw new NotFoundException('Agency not found');
 
@@ -52,8 +57,18 @@ export class AgencyTransferService {
     const toEmployeeId = dto.toEmployeeId || (await this.myEmployeeId(user));
     if (!toEmployeeId) throw new BadRequestException('No target seller — this account has no linked employee');
 
-    const currentOwner = agency.assignments[0]?.employeeId ?? null;
+    // A transfer is FROM the main seller (owner, 2026-12-22: a main seller and a co-seller). It used
+    // to be whichever active row came first, which could be a support manager.
+    const { main, co } = sellerRoles(agency.assignments);
+    const currentOwner = main?.employeeId ?? null;
     if (currentOwner === toEmployeeId) throw new BadRequestException('That seller already owns this agency');
+    if (dto.kind === 'share') {
+      // Sharing makes them the co-seller: not somebody already on it, and not when both seats are taken.
+      if (orderSellers(agency.assignments).some((r) => r.employeeId === toEmployeeId)) {
+        throw new BadRequestException('That seller already looks after this agency');
+      }
+      if (main && co) throw new BadRequestException(SELLERS_FULL);
+    }
 
     // กันขอซ้ำที่ยังค้าง
     const dup = await this.prisma.agencyTransferRequest.findFirst({
@@ -86,7 +101,12 @@ export class AgencyTransferService {
     if (made) where.createdAt = made;
     if (!this.isManager(user)) {
       const emp = await this.myEmployeeId(user);
-      where.OR = [{ requestedById: user.id }, { toEmployeeId: emp ?? '__none__' }, { fromEmployeeId: emp ?? '__none__' }];
+      // ...and requests on an agency they look after (2026-12-22): a co-seller is not the "from" of a
+      // transfer, yet a transfer changes who they share the agency with.
+      where.OR = [
+        { requestedById: user.id }, { toEmployeeId: emp ?? '__none__' }, { fromEmployeeId: emp ?? '__none__' },
+        ...(emp ? [{ agency: { assignments: { some: { employeeId: emp, isActive: true } } } }] : []),
+      ];
     }
     const rows = await this.prisma.agencyTransferRequest.findMany({
       where, orderBy: { createdAt: 'desc' }, take: 200,
@@ -119,21 +139,23 @@ export class AgencyTransferService {
     if (!req) throw new NotFoundException('Request not found');
     if (req.status !== 'pending') throw new BadRequestException('This request is already decided');
 
-    // Who the agency is being taken FROM: every seller active on it until now. Read inside the
-    // transaction that ends their assignments, so it is exactly the set that was ended.
+    // Main and co-seller (owner, 2026-12-22). A transfer makes the new person the MAIN seller: the main
+    // seller before them is taken off and the co-seller stays (it used to end every row of the agency,
+    // support managers' too). A share makes them the co-seller - refused when both seats are taken.
+    // Who the agency is taken FROM is read inside the transaction that ends them.
     let outgoing: string[] = [];
+    // a share adds them beside the sellers, so whether they are a support manager matters there only
+    const to = req.kind === 'share'
+      ? await this.prisma.employee.findUnique({ where: { id: req.toEmployeeId }, select: { position: true } })
+      : null;
     await this.prisma.$transaction(async (tx) => {
-      if (req.kind === 'transfer') {
-        const active = await tx.agencyAssignment.findMany({ where: { agencyId: req.agencyId, isActive: true }, select: { employeeId: true } });
-        outgoing = active.map((a) => a.employeeId).filter((e) => e !== req.toEmployeeId);
-        // ย้ายขาด: ปิดของเจ้าของเดิมทั้งหมด แล้ว assign คนใหม่
-        await tx.agencyAssignment.updateMany({ where: { agencyId: req.agencyId, isActive: true }, data: { isActive: false } });
-      }
-      await tx.agencyAssignment.upsert({
-        where: { agencyId_employeeId: { agencyId: req.agencyId, employeeId: req.toEmployeeId } },
-        create: { agencyId: req.agencyId, employeeId: req.toEmployeeId, isActive: true },
-        update: { isActive: true },
-      });
+      const before = await readSellerRows(tx, req.agencyId);
+      const change = req.kind === 'transfer'
+        ? giveToMain(before, req.toEmployeeId)
+        : addSeller(before, { employeeId: req.toEmployeeId, position: to?.position ?? null });
+      if ('error' in change) throw new BadRequestException(change.error);
+      outgoing = change.end;
+      await applySellerChange(tx, req.agencyId, change, before);
       await tx.agencyTransferRequest.update({
         where: { id }, data: { status: 'approved', decidedById: user.id, decidedAt: new Date(), decisionNote: note ?? null },
       });

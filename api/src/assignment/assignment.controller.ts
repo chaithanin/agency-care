@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
-import { IsString } from 'class-validator';
+import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
+import { IsIn, IsOptional, IsString } from 'class-validator';
+import { SELLER_ROLES, type SellerRole } from './agency-sellers.rules';
 import { AssignmentService } from './assignment.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
@@ -10,6 +11,27 @@ class AssignDto {
 
   @IsString()
   employeeId!: string;
+}
+
+/** Add somebody: `role` 'main' makes them the main seller (the one before becomes co). */
+class AddSellerDto extends AssignDto {
+  @IsOptional()
+  @IsIn(SELLER_ROLES as unknown as string[])
+  role?: SellerRole;
+}
+
+/** The agency form: exactly this main seller and co-seller (either may be empty). */
+class SetSellersDto {
+  @IsString()
+  agencyId!: string;
+
+  @IsOptional()
+  @IsString()
+  mainId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  coId?: string | null;
 }
 
 @Roles('admin', 'closer')
@@ -23,10 +45,23 @@ export class AssignmentController {
   // which agency to whom for anyone who is not a manager (assignment.rules.ts, 2026-12-11).
   @Roles('admin', 'closer', 'sales', 'staff')
   @Post()
-  async assign(@CurrentUser() user: RequestUser, @Body() dto: AssignDto) {
+  async assign(@CurrentUser() user: RequestUser, @Body() dto: AddSellerDto) {
     await this.service.assertCanAssign(user);
     await this.service.assertMayAssign(user, dto.agencyId, dto.employeeId);
-    return this.service.assign(dto.agencyId, dto.employeeId, user.id);
+    return this.service.assign(dto.agencyId, dto.employeeId, user.id, dto.role);
+  }
+
+  /**
+   * The agency form's Main seller and Co-seller (owner, 2026-12-22). The same people may do it as
+   * may add and take off a seller: each person named is checked as an assignment, and an agency
+   * that has sellers must be theirs to change, as for taking one off.
+   */
+  @Roles('admin', 'closer', 'sales', 'staff')
+  @Put('sellers')
+  async setSellers(@CurrentUser() user: RequestUser, @Body() dto: SetSellersDto) {
+    await this.service.assertCanAssign(user);
+    await this.service.assertMaySetSellers(user, dto.agencyId, [dto.mainId, dto.coId]);
+    return this.service.setSellers(dto.agencyId, { mainId: dto.mainId ?? null, coId: dto.coId ?? null }, user.id);
   }
 
   /** ประวัติการมอบหมายของ agency นี้ — ใครเคยดูแล. Only for an agency the caller may open. */

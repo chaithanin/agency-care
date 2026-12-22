@@ -82,6 +82,8 @@ export default function AgencyInfoDialog({
   const tagList: string[] = String(data?.tags ?? '').split(',').map((x: string) => x.trim()).filter(Boolean);
   // `assignments[].employee` is the Employee relation (agency.service `get`) - an EMPLOYEE id.
   const sellerEmp: { id: string; name: string } | undefined = data?.assignments?.find((a: any) => a.isActive)?.employee ?? data?.assignments?.[0]?.employee;
+  // the co-seller, when the agency has one (owner, 2026-12-22); the server sends the main seller first
+  const coEmp: { id: string; name: string } | undefined = data?.assignments?.find((a: any) => a.isActive && a.seat === 'co')?.employee;
   const seller = data?.assignments?.find((a: any) => a.isActive)?.employee?.name
     ?? data?.assignments?.[0]?.employee?.name ?? data?.ownerName;
 
@@ -124,6 +126,12 @@ export default function AgencyInfoDialog({
                   <StaffName name={sellerEmp.name} employeeId={sellerEmp.id} size={20} />
                 </Stack>
               ) : <Row label="Responsible" value={seller} />}
+              {coEmp?.name && coEmp.id !== sellerEmp?.id && (
+                <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 0.4 }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ minWidth: 118, flexShrink: 0 }}>Co-seller</Typography>
+                  <StaffName name={coEmp.name} employeeId={coEmp.id} size={20} />
+                </Stack>
+              )}
 
               <Divider sx={{ my: 1.2 }} />
               <Typography variant="caption" color="text.secondary" fontWeight={700}>Status</Typography>

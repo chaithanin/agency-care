@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { mainSellerId } from '../assignment/agency-sellers.rules';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -723,7 +724,8 @@ export class AgencyOnboardingService {
       where: { id: agencyId },
       select: {
         id: true, name: true, approvalStatus: true, dataScope: true, pipelineStage: true, addedById: true,
-        assignments: { where: { isActive: true }, select: { employeeId: true }, orderBy: { assignedAt: 'asc' }, take: 1 },
+        // All of them: the seat goes to the MAIN seller (owner, 2026-12-22), not to whoever was first.
+        assignments: { where: { isActive: true }, select: { employeeId: true, role: true, assignedAt: true, employee: { select: { position: true } } } },
       },
     });
     if (!agency) return { started: false, reason: 'not_found' };
@@ -733,7 +735,7 @@ export class AgencyOnboardingService {
     if (skip && skipStillApplies(existing)) return { started: false, reason: skip };
 
     const system: OnboardingActor = { userId: byUserId ?? '', role: 'system_admin' };
-    const seller = sellerFor(agency, agency.assignments.map((x) => x.employeeId));
+    const seller = sellerFor(agency, [mainSellerId(agency.assignments)]);
 
     if (!existing) {
       await this.prisma.agencyOnboardingPhase.create({

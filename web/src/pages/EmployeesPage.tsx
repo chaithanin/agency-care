@@ -140,6 +140,8 @@ interface ReleasedAgency {
   releasedAt: string | null;
   conflict: boolean;
   conflictWith: { id: string; name: string } | null;
+  /** The seat a restore would give back (2026-12-22): main seller, or co-seller beside the main seller. */
+  seat?: 'main' | 'co' | null;
   suggested: boolean; // reconstructed from assign/unassign audit history = part of the real book
 }
 
@@ -517,7 +519,9 @@ function StaffList() {
     setError('');
     try {
       const { data } = await api.post(`/employees/${restoreFor.id}/restore-agencies`, { agencyIds });
-      setNotifyMsg(`${restoreFor.name} (${restoreFor.code}) — restored ${data?.restored ?? 0} agencies`);
+      const skipped = Number(data?.skipped ?? 0);
+      setNotifyMsg(`${restoreFor.name} (${restoreFor.code}) — restored ${data?.restored ?? 0} agencies`
+        + (skipped ? ` · ${skipped} skipped: they already have a main seller and a co-seller` : ''));
       setRestoreFor(null);
       load();
     } catch (err) {
@@ -1155,7 +1159,10 @@ function StaffList() {
                         </span>
                         {r.conflict && (
                           <Chip size="small" color="warning" variant="outlined"
-                            label={`Assigned to ${r.conflictWith?.name ?? 'someone else'}`} />
+                            label={`Has a main seller (${r.conflictWith?.name ?? 'someone else'}) and a co-seller`} />
+                        )}
+                        {!r.conflict && r.seat === 'co' && (
+                          <Chip size="small" variant="outlined" label="Back as co-seller" />
                         )}
                       </Stack>
                     }

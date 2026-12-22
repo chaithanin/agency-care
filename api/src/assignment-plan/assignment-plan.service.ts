@@ -6,6 +6,8 @@ import {
   Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { giveToMain, mainSellerByAgency, mainSellerRows } from '../assignment/agency-sellers.rules';
+import { applySellerChanges, readSellerRows } from '../assignment/agency-sellers';
 import { AssignmentPlanStatus, VisitStatus, TaskType, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
@@ -212,7 +214,7 @@ export class AssignmentPlanService {
       }),
       this.prisma.agencyAssignment.findMany({
         where: { isActive: true },
-        select: { agencyId: true, employeeId: true, assignedAt: true },
+        select: { agencyId: true, employeeId: true, assignedAt: true, role: true, employee: { select: { position: true } } },
         orderBy: { assignedAt: 'desc' },
       }),
     ]);
@@ -221,11 +223,13 @@ export class AssignmentPlanService {
       throw new BadRequestException('No sales/closer in the system yet');
     }
 
-    // เซลที่ดูแล agency อยู่แล้ว (ล่าสุดก่อน) — ใช้จัดลำดับความสำคัญ
+    // เซลที่ดูแล agency อยู่แล้ว — ใช้จัดลำดับความสำคัญ. The agency's MAIN seller (owner, 2026-12-22:
+    // a plan names one person per agency, and publishing it keeps the co-seller); it used to be
+    // whoever was assigned last.
     const empIds = new Set(employees.map((e) => e.id));
     const ownerByAgency = new Map<string, string>();
-    for (const r of assigns) {
-      if (!ownerByAgency.has(r.agencyId) && empIds.has(r.employeeId)) ownerByAgency.set(r.agencyId, r.employeeId);
+    for (const [agencyId, employeeId] of mainSellerByAgency(assigns)) {
+      if (empIds.has(employeeId)) ownerByAgency.set(agencyId, employeeId);
     }
 
     // ─── Algorithm: เซลที่ดูแลอยู่ได้ก่อน → แล้วค่อย zone-balanced ─────────────
@@ -294,13 +298,14 @@ export class AssignmentPlanService {
   // ─── สร้าง visit plan ของเดือนโดยตรงจาก AgencyAssignment ที่ active ──────────
   // (ไม่ผ่าน draft/version/publish — ใช้ ownership จริง เช่น ที่ import จากไฟล์)
   async generateFromAssignments(user: RequestUser, period: string, employeeIds?: string[]) {
-    const assignments = await this.prisma.agencyAssignment.findMany({
-      where: {
-        isActive: true,
-        ...(employeeIds && employeeIds.length ? { employeeId: { in: employeeIds } } : {}),
-      },
-      select: { agencyId: true, employeeId: true },
-    });
+    // Visits are planned for each agency's MAIN seller only (owner, 2026-12-22): a co-seller would
+    // otherwise get the agency's whole tier schedule again. Every active row is read, so the main
+    // seller is decided before the chosen people are picked out.
+    const pick = employeeIds && employeeIds.length ? new Set(employeeIds) : null;
+    const assignments = mainSellerRows(await this.prisma.agencyAssignment.findMany({
+      where: { isActive: true },
+      select: { agencyId: true, employeeId: true, role: true, assignedAt: true, employee: { select: { position: true } } },
+    })).filter((a) => !pick || pick.has(a.employeeId));
     if (!assignments.length) throw new BadRequestException('No active agency assignment');
 
     const items = assignments.map((a) => ({ agencyId: a.agencyId, employeeId: a.employeeId }));
@@ -505,34 +510,14 @@ export class AssignmentPlanService {
     const visitPlanData = await this.buildTierVisitPlans(items, plan.period, workingDays, autoNote);
 
     await this.prisma.$transaction(async (tx) => {
-      // ปิด assignment เดิมของ agency เหล่านี้
-      await tx.agencyAssignment.updateMany({
-        where: { agencyId: { in: agencyIds } },
-        data: { isActive: false },
-      });
-      // สร้างคู่ใหม่
-      await tx.agencyAssignment.createMany({
-        data: items.map((i) => ({
-          id: randomUUID(),
-          agencyId: i.agencyId,
-          employeeId: i.employeeId,
-          isActive: true,
-        })),
-        skipDuplicates: true,
-      });
-      // เปิดใช้คู่เป้าหมาย group by employee
-      const byEmp = new Map<string, string[]>();
-      for (const i of items) {
-        const arr = byEmp.get(i.employeeId) ?? [];
-        arr.push(i.agencyId);
-        byEmp.set(i.employeeId, arr);
-      }
-      for (const [employeeId, ids] of byEmp) {
-        await tx.agencyAssignment.updateMany({
-          where: { employeeId, agencyId: { in: ids } },
-          data: { isActive: true, assignedAt: new Date() },
-        });
-      }
+      // The plan's person becomes each agency's MAIN seller (owner, 2026-12-22). The main seller before
+      // them is taken off; the co-seller and any support manager stay. This used to end EVERY row of
+      // these agencies and create the plan's pairs, so publishing dropped the second person.
+      const before = await readSellerRows(tx, agencyIds);
+      await applySellerChanges(tx, items.map((i) => {
+        const rows = before.filter((r) => r.agencyId === i.agencyId);
+        return { agencyId: i.agencyId, change: giveToMain(rows, i.employeeId), before: rows };
+      }));
 
       // ลบ VisitPlan เก่าที่ auto-gen จากแผนนี้ (กรณี re-publish)
       await tx.visitPlan.deleteMany({
@@ -589,10 +574,11 @@ export class AssignmentPlanService {
     }
 
     // ดึง AgencyAssignment ที่เกี่ยวข้องกับแผนนี้ (จำนวน agency ที่ assign)
-    const assignments = await this.prisma.agencyAssignment.findMany({
+    // Each agency's MAIN seller only (owner, 2026-12-22): a co-seller gets no second set of visit tasks.
+    const assignments = mainSellerRows(await this.prisma.agencyAssignment.findMany({
       where: { isActive: true },
       include: { employee: true, agency: true },
-    });
+    }));
 
     if (!assignments.length) {
       throw new BadRequestException('No agency assignment found for this plan');

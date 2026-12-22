@@ -137,7 +137,8 @@ describe('the request dialog sends a destination', () => {
   });
 
   it('shows who holds the agency now, before the request is sent', () => {
-    expect(dlg).toContain('Currently held by');
+    // the main seller, since an agency has a main seller and a co-seller (2026-12-22)
+    expect(dlg).toContain('Main seller now:');
   });
 
   it('keeps both request kinds', () => {

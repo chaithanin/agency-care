@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkVisibilityService, workVisibility, type EmployeeHolder } from './work-visibility';
 import type { RoleHolder } from './role-access';
+import { SUPPORT_MANAGER_POSITIONS } from './positions';
 
 /**
  * Which customers and agencies a person may see (owner, 2026-12-10: "every seller can only see
@@ -17,7 +18,11 @@ import type { RoleHolder } from './role-access';
  *            online sale
  *
  * "Their own" is a customer whose seller (`ownerIds`) or closer (`closerIds`) they are, and an
- * agency assigned to them (an active `AgencyAssignment`). At every level it also takes in the
+ * agency assigned to them (an active `AgencyAssignment`). Since 2026-12-22 (owner: two people look
+ * after one agency, a main seller and a co-seller, and the co-seller sees and works its customers)
+ * it is also every customer OF an agency they share with another seller, whoever the customer's
+ * seller is - without changing that seller. An agency with one seller is as before: its seller sees
+ * their own customers there, not other sellers'. At every level it also takes in the
  * customer and the agency of each deal they were added to — the deal's sale, closer or creator —
  * because that is what adding somebody to a deal is for: to see it and work it.
  *
@@ -42,6 +47,11 @@ export type Sight =
       /** Customers and agencies of the deals these people are on. */
       dealLeadIds: string[];
       dealAgencyIds: string[];
+      /**
+       * Agencies these people share with another seller (main and co-seller): their customers are in
+       * sight too. Optional so a sight built by hand without it simply leaves that path out.
+       */
+      agencyIds?: string[];
     };
 
 /** A deal-heavy seller has a few hundred; this only stops a runaway read. */
@@ -63,6 +73,7 @@ export function leadSightWhere(s: Sight): Prisma.CustomerLeadWhereInput | null {
   }
   if (s.teamIds.length) or.push({ teamId: { in: s.teamIds } });
   if (s.dealLeadIds.length) or.push({ id: { in: s.dealLeadIds } });
+  if (s.agencyIds?.length) or.push({ agencyId: { in: s.agencyIds } });
   return { OR: or };
 }
 
@@ -79,7 +90,7 @@ export function agencySightWhere(s: Sight): Prisma.AgencyWhereInput | null {
 /** Is this customer row in sight? For rows already read, so no second query. */
 export function leadInSight(
   s: Sight,
-  lead: { id: string; ownerIds?: string[] | null; closerIds?: string[] | null; teamId?: string | null },
+  lead: { id: string; ownerIds?: string[] | null; closerIds?: string[] | null; teamId?: string | null; agencyId?: string | null },
 ): boolean {
   if (s.all) return true;
   const owners = lead.ownerIds ?? [];
@@ -87,6 +98,8 @@ export function leadInSight(
   if (owners.some((id) => s.employeeIds.includes(id))) return true;
   if (closers.some((id) => s.employeeIds.includes(id) || s.userIds.includes(id))) return true;
   if (lead.teamId && s.teamIds.includes(lead.teamId)) return true;
+  // a customer of an agency assigned to them (main or co-seller, 2026-12-22)
+  if (lead.agencyId && s.agencyIds?.includes(lead.agencyId)) return true;
   return s.dealLeadIds.includes(lead.id);
 }
 
@@ -125,6 +138,27 @@ export class CustomerSightService {
       }
     }
 
+    // The agencies these people share with another seller - main and co-seller: their customers are
+    // in sight. Another SELLER: a support manager's row on the agency does not count. It only ever
+    // adds to the sight, so if it cannot be read the sight is what it was before 2026-12-22.
+    const assigned: { agencyId: string }[] = employeeIds.length
+      ? await Promise.resolve().then(() => this.prisma.agencyAssignment.findMany({
+        where: {
+          isActive: true,
+          employeeId: { in: employeeIds },
+          agency: {
+            assignments: {
+              some: {
+                isActive: true,
+                employeeId: { notIn: employeeIds },
+                employee: { position: { notIn: [...SUPPORT_MANAGER_POSITIONS] as never } },
+              },
+            },
+          },
+        },
+        select: { agencyId: true },
+      })).catch(() => [])
+      : [];
     const deals = opts.deals === false ? [] : await this.prisma.booking.findMany({
       where: {
         deletedAt: null,
@@ -134,6 +168,7 @@ export class CustomerSightService {
       take: DEAL_CAP,
     });
     const uniq = (xs: (string | null)[]) => [...new Set(xs.filter((x): x is string => !!x))];
+    const shared = uniq(assigned.map((a) => a.agencyId));
     return {
       all: false,
       employeeIds,
@@ -141,6 +176,8 @@ export class CustomerSightService {
       teamIds,
       dealLeadIds: uniq(deals.map((d) => d.leadId)),
       dealAgencyIds: uniq(deals.map((d) => d.agencyId)),
+      // only when there are some, so a sight without shared agencies reads exactly as before
+      ...(shared.length ? { agencyIds: shared } : {}),
     };
   }
 
@@ -150,7 +187,7 @@ export class CustomerSightService {
     if (s.all) return true;
     const lead = await this.prisma.customerLead.findUnique({
       where: { id: leadId },
-      select: { id: true, ownerIds: true, closerIds: true, teamId: true },
+      select: { id: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true },
     });
     return !!lead && leadInSight(s, lead);
   }

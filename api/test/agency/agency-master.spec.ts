@@ -352,11 +352,13 @@ describe('"unassigned" on the list, a seller on the profile', () => {
     const realtime = { emitChange: jest.fn() };
     const prisma: any = {
       agency: { findUnique: jest.fn(async () => ({ id: 'ag1', name: 'Bayside' })), update: jest.fn(async () => ({})) },
-      employee: { findUnique: jest.fn(async () => ({ id: 'e1', name: 'Thomas' })) },
-      agencyAssignment: { upsert: jest.fn(async () => ({})), updateMany: jest.fn(async () => ({ count: 1 })) },
+      employee: { findUnique: jest.fn(async () => ({ id: 'e1', name: 'Thomas' })), findMany: jest.fn(async () => [{ id: 'e1', position: 'sales' }]) },
+      // the agency's sellers are read first, to give the main or co seat (2026-12-22)
+      agencyAssignment: { upsert: jest.fn(async () => ({})), updateMany: jest.fn(async () => ({ count: 1 })), findMany: jest.fn(async () => []), findUnique: jest.fn(async () => ({})) },
       customerLead: { updateMany: jest.fn(async () => ({ count: 0 })) },
       auditLog: { createMany: jest.fn(async () => ({ count: 0 })), create: jest.fn(async () => ({})) },
     };
+    prisma.$transaction = jest.fn(async (fn: any) => fn(prisma));
     const onboarding: any = { onSellerAssigned: jest.fn(async () => undefined), onSellersAssigned: jest.fn(async () => undefined) };
     const audit: any = { log: jest.fn(async () => undefined) };
     const svc = new AssignmentService(prisma, onboarding, audit, realtime as never);

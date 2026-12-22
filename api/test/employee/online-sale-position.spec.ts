@@ -88,7 +88,7 @@ describe('assigning an agency to somebody else', () => {
     // had to admit `sales`/`staff` to let an Online Sale reach them. That is safe only because
     // assertCanAssign runs first. A route that is widened and NOT checked is an open door, so the
     // two must appear together — once per widened route.
-    const widened = [...ctl.matchAll(/@Roles\((?=[^)]*'sales')[^)]*\)\s*\n\s*@(Post|Delete)\(/g)];
+    const widened = [...ctl.matchAll(/@Roles\((?=[^)]*'sales')[^)]*\)\s*\n\s*@(Post|Delete|Put)\(/g)];
     const checks = [...ctl.matchAll(/await this\.service\.assertCanAssign\(user\)/g)];
     expect(widened.length).toBeGreaterThan(0);
     expect(checks).toHaveLength(widened.length);

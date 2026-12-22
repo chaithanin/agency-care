@@ -286,7 +286,11 @@ export default function AgencyDetailPage() {
   if (!a) return <Box sx={{ p: 4 }}><Typography color="error">Agency not found</Typography></Box>;
 
   // `assignments[].employee` is the Employee relation (agency.service `get`), so its id is an EMPLOYEE id.
-  const sellers: { id: string; name: string }[] = (a.assignments ?? []).filter((x: any) => x.isActive && x.employee?.name).map((x: any) => x.employee);
+  // Main seller first, then the co-seller (owner, 2026-12-22: the server sends them in that order, with `seat`).
+  const sellers: { id: string; name: string; seat?: 'main' | 'co' | null }[] = (a.assignments ?? [])
+    .filter((x: any) => x.isActive && x.employee?.name)
+    .map((x: any) => ({ ...x.employee, seat: x.seat ?? null }));
+  const twoSeats = sellers.some((e) => e.seat === 'co');
   /*
    * No active assignment = no seller, said as the agency list says it (2026-12-10). This used to fall
    * back to `ownerName` - the agency's OWN owner, a person at the agency - under "Responsible
@@ -501,7 +505,14 @@ export default function AgencyDetailPage() {
               <Stack direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.5 }}>
                 <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>Responsible (sales)</Typography>
                 <Stack spacing={0.5} alignItems="flex-end" sx={{ minWidth: 0 }}>
-                  {sellers.map((e) => <StaffName key={e.id} name={e.name} employeeId={e.id} variant="caption" bold size={20} />)}
+                  {sellers.map((e) => (
+                    <Stack key={e.id} direction="row" spacing={0.5} alignItems="center">
+                      <StaffName name={e.name} employeeId={e.id} variant="caption" bold size={20} />
+                      {twoSeats && e.seat && (
+                        <Chip size="small" variant="outlined" label={e.seat === 'main' ? 'Main' : 'Co-seller'} sx={{ height: 18, fontSize: 10 }} />
+                      )}
+                    </Stack>
+                  ))}
                 </Stack>
               </Stack>
             ) : <Field label="Responsible (sales)" value="Not assigned" />}

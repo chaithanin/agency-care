@@ -355,12 +355,30 @@ describe('every path that gives an agency a seller tells the onboarding', () => 
       }
     };
     walk(join(__dirname, '..', '..', 'src'));
+    // Since the main and co-seller (2026-12-22) the services write through assignment/agency-sellers.ts
+    // (applySellerChange / applySellerChanges); its callers are counted below them.
     expect(found).toEqual({
-      'agency-transfer/agency-transfer.service.ts': 2,   // approve (told)
-      'assignment-plan/assignment-plan.service.ts': 4,   // publish (told) + deactivations
-      'assignment/assignment.service.ts': 3,             // bulk (told), single (told), unassign
-      'autoassign/autoassign.service.ts': 7,             // apply (told), setExact (told)
-      'employee/employee.service.ts': 2,                 // deactivations only - nobody arrives
+      'assignment/agency-sellers.ts': 6,                 // the writes of every path below
+      'assignment-plan/assignment-plan.service.ts': 1,   // deactivations
+      'employee/employee.service.ts': 1,                 // deactivations only - nobody arrives
+    });
+    const callers: Record<string, number> = {};
+    const walkCalls = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) { walkCalls(p); continue; }
+        if (!name.endsWith('.ts') || name.endsWith('.spec.ts') || name === 'agency-sellers.ts') continue;
+        const n = (readFileSync(p, 'utf8').match(/applySellerChanges?\(/g) ?? []).length;
+        if (n) callers[p.split(/[\\/]src[\\/]/)[1].replace(/\\/g, '/')] = n;
+      }
+    };
+    walkCalls(join(__dirname, '..', '..', 'src'));
+    expect(callers).toEqual({
+      'agency-transfer/agency-transfer.service.ts': 1,   // approve (told)
+      'assignment-plan/assignment-plan.service.ts': 1,   // publish (told)
+      'assignment/assignment.service.ts': 4,             // bulk (told), single (told), unassign, agency form (told)
+      'autoassign/autoassign.service.ts': 2,             // apply (told), setExact (told)
+      'employee/employee.service.ts': 1,                 // restore (the onboarding is not told, as before)
     });
   });
 });

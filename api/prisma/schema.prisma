@@ -556,6 +556,12 @@ model AgencyAssignment {
   employeeId String   @map("employee_id")
   isActive   Boolean  @default(true) @map("is_active")
   assignedAt DateTime @default(now()) @map("assigned_at")
+  /// main | co (owner, 2026-12-22: two people look after one agency). The main seller gets the
+  /// sales credit, the onboarding, the visit plans and is "from" on a transfer; the co-seller sees
+  /// and works the agency and its customers. Every row made before is 'main'; when an agency has
+  /// two mains, the earlier one is main (assignment/agency-sellers.rules.ts). Support managers'
+  /// rows carry it too and are never counted as sellers. Added by assignment/seller-role.migrations.ts.
+  role       String   @default("main")
 
   agency   Agency   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
   employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)

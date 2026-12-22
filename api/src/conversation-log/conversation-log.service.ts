@@ -84,7 +84,7 @@ export class ConversationLogService {
     if (sight.all) return null;
     if (q.customerLeadId) {
       const lead = await this.prisma.customerLead.findUnique({
-        where: { id: q.customerLeadId }, select: { id: true, ownerIds: true, closerIds: true, teamId: true },
+        where: { id: q.customerLeadId }, select: { id: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true },
       });
       if (!lead || !leadInSight(sight, lead)) throw new ForbiddenException(NOT_YOUR_CUSTOMER);
     }

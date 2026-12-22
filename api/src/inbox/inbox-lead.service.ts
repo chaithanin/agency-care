@@ -37,7 +37,7 @@ export class InboxLeadService {
     const [s, lead] = await Promise.all([
       this.sight.sightFor(user),
       typeof leadId === 'string' && leadId
-        ? this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { id: true, name: true, phone: true, mobile: true, ownerIds: true, closerIds: true, teamId: true } })
+        ? this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { id: true, name: true, phone: true, mobile: true, ownerIds: true, closerIds: true, teamId: true, agencyId: true } })
         : null,
     ]);
     if (!lead || !leadInSight(s, lead)) throw new NotFoundException(NO_SUCH_CUSTOMER);

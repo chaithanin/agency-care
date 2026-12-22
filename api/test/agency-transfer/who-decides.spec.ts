@@ -28,7 +28,7 @@ function world() {
       findMany: async ({ where }: { where: Row }) => { decided.push({ listWhere: where }); return []; },
       update: async ({ data }: { data: Row }) => { decided.push(data); return {}; },
     },
-    employee: { findFirst: async () => ({ id: 'emp-me' }) },
+    employee: { findFirst: async () => ({ id: 'emp-me' }), findUnique: async () => ({ position: 'sales' }) },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({
       agencyAssignment: { findMany: async () => [], updateMany: async () => ({}), upsert: async () => ({}) },
       agencyTransferRequest: { update: async ({ data }: { data: Row }) => { decided.push(data); return {}; } },
@@ -74,7 +74,11 @@ describe('seeing transfers', () => {
   it('anybody else sees the ones they asked for, or that move an agency to or from them', async () => {
     const w = world();
     await w.svc.list(u('sales', 'sales', 'u-me'));
-    expect(w.decided[0].listWhere.OR).toEqual([{ requestedById: 'u-me' }, { toEmployeeId: 'emp-me' }, { fromEmployeeId: 'emp-me' }]);
+    expect(w.decided[0].listWhere.OR).toEqual([
+      { requestedById: 'u-me' }, { toEmployeeId: 'emp-me' }, { fromEmployeeId: 'emp-me' },
+      // and the ones on an agency they look after now, main or co-seller (2026-12-22)
+      { agency: { assignments: { some: { employeeId: 'emp-me', isActive: true } } } },
+    ]);
   });
 });
 

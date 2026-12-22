@@ -150,7 +150,10 @@ describe('agency transfers: the day a request was made', () => {
   it('a seller keeps their own rule with dates chosen', async () => {
     const { svc, wheres } = transferDb();
     await svc.list({ id: 'u-sam', role: 'sales', activeRole: 'sales' } as never, '', { from: '2026-12-01' });
-    expect(wheres[0].where.OR).toEqual([{ requestedById: 'u-sam' }, { toEmployeeId: 'emp-me' }, { fromEmployeeId: 'emp-me' }]);
+    expect(wheres[0].where.OR).toEqual([
+      { requestedById: 'u-sam' }, { toEmployeeId: 'emp-me' }, { fromEmployeeId: 'emp-me' },
+      { agency: { assignments: { some: { employeeId: 'emp-me', isActive: true } } } }, // an agency they look after (2026-12-22)
+    ]);
     expect(wheres[0].where.createdAt).toEqual({ gte: utc('2026-11-30T17:00:00.000Z') });
   });
 

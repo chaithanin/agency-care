@@ -222,7 +222,8 @@ interface Agency {
   tier?: string;
   pipelineStage?: string;
   automationPaused?: boolean;
-  assignments: { employee: { id: string; name: string; code: string } }[];
+  /** Main seller first, then the co-seller, each with its `seat` (owner, 2026-12-22); support managers have none. */
+  assignments: { employee: { id: string; name: string; code: string }; seat?: 'main' | 'co' | null }[];
   agreementActive?: boolean | null;
   agreementExpiry?: string | null;
   agreementStartDate?: string | null;
@@ -1046,6 +1047,11 @@ export default function AgenciesPage() {
     setOpen(true);
   };
 
+  // Main seller and co-seller (owner, 2026-12-22): the co-seller's chip says so, and an agency that has
+  // both takes nobody else until one of them is taken off (the server refuses it too).
+  const sellerLabel = (x: Agency['assignments'][number]) => (x.seat === 'co' ? `${x.employee.name} (co)` : x.employee.name);
+  const hasBothSeats = (a: Agency) => (a.assignments ?? []).some((x) => x.seat === 'main') && (a.assignments ?? []).some((x) => x.seat === 'co');
+
   const doAssign = async () => {
     if (!assignFor || !assignEmp) return;
     try {
@@ -1276,7 +1282,7 @@ export default function AgenciesPage() {
                       <Typography variant="caption"><b>{t('ag.assignedSeller')}:</b></Typography>
                       {a.assignments?.length
                         ? (a.assignments ?? []).filter((x) => x.employee).map((x) => (
-                            <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={x.employee.name} onDelete={canAssign ? () => doUnassign(a.id, x.employee.id) : undefined} />
+                            <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={sellerLabel(x)} onDelete={canAssign ? () => doUnassign(a.id, x.employee.id) : undefined} />
                           ))
                         : <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>}
                     </Stack>
@@ -1339,7 +1345,7 @@ export default function AgenciesPage() {
                         <MonetizationOnIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
-                    {canAssign && (
+                    {canAssign && !hasBothSeats(a) && (
                       <Button size="small" onClick={() => { setAssignFor(a); setAssignEmp(''); }}>
                         {t('ag.addSeller')}
                       </Button>
@@ -1485,7 +1491,8 @@ export default function AgenciesPage() {
                     {a.assignments?.length ? (
                       <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                         {(a.assignments ?? []).filter((x) => x.employee).map((x) => (
-                          <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={x.employee.name}
+                          <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={sellerLabel(x)}
+                            variant={x.seat === 'co' ? 'outlined' : 'filled'}
                             onDelete={canAssign ? () => doUnassign(a.id, x.employee.id) : undefined} />
                         ))}
                       </Stack>
@@ -1590,8 +1597,11 @@ export default function AgenciesPage() {
         <DialogTitle>{t('ag.assignTitle')} — {assignFor?.name}</DialogTitle>
         <DialogContent>
           <TextField select label={t('ag.selectSeller')} value={assignEmp}
-            onChange={(e) => setAssignEmp(e.target.value)} fullWidth sx={{ mt: 1 }}>
-            {assignPeople.map((e) => (
+            onChange={(e) => setAssignEmp(e.target.value)} fullWidth sx={{ mt: 1 }}
+            helperText={(assignFor?.assignments ?? []).some((x) => x.seat === 'main')
+              ? 'Joins as the co-seller, beside the main seller'
+              : 'Joins as the main seller'}>
+            {assignPeople.filter((e) => !(assignFor?.assignments ?? []).some((x) => x.employee?.id === e.id)).map((e) => (
               <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>
             ))}
           </TextField>

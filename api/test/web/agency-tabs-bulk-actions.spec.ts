@@ -110,17 +110,19 @@ describe('the bulk assignment says the customers move', () => {
     expect(dlg).toContain('disabled={busy || !seller || !understood || !agencies.length}');
     expect(dlg).toContain('Assign and move customers');
     // the one bulk assignment, one item per agency, and the active sellers to choose from
-    expect(dlg).toContain("api.post<{ assigned: number; ownersSet: number }>('/assignments/bulk', {");
+    expect(dlg).toContain("api.post<{ assigned: number; ownersSet: number; full?: number }>('/assignments/bulk', {");
     expect(dlg).toContain('items: agencies.map((a) => ({ agencyId: a.id, employeeId: seller })),');
     expect(dlg).toContain("api.get<EmpOpt[]>('/employees/options', { params: { position: ASSIGNEE_POSITIONS } })");
   });
 
-  it('what it says is what the server does - and that is unchanged', () => {
+  it('what it says is what the server does', () => {
     const svc = SRC('assignment', 'assignment.service.ts');
-    // customers: their seller list becomes the one seller
+    // customers: their seller list becomes the one seller - where that seller becomes the main seller (2026-12-22)
     expect(svc).toContain("data: { ownerIds: [it.employeeId] },");
-    // the agency: an upsert, so the sellers already on it stay; and it is marked Focus
-    expect(svc).toContain('await this.prisma.agencyAssignment.upsert({');
+    expect(svc).toContain("change.set.some((w) => w.employeeId === it.employeeId && w.role === 'main')");
+    // the agency: added as main or co-seller, so the sellers already on it stay; and it is marked Focus
+    expect(svc).toContain('const change = addSeller(before, { employeeId: it.employeeId');
+    expect(SRC('assignment', 'agency-sellers.ts')).toContain('await db.agencyAssignment.upsert({');
     expect(svc).toContain("data: { isFocus: true }");
     expect(svc).toContain('if (!managesAssignments(user)) throw new ForbiddenException(BULK_MANAGERS_ONLY);');
     expect(SRC('assignment', 'assignment.controller.ts')).toContain('this.service.assertMayBulkAssign(user);');
