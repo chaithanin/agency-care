@@ -11,6 +11,8 @@ import { TableCell, Typography } from '@mui/material';
 export function RowNoHead() {
   return <TableCell align="right" sx={{ width: '1px', pr: 1, whiteSpace: 'nowrap', fontWeight: 700 }}>No.</TableCell>;
 }
+/** Its name in the Columns menu (`components/table/ColumnTable.tsx`). */
+RowNoHead.columnLabel = 'No.';
 
 export function RowNoCell({ n }: { n: number }) {
   return (

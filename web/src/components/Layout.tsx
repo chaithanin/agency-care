@@ -76,6 +76,7 @@ import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import PushBanner from './PushBanner';
 import TopScrollbars from './TopScrollbars';
+import { PageColumnsButton, TableColumns } from './table/ColumnTable';
 import NotificationToaster from './NotificationToaster';
 import FollowUpRing from './FollowUpRing';
 import ChatDock from './ChatDock';
@@ -773,6 +774,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   );
 
   return (
+    // Every table inside can have its columns dragged, hidden and shown (owner, 2026-12-21).
+    <TableColumns userId={user?.id ?? ''}>
     <Box sx={{ display: 'flex', minHeight: '100vh', flexDirection: 'column' }}>
       {/* Skip link (2026-11-30): the first thing Tab reaches, hidden until it has focus. Without it a
           keyboard or screen-reader user tabs through the whole menu on every page to reach the content. */}
@@ -940,6 +943,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                   <GridOnRoundedIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
+              <PageColumnsButton sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, color: 'text.secondary', display: { xs: 'none', sm: 'inline-flex' } }} />
               {/* Switch Role dropdown */}
               {canSwitchRole && (
                 <>
@@ -1080,5 +1084,6 @@ export default function Layout({ children }: { children: ReactNode }) {
         </Alert>
       </Snackbar>
     </Box>
+    </TableColumns>
   );
 }

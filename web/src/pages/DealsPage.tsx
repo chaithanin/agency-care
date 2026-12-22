@@ -49,7 +49,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import LinearProgress from '@mui/material/LinearProgress';
 import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel, Paper } from '@mui/material';
 import { sortReportRows, nextSort, REPORT_COLUMN_ORDER, type ReportSort, type ReportSortKey, type ReportColumnKey } from '../utils/reportSort';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useLocation, useSearchParams, useNavigate } from 'react-router-dom';
 import TagChip from '../components/TagChip';
 import TruncatedNotice from '../components/TruncatedNotice';
 import { useTagVocabulary } from '../hooks/useTags';
@@ -62,9 +62,9 @@ import { BUDGET_BANDS, isBudgetBand } from '../utils/budgetBands';
 import { useAuth } from '../auth/AuthContext';
 import { toast } from '../components/toast';
 import { useRealtime } from '../realtime/realtime';
-import { useTablePrefs, type ColumnDef } from '../hooks/useTablePrefs';
+import { adoptOldSettings, pageKey } from '../utils/columnLayout';
 import { useRowSelection } from '../hooks/useRowSelection';
-import ColumnsMenu from '../components/ColumnsMenu';
+import { PageColumnsButton, columnStoreOf } from '../components/table/ColumnTable';
 import BulkBar from '../components/BulkBar';
 import InlineEdit from '../components/InlineEdit';
 import StaffName from '../components/StaffName';
@@ -1100,8 +1100,8 @@ const SOURCE_META: Record<string, { label: string; color: 'primary' | 'warning' 
 const sourceMeta = (s?: string) => SOURCE_META[s ?? 'other'] ?? SOURCE_META.other;
 
 // ── List / table view ──────────────────────────────────────────────────
-const DEAL_COLS: ColumnDef[] = [
-  { key: 'customer', label: 'Customer / Deal', alwaysVisible: true },
+const DEAL_COLS = [
+  { key: 'customer', label: 'Customer / Deal' },
   { key: 'stage', label: 'Stage' },
   { key: 'customerType', label: 'Customer type' },
   { key: 'nationality', label: 'Nationality' },
@@ -1133,7 +1133,11 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
   const { tagColor: colorOf } = useTagVocabulary('deal');
 
   const navigate = useNavigate();
-  const { visibleColumns, orderedColumns, isVisible, toggle, move, reset } = useTablePrefs('deals-list', DEAL_COLS);
+  // Its columns are moved and hidden like every other table's. What people chose with the settings
+  // this list had of its own is carried over the first time (before the table is drawn).
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  useState(() => adoptOldSettings(columnStoreOf(user?.id ?? ''), window.localStorage, pageKey(pathname), 'ac_table_deals-list', DEAL_COLS));
   const sel = useRowSelection(rows.map((r) => r.id));
   const [moveAnchor, setMoveAnchor] = useState<null | HTMLElement>(null);
   const [rowMenu, setRowMenu] = useState<{ anchor: HTMLElement; deal: typeof rows[number] } | null>(null);
@@ -1262,7 +1266,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
   return (
     <>
       <Stack direction="row" justifyContent="flex-end" sx={{ mb: 1 }}>
-        <ColumnsMenu columns={orderedColumns} isVisible={isVisible} toggle={toggle} move={move} reset={reset} />
+        <PageColumnsButton text />
       </Stack>
       <TableContainer component={Paper} variant="outlined">
         <Table size="small" stickyHeader>
@@ -1271,7 +1275,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
               <TableCell padding="checkbox" sx={{ position: 'sticky', left: 0, bgcolor: 'background.paper', zIndex: 3 }}>
                 <Checkbox size="small" checked={sel.allSelected} indeterminate={sel.someSelected} onChange={sel.toggleAll} />
               </TableCell>
-              {visibleColumns.map((c) => (
+              {DEAL_COLS.map((c) => (
                 <TableCell key={c.key} align={c.key === 'units' || c.key === 'value' ? 'right' : 'left'}>{c.label}</TableCell>
               ))}
               <TableCell padding="checkbox" />
@@ -1283,7 +1287,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
                 <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()} sx={{ position: 'sticky', left: 0, bgcolor: 'background.paper', zIndex: 1 }}>
                   <Checkbox size="small" checked={sel.has(d.id)} onChange={() => sel.toggle(d.id)} />
                 </TableCell>
-                {visibleColumns.map((c) => renderCell(c.key, d))}
+                {DEAL_COLS.map((c) => renderCell(c.key, d))}
                 <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
                   <Tooltip title="Quick actions">
                     <IconButton size="small" aria-label="Quick actions" aria-haspopup="menu" onClick={(e) => setRowMenu({ anchor: e.currentTarget, deal: d })}><MoreVertIcon fontSize="small" /></IconButton>
@@ -1292,7 +1296,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
               </TableRow>
             ))}
             {rows.length === 0 && (
-              <TableRow><TableCell colSpan={visibleColumns.length + 2} sx={{ p: 0 }}>
+              <TableRow><TableCell colSpan={DEAL_COLS.length + 2} sx={{ p: 0 }}>
                 {filtered
                   ? <EmptyState title="No matching deals" message="Nothing matches these filters. Try clearing some of them." onCreate={onClearFilters} createLabel="Clear filters" />
                   : <EmptyState title="No deals yet" message="Deals appear here when a customer is converted to a deal or imported from Venio." />}
