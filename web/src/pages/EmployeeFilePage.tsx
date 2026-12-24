@@ -15,6 +15,7 @@ import { statusColor } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useBackTo } from '../hooks/useBackTo';
 import StaffName from '../components/StaffName';
 
 const GRADE_COLOR: Record<string, string> = { A: '#16A34A', B: '#2563EB', C: '#D97706', D: '#DC2626' };
@@ -38,6 +39,7 @@ function TabPanel({ children, index, value }: TabPanelProps) {
 export default function EmployeeFilePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const backToEmployees = useBackTo('/employees');
   const [emp, setEmp] = useState<Employee | null>(null);
   const [evaluations, setEvaluations] = useState<any[]>([]);
   const [trainings, setTrainings] = useState<any[]>([]);
@@ -77,7 +79,7 @@ export default function EmployeeFilePage() {
       {/* Header */}
       <PageBreadcrumbs items={[{ label: 'Employees', to: '/employees' }, { label: emp.name }]} />
       <Box display="flex" alignItems="center" gap={1} mb={3}>
-        <Button startIcon={<ArrowBack />} onClick={() => navigate('/employees')}>Back</Button>
+        <Button startIcon={<ArrowBack />} onClick={backToEmployees}>Back</Button>
         <Typography variant="h5" fontWeight={700} flex={1}>{emp.name}</Typography>
         <Chip label={emp.isActive ? 'Active' : 'Inactive'} color={emp.isActive ? 'success' : 'default'} />
       </Box>

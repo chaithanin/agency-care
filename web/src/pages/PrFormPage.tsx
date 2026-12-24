@@ -15,6 +15,7 @@ import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { useBackTo } from '../hooks/useBackTo';
 
 const EMPTY_PR_FORM = {
   department: '', prType: '', priority: 'medium', title: '', description: '', note: '',
@@ -38,6 +39,7 @@ const UNITS = ['Piece', 'Set', 'Box', 'Sheet', 'Time', 'Month', 'Year', 'Other']
 export default function PrFormPage() {
   const { t } = useT();
   const navigate = useNavigate();
+  const backToPr = useBackTo('/pr');
   const { id } = useParams<{ id?: string }>();
   const isEdit = Boolean(id);
 
@@ -217,7 +219,7 @@ export default function PrFormPage() {
       <PageBreadcrumbs items={[{ label: 'PR Tracking', to: '/pr' }, { label: isEdit ? 'Edit PR' : 'New PR' }]} />
       <Box display="flex" alignItems="center" gap={1} mb={3}>
         <Tooltip title="Back to PR Tracking">
-          <IconButton aria-label="Back to PR Tracking" onClick={guard(() => navigate('/pr'))}><ArrowBack /></IconButton>
+          <IconButton aria-label="Back to PR Tracking" onClick={guard(backToPr)}><ArrowBack /></IconButton>
         </Tooltip>
         <Typography variant="h5" fontWeight={700}>{isEdit ? t('prt.edit') : t('prt.create')}</Typography>
       </Box>

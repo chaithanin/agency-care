@@ -5,6 +5,7 @@ import { formatDateTime } from '../utils/format';
 import DateRangeFilter, { presetRange, type DateRange } from './DateRangeFilter';
 import IncompleteNotice from './IncompleteNotice';
 import { num } from './reportBlocks';
+import { usePageState } from '../hooks/usePageState';
 
 /**
  * What the reports on the shared record of work have in common (api/src/work-ledger): the Seller Report
@@ -24,9 +25,10 @@ export interface WorkHead {
 }
 
 export function useWorkReport<T extends WorkHead>(path: string) {
-  const [range, setRange] = useState<DateRange>(() => presetRange('this_month'));
-  const [employeeId, setEmployeeId] = useState('');
-  const [teamId, setTeamId] = useState('');
+  // named by the report, so the Seller Report and Agency Performance keep their own choices
+  const [range, setRange] = usePageState<DateRange>(`work:${path}.range`, () => presetRange('this_month'));
+  const [employeeId, setEmployeeId] = usePageState(`work:${path}.seller`, '');
+  const [teamId, setTeamId] = usePageState(`work:${path}.team`, '');
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

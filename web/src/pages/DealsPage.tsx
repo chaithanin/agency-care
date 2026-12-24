@@ -80,6 +80,7 @@ import TablePager from '../components/TablePager';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoneyShort } from '../utils/format';
 import PhotoStrip from '../components/PhotoStrip';
@@ -329,21 +330,23 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
-  const [q, setQ] = useState('');
-  const [nextAction, setNextAction] = useState('');
-  const [missing, setMissing] = useState(''); // '' | 'any' | 'nationality' | 'deal' | 'customer'
-  const [ownerId, setOwnerId] = useState('');       // sale หรือ closer
-  const [agencyId, setAgencyId] = useState('');
-  const [project, setProject] = useState('');
+  // ?q= / ?agencyId= / ?project= also arrive in links: from the Dashboard Holding drill (a booking
+  // no.), an agency's page or a report (2026-11-26) — read from the address by usePageState, and kept there
+  const [q, setQ] = usePageState('deals.q', '', { url: 'q' });
+  const [nextAction, setNextAction] = usePageState('deals.nextAction', '');
+  const [missing, setMissing] = usePageState('deals.missing', ''); // '' | 'any' | 'nationality' | 'deal' | 'customer'
+  const [ownerId, setOwnerId] = usePageState('deals.owner', '', { url: 'owner' });       // sale หรือ closer
+  const [agencyId, setAgencyId] = usePageState('deals.agencyId', '', { url: 'agencyId' });
+  const [project, setProject] = usePageState('deals.project', '', { url: 'project' });
   // Tags filter. Several selected mean OR — "anything tagged Online or Facebook" — which is the
   // question people actually ask; AND within one tag group returns nothing almost every time.
-  const [labelSel, setLabelSel] = useState<string[]>([]);
+  const [labelSel, setLabelSel] = usePageState<string[]>('deals.labels', []);
   const { tagColor } = useTagVocabulary('deal');
-  const [probability, setProbability] = useState('');
-  const [stageSel, setStageSel] = useState<string[]>([]); // Empty = ทุก stage
-  const [dateField, setDateField] = useState(''); // '' = Any (inert until a From/To range is set)
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [probability, setProbability] = usePageState('deals.probability', '');
+  const [stageSel, setStageSel] = usePageState<string[]>('deals.stages', []); // Empty = ทุก stage
+  const [dateField, setDateField] = usePageState('deals.dateField', ''); // '' = Any (inert until a From/To range is set)
+  const [dateFrom, setDateFrom] = usePageState('deals.dateFrom', '');
+  const [dateTo, setDateTo] = usePageState('deals.dateTo', '');
   const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [], tags: [] });
   const [stagesOpen, setStagesOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -358,18 +361,13 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
   const setView = (v: BoardView) => setSp((p) => { const n = new URLSearchParams(p); n.set('view', v); return n; });
   useEffect(() => {
     const o = sp.get('open');
-    const qParam = sp.get('q');
     // ?agencyId= / ?project= — "Open on Deals board" from an agency's page or a report (2026-11-26).
     // Before this the link opened the whole board, unfiltered, and looked like it had worked.
-    const agencyParam = sp.get('agencyId');
-    const projectParam = sp.get('project');
-    if (o || qParam || agencyParam || projectParam) {
-      if (o) setOpenDealId(o);
-      if (qParam) setQ(qParam);
-      if (agencyParam) setAgencyId(agencyParam);
-      if (projectParam) setProject(projectParam);
+    // They and ?q= are the filters' own params now (usePageState above); only ?open= is taken out.
+    if (o) {
+      setOpenDealId(o);
       const n = new URLSearchParams(sp);
-      ['open', 'q', 'agencyId', 'project'].forEach((k) => n.delete(k));
+      n.delete('open');
       setSp(n, { replace: true });
     }
   }, [sp, setSp]);

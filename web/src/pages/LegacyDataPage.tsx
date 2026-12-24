@@ -10,6 +10,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 
 interface Row {
@@ -31,9 +32,9 @@ const TABS = [
 const NO_ROWS: Row[] = [];
 
 export default function LegacyDataPage() {
-  const [type, setType] = useState<'customers' | 'deals'>('customers');
-  const [tab, setTab] = useState('');
-  const [search, setSearch] = useState('');
+  const [type, setType] = usePageState<'customers' | 'deals'>('legacy.type', 'customers');
+  const [tab, setTab] = usePageState('legacy.tab', '');
+  const [search, setSearch] = usePageState('legacy.q', '');
   const [sum, setSum] = useState<Summary | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [err, setErr] = useState('');

@@ -33,6 +33,7 @@ import { confirmAction } from '../components/confirm';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { useDraft } from '../hooks/useDraft';
+import { useBackTo } from '../hooks/useBackTo';
 import { businessToday } from '../utils/today';
 
 const LONG_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
@@ -88,6 +89,7 @@ export default function AgencyPromotionFormPage() {
   const { id } = useParams();
   const isEdit = Boolean(id);
   const navigate = useNavigate();
+  const backToPromotions = useBackTo('/agency-care/promotions');
   const [qs] = useSearchParams();
 
   const [form, setForm] = useState<FormState>(blankForm());
@@ -399,7 +401,7 @@ export default function AgencyPromotionFormPage() {
 
   const leave = async () => {
     if (dirty.current && !(await confirmAction({ title: 'Leave without saving?', message: 'The changes you made to this promotion will be lost.', confirmLabel: 'Leave', cancelLabel: 'Keep editing', destructive: true }))) return;
-    navigate('/agency-care/promotions');
+    backToPromotions();
   };
 
   const previewPromo: AgencyPromotion | null = useMemo(() => {

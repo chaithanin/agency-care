@@ -24,6 +24,7 @@ import ResponsiveFilters from '../components/ResponsiveFilters';
 import TablePager from '../components/TablePager';
 import { CardSkeleton, TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { exportCsv } from '../utils/csvExport';
 import { ddmmyy } from '../utils/exportName';
 import { formatDate, formatDateTime, formatMoney } from '../utils/format';
@@ -110,8 +111,8 @@ export default function HoldingUnitsPage({ embedded = false }: { embedded?: bool
   const [summary, setSummary] = useState<HoldingSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [q, setQ] = useState<HoldingQuery>({});
-  const [search, setSearch] = useState('');
+  const [q, setQ] = usePageState<HoldingQuery>('holdings.filters', {});
+  const [search, setSearch] = usePageState('holdings.q', '');
   const [open, setOpen] = useState<Holding | null>(null);
   const [extendFor, setExtendFor] = useState<Holding | null>(null);
   const [newLastDay, setNewLastDay] = useState('');

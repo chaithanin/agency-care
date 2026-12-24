@@ -18,6 +18,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { usePageState } from '../hooks/usePageState';
 import { useAuth } from '../auth/AuthContext';
 import NotificationSwitches from '../components/NotificationSwitches';
 import CronHealth from '../components/CronHealth';
@@ -105,7 +106,7 @@ export default function NotificationCenterPage() {
   // second copy of that rule because the web app cannot import from the API.
   const { user } = useAuth();
   const canControl = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('notifCenter.tab', 0);
   const [settings, setSettings] = useState<NotifSetting[]>([]);
   const [logs, setLogs] = useState<NotifLog[]>([]);
   const [loadingSettings, setLoadingSettings] = useState(true);
@@ -119,13 +120,13 @@ export default function NotificationCenterPage() {
   const [tplErr, setTplErr] = useState('');
 
   // Log filters
-  const [logTypeFilter, setLogTypeFilter] = useState('');
-  const [logStatusFilter, setLogStatusFilter] = useState('');
-  const [logFrom, setLogFrom] = useState('');
-  const [logTo, setLogTo] = useState('');
-  const [logSellerSearch, setLogSellerSearch] = useState('');
-  const [logAgencySearch, setLogAgencySearch] = useState('');
-  const [logTaskTitleSearch, setLogTaskTitleSearch] = useState('');
+  const [logTypeFilter, setLogTypeFilter] = usePageState('notifCenter.logType', '');
+  const [logStatusFilter, setLogStatusFilter] = usePageState('notifCenter.logStatus', '');
+  const [logFrom, setLogFrom] = usePageState('notifCenter.logFrom', '');
+  const [logTo, setLogTo] = usePageState('notifCenter.logTo', '');
+  const [logSellerSearch, setLogSellerSearch] = usePageState('notifCenter.logSeller', '');
+  const [logAgencySearch, setLogAgencySearch] = usePageState('notifCenter.logAgency', '');
+  const [logTaskTitleSearch, setLogTaskTitleSearch] = usePageState('notifCenter.logTask', '');
   const [filteredLogs, setFilteredLogs] = useState<NotifLog[]>([]);
 
   // Templates

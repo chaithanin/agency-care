@@ -19,6 +19,7 @@ import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 
@@ -103,21 +104,21 @@ export default function ClosedDealsPage({ embedded = false }: { embedded?: boole
   // The list reads at most `cap` deals and the stats above are summed from THOSE
   const [capped, setCapped] = useState<{ truncated: boolean; cap: number }>({ truncated: false, cap: 3000 });
   const [mango, setMango] = useState<MangoSide | null>(null);
-  const [q, setQ] = useState('');
-  const [status, setStatus] = useState<'won' | 'lost' | 'all'>('won');
-  const [project, setProject] = useState('');
+  const [q, setQ] = usePageState('closedDeals.q', '');
+  const [status, setStatus] = usePageState<'won' | 'lost' | 'all'>('closedDeals.status', 'won');
+  const [project, setProject] = usePageState('closedDeals.project', '');
   const [projectOptions, setProjectOptions] = useState<string[]>([]);
-  const [from, setFrom] = useState('');
+  const [from, setFrom] = usePageState('closedDeals.from', '');
   // Nationality (owner, 2026-10-02): the field has been on the customer since September and could
   // never be searched on. Only the nationalities actually recorded are offered — the full country
   // list would be two hundred choices for about a dozen real ones.
-  const [nationality, setNationality] = useState('');
+  const [nationality, setNationality] = usePageState('closedDeals.nationality', '');
   const [nationalityOptions, setNationalityOptions] = useState<string[]>([]);
   useEffect(() => {
     api.get<string[]>('/bookings/unit-projects').then((r) => setProjectOptions(r.data ?? [])).catch(() => {});
     api.get<string[]>('/deals/nationalities').then((r) => setNationalityOptions(r.data ?? [])).catch(() => {});
   }, []);
-  const [to, setTo] = useState('');
+  const [to, setTo] = usePageState('closedDeals.to', '');
 
   const load = () => {
     setLoading(true); setErr(''); setLoadErr(null);

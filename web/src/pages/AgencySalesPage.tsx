@@ -17,6 +17,7 @@ import { RowNoCell, RowNoHead } from '../components/RowNo';
 import EmptyState from '../components/EmptyState';
 import SearchField from '../components/SearchField';
 import { useDebounced } from '../hooks/useDebounced';
+import { usePageState } from '../hooks/usePageState';
 import { toast } from '../components/toast';
 import { confirmAction } from '../components/confirm';
 import { exportCsv } from '../utils/csvExport';
@@ -135,10 +136,10 @@ function RegisterChip({ link }: { link: Link | null }) {
 export default function AgencySalesPage() {
   const [data, setData] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [project, setProject] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [q, setQ] = useState('');
+  const [project, setProject] = usePageState('agencySales.project', '');
+  const [from, setFrom] = usePageState('agencySales.from', '');
+  const [to, setTo] = usePageState('agencySales.to', '');
+  const [q, setQ] = usePageState('agencySales.q', '');
   const [open, setOpen] = useState<string | null>(null);
   const [bookings, setBookings] = useState<Record<string, Booking[] | 'loading' | { error: string }>>({});
   const [preview, setPreview] = useState<{ file: File; data: Preview } | null>(null);

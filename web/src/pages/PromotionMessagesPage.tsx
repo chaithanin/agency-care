@@ -12,6 +12,7 @@ import { statusColor } from '../utils/status';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
+import { usePageState } from '../hooks/usePageState';
 
 interface Promotion { id: string; title: string }
 interface Send { id: string; channel: string; method: string; result: string; detail: string | null; target: string | null; sentAt: string }
@@ -26,8 +27,8 @@ interface ListResp { messages: Message[]; can: { write: boolean; sendExternal: b
  */
 export default function PromotionMessagesPage() {
   const [promotions, setPromotions] = useState<Promotion[]>([]);
-  const [promotionId, setPromotionId] = useState('');
-  const [scope, setScope] = useState<'internal' | 'external'>('external');
+  const [promotionId, setPromotionId] = usePageState('promoMessages.campaign', '');
+  const [scope, setScope] = usePageState<'internal' | 'external'>('promoMessages.scope', 'external');
   const [promoErr, setPromoErr] = useState<string | null>(null);
 
   const loadPromotions = useCallback(() => {

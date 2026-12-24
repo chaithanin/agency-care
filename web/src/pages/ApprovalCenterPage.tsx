@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useRegisterExport } from '../context/ExportContext';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -114,7 +115,7 @@ export default function ApprovalCenterPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   // A tag's notification links to ?view=mine - open on the "Sent & tagged" tab.
-  const [tab, setTab] = useState(params.get('view') === 'mine' ? MINE_TAB : 0);
+  const [tab, setTab] = usePageState('approvals.tab', () => (params.get('view') === 'mine' ? MINE_TAB : 0));
   const [items, setItems] = useState<QueueItem[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -138,10 +139,11 @@ export default function ApprovalCenterPage() {
   const closeOpened = () => { setOpened(null); setOpenedError(''); navigate('/approvals', { replace: true }); };
 
   // Filter state
-  const [searchText, setSearchText] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  // kept for Back, Forward and a reload; not in the address, which closing a request resets
+  const [searchText, setSearchText] = usePageState('approvals.q', '');
+  const [statusFilter, setStatusFilter] = usePageState<string>('approvals.status', 'all');
+  const [dateFrom, setDateFrom] = usePageState('approvals.from', '');
+  const [dateTo, setDateTo] = usePageState('approvals.to', '');
 
   const modules = ['', 'request', 'leave', 'pr', 'document', 'expense', 'agency'];
   const selectedModule = modules[tab];

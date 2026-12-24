@@ -14,6 +14,7 @@ import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 
 interface Promotion { id: string; title: string; category: string }
@@ -30,7 +31,7 @@ export default function SellingQuotaPage() {
   const { user } = useAuth();
   const isManager = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
   const [promotions, setPromotions] = useState<Promotion[]>([]);
-  const [promotionId, setPromotionId] = useState('');
+  const [promotionId, setPromotionId] = usePageState('sellingQuota.promotion', '', { url: 'promotion' });
   const [data, setData] = useState<{ summary: Summary; units: QuotaUnit[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [addOpen, setAddOpen] = useState(false);

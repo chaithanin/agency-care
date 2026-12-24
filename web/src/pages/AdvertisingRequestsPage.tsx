@@ -72,7 +72,7 @@ export default function AdvertisingRequestsPage({ embedded = false }: { embedded
   // Filtering happens before paging, so the box looks through every request rather than only the
   // page on screen — filtering what is already visible and calling it a search is the trap here.
   const { query, setQuery, filter, active: searching } = useTextFilter<Req>(
-    (r) => [r.requestNo, r.agency?.name, r.agency?.code, r.campaignName, r.stageLabel, r.stage],
+    (r) => [r.requestNo, r.agency?.name, r.agency?.code, r.campaignName, r.stageLabel, r.stage], '', 'advRequests.q',
   );
   const shown = filter(rows);
   const pg = usePagination(shown, 'advertising-requests');

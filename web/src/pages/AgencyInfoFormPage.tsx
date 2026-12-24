@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import AgencyTimeline from '../components/AgencyTimeline';
 import { useT } from '../i18n';
 import {
@@ -15,6 +15,7 @@ import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useBackTo } from '../hooks/useBackTo';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface ProfileData {
@@ -134,7 +135,7 @@ function PlatformGroup({ label, value, onChange }: {
 export default function AgencyInfoFormPage() {
   const { t } = useT();
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
+  const backToAgencies = useBackTo('/agencies');
   const printRef = useRef<HTMLDivElement>(null);
 
   const [agency, setAgency] = useState<Agency | null>(null);
@@ -214,7 +215,7 @@ export default function AgencyInfoFormPage() {
       </Box>
       {/* Header — hidden on print */}
       <Stack direction="row" alignItems="center" spacing={2} mb={3} sx={{ '@media print': { display: 'none' } }}>
-        <Button startIcon={<ArrowBack />} onClick={guard(() => navigate('/agencies'))} size="small">{t('aif.back')}</Button>
+        <Button startIcon={<ArrowBack />} onClick={guard(backToAgencies)} size="small">{t('aif.back')}</Button>
         <Typography variant="h5" fontWeight={800} flex={1}>Agency Information Form</Typography>
         <Button startIcon={<Print />} onClick={handlePrint} variant="outlined">{t('aif.print')}</Button>
         <Button startIcon={<Save />} onClick={save} variant="contained" disabled={saving}>

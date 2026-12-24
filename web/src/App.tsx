@@ -48,6 +48,7 @@ const VisitDetailPage = lazy(() => import('./pages/VisitDetailPage'));
 const RecordChatPage = lazy(() => import('./pages/RecordChatPage'));
 const VisitsPage = lazy(() => import('./pages/VisitsPage'));
 import FoldedRoute from './components/FoldedRoute';
+import { AfterSignIn, ToSignIn } from './components/SignInReturn';
 import { isPublicEventsPath } from './utils/eventsHost';
 const SchedulingPage = lazy(() => import('./pages/SchedulingPage'));
 const MyDayPage = lazy(() => import('./pages/MyDayPage'));
@@ -236,7 +237,7 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/sso/booking" element={<SsoBookingPage />} />
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route path="*" element={<ToSignIn />} />
         </Routes>
       </AppThemeProvider>
     );
@@ -542,6 +543,8 @@ export default function App() {
         <Route path="/record-chat/:type/:id" element={<RecordChatPage />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/line-connection" element={<LineConnectionPage />} />
+        {/* just signed in: back to the page the session ended on, if it ended on one */}
+        <Route path="/login" element={<AfterSignIn />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       </Suspense>

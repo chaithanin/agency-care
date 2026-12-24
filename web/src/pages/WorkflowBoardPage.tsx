@@ -7,6 +7,7 @@ import { api, errMsg } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
 import { statusColor } from '../utils/status';
 import { businessDaysAgo, businessToday } from '../utils/today';
+import { usePageState } from '../hooks/usePageState';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, ListSkeleton } from '../components/Skeletons';
@@ -54,12 +55,12 @@ function Kpi1({ label, value, sub, color }: { label: string; value: string; sub?
 
 export default function WorkflowBoardPage() {
   const isMobile = useMediaQuery('(max-width:600px)');
-  const [tab, setTab] = useState(0);
-  const [date, setDate] = useState(today());
+  const [tab, setTab] = usePageState('workflowBoard.tab', 0);
+  const [date, setDate] = usePageState('workflowBoard.date', today());
   const [board, setBoard] = useState<Board | null>(null);
   const [kpi, setKpi] = useState<Kpi | null>(null);
-  const [from, setFrom] = useState(daysAgo(29));
-  const [to, setTo] = useState(today());
+  const [from, setFrom] = usePageState('workflowBoard.from', daysAgo(29));
+  const [to, setTo] = usePageState('workflowBoard.to', today());
   const [loading, setLoading] = useState(false);
   const [boardError, setBoardError] = useState('');
   const [kpiError, setKpiError] = useState('');

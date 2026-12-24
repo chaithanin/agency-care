@@ -16,6 +16,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import StaffName from '../components/StaffName';
+import { usePageState } from '../hooks/usePageState';
 
 type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
 
@@ -241,13 +242,13 @@ function SummaryCard({ label, value, color }: { label: string; value: number; co
 }
 
 export default function AiRiskPage() {
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('aiRisk.tab', 0);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [agencies, setAgencies] = useState<AgencyRisk[]>([]);
   const [sales, setSales] = useState<SaleRisk[]>([]);
   const [loading, setLoading] = useState(true);
-  const [agencySearch, setAgencySearch] = useState('');
-  const [riskFilter, setRiskFilter] = useState<RiskLevel | 'all'>('all');
+  const [agencySearch, setAgencySearch] = usePageState('aiRisk.q', '');
+  const [riskFilter, setRiskFilter] = usePageState<RiskLevel | 'all'>('aiRisk.risk', 'all');
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {

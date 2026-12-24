@@ -3,11 +3,12 @@ import { ChevronLeft, ChevronRight, AccessTime, Person, Download, FilterList } f
 import { PremiumCard, GradientCard, KPICard } from '../components/premium/PremiumCard';
 import { PremiumButton } from '../components/premium/PremiumButton';
 import { formatDate } from '../utils/format';
+import { usePageState } from '../hooks/usePageState';
 
 export default function PremiumActivityCalendar() {
   const [currentMonth, setCurrentMonth] = useState(new Date(2026, 5, 30));
-  const [viewMode, setViewMode] = useState<'month' | 'week' | 'day'>('month');
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [viewMode, setViewMode] = usePageState<'month' | 'week' | 'day'>('activityCalendar.view', 'month');
+  const [selectedCategory, setSelectedCategory] = usePageState<string | null>('activityCalendar.category', null);
 
   const categories = [
     { id: 'field', label: '🚗 Field Visit', color: 'from-green-500 to-emerald-500' },

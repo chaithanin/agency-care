@@ -16,6 +16,7 @@ import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { formatDateTime } from '../utils/format';
 
 const fmt = (s?: string | null) => formatDateTime(s);
@@ -25,9 +26,9 @@ export default function ConversationsPage() {
   const [rows, setRows] = useState<RioContact[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [search, setSearch] = useState('');
-  const [fStatus, setFStatus] = useState('');
-  const [fMatched, setFMatched] = useState('');
+  const [search, setSearch] = usePageState('conversations.q', '', { url: 'q' });
+  const [fStatus, setFStatus] = usePageState('conversations.status', '', { url: 'status' });
+  const [fMatched, setFMatched] = usePageState('conversations.matched', '', { url: 'matched' });
   const [openId, setOpenId] = useState<number | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const pg = usePagination(rows, 'conversations');

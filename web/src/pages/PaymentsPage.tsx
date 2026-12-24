@@ -19,6 +19,7 @@ import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate, formatMoney } from '../utils/format';
 import { NO_DATES, byPeople, chosenDates, datesApply, onDates, peopleOf, projectsOf, type FromTo } from '../utils/listFilters';
 import { statusColor, statusLabel } from '../utils/status';
@@ -45,15 +46,15 @@ export default function PaymentsPage() {
   const [rows, setRows] = useState<OutstandingDeal[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [q, setQ] = useState(params.get('q') ?? '');
-  const [status, setStatus] = useState(params.get('status') ?? '');
+  const [q, setQ] = usePageState('payments.q', '', { url: 'q' });
+  const [status, setStatus] = usePageState('payments.status', '', { url: 'status' });
   const [openDeal, setOpenDeal] = useState<string | null>(params.get('deal'));
   // #40: the next due day From–To, a project and, for management, the sellers. Every deal with a
   // schedule is already here, so they narrow in the browser; empty, they narrow nothing.
   const management = useIsManagement();
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
-  const [project, setProject] = useState('');
-  const [sellers, setSellers] = useState<string[]>([]);
+  const [dates, setDates] = usePageState<FromTo>('payments.dates', NO_DATES);
+  const [project, setProject] = usePageState('payments.project', '', { url: 'project' });
+  const [sellers, setSellers] = usePageState<string[]>('payments.sellers', []);
   const range = useMemo(() => chosenDates(dates), [dates]);
   const projects = useMemo(() => projectsOf(rows, (r) => r.projectName), [rows]);
   const sellerOptions = useMemo(() => peopleOf(rows, (r) => ({ id: r.sellerId, name: r.sellerName })), [rows]);
@@ -78,14 +79,13 @@ export default function PaymentsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  // ?q= and ?status= are written by their usePageState
   useEffect(() => {
     const next = new URLSearchParams(params);
-    q ? next.set('q', q) : next.delete('q');
-    status ? next.set('status', status) : next.delete('status');
     openDeal ? next.set('deal', openDeal) : next.delete('deal');
     setParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, status, openDeal]);
+  }, [openDeal]);
 
   const totals = useMemo(() => shown.reduce(
     (a, r) => ({

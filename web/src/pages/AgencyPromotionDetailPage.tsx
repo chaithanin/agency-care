@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useBackTo } from '../hooks/useBackTo';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, Grid, Paper, Stack, TextField, Typography,
@@ -40,6 +41,7 @@ const ACTION_LABEL: Record<string, string> = {
 export default function AgencyPromotionDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const backToPromotions = useBackTo('/agency-care/promotions');
   const { user } = useAuth();
   const role = effectiveRole(user);
 
@@ -95,7 +97,7 @@ export default function AgencyPromotionDetailPage() {
 
       <PageBreadcrumbs items={[{ label: 'Promotions', to: '/agency-care/promotions' }, { label: promo.promotionNumber }]} />
       <Stack direction="row" alignItems="flex-start" spacing={1} mb={2} flexWrap="wrap" gap={1}>
-        <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/agency-care/promotions')} sx={{ mt: 0.5 }}>
+        <Button startIcon={<ArrowBackIcon />} onClick={backToPromotions} sx={{ mt: 0.5 }}>
           Back
         </Button>
         <Box sx={{ flex: 1, minWidth: 240 }}>

@@ -27,6 +27,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import SearchField from '../components/SearchField';
 import { useRealtime } from '../realtime/realtime';
@@ -148,17 +149,18 @@ const COLS = ['Type', 'Request', 'Agency', 'Opened', 'Asked by', 'Must answer', 
  * opened, its details and who to contact; the Type filter keeps one kind or one type.
  */
 function AllRequests({ types }: { types: RequestType[] }) {
-  const [status, setStatus] = useState<StatusFilter>('open');
-  const [text, setText] = useState('');
-  const [q, setQ] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [status, setStatus] = usePageState<StatusFilter>('requestsAll.status', 'open');
+  const [text, setText] = usePageState('requestsAll.text', '');
+  // starts at the search the list came Back with, so the first answer is already for it
+  const [q, setQ] = useState(() => text.trim());
+  const [from, setFrom] = usePageState('requestsAll.from', '');
+  const [to, setTo] = usePageState('requestsAll.to', '');
   const [data, setData] = useState<UnifiedList | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [opened, setOpened] = useState<UnifiedRequest | null>(null);
-  const [typeFilter, setTypeFilter] = useState('');
+  const [typeFilter, setTypeFilter] = usePageState('requestsAll.type', '');
 
   // typing settles before it asks the server
   useEffect(() => {

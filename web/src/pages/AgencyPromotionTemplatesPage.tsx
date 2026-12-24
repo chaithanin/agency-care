@@ -60,7 +60,7 @@ export default function AgencyPromotionTemplatesPage() {
   // the free aircon" rather than by template name.
   const { query, setQuery, filter, active: searching } = useTextFilter<Template>(
     (t) => [t.name, t.title, t.subtitle, TYPE_LABEL[t.promotionType] ?? t.promotionType,
-      ...(t.offers ?? []).map((o) => offerText(o))],
+      ...(t.offers ?? []).map((o) => offerText(o))], '', 'promoTemplates.q',
   );
   const shown = filter(rows);
   const [loading, setLoading] = useState(true);

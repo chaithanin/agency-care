@@ -65,7 +65,7 @@ const reportFields = (r: OfficeVisit) => [
  * are shown, marked with their delete reason.
  */
 export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
-  const { query, setQuery, filter, active } = useTextFilter<OfficeVisit>(reportFields);
+  const { query, setQuery, filter, active } = useTextFilter<OfficeVisit>(reportFields, '', 'officeVisitReports.q');
   const [rows, setRows] = useState<OfficeVisit[]>([]);
   const [loading, setLoading] = useState(true);
   const [sel, setSel] = useState<OfficeVisit | null>(null);

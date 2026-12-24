@@ -169,7 +169,11 @@ describe('agency tags', () => {
 
   it('the Deals board link from an agency filters the board to it', () => {
     const deals = web('pages', 'DealsPage.tsx');
-    expect(deals).toMatch(/if \(agencyParam\) setAgencyId\(agencyParam\);/);
-    expect(deals).toMatch(/\['open', 'q', 'agencyId', 'project'\]\.forEach\(\(k\) => n\.delete\(k\)\)/);
+    // ?agencyId= / ?q= / ?project= are read by usePageState (2026-12-24) and stay in the address, so
+    // Back and a reload keep them; ?open= is still taken out once the deal is open.
+    expect(deals).toContain("usePageState('deals.agencyId', '', { url: 'agencyId' })");
+    expect(deals).toContain("usePageState('deals.q', '', { url: 'q' })");
+    expect(deals).toContain("usePageState('deals.project', '', { url: 'project' })");
+    expect(deals).toMatch(/n\.delete\('open'\);/);
   });
 });

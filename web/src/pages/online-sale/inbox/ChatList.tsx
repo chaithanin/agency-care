@@ -11,6 +11,7 @@ import TaskAltRoundedIcon from '@mui/icons-material/TaskAltRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import EmptyState from '../../../components/EmptyState';
 import LoadError from '../../../components/LoadError';
+import { useOnChange } from '../../../hooks/useOnChange';
 import { statusLabel } from '../../../utils/status';
 import { businessToday } from '../../../utils/today';
 import { CONTACTS, DEPARTMENTS, STAGES, dayLabel, departmentLabel, listTime, stageLabel, stateOf, type ChatItem, type ChatPage, type InboxSpace, type Setup } from '../../../utils/inbox';
@@ -47,7 +48,8 @@ export default function ChatList({ space, setup, data, error, onRetry, params, o
   // the address changed by another way, such as the browser's Back: the box says what the list shows
   useEffect(() => { if (inUse !== asked.current) { asked.current = inUse; setSearch(inUse); } }, [inUse]);
   const page = get('page');
-  useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [page]);
+  // not as the list appears: Back brings the list's own scroll position back (useOnChange)
+  useOnChange(() => { scroller.current?.scrollTo({ top: 0 }); }, [page]);
 
   const filtered = FILTER_KEYS.some((k) => k !== 'page' && get(k));
   const clear = () => { asked.current = ''; setSearch(''); onFilter(Object.fromEntries(FILTER_KEYS.map((k) => [k, '']))); };

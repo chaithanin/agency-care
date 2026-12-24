@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, tokenStore } from '../api/client';
 import { connectRealtime, disconnectRealtime } from '../realtime/realtime';
+import { forgetReturnPath } from '../utils/navMemory';
 
 export type Role = 'manager' | 'super_admin' | 'admin' | 'closer' | 'sales' | 'hr' | 'marketing'
   // ชุดใหม่ — role = สิทธิ์เข้าระบบเท่านั้น (แผนก/ตำแหน่งอยู่ที่ Department/Position)
@@ -80,6 +81,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    // Signing out on purpose: the next sign-in starts at Home, not on this page
+    forgetReturnPath();
     // Clear impersonation state too
     sessionStorage.removeItem('orig_access');
     sessionStorage.removeItem('orig_refresh');

@@ -19,6 +19,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import AgencyCard from '../components/AgencyCard';
@@ -53,20 +54,22 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
   // CRM 360 report summary offers the same button.
   const isMobile = useMediaQuery('(max-width:600px)');
 
-  const [from, setFrom] = useState(searchParams.get('from') || daysAgo(2)); // default: today + the past 2 days (or ?from=)
-  const [to, setTo] = useState(searchParams.get('to') || today());
-  const [purpose, setPurpose] = useState('');
-  const [search, setSearch] = useState('');
-  const [saleId, setSaleId] = useState<UserOpt | null>(null);
+  // default: today + the past 2 days (or ?from= / ?to= of a link). Read from the address, never written
+  // into it: on /plans the Routine Visits tab owns ?from= / ?to= (ActivityPlanPage folds this page in).
+  const [from, setFrom] = usePageState('officeVisits.from', () => searchParams.get('from') || daysAgo(2));
+  const [to, setTo] = usePageState('officeVisits.to', () => searchParams.get('to') || today());
+  const [purpose, setPurpose] = usePageState('officeVisits.purpose', '');
+  const [search, setSearch] = usePageState('officeVisits.q', '');
+  const [saleId, setSaleId] = usePageState<UserOpt | null>('officeVisits.sale', null);
   // Old Customer report filters (2026-12-03) — all applied by the server
-  const [customerKind, setCustomerKind] = useState(''); // '' | new | existing | blank
-  const [customerPurpose, setCustomerPurpose] = useState('');
-  const [project, setProject] = useState('');
-  const [unit, setUnit] = useState('');
+  const [customerKind, setCustomerKind] = usePageState('officeVisits.customerKind', ''); // '' | new | existing | blank
+  const [customerPurpose, setCustomerPurpose] = usePageState('officeVisits.customerPurpose', '');
+  const [project, setProject] = usePageState('officeVisits.project', '');
+  const [unit, setUnit] = usePageState('officeVisits.unit', '');
   // Agency activities and customer activities are two reports now (owner, 2026-10-29). The
   // filter is client-side on purpose: the server already labels every row, and splitting here
   // keeps one fetch, so switching between the two reports is instant and the totals agree.
-  const [scope, setScope] = useState<ActivityScopeFilter>('all');
+  const [scope, setScope] = usePageState<ActivityScopeFilter>('officeVisits.scope', 'all');
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
 
   const [rows, setRows] = useState<OfficeVisit[] | null>(null);

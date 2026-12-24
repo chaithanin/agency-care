@@ -63,6 +63,7 @@ import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
 // Deliberately NOT routed through `can()` — this describes the scope the SERVER applied, and the
@@ -567,16 +568,16 @@ export default function SiteVisitReportPage() {
 
   // Dashboard summary
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [dashDate, setDashDate] = useState(todayStr());
+  const [dashDate, setDashDate] = usePageState('siteVisitReport.dashDate', todayStr());
 
   // Filters
-  const [showFilter, setShowFilter] = useState(false);
-  const [filters, setFilters] = useState({
+  const [showFilter, setShowFilter] = usePageState('siteVisitReport.showFilter', false);
+  const [filters, setFilters] = usePageState('siteVisitReport.filters', {
     from: todayStr(), to: todayStr(),
     employeeId: '', agencyId: '', status: '', province: '', agencyLevel: '', agencyType: '', closerId: '',
     workflowTemplate: '',
   });
-  const [appliedFilters, setAppliedFilters] = useState({ ...filters });
+  const [appliedFilters, setAppliedFilters] = usePageState('siteVisitReport.applied', { ...filters });
 
   // Report list
   const [rows, setRows] = useState<ReportRow[]>([]);
@@ -588,7 +589,7 @@ export default function SiteVisitReportPage() {
   const { query, setQuery, filter, active: searching } = useTextFilter<ReportRow>(
     (r) => [r.agency.code, r.agency.name, r.agency.zone, r.agency.province, r.employee.name,
       r.employee.code, r.closer?.name, r.status, r.actionType, planTypeLabel(r),
-      r.report?.visitType, r.report?.summary, r.note, r.callNote, r.outcome],
+      r.report?.visitType, r.report?.summary, r.note, r.callNote, r.outcome], '', 'siteVisitReport.q',
   );
   const shown = filter(rows);
   const pg = usePagination(shown, 'site-visit-report');

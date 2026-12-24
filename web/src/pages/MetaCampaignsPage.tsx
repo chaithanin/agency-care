@@ -7,6 +7,7 @@ import {
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate, formatDateTime } from '../utils/format';
 
 /**
@@ -125,10 +126,10 @@ function CampaignDrawer({ metaId, days, onClose }: { metaId: string | null; days
 }
 
 export default function MetaCampaignsPage() {
-  const [days, setDays] = useState(30);
-  const [account, setAccount] = useState('');
-  const [status, setStatus] = useState<'all' | Group>('active');
-  const [q, setQ] = useState('');
+  const [days, setDays] = usePageState('metaCampaigns.days', 30, { url: 'days' });
+  const [account, setAccount] = usePageState('metaCampaigns.account', '', { url: 'account' });
+  const [status, setStatus] = usePageState<'all' | Group>('metaCampaigns.status', 'active', { url: 'status' });
+  const [q, setQ] = usePageState('metaCampaigns.q', '', { url: 'q' });
   const [data, setData] = useState<ListResult | null>(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<string | null>(null);

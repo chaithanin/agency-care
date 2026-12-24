@@ -23,6 +23,7 @@ import {
 } from '../components/omnichannel/types';
 import { motionProps } from '../components/ui/chartMotion';
 import DrillDown from '../components/DrillDown';
+import { usePageState } from '../hooks/usePageState';
 
 /**
  * Which direction is good news, per headline figure.
@@ -46,8 +47,8 @@ export default function OmnichannelOverviewPage() {
   const [data, setData] = useState<OmniData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [preset, setPreset] = useState('30');
-  const [channel, setChannel] = useState('');
+  const [preset, setPreset] = usePageState('omni.preset', '30');
+  const [channel, setChannel] = usePageState('omni.channel', '');
   const [elapsed, setElapsed] = useState<number | null>(null);
   /**
    * One day picked off a chart (owner, 2026-10-06 — "make the figures clickable").
@@ -57,7 +58,7 @@ export default function OmnichannelOverviewPage() {
    * one request fills every box, so after a drill the whole screen is about that day or that
    * channel and cannot contradict the figure that was clicked.
    */
-  const [day, setDay] = useState<string | null>(null);
+  const [day, setDay] = usePageState<string | null>('omni.day', null);
   /**
    * Compare against an earlier period (owner, 2026-10-06 — month-over-month / year-over-year).
    *
@@ -66,7 +67,7 @@ export default function OmnichannelOverviewPage() {
    * sits beside. `comparedRange` decides which earlier period that is — a whole calendar month
    * compares to the previous calendar month, a rolling window to the window before it.
    */
-  const [compare, setCompare] = useState<CompareMode | ''>('');
+  const [compare, setCompare] = usePageState<CompareMode | ''>('omni.compare', '');
   const [prev, setPrev] = useState<OmniData | null>(null);
 
   // Global filter — one request drives every box, so they can never disagree

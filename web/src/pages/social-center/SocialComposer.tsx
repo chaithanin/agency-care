@@ -11,6 +11,7 @@ import { toast } from '../../components/toast';
 import AuthImg from '../../components/AuthImg';
 import MarketingApprovalPanel, { ChainView, PlanChip } from '../../components/MarketingApprovalPanel';
 import { formatDateTime } from '../../utils/format';
+import { useBackTo } from '../../hooks/useBackTo';
 import type { Account } from './SocialAccountsTab';
 
 /**
@@ -31,6 +32,7 @@ const LIMIT = { facebook: 63206, instagram: 2200 } as const;
 
 export default function SocialComposer({ id }: { id: string }) {
   const nav = useNavigate();
+  const backToPosts = useBackTo('/social-center/posts');
   const [post, setPost] = useState<Post | null>(null);
   const [draft, setDraft] = useState<Post | null>(null);
   const [error, setError] = useState('');
@@ -112,7 +114,7 @@ export default function SocialComposer({ id }: { id: string }) {
           <Typography variant="caption" color="text.secondary">v{post.version} · by {post.createdBy} · changed {formatDateTime(post.updatedAt)}</Typography>
         </Box>
         <Stack direction="row" gap={1} flexWrap="wrap">
-          <Button onClick={() => nav('/social-center/posts')}>All posts</Button>
+          <Button onClick={backToPosts}>All posts</Button>
           <Button disabled={busy} onClick={() => post_('duplicate', 'Duplicated', (d) => nav(`/social-center/posts/${d.id}`))}>Duplicate</Button>
           <Button disabled={busy} onClick={() => setTplName(post.title ?? '')}>Save as template</Button>
           {editable && <Button variant="contained" disabled={busy || !dirty} onClick={save}>Save</Button>}

@@ -21,6 +21,7 @@ import LoadError from '../LoadError';
 import ReasonDialog from '../ReasonDialog';
 import { TableSkeleton } from '../Skeletons';
 import { usePagination } from '../../hooks/usePagination';
+import { usePageState } from '../../hooks/usePageState';
 import TablePager from '../TablePager';
 
 const fmt = (s?: string | null) => formatDate(s);
@@ -28,19 +29,27 @@ const fmt = (s?: string | null) => formatDate(s);
 const contactStatusColor = (s: string) => (s === 'blocked' ? 'error' : statusColor(s));
 
 /** Contacts tab of the LINE Broadcast Center — every follower, with all of their roles. */
-export default function LineContactsTab({ initialType }: { initialType?: string }) {
+export default function LineContactsTab({ initialType, drillAt = 0 }: { initialType?: string; drillAt?: number }) {
   const [rows, setRows] = useState<LineContactRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [type, setType] = useState(initialType ?? '');
-  const [status, setStatus] = useState('');
-  const [agencyId, setAgencyId] = useState('');
+  const [search, setSearch] = usePageState('lineContacts.q', '');
+  const [type, setType] = usePageState('lineContacts.type', initialType ?? '');
+  const [status, setStatus] = usePageState('lineContacts.status', '');
+  const [agencyId, setAgencyId] = usePageState('lineContacts.agency', '');
   const [sel, setSel] = useState<string[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [agencies, setAgencies] = useState<{ id: string; name: string }[]>([]);
 
-  useEffect(() => { if (initialType !== undefined) setType(initialType); }, [initialType]);
+  // A drill from the overview's counters picks the type. The tab also comes back with a type of its
+  // own (Back, or its tab again: usePageState), so only a drill not yet applied here replaces it —
+  // each drill is told apart by when it was made, so the same counter twice applies twice.
+  const [drilled, setDrilled] = usePageState<number>('lineContacts.drilledAt', 0);
+  useEffect(() => {
+    if (!drillAt || drillAt === drilled) return;
+    setDrilled(drillAt);
+    setType(initialType ?? '');
+  }, [drillAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     api.get('/agencies?q=&limit=500')
       .then((r) => setAgencies(Array.isArray(r.data) ? r.data : (r.data?.items ?? [])))

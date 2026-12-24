@@ -25,6 +25,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { TableSkeleton } from '../components/Skeletons';
+import { usePageState } from '../hooks/usePageState';
 import { exportCsv } from '../utils/csvExport';
 import { businessMonth, businessToday } from '../utils/today';
 import DrillDown from '../components/DrillDown';
@@ -79,10 +80,10 @@ function Tile({ icon, label, children, to }: { icon: React.ReactNode; label: str
 }
 
 export default function AssessmentDashboardPage() {
-  const [from, setFrom] = useState(firstOfMonth());
-  const [to, setTo] = useState(today());
-  const [subjectType, setSubjectType] = useState('');
-  const [category, setCategory] = useState('');
+  const [from, setFrom] = usePageState('assessments.from', firstOfMonth());
+  const [to, setTo] = usePageState('assessments.to', today());
+  const [subjectType, setSubjectType] = usePageState('assessments.type', '', { url: 'type' });
+  const [category, setCategory] = usePageState('assessments.category', '', { url: 'category' });
   const [data, setData] = useState<Dashboard | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(false);

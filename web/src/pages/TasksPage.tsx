@@ -32,6 +32,7 @@ import { confirmAction } from '../components/confirm';
 import Attachments from '../components/Attachments';
 import StaffName from '../components/StaffName';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
@@ -170,7 +171,8 @@ export default function TasksPage() {
   // ?status=overdue in the link opens this page already filtered (owner, 2026-10-02 — the overdue
   // figure on the Notification Center was a number you could not follow).
   const [sp, setSp] = useSearchParams();
-  const [filterStatus, setFilterStatus] = useState(() => sp.get('status') ?? '');
+  // Not written back into the address: the link's ?status= is taken off it below, once it is read.
+  const [filterStatus, setFilterStatus] = usePageState('tasks.status', () => sp.get('status') ?? '');
   // The tab is in the address (?tab=), so a link, a refresh and Back land on the same one. A link
   // that filters the list (?status=) means the Tasks tab; otherwise the day comes first.
   const tabFromUrl = (): TabKey => {
@@ -206,17 +208,17 @@ export default function TasksPage() {
     prevTab.current = tab;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
-  const [filterEmployee, setFilterEmployee] = useState('');
-  const [filterTag, setFilterTag] = useState('');
-  const [filterCustomer, setFilterCustomer] = useState('');
-  const [filterFrom, setFilterFrom] = useState('');
-  const [filterTo, setFilterTo] = useState('');
-  const [filterAgency, setFilterAgency] = useState('');
+  const [filterEmployee, setFilterEmployee] = usePageState('tasks.seller', '', { url: 'seller' });
+  const [filterTag, setFilterTag] = usePageState('tasks.type', '', { url: 'type' });
+  const [filterCustomer, setFilterCustomer] = usePageState('tasks.customer', '');
+  const [filterFrom, setFilterFrom] = usePageState('tasks.from', '');
+  const [filterTo, setFilterTo] = usePageState('tasks.to', '');
+  const [filterAgency, setFilterAgency] = usePageState('tasks.agency', '');
   // One category of work, and words anywhere on the task (owner, 2026-12-15)
-  const [filterCategory, setFilterCategory] = useState('');
-  const [filterWords, setFilterWords] = useState('');
+  const [filterCategory, setFilterCategory] = usePageState('tasks.category', '', { url: 'category' });
+  const [filterWords, setFilterWords] = usePageState('tasks.q', '', { url: 'q' });
   // Agency requests only (owner, 2026-12-08). One without a due date is at the end of a long list.
-  const [filterRequests, setFilterRequests] = useState(false);
+  const [filterRequests, setFilterRequests] = usePageState('tasks.requests', false);
 
   // ─── Create dialog ────────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = useState(false);

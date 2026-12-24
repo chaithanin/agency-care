@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import { usePageState } from '../hooks/usePageState';
 import { toast } from '../components/toast';
 import Attachments from '../components/Attachments';
 
@@ -33,8 +34,8 @@ const formOf = (c: Creative, asVersion = false): Form => ({
 });
 
 export default function CreativeLibraryPage() {
-  const [kind, setKind] = useState('all');
-  const [search, setSearch] = useState('');
+  const [kind, setKind] = usePageState('creatives.kind', 'all', { url: 'kind' });
+  const [search, setSearch] = usePageState('creatives.q', '', { url: 'q' });
   const [data, setData] = useState<{ aiEnabled: boolean; creatives: Creative[] } | null>(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState<Form | null>(null);

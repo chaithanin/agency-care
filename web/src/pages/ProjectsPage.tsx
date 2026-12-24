@@ -19,6 +19,7 @@ import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { usePageState } from '../hooks/usePageState';
 
 interface Project {
   id: string; name: string; nameTh?: string; location?: string; developer?: string; status: string;
@@ -34,7 +35,7 @@ export default function ProjectsPage() {
   const isMobile = useMediaQuery('(max-width:600px)');
   const [rows, setRows] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = usePageState('projects.q', '', { url: 'q' });
   const [form, setForm] = useState<Partial<Project> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [formErr, setFormErr] = useState('');

@@ -13,6 +13,7 @@ import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { formatDateTime, formatMoney } from '../utils/format';
 
 interface Expense {
@@ -45,8 +46,8 @@ const statusColor = (s: string): 'success' | 'warning' | 'error' | 'default' => 
 export default function VenioExpensePage() {
   const isMobile = useMediaQuery('(max-width:600px)');
   const now = new Date();
-  const [from, setFrom] = useState(`${now.getFullYear()}-01-01`);
-  const [to, setTo] = useState(`${now.getFullYear()}-12-31`);
+  const [from, setFrom] = usePageState('venioExpense.from', `${now.getFullYear()}-01-01`);
+  const [to, setTo] = usePageState('venioExpense.to', `${now.getFullYear()}-12-31`);
   const [rows, setRows] = useState<Expense[]>([]);
   const [scopeReady, setScopeReady] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
@@ -71,7 +72,7 @@ export default function VenioExpensePage() {
   // a header saying "Items (180) Total 2.4M" above four visible rows would describe a different
   // list from the one on screen.
   const { query, setQuery, filter, active: searching } = useTextFilter<Expense>(
-    (r) => [r.no, r.name, r.position, r.subject, r.description, r.status],
+    (r) => [r.no, r.name, r.position, r.subject, r.description, r.status], '', 'venioExpense.q',
   );
   const shown = filter(rows);
   const total = shown.reduce((s, r) => s + (r.total || 0), 0);

@@ -12,6 +12,7 @@ import {
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
+import { usePageState } from '../hooks/usePageState';
 
 const AI_MODULES = [
   { key: 'assignment', label: 'AI Assignment', icon: <Psychology />, desc: 'Automatically assign staff to Agency by level', color: '#4F46E5', route: '/auto-assign' },
@@ -31,7 +32,7 @@ interface LiveData {
 
 export default function AiCenterPage() {
   const navigate = useNavigate();
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('aiCenter.tab', 0);
   const [liveData, setLiveData] = useState<LiveData>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');

@@ -8,6 +8,7 @@ import LoadError from '../../components/LoadError';
 import { toast } from '../../components/toast';
 import { PlanChip } from '../../components/MarketingApprovalPanel';
 import { formatDateTime } from '../../utils/format';
+import { usePageState } from '../../hooks/usePageState';
 import SocialComposer from './SocialComposer';
 
 /**
@@ -24,8 +25,8 @@ const STATES = [['all', 'All'], ['draft', 'Draft'], ['pending', 'Waiting'], ['ap
 export default function SocialPostsTab() {
   const { id } = useParams();
   const nav = useNavigate();
-  const [state, setState] = useState('all');
-  const [search, setSearch] = useState('');
+  const [state, setState] = usePageState('socialPosts.state', 'all');
+  const [search, setSearch] = usePageState('socialPosts.q', '');
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState('');
   const [tplMenu, setTplMenu] = useState<HTMLElement | null>(null);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useRegisterExport } from '../context/ExportContext';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -56,15 +57,15 @@ export default function DocsPage() {
   const navigate = useNavigate();
   useAuth();
 
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('docs.tab', 0);
   const [items, setItems] = useState<DocItem[]>([]);
   const [total, setTotal] = useState(0);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterYear, setFilterYear] = useState(new Date().getFullYear().toString());
+  const [search, setSearch] = usePageState('docs.q', '', { url: 'q' });
+  const [filterStatus, setFilterStatus] = usePageState('docs.status', '', { url: 'status' });
+  const [filterYear, setFilterYear] = usePageState('docs.year', () => new Date().getFullYear().toString(), { url: 'year' });
 
   const docType = DOC_TYPES[tab].key;
 

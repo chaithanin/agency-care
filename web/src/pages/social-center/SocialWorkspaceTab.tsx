@@ -11,6 +11,7 @@ import { can } from '../../auth/roleAccess';
 import { saveAuthedFile } from '../../utils/download';
 import { exportCsv } from '../../utils/csvExport';
 import { formatDateTime } from '../../utils/format';
+import { usePageState } from '../../hooks/usePageState';
 import GuidedTaskDrawer, { STATUS_COLOR } from './GuidedTaskDrawer';
 import StaffName from '../../components/StaffName';
 import type { Account } from './SocialAccountsTab';
@@ -32,11 +33,11 @@ const STATUSES = [['', 'All'], ['open', 'Pending'], ['ready', 'Ready for manual 
 export default function SocialWorkspaceTab() {
   const { user } = useAuth();
   const manager = can(user, ['admin', 'super_admin', 'manager']);
-  const [view, setView] = useState<'batches' | 'mine'>(manager ? 'batches' : 'mine');
+  const [view, setView] = usePageState<'batches' | 'mine'>('socialWorkspace.view', manager ? 'batches' : 'mine');
   const [batches, setBatches] = useState<Batch[] | null>(null);
-  const [current, setCurrent] = useState<string | null>(null);
+  const [current, setCurrent] = usePageState<string | null>('socialWorkspace.batch', null);
   const [tasks, setTasks] = useState<(Counts & { tasks: Task[] }) | null>(null);
-  const [f, setF] = useState({ status: '', platform: '' });
+  const [f, setF] = usePageState('socialWorkspace.filters', { status: '', platform: '' });
   const [error, setError] = useState('');
   const [openTask, setOpenTask] = useState<string | null>(null);
   const [prep, setPrep] = useState<{ postId: string; accounts: Account[]; groupIds: string[]; intendedAt: string; assigneeId: string } | null>(null);

@@ -12,6 +12,7 @@ import { TableSkeletonBlock } from '../components/Skeletons';
 import StaffName from '../components/StaffName';
 import { formatDate, formatDateTime, formatMoney } from '../utils/format';
 import { businessToday, monthRange, shiftYmd } from '../utils/today';
+import { usePageState } from '../hooks/usePageState';
 
 /**
  * Mango Commission (owner, 2026-12-05: "in all agency need to show the commission amount, connected
@@ -77,10 +78,10 @@ export default function MangoCommissionPage() {
   const [showSkipped, setShowSkipped] = useState(false);
 
   const today = businessToday();
-  const [range, setRange] = useState(() => monthRange(today));
+  const [range, setRange] = usePageState('mangoComm.range', () => monthRange(today));
   const [daily, setDaily] = useState<Daily | null>(null);
   const [dailyError, setDailyError] = useState('');
-  const [openDay, setOpenDay] = useState<string | null>(null);
+  const [openDay, setOpenDay] = usePageState<string | null>('mangoComm.openDay', null);
   const [imports, setImports] = useState<ImportRow[] | null>(null);
   const [removing, setRemoving] = useState<ImportRow | null>(null);
 

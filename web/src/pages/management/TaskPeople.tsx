@@ -1,5 +1,5 @@
-import { useState } from 'react';
 import { Box, Button, ButtonBase, Paper, Stack, Typography } from '@mui/material';
+import { usePageState } from '../../hooks/usePageState';
 import { LATE_TEXT } from './mgmt';
 import { personColor } from './personColor';
 import { Face } from './TaskCard';
@@ -16,7 +16,7 @@ const FEW = 12;
 export default function TaskPeople({ people, picked, onPick }: {
   people: BoardPerson[]; picked: string[]; onPick: (ids: string[]) => void;
 }) {
-  const [all, setAll] = useState(false);
+  const [all, setAll] = usePageState('taskPeople.all', false);
   if (!people.length) return null;
   // somebody picked stays in sight, so they can be taken off again
   const shown = all ? people : people.filter((p, i) => i < FEW || picked.includes(p.id));

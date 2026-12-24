@@ -31,6 +31,8 @@ import { phoneCards } from '../utils/phoneCards';
 import { businessDaysAgo, businessToday } from '../utils/today';
 import HoldFollowUpDialog, { DEADLINE_COLOR, deadlineText, type HoldDealInfo, type HoldSummary } from '../components/holding/HoldFollowUpDialog';
 import CountUp from '../components/ui/CountUp';
+import { usePageState } from '../hooks/usePageState';
+import { useOnChange } from '../hooks/useOnChange';
 
 /** How the counting numbers on this page read. They take the raw value, not a formatted string. */
 const int = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -190,12 +192,12 @@ function MadeChips({ all, made, madeOnly, onChange }: { all: number; made: numbe
 
 export default function DashboardPage() {
   // ── Master date-range (single source of truth) + Team/Seller filters ──
-  const [from, setFrom] = useState(todayStr());
-  const [to, setTo] = useState(todayStr());
-  const [team, setTeam] = useState('');
-  const [seller, setSeller] = useState('');
+  const [from, setFrom] = usePageState('dashboard.from', todayStr());
+  const [to, setTo] = usePageState('dashboard.to', todayStr());
+  const [team, setTeam] = usePageState('dashboard.team', '', { url: 'team' });
+  const [seller, setSeller] = usePageState('dashboard.seller', '', { url: 'seller' });
   const [opts, setOpts] = useState<FilterOpts>({ teams: [], sellers: [] });
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = usePageState('dashboard.q', '', { url: 'q' });
 
   const [ov, setOv] = useState<Overview | null>(null);
   const [dpc, setDpc] = useState<{ totalUsers: number; meetingTarget: number; belowTarget: number; target: number; rows: ComplianceRow[] } | null>(null);
@@ -230,8 +232,9 @@ export default function DashboardPage() {
 
   // seller options cascade from the selected team
   const sellerOpts = useMemo(() => opts.sellers.filter((s) => !team || s.teamId === team), [opts.sellers, team]);
-  // reset seller if it falls outside the chosen team
-  useEffect(() => { if (seller && !sellerOpts.some((s) => s.id === seller)) setSeller(''); }, [team]); // eslint-disable-line
+  // reset seller if it falls outside the chosen team — when the team is changed, not as the page
+  // appears with the seller it came Back with (the options are not in yet then)
+  useOnChange(() => { if (seller && !sellerOpts.some((s) => s.id === seller)) setSeller(''); }, [team]);
 
   useEffect(() => {
     setLoading(true);

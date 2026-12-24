@@ -16,6 +16,8 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import { usePref } from '../hooks/usePref';
+import { usePageState } from '../hooks/usePageState';
+import { useOnChange } from '../hooks/useOnChange';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { statusColor } from '../utils/status';
@@ -55,7 +57,7 @@ export default function CallsPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = usePageState<string | null>('calls.expanded', null);
   const [logOpen, setLogOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [msg, setMsg] = useState('');
@@ -70,19 +72,19 @@ export default function CallsPage() {
   }, []);
 
   // filters — from/to are server-side (bound the dataset); the rest filter the loaded set live
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [fDir, setFDir] = useState('');
-  const [fStatus, setFStatus] = useState('');
-  const [fPerson, setFPerson] = useState(''); // device or employee name
-  const [q, setQ] = useState(''); // number / contact / matched name
-  const [aiOnly, setAiOnly] = useState(false); // set by the "With AI summary" figure
+  const [from, setFrom] = usePageState('calls.from', '');
+  const [to, setTo] = usePageState('calls.to', '');
+  const [fDir, setFDir] = usePageState('calls.direction', '', { url: 'direction' });
+  const [fStatus, setFStatus] = usePageState('calls.status', '', { url: 'status' });
+  const [fPerson, setFPerson] = usePageState('calls.person', '', { url: 'person' }); // device or employee name
+  const [q, setQ] = usePageState('calls.q', '', { url: 'q' }); // number / contact / matched name
+  const [aiOnly, setAiOnly] = usePageState('calls.aiOnly', false); // set by the "With AI summary" figure
 
   // The period the statistics (and so the whole page) show: day / week / month / year / all
   // (owner, 2026-11-19). It writes From / To; typing a date by hand makes it 'custom'.
   const today = businessToday();
-  const [periodKind, setPeriodKind] = useState<PeriodKind | 'custom'>('all');
-  const [anchor, setAnchor] = useState(today);
+  const [periodKind, setPeriodKind] = usePageState<PeriodKind | 'custom'>('calls.period', 'all');
+  const [anchor, setAnchor] = usePageState('calls.anchor', today);
   const applyPeriod = (kind: PeriodKind, at: string) => {
     const r = periodRange(kind, at);
     setPeriodKind(kind); setAnchor(at); setFrom(r.from); setTo(r.to);
@@ -97,7 +99,7 @@ export default function CallsPage() {
   const [groups, setGroups] = useState<CallGroup[]>([]);
   const [statsLoading, setStatsLoading] = useState(true);
   const [statsErr, setStatsErr] = useState('');
-  const [personSort, setPersonSort] = useState<PersonSort>('calls');
+  const [personSort, setPersonSort] = usePageState<PersonSort>('calls.personSort', 'calls');
   const statsRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
   const loadStats = useCallback(() => {
@@ -111,7 +113,7 @@ export default function CallsPage() {
       .finally(() => setStatsLoading(false));
   }, [from, to]);
   useEffect(() => { loadStats(); }, [loadStats]);
-  const [page, setPage] = useState(0);
+  const [page, setPage] = usePageState('calls.page', 0);
   const [rowsPerPage, setRowsPerPage] = usePref('calls.pageSize', 100); // #16 persists across sessions
 
   const load = useCallback(() => {
@@ -173,8 +175,11 @@ export default function CallsPage() {
     return true;
   }), [calls, fDir, fStatus, fPerson, q, aiOnly]);
 
-  // reset to first page whenever the result set changes
-  useEffect(() => { setPage(0); }, [fDir, fStatus, fPerson, q, from, to, calls, aiOnly]);
+  // reset to first page whenever a filter changes — not on arrival with the ones it came Back with
+  useOnChange(() => setPage(0), [fDir, fStatus, fPerson, q, from, to, aiOnly]);
+  // a list that shrank under the page (new calls loaded): its last page, once it has rows at all
+  const lastPage = Math.max(0, Math.ceil(filtered.length / rowsPerPage) - 1);
+  useEffect(() => { if (filtered.length > 0 && page > lastPage) setPage(lastPage); }, [filtered.length, page, lastPage, setPage]);
   const paged = useMemo(() => filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage), [filtered, page, rowsPerPage]);
 
   const syncSure = async () => {
@@ -472,7 +477,7 @@ export default function CallsPage() {
           <TablePagination
             component="div"
             count={filtered.length}
-            page={page}
+            page={Math.min(page, lastPage)}
             onPageChange={(_, p) => setPage(p)}
             rowsPerPage={rowsPerPage}
             onRowsPerPageChange={(e) => { setRowsPerPage(parseInt(e.target.value, 10)); setPage(0); }}

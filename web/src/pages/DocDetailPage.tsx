@@ -17,6 +17,7 @@ import { statusColor, type ChipColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useBackTo } from '../hooks/useBackTo';
 import Attachments from '../components/Attachments';
 import StaffName from '../components/StaffName';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
@@ -91,6 +92,7 @@ const AUDIT_LABELS: Record<string,string> = {
 export default function DocDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const backToDocs = useBackTo('/docs');
   const { user } = useAuth();
   const isAdmin = can(user, ADMIN_ROLES);
   const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
@@ -196,7 +198,7 @@ export default function DocDetailPage() {
       {/* Header */}
       <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={3}>
         <Box display="flex" alignItems="center" gap={1}>
-          <Tooltip title="Back to Signed Forms"><IconButton aria-label="Back to Signed Forms" onClick={() => navigate('/docs')}><ArrowBack /></IconButton></Tooltip>
+          <Tooltip title="Back to Signed Forms"><IconButton aria-label="Back to Signed Forms" onClick={backToDocs}><ArrowBack /></IconButton></Tooltip>
           <Box>
             <PageBreadcrumbs items={[{ label: 'Signed Forms', to: '/docs' }, { label: doc.docNumber ?? doc.id.slice(0, 12) }]} />
             <Typography variant="h5" fontWeight={700}>{doc.docNumber ?? doc.id.slice(0, 12)}</Typography>

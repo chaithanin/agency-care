@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, Box, Chip, CircularProgress, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { api, errMsg } from '../../api/client';
 import LoadError from '../../components/LoadError';
+import { usePageState } from '../../hooks/usePageState';
 import { formatDateTime } from '../../utils/format';
 import GuidedTaskDrawer, { STATUS_COLOR } from './GuidedTaskDrawer';
 
@@ -16,7 +17,7 @@ interface Row {
 }
 
 export default function SocialHistoryTab() {
-  const [f, setF] = useState({ platform: '', from: '', to: '' });
+  const [f, setF] = usePageState('socialHistory.f', { platform: '', from: '', to: '' });
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<string | null>(null);

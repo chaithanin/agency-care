@@ -48,6 +48,7 @@ import { featureOn, useAuth } from '../auth/AuthContext';
 import { ONLINE_FEED_FILTER, feedTypeOf, onlineSourceChoices } from '../utils/onlineFeed';
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 import { ChannelChip } from '../components/ActivityChannel';
+import { usePageState } from '../hooks/usePageState';
 
 function relTime(d?: string) {
   if (!d) return '';
@@ -181,23 +182,23 @@ export default function HomePage() {
   const [perf, setPerf] = useState<any>(null);
   const [overdue, setOverdue] = useState<any[]>([]);
   const [feed, setFeed] = useState<any[]>([]);
-  const [feedFilter, setFeedFilter] = useState('All');
+  const [feedFilter, setFeedFilter] = usePageState('home.feedType', 'All', { url: 'type' });
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedError, setFeedError] = useState('');
   const [feedReload, setFeedReload] = useState(0);
-  const [feedView, setFeedView] = useState<'list' | 'calendar'>('list');
-  const [feedSearch, setFeedSearch] = useState('');
+  const [feedView, setFeedView] = usePageState<'list' | 'calendar'>('home.feedView', 'list');
+  const [feedSearch, setFeedSearch] = usePageState('home.feedQ', '', { url: 'q' });
   // One person's activity, filtered on the server so a quiet person still gets a full feed
-  const [feedPerson, setFeedPerson] = useState<{ id: string; name: string } | null>(null);
+  const [feedPerson, setFeedPerson] = usePageState<{ id: string; name: string } | null>('home.feedPerson', null);
   // "Online leads": one of its five sources, '' = all of them
-  const [feedSource, setFeedSource] = useState('');
+  const [feedSource, setFeedSource] = usePageState('home.feedSource', '');
   const onlineView = feedFilter === ONLINE_FEED_FILTER;
   // respond.io is a managers' feature, and hidden from everybody while it is switched off
   const sourceChoices = onlineSourceChoices(can(user, ADMIN_ROLES) && featureOn(user, 'respondIo'));
   const [staff, setStaff] = useState<{ id: string; name: string }[]>([]);
-  const [feedFrom, setFeedFrom] = useState('');
-  const [feedTo, setFeedTo] = useState('');
-  const [lbMetric, setLbMetric] = useState('activity');
+  const [feedFrom, setFeedFrom] = usePageState('home.feedFrom', '');
+  const [feedTo, setFeedTo] = usePageState('home.feedTo', '');
+  const [lbMetric, setLbMetric] = usePageState('home.lbMetric', 'activity');
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
   const [pending, setPending] = useState<any[]>([]);
   const [news, setNews] = useState<any[]>([]);

@@ -24,6 +24,7 @@ import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import { toast } from '../components/toast';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
@@ -116,7 +117,7 @@ export default function LeavePage() {
   }
 
   const [rows, setRows] = useState<LeaveRequest[]>([]);
-  const [tab, setTab] = useState<'all' | 'pending' | 'approved' | 'schedule' | 'history'>('all');
+  const [tab, setTab] = usePageState<'all' | 'pending' | 'approved' | 'schedule' | 'history'>('leave.tab', 'all');
   const [openAdd, setOpenAdd] = useState(false);
   const [rejectId, setRejectId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
@@ -139,11 +140,11 @@ export default function LeavePage() {
 
   // Schedule & History state
   const [historyRows, setHistoryRows] = useState<HistoryRecord[]>([]);
-  const [scheduleMonth, setScheduleMonth] = useState(new Date().toISOString().slice(0, 7));
-  const [filterSeller, setFilterSeller] = useState('');
-  const [filterDateFrom, setFilterDateFrom] = useState('');
-  const [filterDateTo, setFilterDateTo] = useState('');
-  const [filterLeaveType, setFilterLeaveType] = useState('');
+  const [scheduleMonth, setScheduleMonth] = usePageState('leave.month', () => new Date().toISOString().slice(0, 7));
+  const [filterSeller, setFilterSeller] = usePageState('leave.seller', '');
+  const [filterDateFrom, setFilterDateFrom] = usePageState('leave.from', '');
+  const [filterDateTo, setFilterDateTo] = usePageState('leave.to', '');
+  const [filterLeaveType, setFilterLeaveType] = usePageState('leave.type', '');
   const [sellers, setSellers] = useState<Array<{ id: string; name: string; code: string }>>([]);
   const [summaryStats, setSummaryStats] = useState({
     totalOffDays: 0,
@@ -254,7 +255,7 @@ export default function LeavePage() {
   // The tabs narrow by status; this narrows by text, after the tab and before paging.
   const { query, setQuery, filter, active: searching } = useTextFilter<LeaveRequest>(
     (r) => [r.employee?.name, r.employee?.code, r.employee?.position, r.leaveType, r.reason,
-      r.status, r.approvedBy?.name],
+      r.status, r.approvedBy?.name], '', 'leave.q',
   );
   // `?request=<id>`: one leave, opened from its Management task (leave-task-link.rules.ts)
   const [params, setParams] = useSearchParams();

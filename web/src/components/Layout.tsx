@@ -76,6 +76,7 @@ import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import PushBanner from './PushBanner';
 import TopScrollbars from './TopScrollbars';
+import NavigationMemory from './NavigationMemory';
 import { PageColumnsButton, TableColumns } from './table/ColumnTable';
 import NotificationToaster from './NotificationToaster';
 import FollowUpRing from './FollowUpRing';
@@ -1059,6 +1060,8 @@ export default function Layout({ children }: { children: ReactNode }) {
               2026-10-27). Mounted once here rather than on 105 pages — see topScroll.ts. It renders
               nothing; if no table overflows, nothing changes anywhere. */}
           <TopScrollbars />
+          {/* Each step of the history keeps its scroll position for Back and Forward (2026-12-24). */}
+          <NavigationMemory />
           {/* The page itself is the `main` landmark (2026-11-30); the skip link above focuses it. */}
           <Box component="main" id="main-content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1, outline: 'none' }}><PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary></Box>
         </Box>

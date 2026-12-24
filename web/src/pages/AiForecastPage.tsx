@@ -18,6 +18,7 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
+import { usePageState } from '../hooks/usePageState';
 
 interface GrowthItem {
   id: string; name: string; code: string;
@@ -163,7 +164,7 @@ function KpiRow({ item }: { item: KpiItem }) {
 }
 
 export default function AiForecastPage() {
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('aiForecast.tab', 0);
   const [dashboard, setDashboard] = useState<ForecastDashboard | null>(null);
   const [kpiItems, setKpiItems] = useState<KpiItem[]>([]);
   const [workload, setWorkload] = useState<WorkloadResult | null>(null);
@@ -176,9 +177,9 @@ export default function AiForecastPage() {
   const [scenarioLoading, setScenarioLoading] = useState(false);
   const [scenarioError, setScenarioError] = useState('');
   // Filter states for KPI tab
-  const [searchText, setSearchText] = useState('');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  const [searchText, setSearchText] = usePageState('aiForecast.q', '');
+  const [startDate, setStartDate] = usePageState('aiForecast.from', '');
+  const [endDate, setEndDate] = usePageState('aiForecast.to', '');
 
   const load = useCallback(async () => {
     setLoading(true);

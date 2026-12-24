@@ -7,6 +7,7 @@ import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
 import { api, errMsg } from '../../api/client';
 import LoadError from '../../components/LoadError';
 import { CardSkeleton } from '../../components/Skeletons';
+import { usePageState } from '../../hooks/usePageState';
 import { businessDaysAgo, businessToday } from '../../utils/today';
 import SourcesPanel from './SourcesPanel';
 import TeamSection from './TeamSection';
@@ -76,7 +77,7 @@ function Wide({ title, children }: { title: string; children: ReactNode }) {
 const byCount = (p: Part) => Object.keys(p.byOrigin).sort((a, b) => p.byOrigin[b].leads - p.byOrigin[a].leads);
 
 export default function OnlineDashboardPage() {
-  const [days, setDays] = useState(30);
+  const [days, setDays] = usePageState('onlineDash.days', 30);
   const [s, setS] = useState<Summary | null>(null);
   const [error, setError] = useState('');
   // Bangkok days, from the shared helpers (a hand-rolled +7 hours is what the date sweep forbids)

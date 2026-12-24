@@ -24,6 +24,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import { useAuth } from '../auth/AuthContext';
 
@@ -104,8 +105,8 @@ const EMPTY_ITEMS: OverviewItem[] = [];
 function StockTab() {
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [q, setQ] = useState('');
-  const [locationId, setLocationId] = useState('');
+  const [q, setQ] = usePageState('invStock.q', '');
+  const [locationId, setLocationId] = usePageState('invStock.location', '');
   const [detail, setDetail] = useState<OverviewItem | null>(null);
   const [txnFor, setTxnFor] = useState<OverviewItem | null>(null);
   const [xferFor, setXferFor] = useState<OverviewItem | null>(null);
@@ -294,7 +295,7 @@ function TransferDialog({ item, locations, onClose, onDone }: { item: OverviewIt
 function MovementsTab() {
   const [rows, setRows] = useState<StockTxnRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [type, setType] = useState('');
+  const [type, setType] = usePageState('invMovements.type', '');
   const [loadError, setLoadError] = useState('');
   const load = useCallback(() => {
     setLoading(true); setLoadError('');

@@ -14,6 +14,7 @@ import { ListSkeleton } from '../../components/Skeletons';
 import { toast } from '../../components/toast';
 import MeetingFormDialog, { type MeetingFormValue, useEmployeeOptions } from './MeetingFormDialog';
 import { uploadPending } from '../../components/PendingAttachments';
+import { usePageState } from '../../hooks/usePageState';
 
 /**
  * Meetings (owner, 2026-11-30): the morning meeting, the weekly meeting and any other - agenda,
@@ -37,7 +38,7 @@ export default function MeetingsPage() {
   const { user } = useAuth();
   const canManage = canManageRecords(user);
   const nav = useNavigate();
-  const [type, setType] = useState('');
+  const [type, setType] = usePageState('meetings.type', '', { url: 'type' });
   const { search, on } = useMgmtSearch(); // the box and the dates above the page
   const { q, from, to } = search;
   const [data, setData] = useState<ListResult | null>(null);

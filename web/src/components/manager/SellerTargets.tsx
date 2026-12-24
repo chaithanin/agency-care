@@ -143,7 +143,7 @@ export function SellersTable({ sellers, period, range, month, asOf, today, hasTe
   const phone = useMediaQuery(useTheme().breakpoints.down('md'));
   const [team, setTeam] = useState('');
   const fields = useCallback((s: SellerRow) => [s.name, s.code, s.position, s.team], []);
-  const search = useTextFilter<SellerRow>(fields);
+  const search = useTextFilter<SellerRow>(fields, '', 'managerReport.sellersQ');
   const teams = [...new Map(sellers.filter((s) => s.teamId).map((s) => [s.teamId as string, s.team ?? 'Team'])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const rows = search.filter(sellers).filter((s) => !team || s.teamId === team);
 

@@ -21,6 +21,7 @@ import StaffName from '../components/StaffName';
 import { CardSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { useDraft } from '../hooks/useDraft';
+import { usePageState } from '../hooks/usePageState';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
@@ -179,17 +180,17 @@ const PIPELINE_COLS = [
 
 // ── Main Page ─────────────────────────────────────────────────
 export default function AgencyAcquisitionPage() {
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('acquisition.tab', 0);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [dash, setDash] = useState<DashData | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = usePageState('acquisition.q', '');
   // Date range over when the lead was recorded (owner, 2026-10-02).
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [filterStatus, setFilterStatus] = useState('all');
+  const [from, setFrom] = usePageState('acquisition.from', '');
+  const [to, setTo] = usePageState('acquisition.to', '');
+  const [filterStatus, setFilterStatus] = usePageState('acquisition.status', 'all');
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<Lead | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);

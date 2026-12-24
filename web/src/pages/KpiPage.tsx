@@ -55,6 +55,7 @@ import { shiftPeriod, type CompareMode } from '../utils/comparePeriod';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
+import { usePageState } from '../hooks/usePageState';
 import WrittenReport from '../components/WrittenReport';
 import ReportMark, { reportMarkText, type ReportState } from '../components/ReportMark';
 import { CellNumber } from '../components/reportBlocks';
@@ -593,10 +594,10 @@ export default function KpiPage() {
   const pdfRef = useRef<HTMLDivElement>(null);
 
   const periods = buildPeriods();
-  const [period, setPeriod] = useState<string>(periods[0]);
+  const [period, setPeriod] = usePageState<string>('kpi.period', periods[0]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const sellers = useTextFilter<TeamKpiRow>(sellerFields);
+  const sellers = useTextFilter<TeamKpiRow>(sellerFields, '', 'kpi.sellerQ');
   /**
    * Compare this month against an earlier one (owner, 2026-10-06).
    *
@@ -604,7 +605,7 @@ export default function KpiPage() {
    * a month shift, not a range shift: the previous month is -1 and the same month last year is -12.
    * The earlier figures come from the same /kpi/org endpoint with that period.
    */
-  const [compare, setCompare] = useState<CompareMode | ''>('');
+  const [compare, setCompare] = usePageState<CompareMode | ''>('kpi.compare', '');
   const [prevOrg, setPrevOrg] = useState<OrgKpi | null>(null);
 
   // Data states

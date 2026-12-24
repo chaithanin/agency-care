@@ -15,6 +15,7 @@ import EmptyState from '../components/EmptyState';
 import FromToDates from '../components/FromToDates';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import StaffName from '../components/StaffName';
@@ -50,7 +51,7 @@ export default function GeneralSupportPanel() {
   const [error, setError] = useState('');
   const [asking, setAsking] = useState(false);
   // #40: the day a request was opened, From–To, asked of the server: the list is the newest SUPPORT_CAP
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const [dates, setDates] = usePageState<FromTo>('support.dates', NO_DATES);
   const range = chosenDates(dates);
   const daysKey = JSON.stringify(datesParams(range));
 
@@ -65,7 +66,7 @@ export default function GeneralSupportPanel() {
 
   const { query, setQuery, filter, active: searching } = useTextFilter<SupportListRow>(
     (r) => [r.requestNo, r.subject, r.agencyName ?? '', r.requesterName ?? '', r.acceptedByName ?? '', supportStatusLabel(r.status), r.priority,
-      r.requestTypeName ?? '', r.description ?? '', r.contactName ?? '', r.contactPhone ?? ''],
+      r.requestTypeName ?? '', r.description ?? '', r.contactName ?? '', r.contactPhone ?? ''], '', 'support.q',
   );
   const shown = filter(rows);
   const pg = usePagination(shown, 'agency-requests-support');

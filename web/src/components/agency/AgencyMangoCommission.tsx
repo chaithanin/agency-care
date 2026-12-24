@@ -4,6 +4,7 @@ import {
   Alert, Box, Button, Chip, Link, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../../api/client';
+import { usePageState } from '../../hooks/usePageState';
 import { TableSkeletonBlock } from '../Skeletons';
 import { formatDate, formatMoney } from '../../utils/format';
 
@@ -30,8 +31,8 @@ const money = (v: number) => formatMoney(v, 2);
 const monthName = (ym: string) => formatDate(`${ym}-01`, { month: 'short', year: 'numeric' });
 
 export default function AgencyMangoCommission({ agencyId }: { agencyId: string }) {
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [from, setFrom] = usePageState('agencyMangoComm.from', '');
+  const [to, setTo] = usePageState('agencyMangoComm.to', '');
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const [pickedDay, setPickedDay] = useState<string | null>(null);

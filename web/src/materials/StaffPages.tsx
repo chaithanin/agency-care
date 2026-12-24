@@ -5,6 +5,8 @@ import {
   TableHead, TableRow, Tabs, TextField, Typography,
 } from '@mui/material';
 import { errMsg } from '../api/client';
+import { useBackTo } from '../hooks/useBackTo';
+import { usePageState } from '../hooks/usePageState';
 import { staff, type StaffAccess, type StaffRequest, type StaffRow } from './api';
 import AdminPanel from './AdminPanel';
 import ReportsPanel from './ReportsPanel';
@@ -44,10 +46,10 @@ function RowsTable({ rows }: { rows: StaffRow[] }) {
 export function StaffListPage() {
   const { m } = useM();
   const [access, setAccess] = useState<StaffAccess | null>(null);
-  const [tab, setTab] = useState<'inbox' | 'all' | 'reports' | 'settings'>('inbox');
+  const [tab, setTab] = usePageState<'inbox' | 'all' | 'reports' | 'settings'>('mrStaff.tab', 'inbox');
   const [inbox, setInbox] = useState<StaffRow[] | null>(null);
   const [all, setAll] = useState<StaffRow[] | null>(null);
-  const [stage, setStage] = useState('');
+  const [stage, setStage] = usePageState('mrStaff.stage', '', { url: 'stage' });
   const [err, setErr] = useState('');
 
   useEffect(() => { staff.access().then(setAccess).catch((e) => setErr(errMsg(e))); }, []);
@@ -96,6 +98,7 @@ export function StaffDetailPage() {
   const [qty, setQty] = useState<Record<string, string>>({});
   const [pay, setPay] = useState({ kind: 'payment', amount: '', method: 'transfer', reference: '', paidAt: '' });
   const [key, setKey] = useState(newKey);
+  const backToRequisitions = useBackTo('/marketing-requisitions');
 
   const load = useCallback(() => staff.get(id).then(setR).catch((e) => setErr(errMsg(e))), [id]);
   useEffect(() => { load(); }, [load]);
@@ -145,7 +148,7 @@ export function StaffDetailPage() {
         <Chip variant="outlined" label={r.requestType === 'PAID' ? m('portal.paid') : m('portal.free')} />
         <Typography color="text.secondary">{r.agency?.name}</Typography>
         <Box sx={{ flex: 1 }} />
-        <Button component={RouterLink} to="/marketing-requisitions">{m('portal.back')}</Button>
+        <Button component={RouterLink} to="/marketing-requisitions" onClick={backToRequisitions}>{m('portal.back')}</Button>
       </Stack>
       {err && !dlg && <Alert severity="error" onClose={() => setErr('')}>{err}</Alert>}
       {(r.approvers.level1.count === 0 && stage === 'pending_l1') && <Alert severity="warning">{m('staff.noApprover')} (L1)</Alert>}

@@ -16,6 +16,7 @@ import ResponsiveFilters from '../components/ResponsiveFilters';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatMoneyShort } from '../utils/format';
 import { businessToday } from '../utils/today';
@@ -112,22 +113,22 @@ export default function SalesAgencyListPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
 
-  const [q, setQ] = useState('');
-  const [status, setStatus] = useState('');
-  const [office, setOffice] = useState('');
-  const [grade, setGrade] = useState('');
-  const [classification, setClassification] = useState('');
+  const [q, setQ] = usePageState('salesAgencies.q', '');
+  const [status, setStatus] = usePageState('salesAgencies.status', '');
+  const [office, setOffice] = usePageState('salesAgencies.office', '');
+  const [grade, setGrade] = usePageState('salesAgencies.grade', '');
+  const [classification, setClassification] = usePageState('salesAgencies.classification', '');
 
-  const [sortKey, setSortKey] = useState<SortKey>('name');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [sortKey, setSortKey] = usePageState<SortKey>('salesAgencies.sort', 'name');
+  const [sortDir, setSortDir] = usePageState<'asc' | 'desc'>('salesAgencies.dir', 'asc');
 
   const [editFor, setEditFor] = useState<Agency | null>(null);
 
   // Activity — "who brings customers, who sells", over the chosen period.
-  const [actFrom, setActFrom] = useState(firstOfMonthStr());
-  const [actTo, setActTo] = useState(todayStr());
+  const [actFrom, setActFrom] = usePageState('salesAgencies.actFrom', firstOfMonthStr());
+  const [actTo, setActTo] = usePageState('salesAgencies.actTo', todayStr());
   const [activity, setActivity] = useState<Record<string, Activity>>({});
-  const [activityFilter, setActivityFilter] = useState('');
+  const [activityFilter, setActivityFilter] = usePageState('salesAgencies.activity', '');
 
   const load = () => {
     setLoading(true); setErr('');

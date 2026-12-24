@@ -3,6 +3,7 @@ import { Box, Button, CircularProgress, MenuItem, Paper, Stack, Table, TableBody
 import { api, errMsg } from '../../api/client';
 import LoadError from '../../components/LoadError';
 import { exportCsv } from '../../utils/csvExport';
+import { usePageState } from '../../hooks/usePageState';
 import type { Dash } from './SocialDashboardTab';
 
 /**
@@ -14,7 +15,7 @@ import type { Dash } from './SocialDashboardTab';
 const STATUSES = [['', 'Any'], ['ready', 'Ready for manual publishing'], ['in_progress', 'In progress'], ['confirmed', 'User-confirmed published'], ['published', 'Published (verified by Meta)'], ['failed', 'Failed'], ['cancelled', 'Cancelled']];
 
 export default function SocialReportsTab() {
-  const [f, setF] = useState({ from: '', to: '', platform: '', campaignId: '', accountId: '', staffId: '', status: '' });
+  const [f, setF] = usePageState('socialReports.filters', { from: '', to: '', platform: '', campaignId: '', accountId: '', staffId: '', status: '' });
   const [d, setD] = useState<Dash | null>(null);
   const [error, setError] = useState('');
   const [opts, setOpts] = useState<{ campaigns: { id: string; name: string }[]; accounts: { id: string; name: string }[]; staff: { id: string; name: string }[] }>({ campaigns: [], accounts: [], staff: [] });

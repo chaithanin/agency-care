@@ -9,6 +9,7 @@ import { toast } from '../../components/toast';
 import { useAuth } from '../../auth/AuthContext';
 import { can } from '../../auth/roleAccess';
 import { formatDateTime } from '../../utils/format';
+import { usePageState } from '../../hooks/usePageState';
 
 /**
  * Social Center → Accounts (2026-11-27, phase 1). The company's personal Facebook profiles and
@@ -31,12 +32,12 @@ const blankForm = { id: '', accountType: 'facebook_profile', displayName: '', ha
 export default function SocialAccountsTab() {
   const { user } = useAuth();
   const manager = can(user, ['admin', 'super_admin', 'manager']);
-  const [view, setView] = useState<'accounts' | 'groups'>('accounts');
+  const [view, setView] = usePageState<'accounts' | 'groups'>('socialAccounts.view', 'accounts');
   const [rows, setRows] = useState<Account[] | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [error, setError] = useState('');
-  const [f, setF] = useState({ search: '', platform: '', status: 'active', groupId: '', assigneeId: '' });
+  const [f, setF] = usePageState('socialAccounts.f', { search: '', platform: '', status: 'active', groupId: '', assigneeId: '' });
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [form, setForm] = useState<typeof blankForm | null>(null);
   const [bulk, setBulk] = useState<{ action: string; groupId: string; userId: string } | null>(null);

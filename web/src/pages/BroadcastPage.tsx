@@ -30,6 +30,7 @@ import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import StaffName from '../components/StaffName';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { usePageState } from '../hooks/usePageState';
 import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -154,7 +155,7 @@ export default function BroadcastPage() {
   const isManager = isAboveSales(user);
   const isAdmin = can(user, ADMIN_ROLES);
 
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('broadcast.tab', 0);
   const [stats, setStats] = useState<Stats | null>(null);
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -162,7 +163,7 @@ export default function BroadcastPage() {
   // search would be furniture, and Contacts is its own component with its own filters.
   const { query, setQuery, filter: byText, active: searching } = useTextFilter<Broadcast>(
     (b) => [b.title, b.content, b.type, b.priority, b.status, b.createdBy?.name,
-      b.approvedBy?.name, goesTo(b)],
+      b.approvedBy?.name, goesTo(b)], '', 'broadcast.q',
   );
   const shownBroadcasts = byText(broadcasts);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -178,7 +179,7 @@ export default function BroadcastPage() {
   const [formTouched, setFormTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
+  const [filterStatus, setFilterStatus] = usePageState('broadcast.status', '', { url: 'status' });
 
   // Form state
   const [formOpen, setFormOpen] = useState(false);
@@ -186,7 +187,8 @@ export default function BroadcastPage() {
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [formInitial, setFormInitial] = useState({ ...EMPTY_FORM });
   // The LINE audience, used when the recipient group is 'audience'
-  const [contactTypeFilter, setContactTypeFilter] = useState('');
+  // the counter last drilled into, and when: a second drill to the same type applies again
+  const [drill, setDrill] = usePageState('broadcast.drill', { type: '', at: 0 });
   const [audience, setAudience] = useState<AudienceQuery>({ audienceType: 'all' });
   const [previewOpen, setPreviewOpen] = useState(false);
   const [templatePickOpen, setTemplatePickOpen] = useState(false);
@@ -456,7 +458,7 @@ export default function BroadcastPage() {
       {tab === 0 && (
         <>
           {/* LINE audience counters — click to drill into the Contacts tab */}
-          <AudienceCounters onDrill={(f: string) => { setContactTypeFilter(f); setTab(1); }} />
+          <AudienceCounters onDrill={(f: string) => { setDrill({ type: f, at: Date.now() }); setTab(1); }} />
           {/* Stats */}
           <Grid container spacing={2} mb={3}>
             {[
@@ -555,7 +557,7 @@ export default function BroadcastPage() {
 
       {/* ── Tab 1: History ── */}
       {/* ── Tab 1: LINE Contacts ── */}
-      {tab === 1 && <LineContactsTab initialType={contactTypeFilter} />}
+      {tab === 1 && <LineContactsTab initialType={drill.type} drillAt={drill.at} />}
 
       {tab === 2 && (
         <>

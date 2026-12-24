@@ -3,6 +3,7 @@ import AgencyMangoSalesTab from '../components/agency/AgencyMangoSalesTab';
 import { useAuth } from '../auth/AuthContext';
 import { can } from '../auth/roleAccess';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useBackTo } from '../hooks/useBackTo';
 import {
   Avatar, Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
   CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead,
@@ -244,6 +245,8 @@ const BOOKING_TAB_ROLES = ['manager', 'super_admin', 'admin', 'closer'] as const
 export default function AgencyDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  // the list as it was left — its search, filters, page and place — not a fresh one (2026-12-24)
+  const backToAgencies = useBackTo('/agencies');
   const { user } = useAuth();
   const [a, setA] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -341,7 +344,7 @@ export default function AgencyDetailPage() {
     <Box>
       <PageBreadcrumbs items={[{ label: 'Agency List', to: '/agencies' }, { label: a.name }]} />
       <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
-        <Tooltip title="Back to agencies"><IconButton size="small" aria-label="Back to agencies" onClick={() => navigate('/agencies')}><ArrowBackIcon /></IconButton></Tooltip>
+        <Tooltip title="Back to agencies"><IconButton size="small" aria-label="Back to agencies" onClick={backToAgencies}><ArrowBackIcon /></IconButton></Tooltip>
         {a.logo
           ? <Avatar src={a.logo} alt={`${a.name} logo`} variant="rounded" sx={{ width: 40, height: 40, bgcolor: 'background.paper', border: 1, borderColor: 'divider' }}><StorefrontIcon /></Avatar>
           : <StorefrontIcon color="primary" />}

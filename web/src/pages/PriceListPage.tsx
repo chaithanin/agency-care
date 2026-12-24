@@ -23,6 +23,7 @@ import TablePager from '../components/TablePager';
 import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { statusColor, statusLabel } from '../utils/status';
 import { unitEditPatch } from '../utils/unitEdit';
 import { importKeptNote } from '../utils/unitNotes';
@@ -131,24 +132,24 @@ export default function PriceListPage() {
    * units, not visible ones.
    */
   const [quota, setQuota] = useState<QuotaReport | null>(null);
-  const [quotaOpen, setQuotaOpen] = useState(false);
+  const [quotaOpen, setQuotaOpen] = usePageState('priceList.quotaOpen', false);
   const [quotaErr, setQuotaErr] = useState('');
-  const [project, setProject] = useState('');
+  const [project, setProject] = usePageState('priceList.project', '', { url: 'project' });
   const [units, setUnits] = useState<Unit[]>([]);
   const [loading, setLoading] = useState(false);
   const [statsErr, setStatsErr] = useState<string | null>(null);
   const [unitsErr, setUnitsErr] = useState<string | null>(null);
 
   // filters
-  const [status, setStatus] = useState('');
-  const [type, setType] = useState('');
-  const [promoOnly, setPromoOnly] = useState(false);
-  const [q, setQ] = useState('');
+  const [status, setStatus] = usePageState('priceList.status', '', { url: 'status' });
+  const [type, setType] = usePageState('priceList.type', '', { url: 'type' });
+  const [promoOnly, setPromoOnly] = usePageState('priceList.promo', false);
+  const [q, setQ] = usePageState('priceList.q', '', { url: 'q' });
 
   const [importOpen, setImportOpen] = useState(false);
   const [histUnit, setHistUnit] = useState<Unit | null>(null);
   const [editUnit, setEditUnit] = useState<Unit | null>(null);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = usePageState<Record<string, boolean>>('priceList.expanded', {});
 
   const deleteUnit = async (u: Unit) => {
     if (!(await confirmAction({ title: `Delete unit ${u.room}?`, message: "This removes the unit and its price history. This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
@@ -156,7 +157,7 @@ export default function PriceListPage() {
     catch (e) { toast.error(errMsg(e)); }
   };
 
-  const [view, setView] = useState<'units' | 'requests' | 'files'>('units');
+  const [view, setView] = usePageState<'units' | 'requests' | 'files'>('priceList.view', 'units');
   const [reqUnit, setReqUnit] = useState<Unit | null>(null);   // unit being requested (dialog open)
   const [closers, setClosers] = useState<UserRef[]>([]);
   const [reqStats, setReqStats] = useState<Record<string, number>>({});
@@ -199,13 +200,13 @@ export default function PriceListPage() {
 
 
   // ── ฟิลเตอร์เพิ่มเติม (ทำฝั่ง client บนยูนิตของโครงการที่โหลดมาแล้ว) ──
-  const [floorF, setFloorF] = useState('');
-  const [viewF, setViewF] = useState('');
-  const [sizeF, setSizeF] = useState('');
-  const [roomF, setRoomF] = useState('');
-  const [priceTier, setPriceTier] = useState<'FQ' | 'TQ' | 'TC' | ''>('');
-  const [minPrice, setMinPrice] = useState('');
-  const [maxPrice, setMaxPrice] = useState('');
+  const [floorF, setFloorF] = usePageState('priceList.floor', '');
+  const [viewF, setViewF] = usePageState('priceList.viewF', '');
+  const [sizeF, setSizeF] = usePageState('priceList.size', '');
+  const [roomF, setRoomF] = usePageState('priceList.room', '');
+  const [priceTier, setPriceTier] = usePageState<'FQ' | 'TQ' | 'TC' | ''>('priceList.tier', '');
+  const [minPrice, setMinPrice] = usePageState('priceList.minPrice', '');
+  const [maxPrice, setMaxPrice] = usePageState('priceList.maxPrice', '');
 
   /**
    * AC-04 - fetch the quota report with the SAME filters, from the server.
@@ -790,7 +791,7 @@ function RequestDialog({ unit, closers, onClose, onDone }: { unit: Unit; closers
 // รายการคำขอ + จัดการสถานะ (assign closer / นัดหมาย / won-lost)
 function RequestsPanel({ closers, canManage, currentUserId, onChange }: { closers: UserRef[]; canManage: boolean; currentUserId: string; onChange: () => void }) {
   const [rows, setRows] = useState<UnitRequest[] | null>(null);
-  const [statusF, setStatusF] = useState('');
+  const [statusF, setStatusF] = usePageState('priceListRequests.status', '');
   const [manage, setManage] = useState<UnitRequest | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => {

@@ -16,6 +16,7 @@ import StaffName from '../../components/StaffName';
 import Attachments from '../../components/Attachments';
 import { toast } from '../../components/toast';
 import { confirmAction } from '../../components/confirm';
+import { useBackTo } from '../../hooks/useBackTo';
 import MeetingFormDialog, { type EmpOption, type MeetingFormValue, useEmployeeOptions } from './MeetingFormDialog';
 import { MeetingBriefing, TeamAgenda, type AgendaItem } from './MeetingAgenda';
 
@@ -50,6 +51,7 @@ const empLabel = (e: EmpOption) => (e.code ? `${e.name} (${e.code})` : e.name);
 export default function MeetingDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
+  const backToMeetings = useBackTo('/management/meetings');
   const { user } = useAuth();
   const canManage = canManageRecords(user);
   const { options: employees } = useEmployeeOptions(canManage);
@@ -134,7 +136,7 @@ export default function MeetingDetailPage() {
   return (
     <Box sx={{ p: { xs: 2, md: 3 } }}>
       <MgmtNav />
-      <Button component={RouterLink} to="/management/meetings" startIcon={<ArrowBackRoundedIcon />}
+      <Button component={RouterLink} to="/management/meetings" onClick={backToMeetings} startIcon={<ArrowBackRoundedIcon />}
         sx={{ textTransform: 'none', fontSize: 16, mb: 1 }}>All meetings</Button>
 
       <Paper sx={{ p: 3, borderRadius: 2, borderLeft: `10px solid ${t.color}`, mb: 2 }}>

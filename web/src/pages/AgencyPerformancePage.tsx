@@ -22,6 +22,7 @@ import { inListOrder, mayActOnAgencies } from '../utils/agencyBulk';
 import type { BulkAgency } from '../components/agency/BulkPlansDialog';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useAuth } from '../auth/AuthContext';
+import { usePageState } from '../hooks/usePageState';
 import PerformanceBySeller from '../components/agency/PerformanceBySeller';
 
 /**
@@ -106,17 +107,19 @@ export default function AgencyPerformancePage() {
   const [data, setData] = useState<Performance | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Empty means every year — the same convention the endpoint uses, so neither side translates. */
-  const [picked, setPicked] = useState<number[]>([]);
+  const [picked, setPicked] = usePageState<number[]>('perf.years', []);
   /**
    * The full list of years, kept across reloads.
    *
    * The response carries `availableYears`, but holding only the latest response would make the
    * picker flicker to a skeleton on every change and, worse, a selection that returns no rows
    * would leave nothing to click to get back out of it.
+   * Kept for Back as well: they are only taken from an unsearched answer, and a page that comes
+   * Back with a search would otherwise have no years to pick (refreshed by the next such answer).
    */
-  const [allYears, setAllYears] = useState<number[]>([]);
+  const [allYears, setAllYears] = usePageState<number[]>('perf.allYears', []);
   /** `?project=` (owner, 2026-11-26: "search by project, see per project how many units they sold"). */
-  const [project, setProject] = useState<string | null>(null);
+  const [project, setProject] = usePageState<string | null>('perf.project', null);
   const [allProjects, setAllProjects] = useState<string[]>([]);
   /** The row whose deals are open in the dialog. */
   const [opened, setOpened] = useState<Agency | null>(null);
@@ -131,8 +134,8 @@ export default function AgencyPerformancePage() {
    * `typed` is what is in the box; `q` follows it after a pause, so a word is one request, not one
    * per keystroke.
    */
-  const [typed, setTyped] = useState('');
-  const [q, setQ] = useState('');
+  const [typed, setTyped] = usePageState('perf.typed', '');
+  const [q, setQ] = usePageState('perf.q', '');
   useEffect(() => {
     const t = setTimeout(() => setQ(typed.trim()), 350);
     return () => clearTimeout(t);
@@ -142,16 +145,19 @@ export default function AgencyPerformancePage() {
    * this selection and won none of them. Sent as `?sold=none` and decided by the server, for the
    * same reason as the search - the Grand Total row must be the total of the rows listed.
    */
-  const [onlyUnsold, setOnlyUnsold] = useState(false);
+  const [onlyUnsold, setOnlyUnsold] = usePageState('perf.unsold', false);
   /**
    * One salesperson's figures, matched by id on the server (owner, 2026-12-05: "when we search by
    * seller the report figure shows wrong data"). Counts the deals they SOLD - not the ones they
    * closed for someone else, and not every deal of the agencies they look after.
    */
-  const [seller, setSeller] = useState<{ id: string; name: string } | null>(null);
-  const [sellerRole, setSellerRole] = useState<SellerRole>('seller');
+  // kept as an object with an empty id for "nobody": a remembered object cannot stand in for a null default
+  const [pickedSeller, setPickedSeller] = usePageState<{ id: string; name: string }>('perf.seller', { id: '', name: '' });
+  const seller = pickedSeller.id ? pickedSeller : null;
+  const setSeller = (s: { id: string; name: string } | null) => setPickedSeller(s ?? { id: '', name: '' });
+  const [sellerRole, setSellerRole] = usePageState<SellerRole>('perf.role', 'seller');
   // the same report one row per seller (owner, 2026-12-15, #30); a seller's name comes back here filtered to them
-  const [by, setBy] = useState<'agency' | 'seller'>('agency');
+  const [by, setBy] = usePageState<'agency' | 'seller'>('perf.by', 'agency');
   const [staff, setStaff] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => { api.get('/employees/options').then((r) => setStaff(r.data ?? [])).catch(() => {}); }, []);
   /** Only the newest request may write: an answer for "ann" landing after "anna" must not win. */

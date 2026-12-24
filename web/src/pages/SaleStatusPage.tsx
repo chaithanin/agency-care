@@ -18,6 +18,7 @@ import SearchField from '../components/SearchField';
 import IncompleteNotice from '../components/IncompleteNotice';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
 import { groupBySeller, hasSale, SALE_FILTERS } from '../utils/saleStatusGroups';
 import { textMatches } from '../utils/textMatch';
@@ -131,16 +132,16 @@ const PARENT_COLS = 11;
 export default function SaleStatusPage() {
   const nav = useNavigate();
   const { user } = useAuth();
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [from, setFrom] = usePageState('saleStatus.from', '');
+  const [to, setTo] = usePageState('saleStatus.to', '');
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
-  const [q, setQ] = useState('');
-  const [saleFilter, setSaleFilter] = useState('');
-  const [bookingFilter, setBookingFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [q, setQ] = usePageState('saleStatus.q', '');
+  const [saleFilter, setSaleFilter] = usePageState('saleStatus.seller', '');
+  const [bookingFilter, setBookingFilter] = usePageState('saleStatus.booking', '');
+  const [statusFilter, setStatusFilter] = usePageState('saleStatus.status', '');
+  const [open, setOpen] = usePageState<Record<string, boolean>>('saleStatus.open', {});
 
   const asked = useRef(0);
   const load = useCallback(() => {

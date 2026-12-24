@@ -10,6 +10,7 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import { useAuth } from '../../auth/AuthContext';
+import { usePageState } from '../../hooks/usePageState';
 import ChecklistTopicsDialog from './ChecklistTopicsDialog';
 import RecordChat from '../RecordChat';
 import StaffName from '../StaffName';
@@ -34,9 +35,9 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
   const [data, setData] = useState<OnbListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [status, setStatus] = useState('');
-  const [phase, setPhase] = useState('');
-  const [q, setQ] = useState('');
+  const [status, setStatus] = usePageState('onboarding.status', '');
+  const [phase, setPhase] = usePageState('onboarding.phase', '');
+  const [q, setQ] = usePageState('onboarding.q', '');
   /**
    * Date range (owner, #21). The server half has accepted from/to since 2026-10-02 and this
    * dashboard never sent it, so it could not be used. Nothing on the server changed.
@@ -45,8 +46,8 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
    * progress — and an onboarding that has never moved belongs to no date, so a range excludes it.
    * That is the server's rule; it is repeated in the hint below rather than left to be discovered.
    */
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [from, setFrom] = usePageState('onboarding.from', '');
+  const [to, setTo] = usePageState('onboarding.to', '');
 
   const [startOpen, setStartOpen] = useState(false);
   const [topicsOpen, setTopicsOpen] = useState(false);

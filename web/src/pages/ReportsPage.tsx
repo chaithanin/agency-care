@@ -66,6 +66,7 @@ import { CardSkeleton, ListSkeleton, TableSkeleton } from '../components/Skeleto
 import PersonChip from '../components/PersonChip';
 import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate } from '../utils/format';
 
 /**
@@ -188,12 +189,12 @@ function WeeklyTab() {
   // every tab; a name with no photo falls back to initials, as it always did.
   const photos = useStaffPhotos();
   const isMobile = useMediaQuery('(max-width:600px)');
-  const [from, setFrom] = useState(weekAgoStr());
-  const [to, setTo] = useState(todayStr());
+  const [from, setFrom] = usePageState('reportsWeekly.from', weekAgoStr());
+  const [to, setTo] = usePageState('reportsWeekly.to', todayStr());
   const [data, setData] = useState<WeeklyData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [sellerQ, setSellerQ] = useState('');
+  const [sellerQ, setSellerQ] = usePageState('reportsWeekly.q', '');
 
   const exportWeeklyCsv = () => {
     if (!data) return;
@@ -489,8 +490,8 @@ function MonthlyTab() {
   const { t } = useT();
   const photos = useStaffPhotos();
   const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [year, setYear] = usePageState('reportsMonthly.year', now.getFullYear());
+  const [month, setMonth] = usePageState('reportsMonthly.month', now.getMonth() + 1);
   const [data, setData] = useState<MonthlyData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -851,12 +852,12 @@ function AgencyMiniDialog({ agencyId, name, onClose }: { agencyId: string | null
 function AgencyActivityTab() {
   const { t } = useT();
   const now = new Date();
-  const [from, setFrom] = useState(`${now.getFullYear()}-01-01`);
-  const [to, setTo] = useState(todayStr());
+  const [from, setFrom] = usePageState('reportsAgActivity.from', `${now.getFullYear()}-01-01`);
+  const [to, setTo] = usePageState('reportsAgActivity.to', todayStr());
   const [data, setData] = useState<AgActivityData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = usePageState('reportsAgActivity.q', '');
   const [detail, setDetail] = useState<AgActivityRow | null>(null);
 
   const load = useCallback(() => {
@@ -1029,9 +1030,9 @@ function DailyTrackerTab() {
   const { t } = useT();
   const photos = useStaffPhotos();
   const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
-  const [half, setHalf] = useState<1 | 2>(now.getDate() <= 15 ? 1 : 2);
+  const [year, setYear] = usePageState('reportsDaily.year', now.getFullYear());
+  const [month, setMonth] = usePageState('reportsDaily.month', now.getMonth() + 1);
+  const [half, setHalf] = usePageState<1 | 2>('reportsDaily.half', now.getDate() <= 15 ? 1 : 2);
   const [data, setData] = useState<DailyTrackerData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -1387,9 +1388,10 @@ function DailyComplianceTab() {
 
 export default function ReportsPage() {
   const { t } = useT();
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('reports.tab', 0);
   // it reads Booking and Mango, so it waits until somebody opens it; then it keeps its filters
-  const [agencyOpened, setAgencyOpened] = useState(false);
+  // (already open when the page comes Back on that tab)
+  const [agencyOpened, setAgencyOpened] = useState(tab === 2);
 
   return (
     <Box>

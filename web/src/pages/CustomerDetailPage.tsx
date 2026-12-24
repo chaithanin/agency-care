@@ -48,6 +48,7 @@ import LeadNationality from '../components/LeadNationality';
 import { assignedText, type LeadBrief } from '../utils/leadBrief';
 import { LeadAppointments, LeadContacted, LeadDiscussed, LeadNext, LeadPipeline } from '../components/LeadBriefView';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useBackTo } from '../hooks/useBackTo';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 const LEAD_SOURCE_LABEL: Record<string, string> = { agency: 'Agency', online: 'Online', call: 'Call', walk_in: 'Walk-in', other: 'Other' };
@@ -80,6 +81,7 @@ export default function CustomerDetailPage() {
   const [followUpOpen, setFollowUpOpen] = useState(false);
   const [tasksSaved, setTasksSaved] = useState(0);
   const navigate = useNavigate();
+  const backToCustomers = useBackTo('/customers');
   const [c, setC] = useState<any>(null);
   // Tag colours, so the chips here read the same as the ones in the list
   const { tagColor } = useTagVocabulary('lead');
@@ -127,7 +129,7 @@ export default function CustomerDetailPage() {
 
   if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
   if (error) return <Box sx={{ p: 4 }}><LoadError what="this customer" error={error} onRetry={load} /></Box>;
-  if (!c) return <Box sx={{ p: 4 }}><EmptyState title="Customer not found" message="It may have been removed or merged. Go back to the list to find it." onCreate={() => navigate('/customers')} createLabel="Back to Lead Registration" /></Box>;
+  if (!c) return <Box sx={{ p: 4 }}><EmptyState title="Customer not found" message="It may have been removed or merged. Go back to the list to find it." onCreate={backToCustomers} createLabel="Back to Lead Registration" /></Box>;
 
   const convertToDeal = async () => {
     setConvertingDeal(true);
@@ -157,7 +159,7 @@ export default function CustomerDetailPage() {
     <Box>
       <PageBreadcrumbs items={[{ label: 'Lead Registration', to: '/customers' }, { label: c.name || 'Customer' }]} />
       <Stack direction="row" alignItems="center" spacing={1} mb={2}>
-        <Tooltip title="Back to customers"><IconButton size="small" aria-label="Back to customers" onClick={() => navigate('/customers')}><ArrowBackIcon /></IconButton></Tooltip>
+        <Tooltip title="Back to customers"><IconButton size="small" aria-label="Back to customers" onClick={backToCustomers}><ArrowBackIcon /></IconButton></Tooltip>
         <StorefrontIcon color="primary" />
         <Typography variant="h5" fontWeight={800}>{c.name}</Typography>
         <Chip size="small" label={c.languageTag || 'N/A'} />

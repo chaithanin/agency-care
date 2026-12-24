@@ -28,6 +28,7 @@ import FromToDates from '../components/FromToDates';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -64,12 +65,12 @@ export default function MaterialRequestsPanel() {
   const [preset, setPreset] = useState<MaterialPreset | null>(null);
 
   const { query, setQuery, filter, active: searching } = useTextFilter<MaterialListRow>(
-    (r) => [r.requestNo, r.agency?.name, r.agency?.code, r.summary, r.purpose, r.stageLabel, r.stage],
+    (r) => [r.requestNo, r.agency?.name, r.agency?.code, r.summary, r.purpose, r.stageLabel, r.stage], '', 'materialRequests.q',
   );
   const shown = filter(rows);
   const pg = usePagination(shown, 'material-requests');
   // #40: the day a request was made, From–To. The list is the newest 500, so the server narrows it.
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const [dates, setDates] = usePageState<FromTo>('materialRequests.dates', NO_DATES);
   const range = chosenDates(dates);
   const daysKey = JSON.stringify(datesParams(range));
 

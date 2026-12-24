@@ -12,6 +12,7 @@ import { Fig, Grid, Section, num } from '../reportBlocks';
 import { exportCsv } from '../../utils/csvExport';
 import { formatDate, formatDateTime, formatMoney } from '../../utils/format';
 import { openStyledReport } from '../../utils/saleReports';
+import { usePageState } from '../../hooks/usePageState';
 
 const money = (n: number | null | undefined) => (n == null ? '-' : formatMoney(n, 2));
 
@@ -22,9 +23,9 @@ const money = (n: number | null | undefined) => (n == null ? '-' : formatMoney(n
  * period's.
  */
 export default function MaterialsReportTab({ projects, locations }: { projects: Named[]; locations: LocationOption[] }) {
-  const [range, setRange] = useState<DateRange>(() => presetRange('this_month'));
-  const [projectId, setProjectId] = useState('');
-  const [locationId, setLocationId] = useState('');
+  const [range, setRange] = usePageState<DateRange>('invReport.range', () => presetRange('this_month'));
+  const [projectId, setProjectId] = usePageState('invReport.project', '');
+  const [locationId, setLocationId] = usePageState('invReport.location', '');
   const [data, setData] = useState<InventoryReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

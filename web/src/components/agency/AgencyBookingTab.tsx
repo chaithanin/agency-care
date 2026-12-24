@@ -8,6 +8,7 @@ import { api, errMsg } from '../../api/client';
 import LoadError from '../LoadError';
 import BookingQuotationsPanel from '../BookingQuotationsPanel';
 import { formatDate, formatMoney } from '../../utils/format';
+import { usePageState } from '../../hooks/usePageState';
 import { businessDaysAgo, businessToday } from '../../utils/today';
 
 /**
@@ -31,9 +32,9 @@ export default function AgencyBookingTab({ agencyId }: { agencyId: string }) {
   const [sales, setSales] = useState<Sales | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [project, setProject] = useState<string | null>(null);
-  const [from, setFrom] = useState(() => businessDaysAgo(365));
-  const [to, setTo] = useState(() => businessToday());
+  const [project, setProject] = usePageState<string | null>('agencyBooking.project', null);
+  const [from, setFrom] = usePageState('agencyBooking.from', () => businessDaysAgo(365));
+  const [to, setTo] = usePageState('agencyBooking.to', () => businessToday());
 
   useEffect(() => {
     let alive = true;

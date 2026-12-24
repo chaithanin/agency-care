@@ -291,7 +291,7 @@ describe('the activity of one day: the service', () => {
   it('CRM 360 shows it under Holding / Reservation, with a day of its own, a search and the types', () => {
     const page = WEB('pages', 'Crm360FlowPage.tsx');
     expect(page).toMatch(/api\.get<DayRow\[\]>\('\/dashboard\/activity-day'/);
-    expect(page).toMatch(/useState\(\(\) => businessToday\(\)\)/);
+    expect(page).toMatch(/usePageState\('crm360\.day', \(\) => businessToday\(\)\)/);
     expect(page).toMatch(/placeholder="Search any word: seller, agency, customer, report"/);
     expect(page).toMatch(/DAY_KINDS\.map\(\(k\) =>/);
     expect(page.indexOf('<ActivityDayTable ')).toBeGreaterThan(page.indexOf('<HoldingTable rows={hrRows}'));

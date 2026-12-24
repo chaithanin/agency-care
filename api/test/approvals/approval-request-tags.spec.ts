@@ -163,7 +163,7 @@ describe('"Sent & tagged"', () => {
     const src = readFileSync(join(__dirname, '../../src/approvals/approval-request.service.ts'), 'utf8');
     expect(src).toContain("const link = '/approvals?view=mine';");
     const page = readFileSync(join(__dirname, '../../../web/src/pages/ApprovalCenterPage.tsx'), 'utf8');
-    expect(page).toContain("useState(params.get('view') === 'mine' ? MINE_TAB : 0)");
+    expect(page).toContain("usePageState('approvals.tab', () => (params.get('view') === 'mine' ? MINE_TAB : 0))");
   });
 
   it('each notification has its own switch', () => {

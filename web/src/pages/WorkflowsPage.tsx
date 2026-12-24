@@ -19,6 +19,7 @@ import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchFiel
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import { useDraft } from '../hooks/useDraft';
 import StaffName from '../components/StaffName';
@@ -64,7 +65,7 @@ export default function WorkflowsPage() {
   // Templates are kept by management, by EITHER role (owner, 2026-11-18). Running one stays open to all;
   // the server refuses the rest with a 403 (workflow.controller.ts).
   const canManageTemplates = can(user, ADMIN_ROLES);
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('workflows.tab', 0);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [instances, setInstances] = useState<Instance[]>([]);
   const [employees, setEmployees] = useState<Emp[]>([]);
@@ -131,12 +132,12 @@ export default function WorkflowsPage() {
   // Each tab searches its own list: a single box would have to mean different things depending on
   // which tab is open. Both filter before paging.
   const tplFilter = useTextFilter<Template>(
-    (t) => [t.name, t.description, t.category, ...t.steps.map((st) => st.title)],
+    (t) => [t.name, t.description, t.category, ...t.steps.map((st) => st.title)], '', 'workflows.tplQ',
   );
   const shownTemplates = tplFilter.filter(templates);
 
   const instFilter = useTextFilter<Instance>(
-    (i) => [i.name, i.entityType, i.status, ...taggedOf(i).map(empName), i.subject?.name, i.agency?.name, ...i.tasks.map((tk) => tk.title)],
+    (i) => [i.name, i.entityType, i.status, ...taggedOf(i).map(empName), i.subject?.name, i.agency?.name, ...i.tasks.map((tk) => tk.title)], '', 'workflows.instQ',
   );
   const shownInstances = instFilter.filter(instances);
   const instPg = usePagination(shownInstances, 'workflows.instances');

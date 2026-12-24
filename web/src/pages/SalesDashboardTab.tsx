@@ -23,6 +23,7 @@ import { CardSkeleton } from '../components/Skeletons';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoneyShort } from '../utils/format';
 import { businessMonth, businessToday } from '../utils/today';
+import { usePageState } from '../hooks/usePageState';
 import CountUp from '../components/ui/CountUp';
 import { CROSSHAIR, motionProps, usePrefersReducedMotion } from '../components/ui/chartMotion';
 import DrillDown from '../components/DrillDown';
@@ -149,16 +150,16 @@ export default function SalesDashboardTab() {
   const photos = useStaffPhotos();
   // One subscription for all eight charts on this page, rather than one per series.
   const reduced = usePrefersReducedMotion();
-  const [from, setFrom] = useState(firstOfMonth());
-  const [to, setTo] = useState(todayStr());
-  const [visitTarget, setVisitTarget] = useState('2');
-  const [ohTarget, setOhTarget] = useState('2');
-  const [callTarget, setCallTarget] = useState('7');
+  const [from, setFrom] = usePageState('salesDash.from', firstOfMonth);
+  const [to, setTo] = usePageState('salesDash.to', todayStr);
+  const [visitTarget, setVisitTarget] = usePageState('salesDash.visitTarget', '2');
+  const [ohTarget, setOhTarget] = usePageState('salesDash.ohTarget', '2');
+  const [callTarget, setCallTarget] = usePageState('salesDash.callTarget', '7');
   const [data, setData] = useState<DashData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [filterSeller, setFilterSeller] = useState('');
-  const [filterAgency, setFilterAgency] = useState('');
+  const [filterSeller, setFilterSeller] = usePageState('salesDash.seller', '');
+  const [filterAgency, setFilterAgency] = usePageState('salesDash.agency', '');
 
   const load = useCallback(() => {
     setLoading(true); setError('');

@@ -43,7 +43,7 @@ export default function PeopleMasterPage() {
   // Departments and zones stay short, but a company's Position list runs to dozens, and this is
   // the page where someone goes to check whether a title already exists before adding a duplicate.
   const { query, setQuery, filter, active: searching } = useTextFilter<Row>(
-    (r) => [r.name, r.code, r.department?.name],
+    (r) => [r.name, r.code, r.department?.name], '', 'people.q',
   );
   const shown = filter(rows ?? []);
   const [depts, setDepts] = useState<Row[]>([]);
