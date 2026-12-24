@@ -548,7 +548,7 @@ describe('everything else is untouched', () => {
     const before = { ...adTask };
     await w.materials.approve(await actorOf(w, MAX), m.id);
     expect(adTask).toEqual(before);
-    await w.tasks.update(MAX, 'plain', { status: 'done' } as never);
+    await w.tasks.update(MAX, 'plain', { status: 'done', completion: { whatHappened: 'Called the agency back', result: 'They confirmed the booking' } } as never);
     expect(w.prisma.task.rows.find((t: Row) => t.id === 'plain')).toMatchObject({ status: 'done', doneAt: expect.any(Date) });
   });
 });

@@ -881,8 +881,9 @@ export class ManagementService {
   async saveReport(user: RequestUser, id: string, report: Record<string, unknown>) {
     const t = await this.load(user, id);
     await this.assertTaskAccess(user, t, 'act');
-    // the channel (#29) is the task's own column, not a line of the report
-    const { channel: sent, ...rest } = report;
+    // the channel (#29) is the task's own column, not a line of the report. The completion report is
+    // written only with a Done (task/task-completion.rules.ts) - never planted here to skip it.
+    const { channel: sent, completion: _completion, ...rest } = report;
     const channel = readChannel(sent);
     if (channel.error) throw new BadRequestException(channel.error);
     const cur = (t.report as Record<string, unknown>) ?? {};

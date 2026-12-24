@@ -96,6 +96,7 @@ import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
+import SpaceDashboardRoundedIcon from '@mui/icons-material/SpaceDashboardRounded';
 import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
 import { seesOnlineSale } from '../auth/onlineSaleAccess';
 import { seesAgencyInbox } from '../auth/agencyInboxAccess';
@@ -338,6 +339,10 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
       { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
       { to: '/dashboard', label: 'Dashboard', icon: <DashboardRoundedIcon /> },
+      // every activity, customer, sale and task through one set of filters, every number opening its
+      // records (owner, 2026-12-24). In Overview, not Reports, so a closer (team leader), who has no
+      // Reports group, has it too; the server decides who is seen (company, team or own work).
+      { to: '/management-dashboard', label: 'Management Dashboard', icon: <SpaceDashboardRoundedIcon /> },
       // Management อยู่ใต้ Dashboard และเห็นเฉพาะ Businessman
       ...(isBusinessman
         ? [{ to: '/management', label: 'Management', icon: <AssignmentRoundedIcon /> }]
@@ -487,6 +492,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/my-visits', label: 'Office Visits Summary', icon: <SummarizeRoundedIcon /> },
+    // the Management Dashboard over their own work, a team leader's over the team (owner, 2026-12-24:
+    // "management + own view"). Read-only, support and agency logins share this menu and are not sales.
+    { to: '/management-dashboard', label: 'My Dashboard', icon: <SpaceDashboardRoundedIcon />, hidden: !can(user, ['sales']) },
     { to: '/management/my-tasks', label: 'My Task Plan', icon: <AssignmentRoundedIcon /> },
     // a seller sees their own tasks there (owner, 2026-12-10). Read-only, support and agency logins share
     // this menu and are not on the sales team, so they are not offered it.

@@ -44,6 +44,9 @@ import {
 import { departmentForNewTask } from './task-department.rules';
 import { needsFollowUpWhen, taskWhenProblem } from './task-due.rules';
 import { SALES_SELF_ONLY, assignsOthersAsSales } from './task-people.rules';
+import {
+  completionOf, completionProblem, completionRefusal, readCompletion, stampCompletion, withCompletion, type CompletionInput, type CompletionReport,
+} from './task-completion.rules';
 
 /** May this person see this task? The list's rule, for one task — it lives in task-sight.ts. */
 export { canSeeTask } from './task-sight';
@@ -597,6 +600,16 @@ export class TaskService {
       const why = statusChangeRefusal(task, nextStatus, dto.reason, { manager: can(user, ADMIN_ROLES) });
       if (why) throw new BadRequestException(why);
     }
+    // Done by a person carries a completion report: what happened and the result (owner, 2026-12-24;
+    // task-completion.rules.ts). Asked here, before anything is written or any request is decided.
+    // Opening a task or commenting on it never comes here, so neither can complete it.
+    let completion: CompletionReport | null = null;
+    if (nextStatus === 'done') {
+      const why = completionRefusal(task, dto.completion);
+      if (why) throw new BadRequestException(why);
+      const written = dto.completion != null ? readCompletion(dto.completion) : null;
+      if (written) completion = stampCompletion(written, user);
+    }
     const mayReassign = isAboveSales(user);
     const fieldWhy = fieldRefusal(user, task, {
       dueDate: dto.dueDate !== undefined && dueDateChanged(task.dueDate, dto.dueDate),
@@ -643,6 +656,10 @@ export class TaskService {
     }
     if (dto.tag !== undefined) data.tag = dto.tag;
     if (dto.reason !== undefined && !viaRecord) data.reason = dto.reason.trim();
+    // Kept with the task only when it really closed: approving one stage of an agency request may hand
+    // the task on to the next stage's people, still open - the report was about a stage, not the task.
+    const kept = completion && (!viaRecord || viaRecord.status === 'done') ? completion : null;
+    if (kept) data.report = withCompletion(task.report, kept) as Prisma.InputJsonValue;
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
     if (privateOwnerId !== undefined) data.privateOwnerId = privateOwnerId;
     if (dto.dueTime !== undefined) data.dueTime = dto.dueTime || null;
@@ -678,11 +695,13 @@ export class TaskService {
     // read as "changed everything". Same shape as every other edit: { changes, before, after }.
     const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
     const diff = auditChanges(
-      { ...task, dueDate: day(task.dueDate), assigneeIds: task.assigneeIds ?? [], visibility: visibilityOf(task) },
+      { ...task, dueDate: day(task.dueDate), assigneeIds: task.assigneeIds ?? [], visibility: visibilityOf(task), completion: completionOf(task.report)?.result ?? null },
       {
         visibility: privateOwnerId !== undefined ? visibilityOf({ privateOwnerId }) : undefined,
         title: dto.title, description: dto.description, priority: dto.priority, tag: dto.tag,
         reason: dto.reason, customerName: dto.customerName,
+        // the History line says the report was written, with its result (management/task-conversation.rules.ts)
+        completion: kept?.result,
         dueDate: dto.dueDate !== undefined ? day(dto.dueDate) : undefined,
         dueTime: dto.dueTime !== undefined ? (dto.dueTime || null) : undefined,
         status: nextStatus,
@@ -725,7 +744,7 @@ export class TaskService {
    * A task that is refused does not stop the rest: the answer says how many changed and lists the
    * ones that did not, with the reason each was given.
    */
-  async bulkStatus(user: RequestUser, dto: { ids: string[]; status: 'done' | 'cancelled'; reason?: string }) {
+  async bulkStatus(user: RequestUser, dto: { ids: string[]; status: 'done' | 'cancelled'; reason?: string; completion?: unknown }) {
     if (dto.status !== 'done' && dto.status !== 'cancelled') throw new BadRequestException('Choose Done or Cancelled');
     const ids = [...new Set((dto.ids ?? []).filter((x) => typeof x === 'string' && x.trim()))];
     if (!ids.length) throw new BadRequestException('Choose at least one task');
@@ -733,12 +752,23 @@ export class TaskService {
     const reason = (dto.reason ?? '').trim();
     // Said once, before anything is written - not once per task after half of them changed.
     if (dto.status === 'cancelled' && !reason) throw new BadRequestException('Please give a reason for cancelling.');
+    // Done: one completion report, written on every task closed. A report that would be refused is
+    // refused once, here. None at all goes to each task's own rule, which lets through a task that
+    // already has its report and says, per task, what the others are missing.
+    let completion: CompletionInput | undefined;
+    if (dto.status === 'done' && dto.completion != null) {
+      const why = completionProblem(dto.completion);
+      if (why) throw new BadRequestException(why);
+      completion = readCompletion(dto.completion)!;
+    }
 
     const changed: string[] = [];
     const refused: { id: string; title: string | null; reason: string }[] = [];
     for (const id of ids) {
       try {
-        await this.update(user, id, { status: dto.status, ...(dto.status === 'cancelled' ? { reason } : {}) } as UpdateTaskDto);
+        await this.update(user, id, {
+          status: dto.status, ...(dto.status === 'cancelled' ? { reason } : {}), ...(completion ? { completion } : {}),
+        } as UpdateTaskDto);
         changed.push(id);
       } catch (e) {
         const status = (e as { getStatus?: () => number }).getStatus?.();

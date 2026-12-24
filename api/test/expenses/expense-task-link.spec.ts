@@ -563,7 +563,7 @@ describe('the Tasks page rules (#466) and the other kinds of task', () => {
     await file(w);
     const decide = jest.spyOn(w.svc, 'decide');
     const other = await w.prisma.task.create({ data: { title: 'Plain', status: 'pending', assignedToId: 'e-mia', assigneeIds: ['e-mia'], tag: null } });
-    await w.tasks.update(MIA, other.id, { status: 'done' } as never);
+    await w.tasks.update(MIA, other.id, { status: 'done', completion: { whatHappened: 'Called the agency back', result: 'They confirmed the booking' } } as never);
     expect(decide).not.toHaveBeenCalled();
     expect(w.prisma.expenseReport.rows[0].status).toBe('pending');
   });

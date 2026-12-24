@@ -1,0 +1,344 @@
+import { readFileSync, readdirSync } from 'fs';
+import { join } from 'path';
+import { FIGURES, FILTER_KEYS } from '../../src/intelligence/intelligence.contract';
+import { drillFilters, monthDays, narrowBy, periodNarrow } from '../../../web/src/components/intelligence/intelModel';
+
+/**
+ * The Management Dashboard (owner, 2026-12-24), read as source: what the owner asked of it that a
+ * later change could quietly undo.
+ *
+ *   - every graph, statistic and number opens the records behind it, narrowed by what was pressed
+ *     (a salesperson's bar adds the salesperson, a project's the project, a month's its days);
+ *   - the filters, the section open and the records open over it are remembered, so Back from a
+ *     record lands where it was left, with the same list open;
+ *   - the page reads the API's contract, copied letter for letter, and declares none of it again;
+ *   - the Top performers bars on Agency Report & Score open their records like its numbers do;
+ *   - it is on both menus: Management Dashboard (Reports) and My Dashboard (sales).
+ */
+
+const ROOT = join(__dirname, '..', '..', '..');
+const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n');
+const INTEL_DIR = join(ROOT, 'web', 'src', 'components', 'intelligence');
+const INTEL = readdirSync(INTEL_DIR).filter((f) => /\.tsx?$/.test(f)).map((f) => ({ name: f, src: read('web', 'src', 'components', 'intelligence', f) }));
+const intel = (name: string) => INTEL.find((f) => f.name === name)!.src;
+const PAGE = read('web', 'src', 'pages', 'ManagementDashboardPage.tsx');
+const SECTIONS = [intel('sectionsActivity.tsx'), intel('sectionsBusiness.tsx')];
+const ALL = [PAGE, ...INTEL.map((f) => f.src)];
+
+/** Each `<Tag ...` up to the next `<`: the element's own props (arrow functions hold `>`, never `<`). */
+const elements = (src: string, tag: string) => {
+  const out: string[] = [];
+  const re = new RegExp(`<${tag}\\b`, 'g');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(src))) {
+    const rest = src.slice(m.index + 1);
+    const end = rest.indexOf('<');
+    out.push(rest.slice(0, end < 0 ? undefined : end));
+  }
+  return out;
+};
+
+describe('the contract is the API\'s, copied - never declared a second time', () => {
+  const contract = read('api', 'src', 'intelligence', 'intelligence.contract.ts');
+  const web = read('web', 'src', 'api', 'intelligence.ts');
+
+  it('web/src/api/intelligence.ts starts with the exact text of the contract', () => {
+    expect(web.startsWith(contract)).toBe(true);
+  });
+
+  it('the calls come after the copy: overview, records, the export', () => {
+    const tail = web.slice(contract.length);
+    expect(tail).toMatch(/export function getOverview\(/);
+    expect(tail).toMatch(/export function getRecords\(/);
+    expect(tail).toContain("'/intelligence/overview'");
+    expect(tail).toContain("'/intelligence/records'");
+    expect(tail).toContain("'/intelligence/export'");
+    expect(tail).toContain('saveAuthedFile');
+  });
+
+  it.each([
+    'CHANNELS', 'CUSTOMER_STATUSES', 'RESERVATION_STATUSES', 'SALE_STATUSES', 'TASK_STATES', 'FILTER_KEYS', 'FIGURES',
+    'JOURNEY_STEPS', 'AGENCY_CLASSES', 'RECORDS_PAGE', 'EXPORT_LIMIT', 'CHANNEL_LABEL', 'JOURNEY_LABEL', 'AGENCY_CLASS_LABEL',
+  ])('no page or component declares %s of its own', (name) => {
+    for (const src of ALL) expect(src).not.toMatch(new RegExp(`(?:const|let|var)\\s+${name}\\b`));
+  });
+
+  it.each(['IntelFilters', 'OverviewAnswer', 'RecordsAnswer', 'IntelRow', 'IntelColumn', 'Bar', 'Stat', 'AgencyScoreRow', 'SellerScoreRow', 'ProjectRow'])(
+    'no page or component declares the type %s of its own', (name) => {
+      for (const src of ALL) expect(src).not.toMatch(new RegExp(`^\\s*(?:export\\s+)?(?:interface|type)\\s+${name}\\b`, 'm'));
+    },
+  );
+
+  it('the components read the contract through web/src/api/intelligence', () => {
+    for (const f of INTEL) {
+      if (!/from '\.\.\/\.\.\/api\/intelligence'/.test(f.src)) continue;
+      expect(f.src).not.toMatch(/from '[^']*intelligence\.contract'/);
+    }
+    expect(PAGE).toMatch(/from '\.\.\/api\/intelligence'/);
+  });
+});
+
+describe('every figure opens the records behind it', () => {
+  it('every headline tile and every measure opens its records; a zero does not', () => {
+    const blocks = intel('IntelBlocks.tsx');
+    expect(blocks).toMatch(/<DrillDown onClick=\{count > 0 \? onClick : undefined\}/);
+    for (const src of SECTIONS) {
+      for (const el of [...elements(src, 'HeadTile'), ...elements(src, 'Measure')]) expect(el).toMatch(/onClick=\{/);
+    }
+    expect(SECTIONS.join('').match(/<HeadTile\b/g)?.length).toBeGreaterThanOrEqual(15);
+  });
+
+  it('every ranking, donut and funnel opens the records of the bar pressed', () => {
+    for (const src of SECTIONS) {
+      for (const el of elements(src, 'RankBars')) expect(el).toMatch(/onPick=\{/);
+      for (const el of elements(src, 'ShareDonut')) expect(el).toMatch(/onPick=\{/);
+      for (const el of elements(src, 'JourneyFunnel')) expect(el).toMatch(/onPick=\{/);
+    }
+    // a zero row is not a button
+    expect(intel('IntelBlocks.tsx')).toMatch(/filter\(\(r\) => r\.value > 0\)/);
+  });
+
+  it('every series of every chart has its records (one onPick per getter)', () => {
+    for (const src of SECTIONS) {
+      const getters = src.match(/\bget: /g)?.length ?? 0;
+      const picks = src.match(/\bonPick: /g)?.length ?? 0;
+      expect(getters).toBeGreaterThan(0);
+      expect(picks).toBe(getters);
+    }
+  });
+
+  it('a chart\'s bars open on a click, and from the keyboard through buttons of their own', () => {
+    const charts = intel('IntelCharts.tsx');
+    expect(charts).toMatch(/onClick=\{\(_, idx\) => pick\(s, idx\)\}/);
+    expect(charts).toMatch(/if \(b && s\.get\(b\) > 0\) s\.onPick\(b\)/);
+    expect(charts.match(/<ChartKeys\b/g)?.length).toBeGreaterThanOrEqual(1);
+    expect(charts).toMatch(/aria-label=\{label\}/);
+    expect(intel('IntelBlocks.tsx')).toMatch(/items\.filter\(\(i\) => i\.count > 0\)/);
+  });
+
+  it('every number in a table opens its records', () => {
+    const cells = SECTIONS.flatMap((src) => elements(src, 'CellNumber'));
+    expect(cells.length).toBeGreaterThanOrEqual(30);
+    for (const el of cells) expect(el).toMatch(/onClick=\{/);
+  });
+
+  it('a bar narrows by what it is: salesperson, agency, project, day or month', () => {
+    for (const src of SECTIONS) {
+      for (const el of elements(src, 'RankBars')) {
+        if (/rows=\{[^}]*\.bySeller\}/.test(el)) expect(el).toContain('narrowBy.seller(b)');
+        if (/rows=\{[^}]*\.byAgency\}/.test(el)) expect(el).toContain('narrowBy.agency(b)');
+        if (/rows=\{[^}]*\.(?:byProject|visitedUsByProject)\}/.test(el)) expect(el).toContain('narrowBy.project(b)');
+      }
+      for (const el of elements(src, 'Columns')) {
+        if (/rows=\{[^}]*\.(?:byDay|byMonth)\}/.test(el)) expect(el + src).toContain('narrowBy.period(b)');
+      }
+    }
+  });
+
+  it('every figure a section opens is one of the contract\'s figures', () => {
+    const used = new Set<string>();
+    for (const src of SECTIONS) for (const m of src.matchAll(/drillOf\('([a-z_]+)'/g)) used.add(m[1]);
+    for (const src of SECTIONS) for (const m of src.matchAll(/go\('([a-z_]+)'/g)) used.add(m[1]);
+    for (const src of SECTIONS) for (const m of src.matchAll(/pick\('([a-z_]+)'/g)) used.add(m[1]);
+    expect(used.size).toBeGreaterThan(10);
+    for (const f of used) expect(FIGURES as readonly string[]).toContain(f);
+  });
+
+  it('none of the dashboard\'s own components is a figure that opens nothing (dashboard-drilldown.spec.ts)', () => {
+    const FAMILY = /^(?:export )?function ([A-Za-z]*(?:Card|Kpi|Metric|Tile|Figure|Stat)[A-Za-z]*)\(([\s\S]{0,600}?)\)\s*\{/gm;
+    for (const src of ALL) {
+      for (const m of src.matchAll(FAMILY)) expect({ name: m[1], opens: /\bto\??\s*[,:}]|onClick/.test(m[2]) }).toEqual({ name: m[1], opens: true });
+    }
+  });
+});
+
+describe('what a click narrows the filters to', () => {
+  const base = { from: '2026-12-01', to: '2026-12-24', sellerId: 'e1', q: 'brochure' };
+
+  it('a month at the edge of the period opens only the days the bar counted', () => {
+    expect(drillFilters(base, periodNarrow('2026-12'))).toMatchObject({ from: '2026-12-01', to: '2026-12-24' });
+    expect(drillFilters({ from: '2026-11-15', to: '2026-12-24' }, periodNarrow('2026-11'))).toMatchObject({ from: '2026-11-15', to: '2026-11-30' });
+    expect(drillFilters(base, periodNarrow('2026-12-05'))).toMatchObject({ from: '2026-12-05', to: '2026-12-05' });
+  });
+
+  it('a month is its own first and last day, February too', () => {
+    expect(monthDays('2026-02')).toEqual({ from: '2026-02-01', to: '2026-02-28' });
+    expect(monthDays('2028-02')).toEqual({ from: '2028-02-01', to: '2028-02-29' });
+    expect(monthDays('2026-12')).toEqual({ from: '2026-12-01', to: '2026-12-31' });
+  });
+
+  it('a bar replaces the page\'s choice of the same filter and keeps every other', () => {
+    const b = { key: 'e7', label: 'Gun', value: 3 };
+    expect(drillFilters(base, narrowBy.seller(b))).toMatchObject({ sellerId: 'e7', from: '2026-12-01', to: '2026-12-24', q: 'brochure' });
+    expect(drillFilters(base, narrowBy.project({ key: 'Love It Wongamat', label: 'Love It Wongamat', value: 1 }))).toMatchObject({ project: 'Love It Wongamat', sellerId: 'e1' });
+    expect(drillFilters(base, narrowBy.agency({ key: 'ag9', label: 'Agency 009', value: 1 }))).toMatchObject({ agencyId: 'ag9', sellerId: 'e1' });
+  });
+
+  it('words narrow the page\'s words; a figure with its own dates (calls this week) keeps them', () => {
+    expect(drillFilters(base, { q: 'Training' }).q).toBe('brochure Training');
+    expect(drillFilters(base, { from: '2026-12-21', to: '2026-12-27' }, 'own')).toMatchObject({ from: '2026-12-21', to: '2026-12-27' });
+  });
+});
+
+describe('remembered: the filters, the section, the records open over it', () => {
+  const filters = intel('useIntelFilters.ts');
+
+  it.each([...FILTER_KEYS])('the filter %s is kept by usePageState, in the address too', (k) => {
+    expect(filters).toMatch(new RegExp(`usePageState\\('mgmt\\.${k}', [^\\n]*\\{ url: '${k}' \\}\\)`));
+  });
+
+  it('the section is kept, in the address', () => {
+    expect(PAGE).toMatch(/usePageState<SectionKey>\('mgmt\.section', 'overview', \{ url: 'section' \}\)/);
+  });
+
+  it('the records open, their search and the pages read are kept - Back from a record reopens the same list', () => {
+    expect(PAGE).toMatch(/usePageState<Drill \| null>\('mgmt\.drill', null\)/);
+    expect(PAGE).toMatch(/usePageState\('mgmt\.drillQ', ''\)/);
+    expect(PAGE).toMatch(/usePageState\('mgmt\.drillPages', 1\)/);
+    expect(PAGE).toMatch(/<RecordsDialog drill=\{drill\}/);
+    expect(PAGE).not.toMatch(/useState<Drill/);
+    // the records read again as many pages as were read before
+    expect(intel('IntelRecords.tsx')).toMatch(/wanted\.current/);
+  });
+
+  it('a record opens by the router (a history entry Back returns from), never by setting the address', () => {
+    const records = intel('IntelRecords.tsx');
+    expect(records).toMatch(/onClick=\{r\.to \? \(\) => nav\(r\.to!\) : undefined\}/);
+    for (const src of ALL) expect(src).not.toMatch(/window\.location\.href\s*=/);
+  });
+});
+
+describe('the records behind a number', () => {
+  const records = intel('IntelRecords.tsx');
+
+  it('read a page at a time, with the totals of every money and number column', () => {
+    expect(records).toMatch(/getRecords\(drill\.figure, drill\.key, filters, rows\.length\)/);
+    expect(records).toContain('RECORDS_PAGE');
+    expect(records).toMatch(/isSummed\(c\.kind\)/);
+    expect(records).toMatch(/answer\.totals\[c\.key\]/);
+  });
+
+  it('full screen on a phone, with its search and the counts sentence', () => {
+    expect(records).toMatch(/fullScreen=\{phone\}/);
+    expect(records).toContain('answer.counts');
+    expect(records).toContain('<SearchField');
+  });
+
+  it('Excel and CSV from the server, PDF and Print of every row', () => {
+    expect(records).toMatch(/downloadExport\(what, drill\.figure, drill\.key, filters/);
+    expect(records).toContain('getAllRecords');
+    expect(records).toContain('exportRecordsPdf');
+    expect(records).toContain('printRecords');
+  });
+
+  it('the whole report: Excel (summary) from the server, a PDF and a printout', () => {
+    expect(PAGE).toMatch(/downloadExport\('xlsx', 'summary', null, filters/);
+    expect(PAGE).toContain('exportOverviewPdf');
+    expect(PAGE).toContain('printOverview');
+  });
+});
+
+describe('acting on a record from the report', () => {
+  const actions = intel('RowActions.tsx');
+
+  it('an agency row: quick actions, a showroom visit, a note, a follow-up for its salesperson, the history', () => {
+    expect(actions).toMatch(/<AgencyQuickActions agency=\{agency\} onDone=\{onDone\}/);
+    expect(actions).toMatch(/<OfficeVisitDialog open onClose=\{close\} onSaved=\{done\} presetAgencyId=\{agency\.id\}/);
+    expect(actions).toContain('<AgencyNotesCard agencyId={agency.id}');
+    expect(actions).toContain('<AgencyTimeline agencyId={agency.id}');
+    expect(actions).toMatch(/<AddTaskDialog[\s\S]{0,200}defaultAssignedToId=\{row\.sellerId \?\? undefined\}/);
+  });
+
+  it('the follow-up hangs on the deal, else the customer, else the agency', () => {
+    expect(actions).toMatch(/row\.dealId \? \{ dealId: row\.dealId \} : row\.leadId \? \{ customerLeadId: row\.leadId \} : row\.agencyId \? \{ agencyId: row\.agencyId \}/);
+  });
+
+  it('a task is opened, not completed here: completing asks for its report on the task', () => {
+    expect(actions).not.toMatch(/CompleteTaskDialog|\/status'|status: 'completed'|'done'/);
+    expect(actions).toContain('/management/tasks/');
+  });
+
+  it('what was saved reads the list and the page\'s figures again', () => {
+    expect(intel('IntelRecords.tsx')).toMatch(/const changed = useCallback\(\(\) => \{ setNonce\(\(x\) => x \+ 1\); onChanged\(\); \}/);
+    expect(intel('IntelRecords.tsx')).toContain('<RowActions row={r} onDone={changed} />');
+    expect(PAGE).toMatch(/onChanged=\{reload\}/);
+  });
+});
+
+describe('the sales are counted two ways, and said so', () => {
+  it('the deal board and Mango side by side, each named, with the warning that they will not agree', () => {
+    const business = intel('sectionsBusiness.tsx');
+    expect(business).toContain('Deal board (won deals)');
+    expect(business).toContain('Mango contracts (official, no agency)');
+    expect(business).toMatch(/will not agree/);
+    expect(business).toMatch(/drillOf\('mango_sales'/);
+  });
+
+  it('the page says who the reader sees', () => {
+    expect(intel('intelModel.ts')).toMatch(/company: 'Whole company', team: 'Your team', self: 'Your own work'/);
+    expect(PAGE).toContain('<SeesChip sees={data.sees} />');
+    expect(PAGE).toContain('<NotesBox notes={data.notes} />');
+  });
+});
+
+describe('Agency Report & Score: the Top performers bars open their records', () => {
+  const score = read('web', 'src', 'pages', 'AgencyScorePage.tsx');
+
+  it('a bar opens that agency\'s records, as the numbers in its table do', () => {
+    expect(score).toMatch(/function TopChart\(\{ rows, measure, onOpen \}/);
+    expect(score).toMatch(/onClick=\{\(_, i\) => \{ const t = top\[i\]; if \(t\) onOpen\(t\.row\); \}\}/);
+    expect(score).toMatch(/onOpen=\{\(r\) => \(topBy === 'score' \? ctx\.openSheet\(r\) : ctx\.openRecords\(r, /);
+    expect(score).toContain('<ChartKeys label="Top performers"');
+  });
+
+  it('and links to the Management Dashboard', () => {
+    expect(score).toMatch(/to="\/management-dashboard"[^>]*>Open Management Dashboard</);
+  });
+});
+
+describe('on both menus, one route', () => {
+  const app = read('web', 'src', 'App.tsx');
+  const layout = read('web', 'src', 'components', 'Layout.tsx');
+
+  it('the route answers in the managers\' branch and in the sales branch', () => {
+    expect(app).toMatch(/const ManagementDashboardPage = lazy\(\(\) => import\('\.\/pages\/ManagementDashboardPage'\)\)/);
+    const routes = app.match(/<Route path="\/management-dashboard" element=\{<ManagementDashboardPage \/>\} \/>/g) ?? [];
+    expect(routes).toHaveLength(2);
+    const split = app.indexOf(') : (', app.indexOf('{isManager ? ('));
+    expect(app.indexOf('path="/management-dashboard"')).toBeLessThan(split);
+    expect(app.lastIndexOf('path="/management-dashboard"')).toBeGreaterThan(split);
+  });
+
+  it('Management Dashboard in the Overview group (managers and closers); My Dashboard in the sales menu', () => {
+    // Overview has no `visible:` gate, so a closer - who has no Reports group - sees it too
+    const overview = layout.slice(layout.indexOf("key: 'overview'"), layout.indexOf("key: 'online'"));
+    expect(overview).toMatch(/^key: 'overview', label: 'Overview', items: \[/);
+    expect(overview).toContain("{ to: '/management-dashboard', label: 'Management Dashboard', icon: <SpaceDashboardRoundedIcon /> },");
+    expect(layout.match(/to: '\/management-dashboard', label: 'Management Dashboard'/g)).toHaveLength(1);
+    const sales = layout.slice(layout.indexOf('const salesNav = ['), layout.indexOf('const staffNav = ['));
+    expect(sales).toMatch(/\{ to: '\/management-dashboard', label: 'My Dashboard', [^\n]*hidden: !can\(user, \['sales'\]\)/);
+  });
+
+  it('a visit purpose bar opens its records by the purpose key, not by words', () => {
+    const activity = read('web', 'src', 'components', 'intelligence', 'sectionsActivity.tsx');
+    expect(activity).toContain("drillOf('visits', `Visits · ${b.label}`, `purpose:${b.key}`)");
+    expect(activity).not.toContain('{ q: b.key }');
+  });
+
+  it('a report with Thai text is not written by jsPDF (no Thai font): the printout opens instead', () => {
+    const ex = read('web', 'src', 'components', 'intelligence', 'intelExports.ts');
+    expect(ex).toMatch(/const THAI = \/\[\\u0E00-\\u0E7F\]\//);
+    expect(ex.match(/return 'thai';/g)).toHaveLength(2);
+    expect(PAGE).toContain("exportOverviewPdf(data, meta(), file) === 'saved'");
+    expect(PAGE).toContain('toast.info(THAI_PDF_NOTE)');
+    const records = read('web', 'src', 'components', 'intelligence', 'IntelRecords.tsx');
+    expect(records).toContain("exportRecordsPdf(all, range, file) === 'saved'");
+    expect(records).toContain('toast.info(THAI_PDF_NOTE)');
+  });
+
+  it('both are in the manual', () => {
+    const modules = read('docs', 'module-data.js');
+    expect(modules).toContain("['Management Dashboard', '/management-dashboard',");
+    expect(modules).toContain("['My Dashboard', '/management-dashboard',");
+  });
+});

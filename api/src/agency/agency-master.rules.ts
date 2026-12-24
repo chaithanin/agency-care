@@ -38,24 +38,31 @@ export interface WonDealRow extends DealKindFields {
   soldAt?: Date | string | null;
   contractDate?: Date | string | null;
   bookingDate?: Date | string | null;
+  /** When the deal entered its stage - for a won deal, the day it was marked won. */
+  stageChangedAt?: Date | string | null;
   agencyStaffId?: string | null;
   agentName?: string | null;
 }
 
 /** Which of a won deal's dates was read as the day it was sold. */
-export type SaleDateBasis = 'sold' | 'contract' | 'booking';
+export type SaleDateBasis = 'sold' | 'contract' | 'booking' | 'won';
 
 export const SALE_DATE_BASIS =
-  'The day a won deal was sold: the day "Create Sold Deal" was done, else its contract date, else its booking date. '
-  + 'A won deal with none of the three is counted in the units but cannot be the last sale.';
+  'The day a won deal was sold: the day "Create Sold Deal" was done, else its contract date, else its booking date, '
+  + 'else the day it was marked won on the deal board. A won deal with none of these is counted in the units but cannot be the last sale.';
 
 /** A `@db.Date` column comes back as UTC midnight; its calendar day is the UTC one. */
 const dateOnly = (v: Date | string): string => (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10);
 
 /**
  * The day a won deal was sold, and which date said so (SALE_DATE_BASIS). `soldAt` is an instant,
- * so its day is Bangkok's; the other two are calendar dates already. Null when none was recorded -
- * never today, never the day the row was imported.
+ * so its day is Bangkok's; contract and booking dates are calendar dates already. Null when none was
+ * recorded - never today, never the day the row was imported.
+ *
+ * The last fallback, the day the deal was marked won (`stageChangedAt`, Bangkok day), is the owner's
+ * choice of 2026-12-24: about 170 won deals were dragged or synced to Won with none of the other
+ * dates, so a period could not place them and they counted only under All years. Only a WON deal is
+ * read here, so its stage change is the move into won.
  */
 export function saleDateOf(d: WonDealRow): { date: string; basis: SaleDateBasis } | null {
   if (d.soldAt) {
@@ -64,6 +71,10 @@ export function saleDateOf(d: WonDealRow): { date: string; basis: SaleDateBasis 
   }
   if (d.contractDate) return { date: dateOnly(d.contractDate), basis: 'contract' };
   if (d.bookingDate) return { date: dateOnly(d.bookingDate), basis: 'booking' };
+  if (d.stageChangedAt) {
+    const at = d.stageChangedAt instanceof Date ? d.stageChangedAt : new Date(d.stageChangedAt);
+    if (!Number.isNaN(at.getTime())) return { date: bangkokToday(at), basis: 'won' };
+  }
   return null;
 }
 
@@ -157,7 +168,7 @@ export function countsByAgency(
  * the list has counted with since it was made; a period only adds its dates (master-period.rules).
  *
  * Won deals are not here: a deal is placed in a period by the day it was sold, which is read from
- * three columns in order (SALE_DATE_BASIS), so it is done on the rows (`saleDateOf`), not in SQL.
+ * four columns in order (SALE_DATE_BASIS), so it is done on the rows (`saleDateOf`), not in SQL.
  */
 export function masterWhere(agencyId: AgencyIdFilter, period: MasterPeriod | null = null) {
   // `visit_plans.agency_id` is never null: "every agency" is no condition at all there.

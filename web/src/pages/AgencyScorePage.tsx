@@ -38,6 +38,7 @@ import { businessToday } from '../utils/today';
 import { CategoryBoxes, QuickSearches, ReportSearchBox } from '../components/AgencyReportFilters';
 import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
 import { AgenciesDialog, RecordsDialog, type RecordsOf } from '../components/AgencyScoreRecords';
+import { ChartKeys } from '../components/intelligence/IntelBlocks';
 import {
   CATEGORIES, NO_FILTER, categoryChoices, isFiltered, placesOf, quickCounts, readingOf, reportRows, totalsOf, type Category, type ReportFilter,
 } from '../utils/agencyReportSearch';
@@ -158,6 +159,7 @@ export default function AgencyScorePage() {
           <Typography variant="body2" color="text.secondary">
             For management only. Every figure is counted for the period below, and every score is plain arithmetic on the figures beside it - no AI.
           </Typography>
+          <Link component={RouterLink} to="/management-dashboard" underline="hover" variant="body2" fontWeight={600}>Open Management Dashboard</Link>
         </Box>
         <Tooltip title="Refresh">
           <span><IconButton onClick={() => load()} aria-label="Refresh" disabled={loading}><RefreshRoundedIcon /></IconButton></span>
@@ -409,7 +411,9 @@ function ReportTab({ ctx }: { ctx: Ctx }) {
     <>
       <Section title="Top performers" hint={`The ten highest by ${MEASURE_LABELS[topBy].toLowerCase()} in ${ctx.periodText}, and how the grades fall${filtered ? ', among the agencies found below' : ''}.`}>
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' } }}>
-          <TopChart rows={list} measure={topBy} />
+          {/* a bar opens that agency's records of what the chart ranks by, as its numbers in the table do; the score opens its sheet */}
+          <TopChart rows={list} measure={topBy}
+            onOpen={(r) => (topBy === 'score' ? ctx.openSheet(r) : ctx.openRecords(r, topBy === 'salesValue' ? 'units' : topBy))} />
           <GradeChart grades={totals.grades} />
         </Box>
       </Section>
@@ -518,23 +522,27 @@ function ReportTab({ ctx }: { ctx: Ctx }) {
   );
 }
 
-function TopChart({ rows, measure }: { rows: ScoreRow[]; measure: Measure }) {
+function TopChart({ rows, measure, onOpen }: { rows: ScoreRow[]; measure: Measure; onOpen: (row: ScoreRow) => void }) {
   const theme = useTheme();
   const top = rankBy(rows, measure, TAB_ORDER.report.then).filter((r) => measureOf(r, measure) > 0).slice(0, 10)
-    .map((r) => ({ name: r.name, value: measureOf(r, measure) }));
+    .map((r) => ({ name: r.name, value: measureOf(r, measure), row: r }));
   if (!top.length) return <Empty>None of these agencies has any {MEASURE_LABELS[measure].toLowerCase()} in this period.</Empty>;
   const fmt = (v: number) => (measure === 'salesValue' ? formatMoney(v) : num(v));
   return (
-    <Box sx={{ height: Math.max(140, top.length * 30 + 30) }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={top} layout="vertical" margin={{ top: 0, right: 24, bottom: 0, left: 8 }}>
-          <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-          <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} tickFormatter={(v) => (measure === 'salesValue' ? formatMoneyShort(Number(v)) : num(Number(v)))} />
-          <YAxis type="category" dataKey="name" width={170} tick={{ fontSize: 11 }} />
-          <ReTip formatter={(v) => [fmt(Number(v)), MEASURE_LABELS[measure]]} />
-          <Bar {...motionProps(0)} dataKey="value" fill={theme.palette.primary.main} radius={[0, 4, 4, 0]} />
-        </BarChart>
-      </ResponsiveContainer>
+    <Box>
+      <Box sx={{ height: Math.max(140, top.length * 30 + 30) }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={top} layout="vertical" margin={{ top: 0, right: 24, bottom: 0, left: 8 }}>
+            <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+            <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} tickFormatter={(v) => (measure === 'salesValue' ? formatMoneyShort(Number(v)) : num(Number(v)))} />
+            <YAxis type="category" dataKey="name" width={170} tick={{ fontSize: 11 }} />
+            <ReTip formatter={(v) => [fmt(Number(v)), MEASURE_LABELS[measure]]} />
+            <Bar {...motionProps(0)} dataKey="value" fill={theme.palette.primary.main} radius={[0, 4, 4, 0]}
+              cursor="pointer" onClick={(_, i) => { const t = top[i]; if (t) onOpen(t.row); }} />
+          </BarChart>
+        </ResponsiveContainer>
+      </Box>
+      <ChartKeys label="Top performers" items={top.map((t) => ({ id: t.row.id, text: `${t.name}: ${fmt(t.value)}`, count: t.value, onClick: () => onOpen(t.row) }))} />
     </Box>
   );
 }

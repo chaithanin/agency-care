@@ -130,6 +130,9 @@ function world(tasks: Row[], requests: Row[] = []) {
   return { prisma, audit, svc: tasks2, mgmt, workflow, task: (id: string) => prisma.task.rows.find((r: Row) => r.id === id) };
 }
 
+/** Done by a person carries a completion report since 2026-12-24 (task-completion-report.spec.ts). */
+const REPORT = { whatHappened: 'Called the customer back', result: 'Booked a viewing for Friday' };
+
 const plain = (over: Row = {}): Row => ({
   id: 'T', title: 'Follow up deal: Elena and Igor', status: 'pending', type: 'auto', tag: 'followup',
   assignedToId: 'e-sam', assigneeIds: ['e-sam'], createdById: 'u-cara', dealId: 'deal-1', dueDate: new Date('2026-07-22'), ...over,
@@ -251,7 +254,7 @@ describe('PATCH /tasks/:id', () => {
     await w.svc.update(SAM, 'T', { status: 'in_progress' } as never);
     expect(w.task('T').status).toBe('in_progress');
     expect(w.task('T').startedAt).toBeInstanceOf(Date);
-    await w.svc.update(SAM, 'T', { status: 'done' } as never);
+    await w.svc.update(SAM, 'T', { status: 'done', completion: REPORT } as never);
     expect(w.task('T').status).toBe('done');
     expect(w.task('T').doneAt).toBeInstanceOf(Date);
     await w.svc.update(SAM, 'T', { status: 'pending' } as never);
@@ -294,7 +297,7 @@ describe('PATCH /tasks/:id', () => {
 
   it('finishing a workflow step still advances the workflow - once', async () => {
     const w = world([plain({ workflowInstanceId: 'wf', workflowStep: 1 })]);
-    await w.svc.update(SAM, 'T', { status: 'done' } as never);
+    await w.svc.update(SAM, 'T', { status: 'done', completion: REPORT } as never);
     expect(w.workflow.advanceOnTaskDone).toHaveBeenCalledTimes(1);
     await expect(w.svc.update(SAM, 'T', { status: 'pending' } as never)).rejects.toBeInstanceOf(BadRequestException);
   });
@@ -307,12 +310,12 @@ describe('PATCH /tasks/:id', () => {
     it('the creator may - stored as their user id, or as their employee id', async () => {
       const w = world([plain({ createdById: 'u-cara' }), plain({ id: 'T2', createdById: 'e-cara' })]);
       await expect(w.svc.update(CARA, 'T', { title: 'x' } as never)).resolves.toBeDefined();
-      await expect(w.svc.update(CARA, 'T2', { status: 'done' } as never)).resolves.toBeDefined();
+      await expect(w.svc.update(CARA, 'T2', { status: 'done', completion: REPORT } as never)).resolves.toBeDefined();
     });
     it('a manager may, and an admin with no employee record may', async () => {
       const w = world([plain()]);
       await expect(w.svc.update(MAX, 'T', { status: 'in_progress' } as never)).resolves.toBeDefined();
-      await expect(w.svc.update(IVY, 'T', { status: 'done' } as never)).resolves.toBeDefined();
+      await expect(w.svc.update(IVY, 'T', { status: 'done', completion: REPORT } as never)).resolves.toBeDefined();
     });
     it('the closer of the assignee\'s team may; a closer of another team gets 403', async () => {
       const w = world([plain()]);
@@ -337,7 +340,7 @@ describe('PATCH /tasks/:id', () => {
     const meeting = { tag: 'general', type: 'auto', sourceType: 'meeting_attend', sourceId: 'm1', status: 'overdue' };
     it('the person on an auto meeting task sets it Done or In Progress themselves, with a note, and the audit says so', async () => {
       const w = world([plain(meeting), plain({ ...meeting, id: 'T2' })]);
-      await expect(w.svc.update(SAM, 'T', { status: 'done', reason: 'Joined, agenda sent' } as never)).resolves.toBeDefined();
+      await expect(w.svc.update(SAM, 'T', { status: 'done', reason: 'Joined, agenda sent', completion: REPORT } as never)).resolves.toBeDefined();
       expect(w.task('T')).toMatchObject({ status: 'done', reason: 'Joined, agenda sent' });
       expect(w.task('T').doneAt).toBeTruthy();
       expect(w.audit.log).toHaveBeenCalledWith('u-sam', 'update', 'task', 'T', expect.objectContaining({ changes: expect.arrayContaining(['status']) }));
@@ -345,7 +348,7 @@ describe('PATCH /tasks/:id', () => {
     });
     it('the bulk close takes auto meeting tasks along, and the row offers Done', async () => {
       const w = world([plain(meeting), plain({ ...meeting, id: 'T2' })]);
-      const res = await w.svc.bulkStatus(SAM, { ids: ['T', 'T2'], status: 'done' });
+      const res = await w.svc.bulkStatus(SAM, { ids: ['T', 'T2'], status: 'done', completion: REPORT });
       expect(res).toMatchObject({ changed: 2, refused: [] });
       const rows = (await world([plain(meeting)]).svc.list(SAM, {})) as Row[];
       expect(rows[0]).toMatchObject({ managedIn: null, allowedStatuses: expect.arrayContaining(['done']) });
@@ -354,7 +357,7 @@ describe('PATCH /tasks/:id', () => {
       const visit = { id: 'V', tag: 'schedule_visit', type: 'manual', status: 'overdue' };
       const w = world([plain(visit)]);
       await expect(w.svc.update(SAM, 'V', { status: 'done' } as never)).rejects.toThrow(/Management page/);
-      await expect(w.svc.update(MAX, 'V', { status: 'done', reason: 'Closed by manager' } as never)).resolves.toBeDefined();
+      await expect(w.svc.update(MAX, 'V', { status: 'done', reason: 'Closed by manager', completion: REPORT } as never)).resolves.toBeDefined();
       expect(w.task('V')).toMatchObject({ status: 'done', approvedById: 'u-max' });
       expect(w.task('V').approvedAt).toBeTruthy();
     });
@@ -367,7 +370,7 @@ describe('PATCH /tasks/:id', () => {
 
     it('finished on the Tasks page, its request is completed too (the #461 sync still runs)', async () => {
       const w = world([helpTask()], [{ ...REQ }]);
-      await w.svc.update(SAM, 'H', { status: 'done' } as never);
+      await w.svc.update(SAM, 'H', { status: 'done', completion: REPORT } as never);
       expect(w.task('H').status).toBe('done');
       expect(w.prisma.helpRequest.rows[0].status).toBe('completed');
     });

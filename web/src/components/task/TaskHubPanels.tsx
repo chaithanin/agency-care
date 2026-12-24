@@ -13,6 +13,7 @@ import { staffPhotoFor } from '../../utils/staffPhotos';
 import { formatDateTime } from '../../utils/format';
 import { toast } from '../toast';
 import { TaskVisibilityField, type TaskVisibility } from './TaskVisibility';
+import CompleteTaskDialog, { completeTask, completionOf } from './CompleteTaskDialog';
 
 /**
  * The task as one place (owner, 2026-12-05): the faces of the people on it, big; who still owes an
@@ -38,6 +39,8 @@ export interface HubTask {
   customer?: HubCustomer | null; canEdit?: boolean; nextStatuses?: string[];
   /** Who can see it, and whether this person may change that (only whoever made the task). */
   visibility?: string; canSetVisibility?: boolean;
+  /** The task's report; its `completion` is the report written when it was marked done (CompleteTaskDialog). */
+  report?: unknown;
 }
 
 const initials = (name?: string | null) =>
@@ -147,9 +150,8 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
   const [form, setForm] = useState({ title: '', description: '', dueDate: '', dueTime: '', priority: 'medium', customerName: '', visibility: 'managers' as TaskVisibility });
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState('');
-  // Done asks for an optional completion note (kept in the history), so it is one click + Enter
+  // Done asks for the completion report: what happened and the result (owner, 2026-12-24)
   const [doneOpen, setDoneOpen] = useState(false);
-  const [doneNote, setDoneNote] = useState('');
   const next = t.nextStatuses ?? [];
 
   const edit = () => {
@@ -177,7 +179,7 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
     try {
       await api.patch(`/tasks/${t.id}`, { status, ...(why ? { reason: why } : {}) });
       toast.success(`Status: ${STATUS_WORDS[status] ?? status}`);
-      setCancelOpen(false); setDoneOpen(false); setDoneNote(''); onChanged();
+      setCancelOpen(false); onChanged();
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
 
@@ -189,23 +191,15 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
         {next.length > 0 && <Typography sx={{ ml: 1 }} color="text.secondary" fontWeight={700}>Move to:</Typography>}
         {next.map((s) => (
           <Button key={s} variant={s === 'done' ? 'contained' : 'outlined'} color={STATUS_COLOR[s] ?? 'inherit'} disabled={busy}
-            onClick={() => (s === 'cancelled' ? (setReason(''), setCancelOpen(true)) : s === 'done' ? (setDoneNote(''), setDoneOpen(true)) : move(s))} sx={{ fontWeight: 800 }}>
+            onClick={() => (s === 'cancelled' ? (setReason(''), setCancelOpen(true)) : s === 'done' ? setDoneOpen(true) : move(s))} sx={{ fontWeight: 800 }}>
             {s === 'done' ? 'Complete / Done' : STATUS_WORDS[s] ?? s}
           </Button>
         ))}
       </Stack>
 
-      <Dialog open={doneOpen} onClose={() => !busy && setDoneOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>Complete this task?</DialogTitle>
-        <DialogContent dividers>
-          <TextField autoFocus fullWidth multiline minRows={2} label="Completion note (optional)" value={doneNote}
-            onChange={(e) => setDoneNote(e.target.value)} />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDoneOpen(false)} disabled={busy}>Back</Button>
-          <Button color="success" variant="contained" disabled={busy} onClick={() => move('done', doneNote.trim() || undefined)}>Mark as done</Button>
-        </DialogActions>
-      </Dialog>
+      <CompleteTaskDialog open={doneOpen} onClose={() => setDoneOpen(false)} taskIds={[t.id]} title={t.title}
+        initial={completionOf(t.report)} save={(c) => completeTask(t.id, c)}
+        onDone={() => { toast.success(`Status: ${STATUS_WORDS.done}`); onChanged(); }} />
 
       <Dialog open={open} onClose={() => !busy && setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>Edit the task</DialogTitle>

@@ -359,7 +359,8 @@ describe('task -> request', () => {
   it('completing it on the Tasks page (PATCH /tasks/:id) marks the request Done too', async () => {
     const w = world();
     await w.help.create(SAM, ask());
-    await w.tasks.update(MAX, w.prisma.task.rows[0].id, { status: 'done' } as never);
+    // a person's Done carries the completion report (owner, 2026-12-24)
+    await w.tasks.update(MAX, w.prisma.task.rows[0].id, { status: 'done', completion: { whatHappened: 'Called the agency back', result: 'They confirmed the booking' } } as never);
     expect(w.prisma.helpRequest.rows[0].status).toBe('completed');
   });
 

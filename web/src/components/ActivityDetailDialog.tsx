@@ -16,6 +16,7 @@ import LoadError from './LoadError';
 import PersonChip from './PersonChip';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import TaskActivityActions from './task/TaskActivityActions';
+import { CompletionReportView } from './task/CompleteTaskDialog';
 import { ChannelChip } from './ActivityChannel';
 import { channelOfPlan } from '../utils/activityChannel';
 
@@ -111,6 +112,8 @@ export default function ActivityDetailDialog({ activityId, onClose, onChanged }:
               </Box>
             )}
             {checkin.contactName && <Typography variant="body2" sx={{ mt: 1 }}>👤 {checkin.contactName}</Typography>}
+            {/* a task marked done: what happened and the result (owner, 2026-12-24) */}
+            {kind === 'task' && <CompletionReportView report={data.report} sx={{ mt: 2 }} />}
 
             {/* Activity Summary timeline */}
             {kind === 'visit' && (

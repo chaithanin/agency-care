@@ -223,6 +223,24 @@ describe('the rules behind the figures', () => {
     expect(saleDateOf({})).toBeNull();
   });
 
+  // owner, 2026-12-24: won deals dragged or synced to Won with none of the three dates are dated by
+  // the day they were marked won, so a period can place them
+  it('a won deal with no other date is dated by the day it was marked won (Bangkok day)', () => {
+    expect(saleDateOf({ stageChangedAt: new Date('2026-12-09T18:00:00Z') })).toEqual({ date: '2026-12-10', basis: 'won' });
+    expect(saleDateOf({ stageChangedAt: '2026-11-02T03:00:00.000Z' })).toEqual({ date: '2026-11-02', basis: 'won' });
+    // the recorded dates still come first
+    expect(saleDateOf({ bookingDate: '2026-09-01', stageChangedAt: new Date('2026-12-09T03:00:00Z') }))
+      .toEqual({ date: '2026-09-01', basis: 'booking' });
+    expect(saleDateOf({ stageChangedAt: 'not a date' })).toBeNull();
+    expect(wonDealFigures([{ stageChangedAt: new Date('2026-12-09T03:00:00Z'), unit: 'A-1' }]).undatedWon).toBe(0);
+  });
+
+  it('every won-deal read selects the day it was marked won', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'src', 'agency', 'agency.service.ts'), 'utf8') as string;
+    const select = src.slice(src.indexOf('const WON_DEAL_SELECT = {'), src.indexOf('} satisfies Prisma.BookingSelect;'));
+    expect(select).toContain('stageChangedAt: true');
+  });
+
   it('the project is the linked one, else the one typed; blank is no project', () => {
     expect(dealProjectName({ project: { name: 'Sky Tower' }, projectName: 'typed' })).toBe('Sky Tower');
     expect(dealProjectName({ project: null, projectName: ' Other Villa ' })).toBe('Other Villa');

@@ -83,6 +83,8 @@ const WON_DEAL_SELECT = {
   // the project picked from the list (named by `withProjectNames`), the unit and the dates the last
   // sale is read from
   projectId: true, unit: true, soldAt: true, contractDate: true, bookingDate: true,
+  // the day it was marked won: the last date a sale is read from (saleDateOf, owner 2026-12-24)
+  stageChangedAt: true,
 } satisfies Prisma.BookingSelect;
 
 // เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค

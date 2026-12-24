@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import Attachments from '../../components/Attachments';
 import RecordChat from '../../components/RecordChat';
+import CompleteTaskDialog, { completeTask } from '../../components/task/CompleteTaskDialog';
 import { toast } from '../../components/toast';
 import type { QuickMove, TaskRow } from './mgmt';
 
@@ -16,7 +17,8 @@ import type { QuickMove, TaskRow } from './mgmt';
  * api/src/management/task-quick.rules.ts), and each goes through the same call as the task's own page:
  *
  *   Start     POST /management/tasks/:id/start
- *   Done      PATCH /tasks/:id - the status rules of the Tasks page
+ *   Done      PATCH /tasks/:id - the status rules of the Tasks page, with the completion report
+ *             (what happened and the result) written in CompleteTaskDialog first (owner, 2026-12-24)
  *   Done      a Management-assigned task: opens its report, which is handed in and approved there
  *   Approve   POST /management/tasks/:id/approve, after a yes
  *   Comment   the task's own chat (RecordChat), which rings the people on it
@@ -31,6 +33,7 @@ export default function TaskQuick({ t, onChanged }: { t: TaskRow; onChanged: () 
   const [talking, setTalking] = useState(false);
   const [said, setSaid] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [completing, setCompleting] = useState(false);
   const [filing, setFiling] = useState(false);
   const [filed, setFiled] = useState(false);
   const moves = t.quick ?? [];
@@ -44,11 +47,11 @@ export default function TaskQuick({ t, onChanged }: { t: TaskRow; onChanged: () 
   const run = async (move: QuickMove) => {
     if (move === 'report') { nav(`/management/tasks/${t.id}#report`); return; }
     if (move === 'approve') { setApproving(true); return; }
+    if (move === 'done') { setCompleting(true); return; }
     setBusy(true);
     try {
-      if (move === 'start') await api.post(`/management/tasks/${t.id}/start`, {});
-      else await api.patch(`/tasks/${t.id}`, { status: 'done' });
-      toast.success(move === 'start' ? 'Started.' : 'Marked as done.');
+      await api.post(`/management/tasks/${t.id}/start`, {});
+      toast.success('Started.');
       onChanged();
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
@@ -92,6 +95,9 @@ export default function TaskQuick({ t, onChanged }: { t: TaskRow; onChanged: () 
         </DialogContent>
         <DialogActions><Button onClick={closeFiles} sx={btn}>Close</Button></DialogActions>
       </Dialog>
+
+      <CompleteTaskDialog open={completing} onClose={() => setCompleting(false)} taskIds={[t.id]} title={t.title}
+        save={(c) => completeTask(t.id, c)} onDone={() => { toast.success('Marked as done.'); onChanged(); }} />
 
       <Dialog open={approving} onClose={() => setApproving(false)} onClick={stop}>
         <DialogTitle sx={{ fontWeight: 800 }}>Approve and close this task?</DialogTitle>

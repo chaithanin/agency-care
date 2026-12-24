@@ -192,7 +192,9 @@ describe('on screen', () => {
   });
   it('Home\'s overdue tasks can be ticked and closed or cancelled with a reason', () => {
     const o = read('web', 'src', 'components', 'home', 'OverdueTasksWidget.tsx');
-    expect(o).toContain("'/tasks/bulk-status', { ids: [...ticked], status, ...(why ? { reason: why } : {}) },");
+    expect(o).toContain("'/tasks/bulk-status', { ids, status, ...(why ? { reason: why } : {}), ...(completion ? { completion } : {}) },");
+    // Done carries the completion report, one for every ticked task (owner, 2026-12-24)
+    expect(o).toContain("save={(c) => clear('done', undefined, c, completing ?? [])}");
     expect(o).toContain("onClick={() => (selecting ? toggle(t.id) : navigate(`/management/tasks/${t.id}`))}");
     expect(read('web', 'src', 'pages', 'HomePage.tsx')).toContain('<OverdueTasksWidget items={overdue} onChanged={loadOverdue} ago={relTime} />');
   });
