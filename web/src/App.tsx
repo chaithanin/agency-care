@@ -154,6 +154,9 @@ const VenioHub = lazy(() => import('./pages/VenioHub'));
 const AgencyHub = lazy(() => import('./pages/AgencyHub'));
 const SalesAgencyListPage = lazy(() => import('./pages/SalesAgencyListPage'));
 const ReportsHub = lazy(() => import('./pages/ReportsHub'));
+// One page over every activity, customer, holding, sale and task (owner, 2026-12-24); the API decides
+// whether the reader sees the company, their team or their own work, so both menus open it
+const ManagementDashboardPage = lazy(() => import('./pages/ManagementDashboardPage'));
 const SocialHub = lazy(() => import('./pages/social/SocialHub'));
 const OnlineLeadsPage = lazy(() => import('./pages/online-sale/OnlineLeadsPage'));
 const OnlineDashboardPage = lazy(() => import('./pages/online-sale/OnlineDashboardPage'));
@@ -364,6 +367,7 @@ export default function App() {
             />
             <Route path="/visit-summary-report/original" element={<VisitSummaryReportPage />} />
             <Route path="/reports" element={<ReportsHub />} />
+            <Route path="/management-dashboard" element={<ManagementDashboardPage />} />
             <Route path="/leave" element={<LeavePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/notification-settings" element={<NotificationSettingsPage />} />
@@ -436,6 +440,8 @@ export default function App() {
                 Manager/admin /agencies (AgencyHub) is served in the isManager branch above and is untouched. */}
             <Route path="/agencies" element={<SalesAgencyListPage />} />
             <Route path="/my-visits" element={<OfficeVisitsPage summary />} />
+            {/* "My Dashboard": the Management Dashboard over their own work (their team's, for a team leader) */}
+            <Route path="/management-dashboard" element={<ManagementDashboardPage />} />
             <Route path="/management/my-tasks" element={<MyTasksPage />} />
             <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
             <Route path="/management/documents" element={<MgmtDocumentsPage />} />

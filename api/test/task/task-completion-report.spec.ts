@@ -1,0 +1,498 @@
+import 'reflect-metadata';
+import * as fs from 'fs';
+import * as path from 'path';
+import { BadRequestException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
+import { TaskService } from '../../src/task/task.service';
+import { ManagementService } from '../../src/management/management.service';
+import { LinkedTaskService } from '../../src/task-link/linked-task.service';
+import { closeTaskData } from '../../src/task-link/task-link.rules';
+import { describeTaskEvent } from '../../src/management/task-conversation.rules';
+import { BulkTaskStatusDto, UpdateTaskDto } from '../../src/task/dto/task.dto';
+import {
+  COMPLETION_MAX, COMPLETION_REQUIRED, DECIDES_REQUEST, completionOf, completionProblem, completionRefusal, decidesRequest, hasWorkReport,
+  readCompletion, withCompletion,
+} from '../../src/task/task-completion.rules';
+
+/**
+ * The completion report (owner, 2026-12-24, verbatim): "When a salesperson completes an activity, they
+ * must submit a completion report explaining what happened and the result. Management must be able to
+ * see which tasks are completed, which are still pending and which are overdue. Do not automatically
+ * mark a task as completed simply because a salesperson opened it or added a comment."
+ *
+ * The owner then chose "Every manual Done": every screen that marks a task done asks for the report,
+ * and the server refuses Done without one; Done done by the system is unchanged.
+ *
+ * What this proves:
+ *  - the rule: both parts required, at least 5 characters that are not spaces, at most 2000; a note in
+ *    `reason` is not a report;
+ *  - PATCH /tasks/:id refuses Done without it - in plain words, before anything is written or set off -
+ *    and keeps it under report.completion with who wrote it and when, every other key of the report
+ *    kept;
+ *  - the exceptions: a task that already has its report, a Management task whose work report was handed in;
+ *  - POST /tasks/bulk-status writes the one report on every task, refuses a bad one once, and without
+ *    one lets each task's own rule answer;
+ *  - a task closed by deciding its request keeps the report only when it really closed;
+ *  - the system's own completions are not asked for one, and none goes through the person's path;
+ *  - opening a task or commenting on it never changes its status.
+ */
+
+type Row = Record<string, any>;
+
+function matches(row: Row, where?: Row): boolean {
+  if (!where) return true;
+  return Object.entries(where).every(([k, v]) => {
+    if (k === 'OR') return (v as Row[]).some((w) => matches(row, w));
+    if (k === 'AND') return (v as Row[]).every((w) => matches(row, w));
+    if (v && typeof v === 'object' && !(v instanceof Date) && !Array.isArray(v)) {
+      if ('in' in v) return (v.in as unknown[]).includes(row[k]);
+      if ('has' in v) return (row[k] ?? []).includes(v.has);
+      if ('notIn' in v) return !(v.notIn as unknown[]).includes(row[k]);
+      return matches(row, v as Row); // a compound unique key: sourceType_sourceId: { sourceType, sourceId }
+    }
+    return (row[k] ?? null) === (v ?? null);
+  });
+}
+
+function table(prefix: string, rows: Row[], defaults: Row = {}) {
+  let n = 0;
+  return {
+    rows,
+    findUnique: jest.fn(async (a: Row) => { const r = rows.find((x) => matches(x, a.where)); return r ? { ...r } : null; }),
+    findFirst: jest.fn(async (a: Row) => { const r = rows.find((x) => matches(x, a?.where)); return r ? { ...r } : null; }),
+    findMany: jest.fn(async (a?: Row) => rows.filter((x) => matches(x, a?.where)).map((r) => ({ ...r }))),
+    count: jest.fn(async (a?: Row) => rows.filter((x) => matches(x, a?.where)).length),
+    create: jest.fn(async (a: Row) => { const r = { id: `${prefix}${++n}`, createdAt: new Date(), ...defaults, ...a.data }; rows.push(r); return { ...r }; }),
+    update: jest.fn(async (a: Row) => {
+      const r = rows.find((x) => matches(x, a.where));
+      if (!r) throw new Error('Record to update not found');
+      Object.assign(r, a.data);
+      return { ...r };
+    }),
+  };
+}
+
+const EMPS: Row[] = [
+  { id: 'e-sam', name: 'Sam', userId: 'u-sam', isActive: true, teamId: 'T1' },
+  { id: 'e-max', name: 'Max', userId: 'u-max', isActive: true, teamId: null },
+];
+const who = (id: string, name: string, role: string) => ({ id, name, role, activeRole: role } as never);
+const SAM = who('u-sam', 'Sam Seller', 'sales');
+const MAX = who('u-max', 'Max Manager', 'manager');
+
+function world(tasks: Row[], linked?: (prisma: Row) => LinkedTaskService) {
+  const prisma: Row = {
+    user: table('u', [{ id: 'u-max', role: 'manager', isActive: true }]),
+    employee: table('e', EMPS.map((e) => ({ ...e }))),
+    team: table('team', []),
+    agency: table('ag', []),
+    taskComment: table('c', []),
+    task: table('t', tasks, { status: 'pending', assigneeIds: [], report: null, reason: null, doneAt: null }),
+  };
+  const notif = { createInApp: jest.fn(async () => null), createInAppFor: jest.fn(async () => null) };
+  const messaging = { notifyEmployee: jest.fn(async () => null), notifyEmployeeFor: jest.fn(async () => null) };
+  const audit = { log: jest.fn(async () => null) };
+  const gate = { isOn: jest.fn(async () => true), channelOn: jest.fn(async () => true) };
+  const workflow = { advanceOnTaskDone: jest.fn(async () => null), settleSubtasks: jest.fn(async () => null) };
+  const link = linked?.(prisma);
+  const svc = new TaskService(prisma as never, { get: () => undefined } as never, workflow as never,
+    audit as never, messaging as never, notif as never, gate as never, undefined, link);
+  return { prisma, svc, audit, workflow, task: (id: string) => prisma.task.rows.find((r: Row) => r.id === id) };
+}
+
+const plain = (over: Row = {}): Row => ({
+  id: 'T', title: 'Call Elena about the 2-bed unit', status: 'in_progress', type: 'manual', tag: 'call',
+  assignedToId: 'e-sam', assigneeIds: ['e-sam'], createdById: 'u-max', dueDate: new Date('2026-12-20'), report: null, ...over,
+});
+const REPORT = { whatHappened: 'Called Elena, she viewed the plans', result: 'Booked a viewing on Friday' };
+
+// ── the rule ───────────────────────────────────────────────────────────────────────
+
+describe('the rule: what happened and the result, both written', () => {
+  it('a report with both parts passes, trimmed', () => {
+    expect(completionProblem(REPORT)).toBeNull();
+    expect(readCompletion({ whatHappened: '  Called her  ', result: ' Booked ' + 'x' })).toEqual({ whatHappened: 'Called her', result: 'Booked x' });
+  });
+
+  it('exactly 5 characters that are not spaces is enough; spaces between them do not count against it', () => {
+    expect(completionProblem({ whatHappened: 'a b c d e', result: 'ok ok ok' })).toBeNull();
+    expect(completionProblem({ whatHappened: 'abcde', result: '12345' })).toBeNull();
+  });
+
+  const bad: [string, unknown, RegExp][] = [
+    ['nothing at all', undefined, /what happened and the result/],
+    ['not an object', 'done', /what happened and the result/],
+    ['an array', [REPORT], /what happened and the result/],
+    ['What happened missing', { result: REPORT.result }, /"What happened"/],
+    ['Result missing', { whatHappened: REPORT.whatHappened }, /"Result"/],
+    ['What happened too short', { whatHappened: 'ok', result: REPORT.result }, /at least 5 characters under "What happened"/],
+    ['Result only spaces and a dot', { whatHappened: REPORT.whatHappened, result: '   .   ' }, /at least 5 characters under "Result"/],
+    ['four letters padded with spaces', { whatHappened: ' a b c d ', result: REPORT.result }, /at least 5/],
+    ['a number instead of text', { whatHappened: 12345, result: REPORT.result }, /"What happened"/],
+    ['What happened too long', { whatHappened: 'x'.repeat(COMPLETION_MAX + 1), result: REPORT.result }, /at most 2000/],
+    ['Result too long', { whatHappened: REPORT.whatHappened, result: 'y'.repeat(COMPLETION_MAX + 1) }, /"Result" can be at most/],
+  ];
+  for (const [name, input, why] of bad) {
+    it(`NEGATIVE - ${name}`, () => {
+      expect(completionProblem(input)).toMatch(why);
+      expect(readCompletion(input)).toBeNull();
+    });
+  }
+
+  it(`CONTROL - exactly ${COMPLETION_MAX} characters is allowed, and the limit is counted after trimming`, () => {
+    expect(completionProblem({ whatHappened: 'x'.repeat(COMPLETION_MAX), result: `  ${'y'.repeat(COMPLETION_MAX)}  ` })).toBeNull();
+  });
+
+  it('a task needs it unless it already has its report, or the Management work report was handed in', () => {
+    expect(completionRefusal({ status: 'pending' }, undefined)).toBe(COMPLETION_REQUIRED);
+    expect(completionRefusal({ status: 'pending', report: null }, null)).toBe(COMPLETION_REQUIRED);
+    expect(completionRefusal({ status: 'pending' }, REPORT)).toBeNull();
+    expect(completionRefusal({ status: 'pending', report: { completion: { ...REPORT, at: 'x', byUserId: 'u' } } }, undefined)).toBeNull();
+    expect(completionRefusal({ status: 'in_progress', report: { discussionSummary: 'Talked through prices', visitResult: 'Interested' } }, undefined)).toBeNull();
+    // a report sent is judged on its own, even when the task has one
+    expect(completionRefusal({ status: 'pending', report: { completion: REPORT } }, { whatHappened: 'x', result: 'y' })).toMatch(/at least 5/);
+  });
+
+  it('NEGATIVE - half a work report, or an empty completion, is not a report', () => {
+    expect(hasWorkReport({ discussionSummary: 'Talked', visitResult: '  ' })).toBe(false);
+    expect(hasWorkReport({ visitResult: 'Interested' })).toBe(false);
+    expect(completionOf({ completion: { whatHappened: '', result: 'x' } })).toBeNull();
+    expect(completionOf({ completion: 'yes' })).toBeNull();
+    expect(completionOf(null)).toBeNull();
+    expect(completionRefusal({ status: 'pending', report: { discussionSummary: 'Talked' } }, undefined)).toBe(COMPLETION_REQUIRED);
+  });
+
+  it('the report is put beside every other key of the task\'s report, never over them', () => {
+    const before = { discussionSummary: 'a', photos: [{ url: '/p.jpg' }], managerComment: 'well done' };
+    const c = { ...REPORT, at: '2026-12-24T03:00:00.000Z', byUserId: 'u-sam', byName: 'Sam' };
+    expect(withCompletion(before, c)).toEqual({ ...before, completion: c });
+    expect(before).not.toHaveProperty('completion'); // the task's own report object is not changed in place
+    expect(withCompletion(null, c)).toEqual({ completion: c });
+    expect(withCompletion(['odd'], c)).toEqual({ completion: c });
+  });
+});
+
+describe('the request shapes at the door', () => {
+  const errors = (cls: new () => object, body: unknown) => validateSync(plainToInstance(cls, body) as object).map((e) => e.property);
+  it('PATCH /tasks/:id and POST /tasks/bulk-status take `completion: { whatHappened, result }`', () => {
+    expect(errors(UpdateTaskDto, { status: 'done', completion: REPORT })).toEqual([]);
+    expect(errors(BulkTaskStatusDto, { ids: ['a'], status: 'done', completion: REPORT })).toEqual([]);
+    // `reason` is still taken, for older pages
+    expect(errors(UpdateTaskDto, { status: 'done', reason: 'note' })).toEqual([]);
+  });
+  it('NEGATIVE - a completion that is not text, or too long, is refused at the door', () => {
+    expect(errors(UpdateTaskDto, { status: 'done', completion: { whatHappened: 5, result: 'Booked it' } })).toContain('completion');
+    expect(errors(UpdateTaskDto, { status: 'done', completion: { whatHappened: 'x'.repeat(COMPLETION_MAX + 1), result: 'Booked' } })).toContain('completion');
+    expect(errors(BulkTaskStatusDto, { ids: ['a'], status: 'done', completion: { result: 'Booked it' } })).toContain('completion');
+  });
+});
+
+// ── PATCH /tasks/:id ───────────────────────────────────────────────────────────────
+
+describe('PATCH /tasks/:id - Done by a person', () => {
+  it('NEGATIVE - Done without a report is refused in plain words, and nothing is written or set off', async () => {
+    const w = world([plain({ workflowInstanceId: 'wf', workflowStep: 1 })]);
+    await expect(w.svc.update(SAM, 'T', { status: 'done' } as never)).rejects.toThrow(new BadRequestException(COMPLETION_REQUIRED));
+    expect(w.prisma.task.update).not.toHaveBeenCalled();
+    expect(w.workflow.advanceOnTaskDone).not.toHaveBeenCalled();
+    expect(w.task('T').status).toBe('in_progress');
+  });
+
+  it('NEGATIVE - a note in `reason` alone is no longer the report', async () => {
+    const w = world([plain()]);
+    await expect(w.svc.update(SAM, 'T', { status: 'done', reason: 'Finished the call with the customer' } as never))
+      .rejects.toThrow(COMPLETION_REQUIRED);
+    expect(w.prisma.task.update).not.toHaveBeenCalled();
+  });
+
+  it('NEGATIVE - a report too short is refused with what is missing', async () => {
+    const w = world([plain()]);
+    await expect(w.svc.update(SAM, 'T', { status: 'done', completion: { whatHappened: 'Called', result: 'ok' } } as never))
+      .rejects.toThrow('Write at least 5 characters under "Result".');
+    expect(w.prisma.task.update).not.toHaveBeenCalled();
+  });
+
+  it('with the report: done, and the report is kept under report.completion with who wrote it and when', async () => {
+    const w = world([plain({ report: { photos: [{ url: '/a.jpg' }] } })]);
+    await w.svc.update(SAM, 'T', { status: 'done', completion: { whatHappened: `  ${REPORT.whatHappened}  `, result: REPORT.result } } as never);
+    const t = w.task('T');
+    expect(t.status).toBe('done');
+    expect(t.doneAt).toBeInstanceOf(Date);
+    expect(t.report.photos).toEqual([{ url: '/a.jpg' }]); // the rest of the report is kept
+    expect(t.report.completion).toMatchObject({ ...REPORT, byUserId: 'u-sam', byName: 'Sam Seller' });
+    expect(new Date(t.report.completion.at).toISOString()).toBe(t.report.completion.at);
+  });
+
+  it('a note may still go with it, kept as the task\'s reason as before', async () => {
+    const w = world([plain()]);
+    await w.svc.update(SAM, 'T', { status: 'done', reason: ' see the photos ', completion: REPORT } as never);
+    expect(w.task('T')).toMatchObject({ status: 'done', reason: 'see the photos' });
+    expect(w.task('T').report.completion).toMatchObject(REPORT);
+  });
+
+  it('the History line says the report was written, with its result', async () => {
+    const w = world([plain()]);
+    await w.svc.update(SAM, 'T', { status: 'done', completion: REPORT } as never);
+    await new Promise((r) => setImmediate(r));
+    const meta = (w.audit.log.mock.calls as unknown[][]).map((c) => c[4] as Row).find((m) => m?.changes?.includes('completion'));
+    expect(meta).toBeDefined();
+    expect(meta!.after).toMatchObject({ status: 'done', completion: REPORT.result });
+    expect(describeTaskEvent('update', meta)).toContain(`Wrote the completion report - result: ${REPORT.result}`);
+  });
+
+  it('a task that already has its report (completed, then reopened) closes again without a new one', async () => {
+    const kept = { ...REPORT, at: '2026-12-20T02:00:00.000Z', byUserId: 'u-sam', byName: 'Sam' };
+    const w = world([plain({ status: 'pending', report: { completion: kept } })]);
+    await w.svc.update(SAM, 'T', { status: 'done' } as never);
+    expect(w.task('T').status).toBe('done');
+    expect(w.task('T').report.completion).toEqual(kept);
+  });
+
+  it('a new report replaces the old one when it is written again', async () => {
+    const w = world([plain({ status: 'pending', report: { completion: { ...REPORT, at: 'old', byUserId: 'u-sam', byName: 'Sam' } } })]);
+    await w.svc.update(MAX, 'T', { status: 'done', completion: { whatHappened: 'Visited the office again', result: 'Signed the booking' } } as never);
+    expect(w.task('T').report.completion).toMatchObject({ result: 'Signed the booking', byUserId: 'u-max' });
+  });
+
+  describe('a Management report-flow task', () => {
+    const visit = (over: Row = {}) => plain({ id: 'V', tag: 'schedule_visit', type: 'manual', status: 'in_progress', ...over });
+    it('closed by a manager after the work report was handed in: no second report is asked', async () => {
+      const w = world([visit({ report: { discussionSummary: 'Walked the show unit', visitResult: 'Wants a quote', tags: ['Interested'] } })]);
+      await w.svc.update(MAX, 'V', { status: 'done' } as never);
+      expect(w.task('V')).toMatchObject({ status: 'done', approvedById: 'u-max' });
+      expect(w.task('V').report.discussionSummary).toBe('Walked the show unit');
+    });
+    it('NEGATIVE - closed by a manager with no report at all: the manager writes one', async () => {
+      const w = world([visit()]);
+      await expect(w.svc.update(MAX, 'V', { status: 'done', reason: 'Closed by manager' } as never)).rejects.toThrow(COMPLETION_REQUIRED);
+      await w.svc.update(MAX, 'V', { status: 'done', completion: { whatHappened: 'Nobody reported, I checked with the customer', result: 'Customer already bought' } } as never);
+      expect(w.task('V').status).toBe('done');
+    });
+  });
+
+  it('CONTROL - every other move needs no report: start, back to pending, cancel with a reason', async () => {
+    const w = world([plain({ status: 'pending' })]);
+    await w.svc.update(SAM, 'T', { status: 'in_progress' } as never);
+    await w.svc.update(SAM, 'T', { status: 'pending' } as never);
+    await w.svc.update(SAM, 'T', { status: 'cancelled', reason: 'Customer moved abroad' } as never);
+    expect(w.task('T').status).toBe('cancelled');
+  });
+
+  it('CONTROL - re-sending Done on a done task is not a change, so nothing is asked', async () => {
+    const w = world([plain({ status: 'done' })]);
+    await expect(w.svc.update(SAM, 'T', { status: 'done', dueDate: '2026-12-30' } as never)).resolves.toBeDefined();
+  });
+
+  it('a report sent with no Done is not written: only a Done keeps one', async () => {
+    const w = world([plain()]);
+    await w.svc.update(SAM, 'T', { title: 'Call Elena', completion: REPORT } as never);
+    expect(w.task('T').report).toBeNull();
+    expect(w.task('T').status).toBe('in_progress');
+  });
+});
+
+// ── POST /tasks/bulk-status ────────────────────────────────────────────────────────
+
+describe('POST /tasks/bulk-status - Done', () => {
+  it('the one report is written on every task closed', async () => {
+    const w = world([plain({ id: 'A' }), plain({ id: 'B', status: 'pending' })]);
+    const r = await w.svc.bulkStatus(MAX, { ids: ['A', 'B'], status: 'done', completion: { whatHappened: ` ${REPORT.whatHappened}`, result: REPORT.result } });
+    expect(r).toMatchObject({ changed: 2, refused: [] });
+    for (const id of ['A', 'B']) {
+      expect(w.task(id).status).toBe('done');
+      expect(w.task(id).report.completion).toMatchObject({ ...REPORT, byUserId: 'u-max' });
+    }
+  });
+
+  it('NEGATIVE - a report that would be refused is refused once, before any task changes', async () => {
+    const w = world([plain({ id: 'A' }), plain({ id: 'B' })]);
+    await expect(w.svc.bulkStatus(MAX, { ids: ['A', 'B'], status: 'done', completion: { whatHappened: 'hi', result: 'ok' } }))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(w.prisma.task.update).not.toHaveBeenCalled();
+  });
+
+  it('NEGATIVE - no report: each task says what is missing, and one that already has its report still closes', async () => {
+    const w = world([
+      plain({ id: 'A' }),
+      plain({ id: 'B', status: 'pending', report: { completion: { ...REPORT, at: 'x', byUserId: 'u-sam', byName: 'Sam' } } }),
+    ]);
+    const r = await w.svc.bulkStatus(MAX, { ids: ['A', 'B'], status: 'done' });
+    expect(r.changed).toBe(1);
+    expect(r.refused).toEqual([{ id: 'A', title: 'Call Elena about the 2-bed unit', reason: COMPLETION_REQUIRED }]);
+    expect(w.task('A').status).toBe('in_progress');
+    expect(w.task('B').status).toBe('done');
+  });
+
+  it('CONTROL - cancelling in bulk asks for its reason only, as before', async () => {
+    const w = world([plain({ id: 'A' })]);
+    await w.svc.bulkStatus(MAX, { ids: ['A'], status: 'cancelled', reason: 'Old backlog', completion: REPORT });
+    expect(w.task('A')).toMatchObject({ status: 'cancelled', reason: 'Old backlog', report: null });
+  });
+});
+
+// ── a task closed by deciding its request ──────────────────────────────────────────
+
+describe('a task opened for a request: Done is the request\'s decision, made by the request\'s own rule', () => {
+  const approval = (over: Row = {}) => plain({ id: 'R', tag: 'approval_request', type: 'auto', sourceType: 'approval_request', sourceId: 'ar-1', status: 'pending', ...over });
+  /** The request's own service: approving closes the task (closeForRecord), or hands it on, still open. */
+  const decider = (how: 'close' | 'hand_on') => (prisma: Row) => {
+    const linked = new LinkedTaskService(prisma as never);
+    linked.register('approval_request', {
+      beforeTaskStatus: async (task, next, actor) => {
+        if (how === 'close') return linked.closeForRecord('approval_request', task.sourceId!, next as 'done', { actorId: actor.id, note: 'Approved' });
+        return prisma.task.update({ where: { id: task.id }, data: { assignedToId: 'e-max', assigneeIds: ['e-max'] } });
+      },
+      describe: async () => null,
+      closableBy: async (rows) => new Set(rows.map((r) => r.id)),
+    });
+    return linked;
+  };
+
+  it('the kinds are the ones Management\'s quick Done leaves to the request, and all of them are managed elsewhere', () => {
+    expect([...DECIDES_REQUEST].sort()).toEqual(['agency_request', 'approval_request', 'expense_claim', 'leave_request', 'purchase_request']);
+    const quick = fs.readFileSync(path.join(__dirname, '../../src/management/task-quick.rules.ts'), 'utf8');
+    const listed = /const DECIDED_ON_THE_RECORD = \[([^\]]+)\]/.exec(quick)?.[1].match(/'[a-z_]+'/g)?.map((x) => x.slice(1, -1)).sort();
+    expect(listed).toEqual([...DECIDES_REQUEST].sort());
+    expect(decidesRequest(approval() as never)).toBe(true);
+    // a help request is work done, not a decision: its Done still asks for the report
+    expect(decidesRequest(plain({ tag: 'help_request', helpRequestId: 'h1' }) as never)).toBe(false);
+    expect(completionRefusal(plain({ tag: 'help_request', helpRequestId: 'h1' }) as never, undefined)).toBe(COMPLETION_REQUIRED);
+  });
+
+  it('decided with no report: the request\'s service decides it and closes the task, as on the request\'s page', async () => {
+    const w = world([approval()], decider('close'));
+    await w.svc.update(SAM, 'R', { status: 'done' } as never);
+    expect(w.task('R').status).toBe('done');
+    expect(w.task('R').report).toBeNull();
+  });
+
+  it('NEGATIVE - a report sent with it is still judged: a short one is refused before anything is decided', async () => {
+    const w = world([approval()], decider('close'));
+    await expect(w.svc.update(SAM, 'R', { status: 'done', completion: { whatHappened: 'ok', result: 'Approved the request' } } as never))
+      .rejects.toThrow('Write at least 5 characters under "What happened".');
+    expect(w.task('R').status).toBe('pending');
+    expect(w.prisma.taskComment.create).not.toHaveBeenCalled();
+  });
+
+  it('decided and closed: the task keeps the report', async () => {
+    const w = world([approval()], decider('close'));
+    await w.svc.update(SAM, 'R', { status: 'done', completion: REPORT } as never);
+    expect(w.task('R').status).toBe('done');
+    expect(w.task('R').report.completion).toMatchObject(REPORT);
+  });
+
+  it('one stage approved and the task handed on, still open: the report is not left on it for the next people', async () => {
+    const w = world([approval()], decider('hand_on'));
+    await w.svc.update(SAM, 'R', { status: 'done', completion: REPORT } as never);
+    expect(w.task('R').status).toBe('pending');
+    expect(w.task('R').report).toBeNull();
+  });
+});
+
+// ── the system's completions ───────────────────────────────────────────────────────
+
+describe('Done by the system is unchanged', () => {
+  it('a record closing its task (closeTaskData / closeForRecord) needs no report', async () => {
+    expect(closeTaskData('done', { status: 'pending' })).toMatchObject({ status: 'done' });
+    const w = world([plain({ id: 'R', sourceType: 'approval_request', sourceId: 'ar-9', status: 'pending' })]);
+    const linked = new LinkedTaskService(w.prisma as never);
+    await linked.closeForRecord('approval_request', 'ar-9', 'done', { actorId: 'u-max', note: 'Approved on the Approvals page' });
+    expect(w.task('R').status).toBe('done');
+    expect(w.task('R').report).toBeNull();
+  });
+
+  it('a manager approving a submitted work report closes it as before', async () => {
+    const w = world([plain({ id: 'V', tag: 'schedule_visit', status: 'submitted', report: { discussionSummary: 'Showed the unit', visitResult: 'Will book' } })]);
+    const mgmt = new ManagementService(w.prisma as never, { createInAppFor: jest.fn(async () => null) } as never, {} as never);
+    await mgmt.approve(MAX, 'V');
+    expect(w.task('V')).toMatchObject({ status: 'done', approvedById: 'u-max' });
+  });
+
+  it('no service outside the Tasks module calls the person\'s path (TaskService.update / bulkStatus)', () => {
+    // A system completion routed through TaskService.update would be refused for want of a report. If
+    // one ever has to, it needs an explicit system option there - not a weaker rule.
+    const root = path.join(__dirname, '../../src');
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, f.name);
+        if (f.isDirectory()) { if (f.name !== 'task') walk(p); continue; }
+        if (!f.name.endsWith('.ts') || f.name.endsWith('.spec.ts')) continue;
+        const src = fs.readFileSync(p, 'utf8');
+        if (!/from '\.\.\/(\.\.\/)?task\/task\.service'/.test(src)) continue;
+        // the constructor parameter typed TaskService, by whatever name
+        for (const m of src.matchAll(/(\w+)\??\s*:\s*TaskService\b/g)) {
+          if (new RegExp(`this\\.${m[1]}\\??\\.(update|bulkStatus)\\(`).test(src)) offenders.push(path.relative(root, p));
+        }
+      }
+    };
+    walk(root);
+    expect(offenders).toEqual([]);
+  });
+});
+
+// ── opening and commenting ─────────────────────────────────────────────────────────
+
+/** A database that answers every read with nothing and records every write. */
+function recordingPrisma(task: Row) {
+  const writes: string[] = [];
+  const model = (name: string) => new Proxy({}, {
+    get: (_t, op: string) => jest.fn(async (a?: Row) => {
+      if (['create', 'createMany', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany'].includes(op)) {
+        writes.push(`${name}.${op}`);
+        return op === 'create' ? { id: 'new', createdAt: new Date(), ...(a?.data ?? {}) } : { count: 0 };
+      }
+      if (name === 'task' && (op === 'findUnique' || op === 'findFirst')) return { ...task, assignedTo: { id: 'e-sam', name: 'Sam', userId: 'u-sam', teamId: 'T1', position: 'sales' }, agency: null, visitPlan: null };
+      if (op === 'findMany' || op === 'groupBy') return [];
+      if (op === 'count') return 0;
+      return null;
+    }),
+  });
+  const prisma = new Proxy({}, { get: (_t, name: string) => (name === '$transaction' ? async (x: unknown) => x : model(name)) });
+  return { prisma, writes };
+}
+
+describe('opening a task or commenting on it never changes its status', () => {
+  const open = plain({ status: 'pending' });
+
+  it('GET /tasks/:id reads, and writes nothing', async () => {
+    const { prisma, writes } = recordingPrisma(open);
+    const svc = new TaskService(prisma as never, { get: () => undefined } as never, {} as never, { log: jest.fn() } as never, {} as never, {} as never, {} as never);
+    const t = await svc.get(MAX, 'T');
+    expect(t.status).toBe('pending');
+    expect(writes).toEqual([]);
+  });
+
+  it('GET /management/tasks/:id (the task page) writes no task', async () => {
+    const { prisma, writes } = recordingPrisma(open);
+    const mgmt = new ManagementService(prisma as never, {} as never, {} as never);
+    const t = await mgmt.get(MAX, 'T');
+    expect(t.status).toBe('pending');
+    expect(writes.filter((w) => w.startsWith('task.'))).toEqual([]);
+  });
+
+  it('a comment on the task is written as a comment, and the task is not touched', async () => {
+    const { prisma, writes } = recordingPrisma(open);
+    const mgmt = new ManagementService(prisma as never, { createInAppFor: jest.fn(async () => null) } as never, {} as never);
+    await mgmt.addComment(MAX, 'T', 'Called her, she will think about it');
+    expect(writes).toContain('taskComment.create');
+    expect(writes.filter((w) => w.startsWith('task.'))).toEqual([]);
+  });
+
+  it('in the source: the read and comment paths hold no task status write', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../../src/management/management.service.ts'), 'utf8');
+    const body = (name: string) => {
+      const at = src.indexOf(`  async ${name}(`);
+      expect(at).toBeGreaterThan(-1);
+      const next = src.indexOf('\n  async ', at + 10);
+      return src.slice(at, next === -1 ? undefined : next);
+    };
+    for (const name of ['get', 'comments', 'addComment', 'history', 'remind']) {
+      expect(body(name)).not.toMatch(/task\.(update|updateMany|upsert)\(/);
+    }
+    const tasks = fs.readFileSync(path.join(__dirname, '../../src/task/task.service.ts'), 'utf8');
+    const get = tasks.slice(tasks.indexOf('  async get(user: RequestUser, id: string)'), tasks.indexOf('  private async actor('));
+    expect(get).not.toMatch(/task\.(update|updateMany|upsert)\(/);
+  });
+});

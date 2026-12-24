@@ -1,0 +1,200 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Box, Button, IconButton, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Tab, Tabs, Tooltip, Typography,
+} from '@mui/material';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
+import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
+import GridOnRoundedIcon from '@mui/icons-material/GridOnRounded';
+import PictureAsPdfRoundedIcon from '@mui/icons-material/PictureAsPdfRounded';
+import PrintRoundedIcon from '@mui/icons-material/PrintRounded';
+import { errMsg } from '../api/client';
+import { downloadExport, getOverview, type OverviewAnswer } from '../api/intelligence';
+import { usePageState } from '../hooks/usePageState';
+import { useDebounced } from '../hooks/useDebounced';
+import { useRegisterExport } from '../context/ExportContext';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
+import { toast } from '../components/toast';
+import { formatDate, formatDateTime } from '../utils/format';
+import { IntelProvider, NotesBox, SeesChip, type IntelCtx } from '../components/intelligence/IntelBlocks';
+import IntelFilterPanel, { LABELS } from '../components/intelligence/IntelFilterPanel';
+import { RecordsDialog } from '../components/intelligence/IntelRecords';
+import { useIntelFilters } from '../components/intelligence/useIntelFilters';
+import { SEES_LABEL, drillFilters, filtersLine, type Drill } from '../components/intelligence/intelModel';
+import { THAI_PDF_NOTE, exportOverviewPdf, overviewParts, printOverview } from '../components/intelligence/intelExports';
+import {
+  CommunicationSection, CustomersSection, JourneySection, OverviewSection, TasksSection, VisitsSection,
+} from '../components/intelligence/sectionsActivity';
+import {
+  AgenciesSection, HoldingsSection, ProjectsSection, SalesSection, SellersSection,
+} from '../components/intelligence/sectionsBusiness';
+
+/**
+ * The Management Dashboard (owner, 2026-12-24): one page over every activity, customer, holding,
+ * reservation, sale and task, read through one set of filters, where every graph, statistic and
+ * number opens the records behind it and the records can be acted on in place.
+ *
+ * Management sees the whole company, a team leader their team, a salesperson their own work (the
+ * API decides, and says which: `sees`) - the same page, under "My Dashboard" in the sales menu.
+ *
+ * What is remembered, per history entry (usePageState): every filter (also in the address, so a
+ * link carries it), the section open, and the records open over it with their search and how many
+ * pages were read. Back from a record lands on the same section with the same list open.
+ */
+
+const SECTIONS = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'communication', label: 'Communication' },
+  { key: 'visits', label: 'Visits' },
+  { key: 'customers', label: 'Customers' },
+  { key: 'projects', label: 'Projects' },
+  { key: 'holdings', label: 'Holdings & Reservations' },
+  { key: 'sales', label: 'Sales' },
+  { key: 'agencies', label: 'Agencies' },
+  { key: 'sellers', label: 'Salespeople' },
+  { key: 'journey', label: 'Customer Journey' },
+  { key: 'tasks', label: 'Tasks' },
+] as const;
+type SectionKey = (typeof SECTIONS)[number]['key'];
+
+const BODY: Record<SectionKey, () => JSX.Element> = {
+  overview: OverviewSection, communication: CommunicationSection, visits: VisitsSection, customers: CustomersSection,
+  projects: ProjectsSection, holdings: HoldingsSection, sales: SalesSection, agencies: AgenciesSection, sellers: SellersSection,
+  journey: JourneySection, tasks: TasksSection,
+};
+
+export default function ManagementDashboardPage() {
+  const { filters, set, clear, defaultRange } = useIntelFilters();
+  const [section, setSection] = usePageState<SectionKey>('mgmt.section', 'overview', { url: 'section' });
+  const [drill, setDrill] = usePageState<Drill | null>('mgmt.drill', null);
+  const [drillQ, setDrillQ] = usePageState('mgmt.drillQ', '');
+  const [drillPages, setDrillPages] = usePageState('mgmt.drillPages', 1);
+
+  const [data, setData] = useState<OverviewAnswer | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [nonce, setNonce] = useState(0);
+  const [asOf, setAsOf] = useState<Date | null>(null);
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+
+  // The figures are read again when the filters settle; what was on screen stays while they load.
+  const ask = useDebounced(JSON.stringify(filters), 350);
+  const settled = useMemo(() => JSON.parse(ask) as typeof filters, [ask]);
+  const live = useRef(0);
+  useEffect(() => {
+    const ac = new AbortController();
+    const mine = ++live.current;
+    setLoading(true); setError('');
+    getOverview(settled, ac.signal)
+      .then((d) => { if (mine === live.current) { setData(d); setAsOf(new Date()); } })
+      .catch((e) => { if (mine === live.current && !ac.signal.aborted) setError(errMsg(e)); })
+      .finally(() => { if (mine === live.current) setLoading(false); });
+    return () => ac.abort();
+  }, [settled, nonce]);
+
+  const open = useCallback((d: Drill) => { setDrillQ(''); setDrillPages(1); setDrill(d); }, [setDrill, setDrillQ, setDrillPages]);
+  const ctx: IntelCtx | null = useMemo(() => (data ? { data, filters: settled, open, reload } : null), [data, settled, open, reload]);
+
+  const self = data?.sees === 'self';
+  const title = self ? 'My Dashboard' : 'Management Dashboard';
+  const range = `${formatDate(settled.from)} – ${formatDate(settled.to)}`;
+  const meta = () => ({
+    title, range, sees: data ? SEES_LABEL[data.sees] : '', asOf: formatDateTime((asOf ?? new Date()).toISOString()),
+    filters: filtersLine({ ...settled, from: '', to: '' }, data?.choices ?? null, LABELS),
+  });
+  const narrowing = drill ? filtersLine(drillFilters(settled, drill.narrow, drill.dates), data?.choices ?? null, LABELS) : '';
+
+  // the top bar's Export: the headline figures of what is on screen
+  const head = data ? overviewParts(data)[0] : null;
+  useRegisterExport(head ? { title: `${title}: ${head.title} (${range})`, columns: head.head, rows: head.body } : null, [data, range, title]);
+
+  const Body = BODY[section] ?? OverviewSection;
+  return (
+    <Box sx={{ maxWidth: 1480, mx: 'auto' }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} gap={1.5} alignItems={{ md: 'flex-start' }} justifyContent="space-between" sx={{ mb: 2 }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Typography variant="h5" component="h1" fontWeight={800}>{title}</Typography>
+            {data && <SeesChip sees={data.sees} />}
+          </Stack>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+            {range}
+            {asOf && <> · figures as of {formatDateTime(asOf.toISOString())}</>}
+            {' · '}press any number or bar for the records behind it
+          </Typography>
+        </Box>
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Tooltip title="Read the figures again">
+            <span>
+              <IconButton aria-label="Refresh" onClick={reload} disabled={loading}><RefreshRoundedIcon /></IconButton>
+            </span>
+          </Tooltip>
+          <ReportExports data={data} filters={settled} meta={meta} />
+        </Stack>
+      </Stack>
+
+      <IntelFilterPanel filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={data?.choices ?? null} />
+
+      {data && <NotesBox notes={data.notes} />}
+
+      <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2, position: 'sticky', top: 0, zIndex: 2, bgcolor: 'background.default' }}>
+        <Tabs value={section} onChange={(_, v: SectionKey) => setSection(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
+          aria-label="Dashboard sections" sx={{ '& .MuiTab-root': { textTransform: 'none', fontWeight: 700, minHeight: 44 } }}>
+          {SECTIONS.map((s) => <Tab key={s.key} value={s.key} label={s.label} id={`mgmt-tab-${s.key}`} aria-controls="mgmt-section" />)}
+        </Tabs>
+        {loading && data && <LinearProgress sx={{ position: 'absolute', left: 0, right: 0, bottom: -1, height: 2 }} aria-label="Reading the figures" />}
+      </Box>
+
+      <Box id="mgmt-section" role="tabpanel" aria-labelledby={`mgmt-tab-${section}`}>
+        {error && <Box sx={{ mb: 2 }}><LoadError what="the dashboard" error={error} onRetry={reload} /></Box>}
+        {!data ? (!error && <CardSkeleton count={6} height={120} />) : ctx && (
+          <IntelProvider value={ctx}>
+            <Body />
+          </IntelProvider>
+        )}
+      </Box>
+
+      <RecordsDialog drill={drill} base={settled} search={drillQ} onSearch={setDrillQ} pages={drillPages} onPages={setDrillPages}
+        onClose={() => setDrill(null)} onChanged={reload} narrowing={narrowing} />
+    </Box>
+  );
+}
+
+/** The whole report: Excel from the server (every section a sheet), PDF made here, or printed. */
+function ReportExports({ data, filters, meta }: {
+  data: OverviewAnswer | null;
+  filters: Parameters<typeof downloadExport>[3];
+  meta: () => { title: string; range: string; sees: string; asOf: string; filters: string };
+}) {
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [busy, setBusy] = useState(false);
+  const file = `management-dashboard-${filters.from ?? ''}-${filters.to ?? ''}`.replace(/-+$/, '');
+  const excel = async () => {
+    setMenu(null); setBusy(true);
+    try { await downloadExport('xlsx', 'summary', null, filters, file); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  const pdf = () => {
+    setMenu(null);
+    if (!data || exportOverviewPdf(data, meta(), file) === 'saved') return;
+    if (printOverview(data, meta()).ok) toast.info(THAI_PDF_NOTE); else toast.error('Allow pop-ups for this site to print.');
+  };
+  const print = () => { setMenu(null); if (data && !printOverview(data, meta()).ok) toast.error('Allow pop-ups for this site to print.'); };
+  return (
+    <>
+      <Button variant="outlined" startIcon={<FileDownloadRoundedIcon />} disabled={!data || busy} onClick={(e) => setMenu(e.currentTarget)} aria-haspopup="menu"
+        sx={{ display: { xs: 'inline-flex', sm: 'none' } }}>
+        {busy ? 'Preparing…' : 'Report'}
+      </Button>
+      <Stack direction="row" gap={1} sx={{ display: { xs: 'none', sm: 'flex' } }}>
+        <Button variant="outlined" startIcon={<GridOnRoundedIcon />} disabled={!data || busy} onClick={() => void excel()}>{busy ? 'Preparing…' : 'Excel report'}</Button>
+        <Button variant="outlined" startIcon={<PictureAsPdfRoundedIcon />} disabled={!data} onClick={pdf}>PDF report</Button>
+        <Button variant="outlined" startIcon={<PrintRoundedIcon />} disabled={!data} onClick={print}>Print</Button>
+      </Stack>
+      <Menu anchorEl={menu} open={!!menu} onClose={() => setMenu(null)}>
+        <MenuItem onClick={() => void excel()}><ListItemIcon><GridOnRoundedIcon fontSize="small" /></ListItemIcon><ListItemText>Excel report</ListItemText></MenuItem>
+        <MenuItem onClick={pdf}><ListItemIcon><PictureAsPdfRoundedIcon fontSize="small" /></ListItemIcon><ListItemText>PDF report</ListItemText></MenuItem>
+        <MenuItem onClick={print}><ListItemIcon><PrintRoundedIcon fontSize="small" /></ListItemIcon><ListItemText>Print</ListItemText></MenuItem>
+      </Menu>
+    </>
+  );
+}

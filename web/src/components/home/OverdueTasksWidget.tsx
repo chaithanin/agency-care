@@ -5,6 +5,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import { toast } from '../toast';
+import CompleteTaskDialog, { type CompletionDraft } from '../task/CompleteTaskDialog';
 
 export interface OverdueTask { id: string; title: string; customerName?: string | null; dueDate?: string | null }
 
@@ -12,7 +13,8 @@ export interface OverdueTask { id: string; title: string; customerName?: string 
  * Home's Overdue Tasks (owner, 2026-12-05: "add option to clear overdue tasks, select and clear
  * some"). A row opens its task. **Select** turns the list into ticks: close the ticked ones as Done,
  * or cancel them with a reason - through the Tasks page's own bulk route, so a task this person may
- * not close is refused there and said so, not silently skipped.
+ * not close is refused there and said so, not silently skipped. Done asks for the completion report
+ * first (owner, 2026-12-24): one report, written on each ticked task.
  */
 export default function OverdueTasksWidget({ items, onChanged, ago }: {
   items: OverdueTask[];
@@ -26,23 +28,32 @@ export default function OverdueTasksWidget({ items, onChanged, ago }: {
   const [busy, setBusy] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState('');
+  // the ticked tasks being completed, held while the report is written
+  const [completing, setCompleting] = useState<string[] | null>(null);
   // selecting shows every overdue task fetched, not only the first six
   const shown = selecting ? items : items.slice(0, 6);
   const toggle = (id: string) => setTicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const stop = () => { setSelecting(false); setTicked(new Set()); };
 
-  const clear = async (status: 'done' | 'cancelled', why?: string) => {
+  /** The ids that changed. With a completion report, a refusal of the whole request goes back to its dialog. */
+  const clear = async (status: 'done' | 'cancelled', why?: string, completion?: CompletionDraft, ids = [...ticked]): Promise<string[]> => {
     setBusy(true);
     try {
-      const { data } = await api.post<{ changed?: number; refused?: { title: string | null; reason: string }[] }>(
-        '/tasks/bulk-status', { ids: [...ticked], status, ...(why ? { reason: why } : {}) },
+      const { data } = await api.post<{ changed?: number; refused?: { id: string; title: string | null; reason: string }[] }>(
+        '/tasks/bulk-status', { ids, status, ...(why ? { reason: why } : {}), ...(completion ? { completion } : {}) },
       );
       const done = data?.changed ?? 0;
       const refused = data?.refused ?? [];
       if (done) toast.success(`${done} task${done === 1 ? '' : 's'} ${status === 'done' ? 'marked done' : 'cancelled'}`);
       if (refused.length) toast.error(`${refused.length} not changed: ${refused[0].title ?? 'a task'} — ${refused[0].reason}`);
       setCancelOpen(false); stop(); onChanged();
-    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+      const no = new Set(refused.map((r) => r.id));
+      return ids.filter((id) => !no.has(id));
+    } catch (e) {
+      if (completion) throw e;
+      toast.error(errMsg(e));
+      return [];
+    } finally { setBusy(false); }
   };
 
   return (
@@ -64,7 +75,7 @@ export default function OverdueTasksWidget({ items, onChanged, ago }: {
             onChange={() => setTicked(ticked.size === items.length ? new Set() : new Set(items.map((t) => t.id)))}
             inputProps={{ 'aria-label': 'Select all overdue tasks' }} />
           <Typography variant="caption" sx={{ mr: 'auto' }}>{ticked.size} selected</Typography>
-          <Button size="small" variant="contained" color="success" disabled={busy || !ticked.size} onClick={() => clear('done')}>Done</Button>
+          <Button size="small" variant="contained" color="success" disabled={busy || !ticked.size} onClick={() => setCompleting([...ticked])}>Done</Button>
           <Button size="small" variant="outlined" color="warning" disabled={busy || !ticked.size} onClick={() => { setReason(''); setCancelOpen(true); }}>Cancel…</Button>
         </Stack>
       )}
@@ -89,6 +100,10 @@ export default function OverdueTasksWidget({ items, onChanged, ago }: {
           </Box>
         ))}
       </Stack>
+
+      <CompleteTaskDialog open={!!completing} onClose={() => setCompleting(null)} taskIds={completing ?? []} count={completing?.length ?? 1}
+        title={completing?.length === 1 ? items.find((t) => t.id === completing[0])?.title : undefined}
+        save={(c) => clear('done', undefined, c, completing ?? [])} />
 
       <Dialog open={cancelOpen} onClose={() => !busy && setCancelOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Cancel {ticked.size} task{ticked.size === 1 ? '' : 's'}?</DialogTitle>

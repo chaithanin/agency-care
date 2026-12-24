@@ -15,6 +15,7 @@ import LoadError from '../../components/LoadError';
 import PageBreadcrumbs from '../../components/PageBreadcrumbs';
 import TaskComments from '../../components/TaskComments';
 import { TaskCustomerPanel, TaskHistory, TaskPeopleBanner, TaskQuickControls, type HubTask } from '../../components/task/TaskHubPanels';
+import { CompletionReportView } from '../../components/task/CompleteTaskDialog';
 import Attachments, { type AttachEntity } from '../../components/Attachments';
 import { ChannelPicker } from '../../components/ActivityChannel';
 import { channelText, isActivityChannel } from '../../utils/activityChannel';
@@ -56,7 +57,9 @@ interface TaskSource {
   stageLabel?: string | null; afterApprove?: string | null; hint?: string | null;
 }
 interface Photo { url: string; name?: string }
-interface Rpt { discussionSummary?: string; customerFeedback?: string; visitResult?: string; nextFollowUpDate?: string; tags?: string[]; managerComment?: string; photos?: Photo[] }
+interface Rpt { discussionSummary?: string; customerFeedback?: string; visitResult?: string; nextFollowUpDate?: string; tags?: string[]; managerComment?: string; photos?: Photo[]; completion?: unknown }
+/** The Management flow's work report was written (not only the completion report a Done keeps beside it). */
+const hasWorkReport = (r?: Rpt | null) => !!r && !!(r.discussionSummary || r.customerFeedback || r.visitResult || r.nextFollowUpDate || (r.tags?.length ?? 0) > 0);
 const REPORT_TAGS = ['Interested', 'Not Interested', 'Follow Up', 'Booking Soon', 'Negotiation', 'No Response', 'VIP', 'Call Back'];
 const STATUS_TEXT: Record<string, string> = { pending: 'Assigned', in_progress: 'In Progress', waiting: 'Waiting', submitted: 'Pending Approval', done: 'Completed', cancelled: 'Cancelled' };
 
@@ -287,6 +290,9 @@ export default function TaskDetailPage() {
         )}
       </Paper>
 
+      {/* What happened and the result, written when it was marked done (owner, 2026-12-24) */}
+      <CompletionReportView report={t.report} sx={{ mb: 3 }} />
+
       <TaskCustomerPanel c={t.customer} />
       <TaskQuickControls t={t} onChanged={() => { load(); setHistoryKey((k) => k + 1); }} />
 
@@ -403,7 +409,7 @@ export default function TaskDetailPage() {
             </>
           )}
           {/* Manager/others — read-only report เมื่อส่งตรวจแล้ว */}
-          {(t.status === 'submitted' || t.status === 'done') && t.report && (
+          {(t.status === 'submitted' || t.status === 'done') && hasWorkReport(t.report) && t.report && (
             <Paper variant="outlined" sx={{ p: 2 }}>
               <Typography fontWeight={800} sx={{ mb: 1 }}>Submitted Report</Typography>
               <Stack spacing={1} sx={{ fontSize: 17, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>

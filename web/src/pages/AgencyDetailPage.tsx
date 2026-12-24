@@ -72,7 +72,7 @@ const OFFICE_LABEL: Record<string, string> = {
 
 interface Relationship {
   unitsSold: number; salesValue: number; projects: string[]; dealsWon: number;
-  lastSale?: { date: string; basis: 'sold' | 'contract' | 'booking'; project: string | null; unit: string | null } | null;
+  lastSale?: { date: string; basis: 'sold' | 'contract' | 'booking' | 'won'; project: string | null; unit: string | null } | null;
   undatedWon?: number; saleDateBasis?: string;
   openDeals?: number; openValue?: number; openRentalDeals?: number; openUnpriced?: number;
   customersBrought: number; visitsWeMade: number; callsWeMade?: number; phoneCallsBasis?: string;

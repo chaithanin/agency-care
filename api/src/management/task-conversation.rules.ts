@@ -102,6 +102,8 @@ export function describeTaskEvent(
     const parts = changes.map((f) => {
       const label = FIELD_WORDS[f] ?? f.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
       if (f === 'description') return 'Edited the description';
+      // the completion report written with a Done (task/task-completion.rules.ts): its result
+      if (f === 'completion') return `Wrote the completion report - result: ${shown(f, after[f])}`;
       if (f === 'assignedToId') {
         const to = people.get(String(after[f] ?? ''));
         return to ? `Gave it to ${to}` : 'Changed the responsible person';

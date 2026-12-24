@@ -158,7 +158,7 @@ describe('the route and the page', () => {
     const chunk = Number(/const BULK_CHUNK = (\d+);/.exec(PAGE)?.[1]);
     expect(chunk).toBeGreaterThan(0);
     expect(chunk).toBeLessThanOrEqual(BULK_TASK_MAX);
-    expect(PAGE).toContain("api.post<{ changed: number; refused: BulkRefusal[] }>('/tasks/bulk-status', { ids: part, status, reason })");
+    expect(PAGE).toContain("api.post<{ changed: number; refused: BulkRefusal[] }>('/tasks/bulk-status', { ids: part, status, reason, completion })");
   });
 
   it('a row can be ticked only where the server already offers Done or Cancel', () => {
@@ -168,8 +168,9 @@ describe('the route and the page', () => {
     expect(PAGE).toContain("const canCancelIds = chosen.filter((tk) => nextOf(tk).includes('cancelled')).map((tk) => tk.id);");
   });
 
-  it('Done asks first; Cancel needs a reason; a reload clears the ticks', () => {
-    expect(PAGE).toMatch(/const ok = await confirmAction\(\{[\s\S]{0,200}Mark \$\{n\} task/);
+  it('Done asks first - for the completion report, since 2026-12-24; Cancel needs a reason; a reload clears the ticks', () => {
+    // the report dialog is the asking: one report for every ticked task (task-completion-report-web.spec.ts)
+    expect(PAGE).toContain("setCompleteFor({ ids, save: (c) => runBulk('done', ids, undefined, c) });");
     expect(PAGE).toContain('disabled={!bulkReason.trim() || bulkBusy}');
     const load = PAGE.slice(PAGE.indexOf('const load = useCallback('), PAGE.indexOf('const loadFollowups'));
     expect(load).toContain('setSelected(new Set());');

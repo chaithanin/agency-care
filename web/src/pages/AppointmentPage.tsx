@@ -61,6 +61,7 @@ import { MATRIX_META, PLAN_MATRIX_TYPES, matrixCode, matrixLabel, textOn } from 
 import { type PlanCard } from '../utils/planCard';
 import PlanCardInfo, { usePlanCards } from '../components/PlanCardInfo';
 import CalendarOfficeVisitDialog from '../components/CalendarOfficeVisitDialog';
+import CompleteTaskDialog, { completeTask } from '../components/task/CompleteTaskDialog';
 import { type MoveWhat } from '../utils/officeVisitMove';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -2062,18 +2063,18 @@ function TaskQuickEditDialog({ task, onClose, onSaved }: { task: { id: string; t
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
+  // Done asks for the completion report first - what happened and the result (owner, 2026-12-24)
+  const [completing, setCompleting] = useState(false);
+  const doneChosen = status === 'done' && task.status !== 'done';
   const save = async () => {
+    if (doneChosen) { setCompleting(true); return; }
     setBusy(true); setErr('');
     try {
       await api.patch(`/tasks/${task.id}`, { status, dueDate: dueDate || undefined, reason: cancelling ? reason.trim() : undefined });
       onSaved();
     } catch (e: any) { setErr(e?.response?.data?.message ?? 'Save failed'); setBusy(false); }
   };
-  const markDone = async () => {
-    setBusy(true); setErr('');
-    try { await api.patch(`/tasks/${task.id}`, { status: 'done' }); onSaved(); }
-    catch (e: any) { setErr(e?.response?.data?.message ?? 'Save failed'); setBusy(false); }
-  };
+  const markDone = () => setCompleting(true);
 
   return (
     <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
@@ -2095,9 +2096,11 @@ function TaskQuickEditDialog({ task, onClose, onSaved }: { task: { id: string; t
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Close</Button>
-        <Button color="success" disabled={busy} onClick={markDone}>Mark done</Button>
+        <Button color="success" disabled={busy || task.status === 'done'} onClick={markDone}>Mark done</Button>
         <Button variant="contained" disabled={busy || (cancelling && !reason.trim())} onClick={save}>Save</Button>
       </DialogActions>
+      <CompleteTaskDialog open={completing} onClose={() => setCompleting(false)} taskIds={[task.id]} title={task.title.replace(/^📋\s*/, '')}
+        save={(c) => completeTask(task.id, c, dueDate && dueDate !== task.date ? { dueDate } : {})} onDone={onSaved} />
     </Dialog>
   );
 }

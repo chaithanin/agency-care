@@ -1,0 +1,332 @@
+/**
+ * Management Dashboard: what the API answers and what the page asks (owner, 2026-12-24, "AGENCY
+ * PERFORMANCE & ACTIVITY INTELLIGENCE DASHBOARD": "Everything should be measurable, searchable,
+ * clickable and actionable from one integrated management reporting system").
+ *
+ * This file is the one contract between api/src/intelligence and the web page. It holds types and
+ * fixed word lists only - no rules, no reads. The web keeps a copy (web/src/api/intelligence.ts);
+ * api/test/intelligence/contract-in-step.spec.ts keeps the two the same.
+ *
+ * Owner's choices (2026-12-24):
+ *   - sales: won deals on the deal board throughout, and the Mango contract total beside them,
+ *     labelled - the two do not agree and the page says so;
+ *   - a won deal with no sale date is dated by the day it was marked won (stageChangedAt), here and
+ *     on Agency Report & Score;
+ *   - who sees what: management the whole company, a team leader their team, a salesperson their own
+ *     (common/work-visibility.ts and common/customer-sight.ts, the rules every report already uses).
+ */
+
+// ─── the filters ────────────────────────────────────────────────────────────────────────────────
+
+/** Communication channels, as a seller reports them (visit-workflow.service.ts) plus the phone log. */
+export const CHANNELS = ['phone', 'line', 'whatsapp', 'wechat', 'sms', 'viber', 'messenger', 'other', 'unknown'] as const;
+export type Channel = (typeof CHANNELS)[number];
+export const CHANNEL_LABEL: Record<Channel, string> = {
+  phone: 'Phone call', line: 'LINE', whatsapp: 'WhatsApp', wechat: 'WeChat', sms: 'SMS', viber: 'Viber',
+  messenger: 'Messenger', other: 'Other', unknown: 'Not stated',
+};
+
+/** Customer status, from CustomerLead.primaryType / status. */
+export const CUSTOMER_STATUSES = ['lead', 'prospect', 'customer', 'lost'] as const;
+export type CustomerStatus = (typeof CUSTOMER_STATUSES)[number];
+export const CUSTOMER_STATUS_LABEL: Record<CustomerStatus, string> = {
+  lead: 'Lead', prospect: 'Prospect', customer: 'Bought', lost: 'Lost / closed',
+};
+
+/** Holding / reservation status (deals/holding-bucket.rules.ts), plus expired by Booking.expireDate. */
+export const RESERVATION_STATUSES = ['holding', 'reservation', 'unsorted', 'expired'] as const;
+export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
+export const RESERVATION_STATUS_LABEL: Record<ReservationStatus, string> = {
+  holding: 'Holding', reservation: 'Reservation', unsorted: 'Hold, side not chosen', expired: 'Past its hold date',
+};
+
+/** Sales status of a deal on the board. */
+export const SALE_STATUSES = ['open', 'holding', 'won', 'lost'] as const;
+export type SaleStatus = (typeof SALE_STATUSES)[number];
+export const SALE_STATUS_LABEL: Record<SaleStatus, string> = {
+  open: 'Open / following up', holding: 'Holding or reserved', won: 'Sold', lost: 'Lost / cancelled',
+};
+
+/** Task status as management reads it (overdue: api/src/task/task-overdue.rules.ts, the one rule). */
+export const TASK_STATES = ['pending', 'in_progress', 'completed', 'overdue', 'cancelled'] as const;
+export type TaskState = (typeof TASK_STATES)[number];
+export const TASK_STATE_LABEL: Record<TaskState, string> = {
+  pending: 'Pending', in_progress: 'In progress', completed: 'Completed', overdue: 'Overdue', cancelled: 'Cancelled',
+};
+
+/**
+ * Every filter, as query parameters. All are optional; `from`/`to` default to this month up to today.
+ * Several values of one filter are comma-separated. Filters work together (AND); values of one
+ * filter widen it (OR).
+ */
+export interface IntelFilters {
+  /** yyyy-mm-dd, Bangkok days, both included. */
+  from?: string;
+  to?: string;
+  agencyId?: string;
+  /** Employee id. */
+  sellerId?: string;
+  teamId?: string;
+  /** Project NAME, matched without regard to case (units, leads and visits store names). */
+  project?: string;
+  building?: string;
+  /** Unit / room number, matched without regard to case, part of it is enough. */
+  unit?: string;
+  /** Customer name or phone digits, part of it is enough. */
+  customer?: string;
+  /** Work kinds (work-ledger.rules.ts WORK_KINDS), comma-separated. */
+  activity?: string;
+  /** CHANNELS, comma-separated. */
+  channel?: string;
+  /** CUSTOMER_STATUSES, comma-separated. */
+  customerStatus?: string;
+  /** RESERVATION_STATUSES, comma-separated. */
+  reservationStatus?: string;
+  /** SALE_STATUSES, comma-separated. */
+  saleStatus?: string;
+  /** Keyword: every word must be somewhere on the row. */
+  q?: string;
+}
+
+/** The names the filters have in the address and the API, in one place. */
+export const FILTER_KEYS = [
+  'from', 'to', 'agencyId', 'sellerId', 'teamId', 'project', 'building', 'unit', 'customer',
+  'activity', 'channel', 'customerStatus', 'reservationStatus', 'saleStatus', 'q',
+] as const satisfies readonly (keyof IntelFilters)[];
+
+// ─── the records behind a number ──────────────────────────────────────────────────────────────────
+
+/**
+ * Every number on the page names one figure; GET /intelligence/records?figure=<figure>&key=<key>
+ * &<filters> answers the records it counted, and GET /intelligence/export the same rows as a file.
+ * A chart bar narrows with the ordinary filters (project=, sellerId=, agencyId=, from/to for a month)
+ * and `key` only for what is not a filter (a channel, a task state, a journey step, an agency class).
+ */
+export const FIGURES = [
+  'agencies_contacted', // agencies with a call, text or visit in the period
+  'communications',     // every call and message to or from an agency; key = Channel
+  'calls',              // phone calls only (seller-reported and the phone log)
+  'texts',              // messages only
+  'follow_ups',         // follow-ups the communications asked for; key = open | done | overdue
+  'visits',             // our salespeople at an agency
+  'visited_us',         // agencies at our office / showroom
+  'customers',          // customers agencies introduced (each customer once); key = CustomerStatus
+  'enquiries',          // customers registered in the period (each once), agency or not
+  'reservations',       // on the board now, reservation side (key = ReservationStatus to narrow)
+  'holdings',           // on the board now, holding side (key = ReservationStatus to narrow)
+  'sales',              // won deals on the deal board, by sale date
+  'mango_sales',        // rooms sold in Mango, by book date, without the cancelled ones
+  'tasks',              // key = TaskState
+  'journey',            // key = JourneyStep
+  'agencies',           // the agency scorecard rows; key = AgencyClass
+  'sellers',            // the salesperson scorecard rows
+  'projects',           // the project comparison rows
+] as const;
+export type Figure = (typeof FIGURES)[number];
+
+export type ColumnKind = 'text' | 'date' | 'datetime' | 'number' | 'money' | 'percent' | 'status';
+export interface IntelColumn { key: string; label: string; kind: ColumnKind }
+
+/** What a row is, so the page offers the right actions on it. */
+export type RowEntity = 'communication' | 'visit' | 'office_visit' | 'customer' | 'deal' | 'mango' | 'task' | 'agency' | 'seller' | 'project';
+
+/**
+ * One record. `cells` holds the values by column key (strings, numbers or null - already in words,
+ * dates as yyyy-mm-dd or ISO). The ids say what the row is linked to, so the page can open it and
+ * act on it (add a task on its agency, record a call, ...); `to` is the page the row opens.
+ */
+export interface IntelRow {
+  id: string;
+  entity: RowEntity;
+  cells: Record<string, string | number | null>;
+  to: string | null;
+  agencyId: string | null;
+  agencyName: string | null;
+  /** Employee id of the salesperson responsible, when there is one. */
+  sellerId: string | null;
+  leadId: string | null;
+  dealId: string | null;
+  taskId: string | null;
+}
+
+export interface RecordsAnswer {
+  figure: Figure;
+  key: string | null;
+  title: string;
+  /** What is counted, in one sentence - the same words as the figure's hint. */
+  counts: string;
+  columns: IntelColumn[];
+  rows: IntelRow[];
+  /** Rows that match, before paging. */
+  total: number;
+  skip: number;
+  /** Totals of the money / number columns over ALL matching rows, by column key. */
+  totals: Record<string, number>;
+}
+
+export const RECORDS_PAGE = 100;
+/** The most rows one export writes. */
+export const EXPORT_LIMIT = 5000;
+
+// ─── the dashboard ────────────────────────────────────────────────────────────────────────────────
+
+export const JOURNEY_STEPS = [
+  'introduced', 'registered', 'project', 'contacted', 'showroom', 'viewing', 'follow_up', 'reservation', 'holding', 'sold', 'lost',
+] as const;
+export type JourneyStep = (typeof JOURNEY_STEPS)[number];
+export const JOURNEY_LABEL: Record<JourneyStep, string> = {
+  introduced: 'Introduced by an agency', registered: 'Registered', project: 'Project of interest', contacted: 'First communication',
+  showroom: 'Showroom visit', viewing: 'Unit viewing', follow_up: 'Followed up', reservation: 'Reservation', holding: 'Holding',
+  sold: 'Completed sale', lost: 'Lost',
+};
+
+export const AGENCY_CLASSES = [
+  'top', 'most_customers', 'highest_value', 'enquiries_no_sales', 'stopped', 'no_customers_recently', 'new_potential',
+] as const;
+export type AgencyClass = (typeof AGENCY_CLASSES)[number];
+export const AGENCY_CLASS_LABEL: Record<AgencyClass, string> = {
+  top: 'Top-performing', most_customers: 'Bring the most customers', highest_value: 'Highest sales value',
+  enquiries_no_sales: 'Many customers, no sale', stopped: 'Stopped communicating', no_customers_recently: 'No customers recently',
+  new_potential: 'New, with potential',
+};
+
+/** A figure on the page, with what it opens. */
+export interface Stat { value: number; figure: Figure; key?: string | null }
+export interface Money { count: number; value: number }
+export interface Bar { key: string; label: string; value: number; extra?: Record<string, number> }
+
+export interface AgencyScoreRow {
+  agencyId: string; name: string; code: string | null; sellers: string[];
+  communications: number; meetings: number; customers: number; customersVisited: number;
+  reservations: number; holdings: number; sales: number; salesValue: number; avgValue: number;
+  /** Customers introduced in the period who bought, 0-1; null when none were introduced. */
+  conversion: number | null;
+  lastActivity: string | null;
+  /** 0-100; AGENCY_SCORE_BASIS says how. */
+  score: number; rank: number; classes: AgencyClass[];
+}
+
+export interface SellerScoreRow {
+  sellerId: string; name: string; team: string | null;
+  agenciesAssigned: number; agenciesContacted: number; calls: number; texts: number; visits: number; visitedUs: number;
+  customers: number; followUps: number; reservations: number; holdings: number; sales: number; salesValue: number;
+  tasksCompleted: number; tasksPending: number; tasksOverdue: number;
+  /** Tasks completed / (completed + pending + overdue) due in the period, 0-1; null when none. */
+  completionRate: number | null;
+}
+
+export interface ProjectRow {
+  project: string; enquiries: number; customers: number; showroom: number; reservations: number; holdings: number;
+  sales: number; salesValue: number; holdingValue: number; reservationValue: number;
+}
+
+export interface AttentionItem {
+  key: string; label: string; count: number; figure: Figure; figureKey: string | null; tone: 'error' | 'warning' | 'info';
+}
+
+export interface OverviewAnswer {
+  range: { from: string; to: string; today: string };
+  /** Who the reader sees: everyone, their team, or themselves. */
+  sees: 'company' | 'team' | 'self';
+  /** Data notes the page must show (a source that could not be read, Mango not connected, ...). */
+  notes: string[];
+  headline: {
+    agenciesContacted: Stat; communications: Stat; calls: Stat; texts: Stat;
+    callsThisWeek: Stat; callsThisMonth: Stat;
+    visits: Stat; visitedUs: Stat; customers: Stat; enquiries: Stat;
+    reservations: Stat & { amount: number }; holdings: Stat & { amount: number };
+    sales: Stat & { deals: number; amount: number; avgPrice: number | null };
+    mango: Stat & { amount: number; connected: boolean };
+    /** Customers registered in the period who bought, of all registered: 0-1, null when none. */
+    conversion: { rate: number | null; customers: number; bought: number };
+    tasks: Record<TaskState, Stat>;
+  };
+  communication: { byChannel: Bar[]; bySeller: Bar[]; byDay: Bar[]; followUps: Record<'open' | 'done' | 'overdue', Stat> };
+  visits: { bySeller: Bar[]; byPurpose: Bar[]; visitedUsByProject: Bar[]; byDay: Bar[] };
+  customers: { byAgency: Bar[]; bySeller: Bar[]; byStatus: Bar[]; byProject: Bar[] };
+  projects: ProjectRow[];
+  holdings: { byProject: Bar[]; byAgency: Bar[]; bySeller: Bar[]; expiringSoon: Stat; expired: Stat };
+  sales: { byMonth: Bar[]; byProject: Bar[]; byAgency: Bar[]; bySeller: Bar[] };
+  journey: { cohort: number; steps: (Bar & { step: JourneyStep })[] };
+  agencies: { rows: AgencyScoreRow[]; classes: (Bar & { cls: AgencyClass })[]; basis: string };
+  sellers: { rows: SellerScoreRow[] };
+  attention: AttentionItem[];
+  /** Pickers for the filters: only what this reader may see. */
+  choices: {
+    sellers: { id: string; name: string; teamId: string | null }[];
+    teams: { id: string; name: string }[];
+    projects: string[];
+    agencies: { id: string; name: string; code: string | null }[];
+  };
+}
+
+// ─── the web side: the calls the Management Dashboard makes ───────────────────────────────────────
+// Everything ABOVE this line is a copy of api/src/intelligence/intelligence.contract.ts, letter for
+// letter (api/test/intelligence/contract-in-step.spec.ts and api/test/web/management-dashboard.spec.ts
+// keep it so). Change the contract there, copy it here; add web-only code below.
+
+import { api } from './client';
+import { saveAuthedFile } from '../utils/download';
+
+/** The filters as query parameters: only the known names, and nothing left empty. */
+export function filterParams(f: IntelFilters): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of FILTER_KEYS) {
+    const v = f[k];
+    if (typeof v === 'string' && v.trim()) out[k] = v.trim();
+  }
+  return out;
+}
+
+/** GET /intelligence/overview - every figure on the page, for these filters. */
+export function getOverview(filters: IntelFilters, signal?: AbortSignal): Promise<OverviewAnswer> {
+  return api.get<OverviewAnswer>('/intelligence/overview', { params: filterParams(filters), signal }).then((r) => r.data);
+}
+
+/** GET /intelligence/records - the records behind one figure, a page of RECORDS_PAGE at a time. */
+export function getRecords(figure: Figure, key: string | null | undefined, filters: IntelFilters, skip = 0, signal?: AbortSignal): Promise<RecordsAnswer> {
+  const params: Record<string, string | number> = { figure, ...filterParams(filters), skip };
+  if (key) params.key = key;
+  return api.get<RecordsAnswer>('/intelligence/records', { params, signal }).then((r) => r.data);
+}
+
+/** What the server writes as a file: one figure's records, or `summary` - the whole page as a workbook. */
+export type ExportFigure = Figure | 'summary';
+export type ExportFormat = 'xlsx' | 'csv';
+
+export function exportParams(format: ExportFormat, figure: ExportFigure, key: string | null | undefined, filters: IntelFilters): Record<string, string> {
+  const params: Record<string, string> = { format, figure, ...filterParams(filters) };
+  if (key) params.key = key;
+  return params;
+}
+
+/** The export's address, for a link that shows where the file comes from. Opening it needs the token: use `downloadExport`. */
+export function exportUrl(format: ExportFormat, figure: ExportFigure, key: string | null | undefined, filters: IntelFilters): string {
+  return `/intelligence/export?${new URLSearchParams(exportParams(format, figure, key, filters)).toString()}`;
+}
+
+/** GET /intelligence/export, saved under `filename` (the API is behind a bearer token, so not a plain link). */
+export function downloadExport(format: ExportFormat, figure: ExportFigure, key: string | null | undefined, filters: IntelFilters, filename: string): Promise<void> {
+  const name = filename.endsWith(`.${format}`) ? filename : `${filename}.${format}`;
+  return saveAuthedFile('/intelligence/export', name, exportParams(format, figure, key, filters));
+}
+
+/**
+ * Every row behind a figure, up to EXPORT_LIMIT, read a page at a time - for a PDF or a printout
+ * made in the browser. `onProgress` hears how many have been read.
+ */
+export async function getAllRecords(figure: Figure, key: string | null | undefined, filters: IntelFilters, onProgress?: (read: number, total: number) => void): Promise<RecordsAnswer> {
+  const first = await getRecords(figure, key, filters, 0);
+  const rows = [...first.rows];
+  const seen = new Set(rows.map((r) => r.id));
+  const want = Math.min(first.total, EXPORT_LIMIT);
+  onProgress?.(rows.length, want);
+  while (rows.length < want) {
+    const next = await getRecords(figure, key, filters, rows.length);
+    const fresh = next.rows.filter((r) => !seen.has(r.id));
+    if (!fresh.length) break;
+    for (const r of fresh) { seen.add(r.id); rows.push(r); }
+    onProgress?.(rows.length, want);
+  }
+  return { ...first, rows: rows.slice(0, EXPORT_LIMIT) };
+}

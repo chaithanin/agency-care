@@ -42,6 +42,9 @@ import { TASK_CATEGORIES, categoryCounts, matchesAll, searchWordsOf } from '../u
 import { taskDaysOverdue } from '../utils/taskOverdue';
 import { businessToday } from '../utils/today';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import CompleteTaskDialog, {
+  CompletionMark, completeTask, completionOf, decidesRequest, type CompletionDraft,
+} from '../components/task/CompleteTaskDialog';
 
 /**
  * My Day lives here as the Today tab (owner, 2026-12-04: "เอามารวมเป็นหน้าเดียวกัน"). Loaded only when
@@ -83,6 +86,8 @@ interface Task {
   agency?: { id: string; name: string } | null;
   /** What kind of work it is (api management/task-category.rules.ts), stamped by GET /tasks. */
   category?: { key: string; label: string } | null;
+  /** The task's report; `report.completion` is what was written when it was marked done. */
+  report?: unknown;
 }
 
 interface FollowUp {
@@ -381,6 +386,13 @@ export default function TasksPage() {
       if (editCancelling) body.reason = editForm.reason.trim();
     }
     if (!Object.keys(body).length) { setEditOpen(false); setEditTask(null); return; }
+    if (body.status === 'done' && !decidesRequest(editTask.managedIn)) {
+      // the other changes go with the Done, once the report is written
+      const rest = { ...body };
+      delete rest.status;
+      askDone(editTask, rest, () => { setEditOpen(false); setEditTask(null); });
+      return;
+    }
     setSaving(true);
     try {
       await api.patch(`/tasks/${editTask.id}`, body);
@@ -395,10 +407,26 @@ export default function TasksPage() {
     catch (e) { setMsg(errMsg(e)); }
   };
 
+  /**
+   * Done, from any control on this page - the row's button, its Status menu, the edit dialog, the bulk
+   * bar - asks for the completion report first: what happened and the result (owner, 2026-12-24). The
+   * dialog calls `save`, which is the same Done as before with the report in its body.
+   */
+  const [completeFor, setCompleteFor] = useState<{
+    ids: string[]; title?: string; initial?: CompletionDraft | null; save: (c: CompletionDraft) => Promise<void>;
+  } | null>(null);
+  const askDone = (tk: Task, extra: Record<string, unknown> = {}, after?: () => void) => setCompleteFor({
+    ids: [tk.id], title: tk.title, initial: completionOf(tk.report),
+    save: async (c) => { await completeTask(tk.id, c, extra); after?.(); load(); },
+  });
+  /** Done on a row - except where Done is the decision of the request the task was opened for, made by that request's rule. */
+  const doneOf = (tk: Task) => (decidesRequest(tk.managedIn) ? setStatus(tk.id, 'done') : askDone(tk));
+
   /** A choice in the row's Status menu: cancelling asks for the reason first. */
   const chooseStatus = (tk: Task, to: TaskStatus) => {
     setStatusMenu(null);
     if (to === 'cancelled') { setCancelReason(''); setCancelFor(tk); return; }
+    if (to === 'done') { doneOf(tk); return; }
     setStatus(tk.id, to);
   };
   const statusText = (s: string) => EXTRA_STATUS_LABEL[s] ?? t(`tk.${s}`);
@@ -452,7 +480,7 @@ export default function TasksPage() {
   const canCancelIds = chosen.filter((tk) => nextOf(tk).includes('cancelled')).map((tk) => tk.id);
 
   /** Sends the ticked tasks in chunks and reports what changed and what each refusal said. */
-  const runBulk = async (status: 'done' | 'cancelled', ids: string[], reason?: string) => {
+  const runBulk = async (status: 'done' | 'cancelled', ids: string[], reason?: string, completion?: CompletionDraft) => {
     if (!ids.length || bulkBusy) return;
     setBulkBusy(true); setBulkResult(null);
     let changed = 0;
@@ -461,7 +489,7 @@ export default function TasksPage() {
     for (let i = 0; i < ids.length; i += BULK_CHUNK) {
       const part = ids.slice(i, i + BULK_CHUNK);
       try {
-        const r = await api.post<{ changed: number; refused: BulkRefusal[] }>('/tasks/bulk-status', { ids: part, status, reason });
+        const r = await api.post<{ changed: number; refused: BulkRefusal[] }>('/tasks/bulk-status', { ids: part, status, reason, completion });
         changed += r.data.changed;
         refused.push(...(r.data.refused ?? []));
       } catch (e) {
@@ -480,15 +508,11 @@ export default function TasksPage() {
     setBulkCancelOpen(false); setBulkReason('');
     load();
   };
-  const bulkDone = async () => {
-    const n = canDoneIds.length;
-    if (!n) return;
-    const ok = await confirmAction({
-      title: `Mark ${n} task${n === 1 ? '' : 's'} as Done?`,
-      message: 'Each one is closed exactly as its own Done button would close it. You can reopen a task from its Status menu.',
-      confirmLabel: 'Mark as Done',
-    });
-    if (ok) await runBulk('done', canDoneIds);
+  /** One completion report for every ticked task, written on each (the dialog says so). */
+  const bulkDone = () => {
+    const ids = canDoneIds;
+    if (!ids.length) return;
+    setCompleteFor({ ids, save: (c) => runBulk('done', ids, undefined, c) });
   };
 
   const markFollowupDone = async (id: string) => {
@@ -712,6 +736,7 @@ export default function TasksPage() {
                           'aria-label': `Change status: ${statusText(tk.status)}`,
                           'aria-haspopup': 'menu' as const,
                         } : {})} />
+                      {tk.status === 'done' && <CompletionMark report={tk.report} />}
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
                       {tk.teamRequest && <Chip size="small" label="Agency request" color="secondary" variant="outlined" />}
                       {tk.tag && <Chip size="small" label={taskTypeLabel(tk.tag)} variant="outlined" color="info" />}
@@ -757,7 +782,7 @@ export default function TasksPage() {
                     )}
                     {canEditRow(tk) && isOpen(tk.status) && nextOf(tk).includes('done') && (
                       <Tooltip title={t('tk.done')}>
-                        <IconButton size="small" color="success" aria-label={t('tk.done')} onClick={() => setStatus(tk.id, 'done')}><CheckCircleOutlineIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" color="success" aria-label={t('tk.done')} onClick={() => doneOf(tk)}><CheckCircleOutlineIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                     {canEditRow(tk) && isOpen(tk.status) && tk.managedIn !== 'management' && (
@@ -1128,6 +1153,11 @@ export default function TasksPage() {
           <Button variant="contained" onClick={saveEdit} disabled={!editForm.title || saving || (editCancelling && !editForm.reason.trim())}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
+
+      {/* Done asks for the completion report - one task, or the same report for every ticked one */}
+      <CompleteTaskDialog open={!!completeFor} onClose={() => setCompleteFor(null)}
+        taskIds={completeFor?.ids ?? []} count={completeFor?.ids.length ?? 1} title={completeFor?.title}
+        initial={completeFor?.initial ?? null} save={(c) => completeFor ? completeFor.save(c) : Promise.resolve()} />
 
       {/* Cancel task + record reason */}
       <Dialog open={!!cancelFor} onClose={() => setCancelFor(null)} fullWidth maxWidth="xs">

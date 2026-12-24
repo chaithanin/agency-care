@@ -1,7 +1,10 @@
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEnum, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { IsRealDate } from '../../common/is-real-date';
+import { COMPLETION_MAX } from '../task-completion.rules';
 import { TaskPriority, TaskType } from '@prisma/client';
 import { TASK_VISIBILITY, TaskVisibility } from '../task-private.rules';
 import { ACTIVITY_CHANNELS, ActivityChannel } from '../../common/activity-channel';
@@ -99,6 +102,21 @@ export class CreateTaskDto {
   channel?: ActivityChannel;
 }
 
+/**
+ * The completion report a person writes when they mark a task done (owner, 2026-12-24): what happened
+ * and the result. Its rule - both required, at least 5 characters that are not spaces - is
+ * task-completion.rules.ts, which answers in plain words; this only keeps the shape at the door.
+ */
+export class CompletionReportDto {
+  @IsString({ message: 'Write what happened' })
+  @MaxLength(COMPLETION_MAX, { message: `"What happened" can be at most ${COMPLETION_MAX} characters.` })
+  whatHappened!: string;
+
+  @IsString({ message: 'Write the result' })
+  @MaxLength(COMPLETION_MAX, { message: `"Result" can be at most ${COMPLETION_MAX} characters.` })
+  result!: string;
+}
+
 export class UpdateTaskDto {
   /** Changed only by whoever made the task (task-private.rules.ts). */
   @IsOptional()
@@ -140,9 +158,16 @@ export class UpdateTaskDto {
   @IsString()
   tag?: string;
 
+  /** A cancel's reason, or a note kept with a Done. Not the completion report: that is `completion`. */
   @IsOptional()
   @IsString()
   reason?: string;
+
+  /** Required with status Done, unless the task already has one (task-completion.rules.ts). */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CompletionReportDto)
+  completion?: CompletionReportDto;
 
   @IsOptional()
   @IsString()
@@ -221,4 +246,10 @@ export class BulkTaskStatusDto {
   @IsString()
   @MaxLength(500)
   reason?: string;
+
+  /** Done: the one completion report written on every task closed (task-completion.rules.ts). */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CompletionReportDto)
+  completion?: CompletionReportDto;
 }

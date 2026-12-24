@@ -1,0 +1,308 @@
+import 'reflect-metadata';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { IntelligenceService } from '../../src/intelligence/intelligence.service';
+import { WorkLedgerService } from '../../src/work-ledger/work-ledger.service';
+import { BLANK, type WorkItem } from '../../src/work-ledger/work-ledger.rules';
+import { MERGED_STAGE } from '../../src/common/report-status-stage';
+
+/**
+ * The Management Dashboard end to end on a fake database: every number and the list behind it come
+ * from the same records, the reader sees only their own people, and a customer is counted once.
+ */
+
+const at = (d: string) => new Date(`${d}T05:00:00.000Z`);
+const person = (id: string, teamId: string, position = 'sales') => ({
+  id, name: id.toUpperCase(), code: null, position, isActive: true, userId: `u-${id}`, teamId, photoUrl: null, team: { name: `Team ${teamId}` }, user: null,
+});
+const item = (id: string, kinds: WorkItem['kinds'], people: string[], over: Partial<WorkItem> = {}): WorkItem => {
+  const [source, recordId] = id.split(':') as [WorkItem['source'], string];
+  return { ...BLANK, id, recordId, source, kinds, date: '2026-12-03', people, agencyId: 'a1', written: null, ...over };
+};
+
+const ITEMS: WorkItem[] = [
+  item('plan:p1', ['text_agency'], ['anna'], { date: '2026-12-03', written: 'Sent the new price list' }),
+  item('phone:c1', ['call_agency'], ['anna'], { date: '2026-12-04' }),
+  item('plan:p2', ['visit_agency'], ['anna'], { date: '2026-12-05', reportState: 'missing' }),
+  item('office_visit:o1', ['agency_visits_us', 'have_customer'], ['ben'], { date: '2026-12-06', agencyId: 'a2' }),
+  item('mango:m1', ['sold'], ['anna'], { date: '2026-12-10', project: 'Unio', room: 'B · 320', value: 3_000_000 }),
+  item('plan:p9', ['holding'], ['anna'], { date: '2026-12-11' }),
+];
+
+const SOLD_ROOM = {
+  id: 'm1', state: 'sold', date: '2026-12-10', project: 'Unio', room: 'B · 320', building: 'B', roomNo: '320', size: 30, type: '1BR', value: 3_000_000,
+  userId: 'u-anna', seller: 'Anna', closerUserId: null, closer: null, agencyId: 'a1', agency: 'Siam Homes', customer: 'Somchai', number: 'C-1',
+  source: 'mango', bookingId: 'd1', url: null, again: false, units: 1,
+};
+
+const LEADS = [
+  { id: 'l1', name: 'Somchai Jaidee', firstName: 'Somchai', lastName: 'Jaidee', phone: '0811112222', mobile: null, agencyId: 'a1', ownerIds: ['anna'], closerIds: [],
+    teamId: null, primaryType: 'lead', status: 'new', createdAt: at('2026-12-02'), originalCreatedAt: null, interestedProjects: ['Unio'], qualProject: null,
+    nextFollowUpAt: null, firstContactedAt: at('2026-12-02'), lastContactedAt: at('2026-12-04'), reportStatus: null },
+  // the same customer registered again without the agency: one customer, the agency's
+  { id: 'l2', name: 'somchai jaidee', firstName: 'somchai', lastName: 'jaidee', phone: '099-999-2222', mobile: null, agencyId: null, ownerIds: ['anna'], closerIds: [],
+    teamId: null, primaryType: 'lead', status: 'new', createdAt: at('2026-12-08'), originalCreatedAt: null, interestedProjects: [], qualProject: null,
+    nextFollowUpAt: null, firstContactedAt: null, lastContactedAt: null, reportStatus: null },
+  { id: 'l3', name: 'Walk In', firstName: 'Walk', lastName: 'In', phone: '0822223333', mobile: null, agencyId: null, ownerIds: ['ben'], closerIds: [],
+    teamId: null, primaryType: 'lead', status: 'new', createdAt: at('2026-12-09'), originalCreatedAt: null, interestedProjects: ['Rich'], qualProject: null,
+    nextFollowUpAt: at('2026-12-12'), firstContactedAt: null, lastContactedAt: null, reportStatus: null },
+];
+
+const deal = (over: Record<string, unknown>) => ({
+  id: 'd', bookingNo: 'BK', status: 'completed', subStatus: null, agencyId: 'a1', agentName: null, customerName: 'Somchai', customerPhone: '0811112222', leadId: null,
+  projectName: 'Unio', projectId: null, interestedProjects: [], building: 'B', floor: '3', unit: '320', roomType: '1BR', sellingPrice: 3_000_000, discount: 0,
+  unitCount: 1, saleId: 'u-anna', closerId: 'u-cara', createdById: 'u-anna', stageChangedAt: at('2026-12-10'), createdAt: at('2026-11-01'), dealType: 'sale',
+  customerSource: null, unitIds: [], unitId: null, rentMonthly: null, rentMonths: null, soldAt: null, contractDate: null, bookingDate: null, expireDate: null,
+  viewingDate: null, nextFollowUpAt: null, reportStatus: null, ...over,
+});
+const WON = deal({ id: 'd1', bookingNo: 'BK-1', leadId: 'l1' });
+const HOLD = deal({
+  id: 'd2', bookingNo: 'BK-2', status: MERGED_STAGE, subStatus: 'reservation', agencyId: 'a2', saleId: 'u-ben', closerId: null, createdById: 'u-ben',
+  sellingPrice: 2_000_000, projectName: 'Rich', expireDate: new Date('2026-12-01T00:00:00.000Z'), customerName: 'Mali',
+});
+
+const AGENCIES = [
+  { id: 'a1', code: 'A1', name: 'Siam Homes', status: 'active', createdAt: at('2025-01-01'), originalCreatedAt: null, assignments: [{ employeeId: 'anna', role: 'main', assignedAt: at('2025-01-01') }] },
+  { id: 'a2', code: 'A2', name: 'Bangkok Realty', status: 'active', createdAt: at('2025-01-01'), originalCreatedAt: null, assignments: [{ employeeId: 'ben', role: 'main', assignedAt: at('2025-01-01') }] },
+  { id: 'a3', code: 'A3', name: 'Quiet Estates', status: 'active', createdAt: at('2025-01-01'), originalCreatedAt: null, assignments: [{ employeeId: 'anna', role: 'main', assignedAt: at('2025-01-01') }] },
+];
+
+const TASKS = [
+  { id: 't1', title: 'Send brochure', status: 'pending', dueDate: new Date('2026-12-05T00:00:00.000Z'), dueTime: null, carryCount: 0, assignedToId: 'anna', assigneeIds: [],
+    agencyId: 'a1', customerLeadId: 'l1', customerName: 'Somchai', dealId: null, projectName: 'Unio', unitNo: null, tag: 'follow_up', priority: 'medium', doneAt: null },
+  { id: 't2', title: 'Call back', status: 'done', dueDate: new Date('2026-12-10T00:00:00.000Z'), dueTime: null, carryCount: 0, assignedToId: 'ben', assigneeIds: [],
+    agencyId: 'a2', customerLeadId: null, customerName: null, dealId: null, projectName: null, unitNo: null, tag: null, priority: 'low', doneAt: at('2026-12-10') },
+];
+
+type Where = Record<string, unknown> & { AND?: Where[] };
+/** The conditions of a where, with its AND list spread in. */
+const flat = (w: Where | undefined): Record<string, unknown> => Object.assign({}, w ?? {}, ...((w?.AND ?? []).map(flat)));
+
+function fakePrisma() {
+  const list = (rows: unknown[]) => jest.fn(async () => rows);
+  const models: Record<string, Record<string, jest.Mock>> = {
+    dealStage: { findMany: jest.fn(async (a?: { where?: { isWon?: boolean } }) => {
+      const all = [{ key: 'completed', label: 'Completed', isWon: true, isLost: false }, { key: MERGED_STAGE, label: 'Holding / Reservation', isWon: false, isLost: false }];
+      return a?.where?.isWon ? all.filter((s) => s.isWon) : all;
+    }) },
+    customerLead: {
+      findMany: jest.fn(async (a?: { where?: unknown; select?: Record<string, unknown> }) => {
+        const w = JSON.stringify(a?.where ?? {});
+        if (w.includes('nextFollowUpAt')) return LEADS.filter((l) => l.nextFollowUpAt);
+        return LEADS;
+      }),
+      groupBy: jest.fn(async () => [{ agencyId: 'a1', _max: { createdAt: at('2026-12-02') } }]),
+    },
+    booking: { findMany: jest.fn(async (a?: { where?: Where }) => {
+      const w = flat(a?.where);
+      if (w.leadId) return [WON];
+      const st = (w.status as { in?: string[] } | undefined)?.in ?? [];
+      return [WON, HOLD].filter((d) => st.includes(d.status));
+    }) },
+    task: { findMany: jest.fn(async (a?: { where?: { id?: unknown } }) => (a?.where?.id ? [] : TASKS)), groupBy: list([{ customerLeadId: 'l1', _count: { _all: 1 } }]) },
+    agency: { findMany: jest.fn(async () => AGENCIES) },
+    project: { findMany: list([{ id: 'pr1', name: 'Unio', status: 'active' }, { id: 'pr2', name: 'Rich', status: 'active' }]) },
+    visitPlan: {
+      findMany: list([
+        { id: 'p1', communicationType: 'text', communicationPlatform: 'LINE', communicationPlatformOther: null, outcome: 'interested', outcomeNote: 'Wants a visit',
+          nextActionType: 'call', nextActionAt: at('2026-12-07'), actionType: null, purpose: [], report: { summary: 'Price list sent', recipientName: 'Khun Nok', purposes: [], nextVisitDate: null, actionPlan: null },
+          checkin: null },
+        { id: 'p2', communicationType: null, communicationPlatform: null, communicationPlatformOther: null, outcome: null, outcomeNote: null, nextActionType: null,
+          nextActionAt: null, actionType: 'visit', purpose: ['relationship'], report: null, checkin: { contactName: 'Khun Nok', contactPosition: 'Owner' } },
+      ]),
+      groupBy: list([{ agencyId: 'a1', _max: { planDate: new Date('2026-12-05T00:00:00.000Z') } }]),
+    },
+    callHistory: { findMany: list([{ id: 'c1', leadId: null, summary: 'Asked about Unio', followUp: null, durationSec: 120 }]), groupBy: list([]) },
+    agencyActivityMark: { groupBy: list([]) },
+    officeVisit: {
+      findMany: jest.fn(async (a?: { where?: { leadId?: unknown } }) => (a?.where?.leadId ? [] : [{
+        id: 'o1', agencyStaffId: null, saleId: 'u-ben', saleIds: [], interestedProjects: ['Rich'], visitProjectIds: [], projectId: null, discussionTopics: [], result: 'Liked the show unit',
+        feedback: null, nextAction: null, nextVisitDate: null, followUpRequired: false, purpose: 'bring_customer', customerPhone: null, unitNo: null, leadId: null,
+      }])),
+      groupBy: list([{ agencyId: 'a2', _max: { visitAt: at('2026-12-06') } }]),
+    },
+    appointment: { findMany: list([]), groupBy: list([]) },
+    sellerFollowUp: { findMany: list([{ id: 'fu1', originType: 'visit_plan', originId: 'p1', taskId: null, employeeId: 'anna', action: 'call', dueAt: at('2026-12-07'), closedAt: null }]) },
+    leadStatusHistory: { findMany: list([]) },
+    unit: { findMany: list([]) },
+    user: { findMany: list([]) },
+    employee: { findMany: list([{ teamId: 't1' }]), findFirst: jest.fn(async () => null), findUnique: jest.fn(async () => null) },
+    agencyStaff: { findMany: list([]) },
+  };
+  return new Proxy(models, {
+    get: (t, k: string) => t[k] ?? { findMany: list([]), groupBy: list([]), findFirst: jest.fn(async () => null), findUnique: jest.fn(async () => null), count: jest.fn(async () => 0) },
+  });
+}
+
+const PEOPLE = [person('anna', 't1'), person('ben', 't1'), person('cara', 't2', 'closer')];
+
+function setup(level: 'company' | 'team' | 'self' = 'company') {
+  const prisma = fakePrisma();
+  const ledger = Object.create(WorkLedgerService.prototype) as WorkLedgerService;
+  const load = jest.fn(async (q: { from?: string; to?: string }) => ({
+    from: q.from, to: q.to, today: '2026-12-24', items: ITEMS.filter((i) => i.date >= (q.from ?? '') && i.date <= (q.to ?? '9999')), people: PEOPLE,
+    personOfUser: new Map(PEOPLE.map((p) => [p.userId, p.id])),
+    rooms: { mangoOn: true, mangoSyncedAt: null, booking: {}, sold: [SOLD_ROOM], cancelled: [], moves: [], now: [], taken: [], latest: [], mango: [] },
+    status: { incomplete: false, missing: [] },
+  }));
+  (ledger as unknown as { load: unknown }).load = load;
+  const visibility = { levelFor: async () => level, teamEmployeeIds: async () => ['anna', 'ben'], employeeIdFor: async () => 'anna' };
+  const sight = level === 'company'
+    ? { all: true }
+    : { all: false, employeeIds: level === 'team' ? ['anna', 'ben'] : ['anna'], userIds: level === 'team' ? ['u-anna', 'u-ben'] : ['u-anna'], teamIds: [], dealLeadIds: [], dealAgencyIds: [] };
+  const sights = { sightFor: async () => sight };
+  const svc = new IntelligenceService(prisma as never, ledger, visibility as never, sights as never);
+  return { svc, prisma, load };
+}
+
+const manager = { id: 'u-boss', role: 'manager', activeRole: 'manager' } as never;
+const seller = { id: 'u-anna', role: 'sales', activeRole: 'sales' } as never;
+const PERIOD = { from: '2026-12-01', to: '2026-12-20' };
+
+describe('Management Dashboard overview (management, whole company)', () => {
+  it('counts the work, the customers, the holds and the sales once each', async () => {
+    const { svc } = setup();
+    const o = await svc.overview(manager, PERIOD);
+    expect(o.sees).toBe('company');
+    expect(o.range).toMatchObject({ from: '2026-12-01', to: '2026-12-20' });
+    const h = o.headline;
+    expect(h.communications.value).toBe(2);
+    expect(h.calls.value).toBe(1);
+    expect(h.texts.value).toBe(1);
+    expect(h.visits.value).toBe(1);
+    expect(h.visitedUs.value).toBe(1);
+    expect(h.agenciesContacted.value).toBe(2);
+    // l1 and l2 are one customer (the register form rule), introduced by Siam Homes; l3 is a walk-in
+    expect(h.customers.value).toBe(1);
+    expect(h.enquiries.value).toBe(2);
+    expect(h.conversion).toEqual({ rate: 0.5, customers: 2, bought: 1 });
+    // the won deal has no sale date: dated by the day it was marked won
+    expect(h.sales).toMatchObject({ value: 1, deals: 1, amount: 3_000_000, avgPrice: 3_000_000 });
+    expect(h.mango).toMatchObject({ value: 1, amount: 3_000_000, connected: true });
+    expect(h.reservations).toMatchObject({ value: 1, amount: 2_000_000 });
+    expect(h.holdings.value).toBe(0);
+    expect(h.tasks.overdue.value).toBe(1);
+    expect(h.tasks.completed.value).toBe(1);
+    expect(o.communication.followUps.overdue.value).toBe(1);
+    expect(o.communication.byChannel.find((b) => b.key === 'line')?.value).toBe(1);
+    expect(o.communication.byChannel.find((b) => b.key === 'phone')?.value).toBe(1);
+    expect(o.journey.cohort).toBe(1);
+    expect(o.journey.steps.find((s) => s.step === 'sold')?.value).toBe(1);
+    const att = Object.fromEntries(o.attention.map((a) => [a.key, a.count]));
+    expect(att).toMatchObject({ tasks_overdue: 1, visits_no_report: 1, holds_expired: 1, customers_follow_up: 1 });
+    // Quiet Estates is assigned and was never contacted
+    expect(att.agencies_quiet).toBeGreaterThanOrEqual(1);
+    const siam = o.agencies.rows.find((r) => r.agencyId === 'a1')!;
+    expect(siam).toMatchObject({ customers: 1, sales: 1, salesValue: 3_000_000, communications: 2, meetings: 1, rank: 1, score: expect.any(Number) });
+    expect(siam.classes).toContain('top');
+    const anna = o.sellers.rows.find((r) => r.sellerId === 'anna')!;
+    expect(anna).toMatchObject({ calls: 1, texts: 1, visits: 1, sales: 1, tasksOverdue: 1, agenciesAssigned: 2 });
+    // the closer of the won deal is credited too
+    expect(o.sellers.rows.find((r) => r.sellerId === 'cara')?.sales).toBe(1);
+    expect(o.projects.find((p) => p.project === 'Unio')).toMatchObject({ sales: 1, salesValue: 3_000_000, customers: 1 });
+    expect(o.notes.join(' ')).toMatch(/legacy/i);
+  });
+
+  it('reads this week and month in a second ledger load when the period does not cover them', async () => {
+    const { svc, load } = setup();
+    await svc.overview(manager, PERIOD);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses backwards dates and more than 400 days', async () => {
+    const { svc } = setup();
+    await expect(svc.overview(manager, { from: '2026-12-10', to: '2026-12-01' })).rejects.toThrow(BadRequestException);
+    await expect(svc.overview(manager, { from: '2025-01-01', to: '2026-12-01' })).rejects.toThrow(/400 days/);
+  });
+});
+
+describe('Management Dashboard records', () => {
+  it('lists the records a number counted, newest first, with their links', async () => {
+    const { svc } = setup();
+    const r = await svc.records(manager, { ...PERIOD, figure: 'communications' });
+    expect(r.total).toBe(2);
+    expect(r.rows.map((x) => x.id)).toEqual(['phone:c1', 'plan:p1']);
+    expect(r.rows.every((x) => x.to)).toBe(true);
+    expect(r.columns.map((c) => c.key)).toEqual(expect.arrayContaining(['date', 'agency', 'seller', 'channel']));
+    const line = await svc.records(manager, { ...PERIOD, figure: 'communications', key: 'line' });
+    expect(line.total).toBe(1);
+    const sales = await svc.records(manager, { ...PERIOD, figure: 'sales' });
+    expect(sales.total).toBe(1);
+    expect(sales.rows[0]).toMatchObject({ dealId: 'd1', agencyId: 'a1', to: '/deals?open=d1' });
+    expect(sales.totals).toMatchObject({ value: 3_000_000 });
+  });
+
+  it('every figure answers, and the filters narrow them', async () => {
+    const { svc } = setup();
+    for (const figure of ['agencies_contacted', 'calls', 'texts', 'follow_ups', 'visits', 'visited_us', 'customers', 'enquiries', 'reservations', 'holdings',
+      'mango_sales', 'tasks', 'journey', 'agencies', 'sellers', 'projects']) {
+      const r = await svc.records(manager, { ...PERIOD, figure });
+      expect(r.figure).toBe(figure);
+      expect(r.counts.length).toBeGreaterThan(20);
+    }
+    expect((await svc.records(manager, { ...PERIOD, figure: 'visits', key: 'no_report' })).total).toBe(1);
+    expect((await svc.records(manager, { ...PERIOD, figure: 'holdings', key: 'expired' })).total).toBe(1);
+    expect((await svc.records(manager, { ...PERIOD, figure: 'enquiries', agencyId: 'a2' })).total).toBe(0);
+    expect((await svc.records(manager, { ...PERIOD, figure: 'communications', q: 'price list' })).total).toBe(1);
+    await expect(svc.records(manager, { ...PERIOD, figure: 'calls', key: 'nonsense' })).rejects.toThrow(BadRequestException);
+    await expect(svc.records(manager, { ...PERIOD, figure: 'everything' })).rejects.toThrow(BadRequestException);
+  });
+
+  it('a visit purpose bar opens exactly its visits, "Not stated" too', async () => {
+    const { svc } = setup();
+    const o = await svc.overview(manager, PERIOD);
+    expect(o.visits.byPurpose.length).toBeGreaterThan(0);
+    for (const b of o.visits.byPurpose) {
+      const r = await svc.records(manager, { ...PERIOD, figure: 'visits', key: `purpose:${b.key}` });
+      expect(r.total).toBe(b.value);
+      expect(r.title).toContain(b.key === 'Not stated' ? 'Purpose not stated' : `Purpose: ${b.key}`);
+    }
+    expect((await svc.records(manager, { ...PERIOD, figure: 'visits', key: 'purpose:No such purpose' })).total).toBe(0);
+    await expect(svc.records(manager, { ...PERIOD, figure: 'visits', key: 'purpose:' })).rejects.toThrow(BadRequestException);
+  });
+
+  it('pages by 100 and totals all matches', async () => {
+    const { svc } = setup();
+    const r = await svc.records(manager, { ...PERIOD, figure: 'communications', skip: '1' });
+    expect(r).toMatchObject({ skip: 1, total: 2 });
+    expect(r.rows).toHaveLength(1);
+  });
+});
+
+describe('Management Dashboard sight', () => {
+  it('a salesperson sees their own work only', async () => {
+    const { svc } = setup('self');
+    const o = await svc.overview(seller, PERIOD);
+    expect(o.sees).toBe('self');
+    // Ben's visit to our office is not Anna's
+    expect(o.headline.visitedUs.value).toBe(0);
+    expect(o.headline.communications.value).toBe(2);
+    expect(o.headline.reservations.value).toBe(0);
+    expect(o.sellers.rows.map((r) => r.sellerId)).toEqual(['anna']);
+  });
+
+  it('a salesperson asking for someone else is refused, never answered with less', async () => {
+    const { svc } = setup('self');
+    await expect(svc.overview(seller, { ...PERIOD, sellerId: 'ben' })).rejects.toThrow(ForbiddenException);
+  });
+});
+
+describe('Management Dashboard export', () => {
+  it('one figure as csv, with the dates in the name', async () => {
+    const { svc } = setup();
+    const f = await svc.exportFile(manager, { ...PERIOD, figure: 'communications', format: 'csv' });
+    expect(f.name).toBe('management-communications_2026-12-01_to_2026-12-20.csv');
+    expect(String(f.body).split('\r\n')).toHaveLength(3);
+  });
+
+  it('the management workbook', async () => {
+    const { svc } = setup();
+    const f = await svc.exportFile(manager, { ...PERIOD, figure: 'summary', format: 'xlsx' });
+    expect(f.name).toBe('management-summary_2026-12-01_to_2026-12-20.xlsx');
+    expect(Buffer.isBuffer(f.body)).toBe(true);
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(f.body as Buffer);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Summary', 'Projects', 'Agencies', 'Salespeople', 'Sales by month', 'Holdings']);
+    await expect(svc.exportFile(manager, { ...PERIOD, figure: 'summary', format: 'csv' })).rejects.toThrow(BadRequestException);
+  });
+});

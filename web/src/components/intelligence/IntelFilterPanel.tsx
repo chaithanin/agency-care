@@ -1,0 +1,127 @@
+import { useState } from 'react';
+import {
+  Autocomplete, Box, Button, Checkbox, Chip, ListItemText, MenuItem, Paper, Stack, TextField, Typography,
+} from '@mui/material';
+import FilterAltOffRoundedIcon from '@mui/icons-material/FilterAltOffRounded';
+import DateRangeFilter from '../DateRangeFilter';
+import ResponsiveFilters, { countActive } from '../ResponsiveFilters';
+import SearchField from '../SearchField';
+import { formatDate } from '../../utils/format';
+import {
+  CHANNELS, CHANNEL_LABEL, CUSTOMER_STATUSES, CUSTOMER_STATUS_LABEL, FILTER_KEYS, RESERVATION_STATUSES, RESERVATION_STATUS_LABEL,
+  SALE_STATUSES, SALE_STATUS_LABEL, type IntelFilters, type OverviewAnswer,
+} from '../../api/intelligence';
+import { ACTIVITY_KINDS, FILTER_LABEL, filterValueText, joinList, listOf } from './intelModel';
+
+/** The contract's word lists, for the chips and the pickers. */
+export const LABELS = { channel: CHANNEL_LABEL, customerStatus: CUSTOMER_STATUS_LABEL, reservationStatus: RESERVATION_STATUS_LABEL, saleStatus: SALE_STATUS_LABEL };
+
+/**
+ * The filters above every graph (owner, 2026-12-24): dates (Today ... Last Month, or From-To, on
+ * Bangkok days with Monday weeks), agency, customer, salesperson, team, project, building, unit,
+ * activity type, communication type, customer, reservation and sales status, and one keyword search
+ * over everything. They work together: "1-24 December + Daniel + Love It Wongamat + Agency Visits"
+ * shows only what is all four. What is chosen shows as chips, each with its own clear.
+ */
+export default function IntelFilterPanel({ filters, set, clear, defaultRange, choices }: {
+  filters: IntelFilters;
+  set: (part: IntelFilters) => void;
+  clear: () => void;
+  defaultRange: { from: string; to: string };
+  choices: OverviewAnswer['choices'] | null;
+}) {
+  // the date chips start on the preset the range already is; a range set from outside (Clear all, a
+  // chip's clear) draws them afresh
+  const [rangeKey, setRangeKey] = useState(0);
+  const fresh = () => setRangeKey((k) => k + 1);
+  const otherRange = filters.from !== defaultRange.from || filters.to !== defaultRange.to;
+  const active = FILTER_KEYS.filter((k) => k !== 'from' && k !== 'to' && filters[k]);
+  const count = countActive(...active.map((k) => filters[k]));
+
+  const agency = choices?.agencies.find((a) => a.id === filters.agencyId) ?? null;
+  const seller = choices?.sellers.find((s) => s.id === filters.sellerId) ?? null;
+  const sellers = (choices?.sellers ?? []).filter((s) => !filters.teamId || s.teamId === filters.teamId);
+
+  const pickers = (
+    <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(200px, 1fr))' }, mt: { xs: 0, md: 1.5 } }}>
+      <Autocomplete size="small" options={choices?.agencies ?? []} value={agency} loading={!choices}
+        getOptionLabel={(a) => (a.code ? `${a.name} (${a.code})` : a.name)} isOptionEqualToValue={(a, b) => a.id === b.id}
+        onChange={(_, a) => set({ agencyId: a?.id ?? '' })}
+        renderInput={(p) => <TextField {...p} label="Agency" />} />
+      <Autocomplete size="small" options={sellers} value={seller} loading={!choices}
+        getOptionLabel={(s) => s.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+        onChange={(_, s) => set({ sellerId: s?.id ?? '' })}
+        renderInput={(p) => <TextField {...p} label="Salesperson" />} />
+      {(choices?.teams.length ?? 0) > 1 && (
+        <TextField select size="small" label="Team" value={filters.teamId ?? ''} onChange={(e) => set({ teamId: e.target.value })}>
+          <MenuItem value="">Every team</MenuItem>
+          {choices!.teams.map((t) => <MenuItem key={t.id} value={t.id}>{t.name}</MenuItem>)}
+        </TextField>
+      )}
+      <Autocomplete size="small" freeSolo options={choices?.projects ?? []} value={filters.project || null}
+        onChange={(_, p) => set({ project: (p ?? '').trim() })}
+        onBlur={(e) => { const v = (e.target as HTMLInputElement).value.trim(); if (v !== (filters.project ?? '')) set({ project: v }); }}
+        renderInput={(p) => <TextField {...p} label="Project" />} />
+      <TextField size="small" label="Building" value={filters.building ?? ''} onChange={(e) => set({ building: e.target.value })} />
+      <TextField size="small" label="Unit number" value={filters.unit ?? ''} onChange={(e) => set({ unit: e.target.value })} placeholder="e.g. A1203" />
+      <TextField size="small" label="Customer" value={filters.customer ?? ''} onChange={(e) => set({ customer: e.target.value })} placeholder="Name or phone" />
+      <MultiPick label="Activity type" value={filters.activity} options={ACTIVITY_KINDS} onChange={(activity) => set({ activity })} />
+      <MultiPick label="Communication type" value={filters.channel} options={CHANNELS.map((c) => ({ key: c, label: CHANNEL_LABEL[c] }))} onChange={(channel) => set({ channel })} />
+      <MultiPick label="Customer status" value={filters.customerStatus} options={CUSTOMER_STATUSES.map((c) => ({ key: c, label: CUSTOMER_STATUS_LABEL[c] }))} onChange={(customerStatus) => set({ customerStatus })} />
+      <MultiPick label="Reservation status" value={filters.reservationStatus} options={RESERVATION_STATUSES.map((c) => ({ key: c, label: RESERVATION_STATUS_LABEL[c] }))} onChange={(reservationStatus) => set({ reservationStatus })} />
+      <MultiPick label="Sales status" value={filters.saleStatus} options={SALE_STATUSES.map((c) => ({ key: c, label: SALE_STATUS_LABEL[c] }))} onChange={(saleStatus) => set({ saleStatus })} />
+    </Box>
+  );
+
+  return (
+    <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, mb: 2, borderRadius: 2 }} role="search" aria-label="Filters">
+      <Stack direction={{ xs: 'column', lg: 'row' }} gap={1.5} alignItems={{ lg: 'center' }} justifyContent="space-between">
+        <DateRangeFilter key={rangeKey} value={{ from: filters.from ?? '', to: filters.to ?? '' }} onChange={(r) => set(r)} />
+        <SearchField value={filters.q ?? ''} onChange={(q) => set({ q })} placeholder="Search everything: agency, customer, unit, note" width="min(380px, 100%)" />
+      </Stack>
+      {/* in place on a wide screen; behind a "More filters" button, in a sheet, on a phone */}
+      <Box sx={{ mt: { xs: 1.25, md: 0 } }}>
+        <ResponsiveFilters activeCount={count} onClear={() => { clear(); fresh(); }} title="More filters">{pickers}</ResponsiveFilters>
+      </Box>
+
+      {(active.length > 0 || otherRange) && (
+        <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }} aria-label="Filters in use">
+          <Typography variant="body2" color="text.secondary" sx={{ mr: 0.25 }}>Showing:</Typography>
+          <Chip size="small" color="primary" variant="outlined" sx={{ fontWeight: 600 }}
+            label={`${formatDate(filters.from)} – ${formatDate(filters.to)}`}
+            onDelete={otherRange ? () => { set(defaultRange); fresh(); } : undefined} />
+          {active.map((k) => (
+            <Chip key={k} size="small" color="primary" sx={{ fontWeight: 600, maxWidth: 360 }}
+              label={`${FILTER_LABEL[k]}: ${filterValueText(k, filters[k]!, choices, LABELS)}`}
+              onDelete={() => set({ [k]: '' })} />
+          ))}
+          <Button size="small" startIcon={<FilterAltOffRoundedIcon />} onClick={() => { clear(); fresh(); }}>Clear all</Button>
+        </Stack>
+      )}
+    </Paper>
+  );
+}
+
+/** Several values of one filter, kept as one comma-separated string the way the API reads them. */
+function MultiPick({ label, value, options, onChange }: {
+  label: string; value: string | undefined; options: { key: string; label: string }[]; onChange: (v: string) => void;
+}) {
+  const picked = listOf(value);
+  const words = Object.fromEntries(options.map((o) => [o.key, o.label]));
+  return (
+    <TextField select size="small" label={label} value={picked}
+      SelectProps={{
+        multiple: true,
+        renderValue: (v) => (v as string[]).map((k) => words[k] ?? k).join(', '),
+        onChange: (e) => onChange(joinList(e.target.value as string[])),
+        MenuProps: { PaperProps: { sx: { maxHeight: 380 } } },
+      }}>
+      {options.map((o) => (
+        <MenuItem key={o.key} value={o.key} dense>
+          <Checkbox size="small" checked={picked.includes(o.key)} sx={{ p: 0.5, mr: 1 }} />
+          <ListItemText primary={o.label} />
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
