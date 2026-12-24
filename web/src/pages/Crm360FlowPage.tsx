@@ -30,6 +30,7 @@ import WrittenReport from '../components/WrittenReport';
 import ReportMark, { reportMarkText, type ReportState } from '../components/ReportMark';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { textMatches } from '../utils/textMatch';
 import PeriodSnapshot from '../components/PeriodSnapshot';
 import RecordActions from '../components/RecordActions';
@@ -675,7 +676,7 @@ function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; t
   const t = useTheme();
   const [sel, setSel] = useState<HoldingRowT | null>(null);
   const photos = useStaffPhotos();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = usePageState('crm360.holdingQ', '');
   const picked = rows.filter((r) => !filter
     || ((!filter.side || (filter.side === 'holding' ? r.side !== 'reservation' : r.side === 'reservation'))
       && (!filter.source || r.source === filter.source)
@@ -810,14 +811,14 @@ const dayKindOf = (k: DayRow['kind']) => DAY_KINDS.find((x) => x.key === k) ?? D
 function ActivityDayTable({ team }: { team?: string }) {
   const navigate = useNavigate();
   const t = useTheme();
-  const [day, setDay] = useState(() => businessToday());
+  const [day, setDay] = usePageState('crm360.day', () => businessToday());
   const [rows, setRows] = useState<DayRow[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [forbidden, setForbidden] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [query, setQuery] = useState('');
-  const [kind, setKind] = useState<DayRow['kind'] | null>(null);
+  const [query, setQuery] = usePageState('crm360.dayQ', '');
+  const [kind, setKind] = usePageState<DayRow['kind'] | null>('crm360.dayKind', null);
   useEffect(() => {
     let alive = true;
     setLoading(true); setError(''); setForbidden(false);
@@ -1127,15 +1128,15 @@ export default function Crm360FlowPage() {
   const h = useHues();
   // Filter controls. Options come from live meta, and every one of them is sent to /crm360 below,
   // so changing a filter changes the figures. (It did not when this block was first written.)
-  const [datePreset, setDatePreset] = useState('today');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [fProject, setFProject] = useState('');
-  const [fTeam, setFTeam] = useState('');
-  const [fOwner, setFOwner] = useState('');
-  const [fAgency, setFAgency] = useState('');
-  const [fSource, setFSource] = useState('');
-  const [fMode, setFMode] = useState(''); // meeting type — blank = all three
+  const [datePreset, setDatePreset] = usePageState('crm360.preset', 'today');
+  const [dateFrom, setDateFrom] = usePageState('crm360.from', '');
+  const [dateTo, setDateTo] = usePageState('crm360.to', '');
+  const [fProject, setFProject] = usePageState('crm360.project', '');
+  const [fTeam, setFTeam] = usePageState('crm360.team', '');
+  const [fOwner, setFOwner] = usePageState('crm360.owner', '');
+  const [fAgency, setFAgency] = usePageState('crm360.agency', '');
+  const [fSource, setFSource] = usePageState('crm360.source', '');
+  const [fMode, setFMode] = usePageState('crm360.mode', ''); // meeting type — blank = all three
   const [meta, setMeta] = useState<{ owners: { id: string; name: string }[]; agencies: { id: string; name: string }[]; projects: string[] }>({ owners: [], agencies: [], projects: [] });
   const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => {
@@ -1149,7 +1150,7 @@ export default function Crm360FlowPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [picModal, setPicModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
   const [leadModal, setLeadModal] = useState<{ title: string; leads: { id: string; name: string; agency: string | null }[] } | null>(null);
-  const [hrFilter, setHrFilter] = useState<HoldingFilter>(null);
+  const [hrFilter, setHrFilter] = usePageState<HoldingFilter>('crm360.holdingFilter', null);
   useEffect(() => {
     const params: Record<string, string> = {};
     if (dateFrom) params.dateFrom = dateFrom;

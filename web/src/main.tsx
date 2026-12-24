@@ -8,6 +8,11 @@ import './styles/design-tokens.css';
 import './fonts/fonts.css'; // Urbanist + Sarabun from our own build, not Google (2026-11-30)
 import App from './App';
 import { registerServiceWorker } from './push';
+import { startNavMemory } from './utils/navMemory';
+
+// Before the router stamps this history entry: a tab opened afresh forgets the pages of any other
+// (see utils/navMemory). Back, Forward and a reload keep them.
+startNavMemory();
 
 // register the push service worker early (no-op if unsupported)
 registerServiceWorker();

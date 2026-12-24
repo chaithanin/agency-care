@@ -20,6 +20,7 @@ import { businessToday } from '../utils/today';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import { usePageState } from '../hooks/usePageState';
 
 interface LineReport {
   summary: { total: number; sent: number; failed: number; skipped: number };
@@ -48,12 +49,12 @@ export default function LineHealthPage() {
   const [testing, setTesting] = useState(false);
   const [testMsg, setTestMsg] = useState('');
   const [testTo, setTestTo] = useState('');
-  const [showNotLinked, setShowNotLinked] = useState(false);
-  const [showUnreachable, setShowUnreachable] = useState(false);
+  const [showNotLinked, setShowNotLinked] = usePageState('lineHealth.notLinked', false);
+  const [showUnreachable, setShowUnreachable] = usePageState('lineHealth.unreachable', false);
   // sending report
   const [rep, setRep] = useState<LineReport | null>(null);
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [from, setFrom] = usePageState('lineHealth.from', '');
+  const [to, setTo] = usePageState('lineHealth.to', '');
   const [repErr, setRepErr] = useState<string | null>(null);
 
   const load = useCallback(() => {

@@ -5,6 +5,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableRow, Typography,
 } from '@mui/material';
 import { errMsg } from '../api/client';
+import { useBackTo } from '../hooks/useBackTo';
 import { portal, type PortalRequest, type PortalRow } from './api';
 import { baht, dateOnly, dateTime, FLOW, flowIndex, stageColor } from './format';
 import RequestForm from './RequestForm';
@@ -77,6 +78,7 @@ export function PortalDetailPage() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const backToRequests = useBackTo('/agency-portal/requests');
   const load = useCallback(() => portal.get(id).then(setReq).catch((e) => setErr(errMsg(e))), [id]);
   useEffect(() => { load(); }, [load]);
 
@@ -97,7 +99,7 @@ export function PortalDetailPage() {
         <Chip color={stageColor(req.stage)} label={m(req.stageLabel)} />
         <Chip variant="outlined" label={req.requestType === 'PAID' ? m('portal.paid') : m('portal.free')} />
         <Box sx={{ flex: 1 }} />
-        <Button component={RouterLink} to="/agency-portal/requests">{m('portal.back')}</Button>
+        <Button component={RouterLink} to="/agency-portal/requests" onClick={backToRequests}>{m('portal.back')}</Button>
       </Stack>
       {err && <Alert severity="error" onClose={() => setErr('')}>{err}</Alert>}
       {req.returned && <Alert severity="info"><strong>{m('portal.returnedBy')} {m(`portal.level.${req.returned.by === 'Marketing' ? 2 : 1}`)}</strong>{req.returned.note ? ` — ${m('portal.reason')}: ${req.returned.note}` : ''}</Alert>}

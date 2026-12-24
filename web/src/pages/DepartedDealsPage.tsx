@@ -15,6 +15,7 @@ import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
+import { usePageState } from '../hooks/usePageState';
 
 /**
  * Deals still sitting with somebody who has left (owner, 2026-10-20).
@@ -67,7 +68,7 @@ export default function DepartedDealsPage() {
   const [loadErr, setLoadErr] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const [who, setWho] = useState('');
-  const [seller, setSeller] = useState('');
+  const [seller, setSeller] = usePageState('departedDeals.seller', '', { url: 'seller' });
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {

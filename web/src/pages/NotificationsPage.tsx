@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import { pushSupported, isPushEnabled, enablePush, disablePush, sendTestPush, serverPushReady } from '../push';
 import { ddmmyy } from '../utils/exportName';
 import { formatDate } from '../utils/format';
+import { usePageState } from '../hooks/usePageState';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
@@ -60,9 +61,9 @@ export default function NotificationsPage() {
   const [items, setItems]   = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState<string | null>(null);
-  const [searchText, setSearchText] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [searchText, setSearchText] = usePageState('notifications.q', '', { url: 'q' });
+  const [dateFrom, setDateFrom] = usePageState('notifications.from', '');
+  const [dateTo, setDateTo] = usePageState('notifications.to', '');
   const [pushOn, setPushOn] = useState(false);
   const [pushMsg, setPushMsg] = useState('');
 

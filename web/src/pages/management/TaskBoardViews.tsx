@@ -5,6 +5,7 @@ import LoadError from '../../components/LoadError';
 import { ListSkeleton } from '../../components/Skeletons';
 import TablePager from '../../components/TablePager';
 import { usePref } from '../../hooks/usePref';
+import { usePageState } from '../../hooks/usePageState';
 import { businessToday, monthRange } from '../../utils/today';
 import { BIG, type TaskRow } from './mgmt';
 import TaskCalendar from './TaskCalendar';
@@ -92,7 +93,7 @@ export function CalendarView({ base, params, reload, picked, onPick, month, onMo
 }
 
 export function PipelineView({ base, params, reload, picked, onPick, empty, query }: ViewProps & { query: string }) {
-  const [each, setEach] = useState(20);
+  const [each, setEach] = usePageState('taskPipeline.each', 20);
   const { data, error, busy, retry } = useBoard<Answer & { total: number; columns: PipelineColumn[] }>(
     `${base}/pipeline`, { ...params, each: String(each) }, reload);
   if (error) return <LoadError what="the pipeline" error={error} onRetry={retry} />;

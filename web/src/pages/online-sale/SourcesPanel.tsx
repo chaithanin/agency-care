@@ -5,6 +5,7 @@ import { api, errMsg } from '../../api/client';
 import LoadError from '../../components/LoadError';
 import { formatDateTime } from '../../utils/format';
 import { ago } from './onlineLeads';
+import { usePageState } from '../../hooks/usePageState';
 
 /**
  * Where the leads come from, and how fresh each source is (2026-12-08). "Data is not synced" could not
@@ -23,7 +24,7 @@ const count = (v: number | null, one: string) => (v === null ? `${one}s could no
 export default function SourcesPanel({ startOpen = false }: { startOpen?: boolean }) {
   const [data, setData] = useState<{ sources: Source[]; incomplete: boolean; missing: string[] } | null>(null);
   const [error, setError] = useState('');
-  const [open, setOpen] = useState(startOpen);
+  const [open, setOpen] = usePageState('sources.open', startOpen);
   const load = useCallback(() => {
     setError('');
     api.get('/online-sale/sources').then((r) => setData(r.data)).catch((e) => setError(errMsg(e)));

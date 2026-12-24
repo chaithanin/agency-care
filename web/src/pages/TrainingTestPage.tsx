@@ -15,6 +15,7 @@ import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton, TableSkeletonBlock } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { usePageState } from '../hooks/usePageState';
 import {
   SOURCE_TYPES, TAttendees, TAttemptRow, TClientQuestion, TCourse, TOutstanding, TQuestionInput, trainingTest,
 } from '../api/trainingTest';
@@ -125,7 +126,7 @@ export default function TrainingTestPage() {
    * lives in one place on each side, and a test compares the two lists so they cannot drift.
    */
   const isOwner = canOwnTrainingContent(user);
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('training.tab', 0);
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} mb={2}>

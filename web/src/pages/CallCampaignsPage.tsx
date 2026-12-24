@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, Link, Menu, MenuItem,
   Paper, Stack, Tab, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Tabs, TextField, Tooltip, Typography,
@@ -33,6 +33,9 @@ import {
   type TaskPerson, type TaskReport,
 } from '../components/specialTask/types';
 import { RowNoCell, RowNoHead } from '../components/RowNo';
+import { usePageState } from '../hooks/usePageState';
+import { useOnChange } from '../hooks/useOnChange';
+import { useBackTo } from '../hooks/useBackTo';
 
 /**
  * Special tasks: calling customers to invite them to an event (owner's spec, 2026-12-06: "Special
@@ -83,7 +86,7 @@ function CustomerLink({ name, customerLeadId, agencyId }: { name: string; custom
 }
 
 export default function CallCampaignsPage() {
-  const navigate = useNavigate();
+  const backToCalls = useBackTo('/calls');
   const { user } = useAuth();
   // Starting an event: the same roles as POST /calls/campaigns (and the special task's admin level).
   const mayCreate = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
@@ -100,17 +103,21 @@ export default function CallCampaignsPage() {
   useEffect(() => { loadCampaigns(); }, [loadCampaigns]);
   // The newest event when none is picked. Picking one adds a history entry, so Back returns to it.
   const current = campaigns?.find((c) => c.id === pickedId) ?? campaigns?.[0] ?? null;
-  const pick = (id: string) => { const n = new URLSearchParams(sp); n.set('c', id); setSp(n); };
+  // Another event starts with no filters and on its first page. Done here, on the pick, rather than
+  // in an effect on the event shown, so Back to an event finds its own filters (usePageState).
+  const pick = (id: string) => {
+    if (id !== current?.id) { clearFilters(); setPage(0); }
+    const n = new URLSearchParams(sp); n.set('c', id); setSp(n);
+  };
 
   // ── filters (sent to the server) ──
-  const [employeeId, setEmployeeId] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [callStatus, setCallStatus] = useState('');
-  const [result, setResult] = useState('');
+  const [employeeId, setEmployeeId] = usePageState('callTasks.seller', '', { url: 'seller' });
+  const [from, setFrom] = usePageState('callTasks.from', '');
+  const [to, setTo] = usePageState('callTasks.to', '');
+  const [callStatus, setCallStatus] = usePageState('callTasks.status', '', { url: 'status' });
+  const [result, setResult] = usePageState('callTasks.result', '', { url: 'result' });
   const filtered = !!(employeeId || from || to || callStatus || result);
   const clearFilters = () => { setEmployeeId(''); setFrom(''); setTo(''); setCallStatus(''); setResult(''); };
-  useEffect(() => { clearFilters(); }, [current?.id]);
   const params = useMemo(() => ({
     ...(employeeId ? { employeeId } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}),
     ...(callStatus ? { callStatus } : {}), ...(result ? { result } : {}),
@@ -163,12 +170,14 @@ export default function CallCampaignsPage() {
   }, [known, employees]);
 
   // ── what is shown ──
-  const [view, setView] = useState<View>('people');
-  const [search, setSearch] = useState('');
-  const [onlyPending, setOnlyPending] = useState<'' | 'pending' | 'not_called'>('');
-  const [page, setPage] = useState(0);
-  useEffect(() => { setPage(0); }, [view, search, onlyPending, report]);
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [view, setView] = usePageState<View>('callTasks.view', 'people');
+  const [search, setSearch] = usePageState('callTasks.q', '', { url: 'q' });
+  const [onlyPending, setOnlyPending] = usePageState<'' | 'pending' | 'not_called'>('callTasks.pending', '');
+  const [page, setPage] = usePageState('callTasks.page', 0);
+  // Back to the first page when what is shown changes — not when the page appears with what it came
+  // Back with, nor when the report is fetched again (useOnChange; the clamp below)
+  useOnChange(() => setPage(0), [view, search, onlyPending, employeeId, from, to, callStatus, result]);
+  const [openKey, setOpenKey] = usePageState<string | null>('callTasks.openKey', null);
 
   const needle = search.trim().toLowerCase();
   const customers = useMemo(() => (report?.customers ?? []).filter((c) =>
@@ -178,6 +187,10 @@ export default function CallCampaignsPage() {
   const calls = useMemo(() => (report?.calls ?? []).filter((c) =>
     !needle || c.customerName.toLowerCase().includes(needle) || (c.phone ?? '').includes(needle) || (c.employeeName ?? '').toLowerCase().includes(needle)),
   [report, needle]);
+  // a list that shrank under the page: its last page, once it has rows at all
+  const pagedCount = view === 'calls' ? calls.length : customers.length;
+  const lastPage = Math.max(0, Math.ceil(pagedCount / PAGE) - 1);
+  useEffect(() => { if (pagedCount > 0 && page > lastPage) setPage(lastPage); }, [pagedCount, page, lastPage, setPage]);
   const callsOf = useMemo(() => {
     const m = new Map<string, TaskCall[]>();
     for (const c of report?.calls ?? []) { const l = m.get(c.customerKey); if (l) l.push(c); else m.set(c.customerKey, [c]); }
@@ -242,7 +255,7 @@ export default function CallCampaignsPage() {
   return (
     <Box sx={{ p: { xs: 1.5, md: 3 }, width: '100%', maxWidth: '100%' }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }} flexWrap="wrap" useFlexGap>
-        <Button startIcon={<ArrowBackRoundedIcon />} onClick={() => navigate('/calls')}>Call Log</Button>
+        <Button startIcon={<ArrowBackRoundedIcon />} onClick={backToCalls}>Call Log</Button>
         <Typography variant="h5" fontWeight={800}>📣 Special tasks</Typography>
         <Box flexGrow={1} />
         {report && (

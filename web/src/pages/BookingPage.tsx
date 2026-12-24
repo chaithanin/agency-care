@@ -27,6 +27,7 @@ import { hiddenUnitProblem } from '../utils/bookingUnit';
 import { cancelKeptNote } from '../utils/unitNotes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { usePageState } from '../hooks/usePageState';
 import { useIsManagement } from '../auth/managementAccess';
 
 // fallback เมื่อยังโหลด DealStage ไม่เสร็จ (stage จริงมาจาก /deals/stages — ชุดเดียวกับหน้า Deals)
@@ -90,20 +91,20 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const [capped, setCapped] = useState<{ truncated: boolean; cap: number }>({ truncated: false, cap: 500 });
   const [editId, setEditId] = useState<string | null>(null);
   const [summary, setSummary] = useState<Record<string, number>>({});
-  const [filter, setFilter] = useState('');
+  const [filter, setFilter] = usePageState('bookings.stage', '');
   // Booking date range (owner, 2026-10-02). Both ends are optional; either one narrows the list.
   // Calendar view (owner, stage 2) — reservation expiries by day, from the same rows as the list.
-  const [bkView, setBkView] = useState<'list' | 'calendar'>('list');
-  const [bkMonth, setBkMonth] = useState(() => businessMonth());
-  const [bkFrom, setBkFrom] = useState('');
-  const [bkTo, setBkTo] = useState('');
+  const [bkView, setBkView] = usePageState<'list' | 'calendar'>('bookings.view', 'list');
+  const [bkMonth, setBkMonth] = usePageState('bookings.month', () => businessMonth());
+  const [bkFrom, setBkFrom] = usePageState('bookings.from', '');
+  const [bkTo, setBkTo] = usePageState('bookings.to', '');
   // the viewing date, searched the same way (#15)
-  const [vwFrom, setVwFrom] = useState('');
-  const [vwTo, setVwTo] = useState('');
+  const [vwFrom, setVwFrom] = usePageState('bookings.viewedFrom', '');
+  const [vwTo, setVwTo] = usePageState('bookings.viewedTo', '');
   // #40 (owner, 2026-12-16): a project, and for management the sellers. The list is the newest 500,
   // so the server narrows it; the stage chips count the same deals.
-  const [bkProject, setBkProject] = useState('');
-  const [bkSellers, setBkSellers] = useState<string[]>([]);
+  const [bkProject, setBkProject] = usePageState('bookings.project', '');
+  const [bkSellers, setBkSellers] = usePageState<string[]>('bookings.sellers', []);
   // stage เดียวกับหน้า Deals
   const [dealStages, setDealStages] = useState<DealStage[]>([]);
   useEffect(() => { api.get<DealStage[]>('/deals/stages').then((r) => setDealStages(r.data ?? [])).catch(() => {}); }, []);

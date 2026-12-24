@@ -29,6 +29,7 @@ import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import SearchField, { useTextFilter } from '../components/SearchField';
 import { toast } from '../components/toast';
@@ -128,7 +129,7 @@ export default function HelpRequestsPage() {
 
   // #40: the day a request was made, From–To. The list is the newest 200 at most, so the dates are
   // asked of the server, and the counters above count the same dates.
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const [dates, setDates] = usePageState<FromTo>('helpRequests.dates', NO_DATES);
   const range = chosenDates(dates);
   const daysKey = JSON.stringify(datesParams(range));
 
@@ -154,7 +155,7 @@ export default function HelpRequestsPage() {
   // through every request the status filter left, not only the page on screen.
   const { query, setQuery, filter, active: searching } = useTextFilter<HelpRequest>(
     (r) => [r.requestNo, r.subject, r.description, r.category, r.priority, label(r.status),
-      r.requesterName, r.acceptedByName, r.agencyName],
+      r.requesterName, r.acceptedByName, r.agencyName], '', 'helpRequests.q',
   );
   const shown = filter(rows);
   const pg = usePagination(shown, 'help-requests');

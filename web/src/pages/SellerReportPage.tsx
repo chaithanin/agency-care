@@ -16,6 +16,7 @@ import { exportCsv } from '../utils/csvExport';
 import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 import { openStyledReport } from '../utils/saleReports';
 import SellerMaterials from '../components/inventory/SellerMaterials';
+import { usePageState } from '../hooks/usePageState';
 
 interface SellerRow extends WorkSums { employeeId: string; name: string; code: string | null; position: string | null; team: string | null; teamId: string | null; photoUrl: string | null }
 interface Report extends WorkHead { sellers: SellerRow[]; rest: WorkSums & { names: string[] } }
@@ -39,9 +40,9 @@ export default function SellerReportPage() {
   const { data, loading, error, load, filter } = report;
   const phone = useMediaQuery(useTheme().breakpoints.down('sm'));
   const [open, setOpen] = useState<WorkListOpen | null>(null);
-  const [sort, setSort] = useState<Sort>({ key: 'name', desc: false });
+  const [sort, setSort] = usePageState<Sort>('sellerReport.sort', { key: 'name', desc: false });
   const fields = useCallback((r: SellerRow) => [r.name, r.code, r.position, r.team], []);
-  const search = useTextFilter<SellerRow>(fields);
+  const search = useTextFilter<SellerRow>(fields, '', 'sellerReport.q');
 
   const kinds = data ? [...data.kinds].sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key)) : [];
   // a column with nothing in it for anybody is only width; the tiles above keep its zero

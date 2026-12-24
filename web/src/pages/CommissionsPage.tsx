@@ -22,6 +22,7 @@ import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 import CommissionViewSwitch, { useCommissionView } from '../components/commission/CommissionViewSwitch';
@@ -99,16 +100,17 @@ function DealCommissionEntries({ switcher }: { switcher: ReactNode }) {
   const [totals, setTotals] = useState<CommissionTotals>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [q, setQ] = useState(params.get('q') ?? '');
-  const [status, setStatus] = useState(params.get('status') ?? '');
-  const [recipientType, setRecipientType] = useState(params.get('recipientType') ?? '');
+  // Read from the address as before, and now also kept for Back, Forward and a reload (usePageState)
+  const [q, setQ] = usePageState('commissions.q', '', { url: 'q' });
+  const [status, setStatus] = usePageState('commissions.status', '', { url: 'status' });
+  const [recipientType, setRecipientType] = usePageState('commissions.recipientType', '', { url: 'recipientType' });
   // PR 4 — the summary's filters (kept in the URL like the others, so a view can be shared)
-  const [project, setProject] = useState(params.get('project') ?? '');
-  const [agencyId, setAgencyId] = useState(params.get('agencyId') ?? '');
-  const [agencyType, setAgencyType] = useState(params.get('agencyType') ?? '');
-  const [lineKind, setLineKind] = useState(params.get('lineKind') ?? '');
-  const [from, setFrom] = useState(params.get('from') ?? '');
-  const [to, setTo] = useState(params.get('to') ?? '');
+  const [project, setProject] = usePageState('commissions.project', '', { url: 'project' });
+  const [agencyId, setAgencyId] = usePageState('commissions.agencyId', '', { url: 'agencyId' });
+  const [agencyType, setAgencyType] = usePageState('commissions.agencyType', '', { url: 'agencyType' });
+  const [lineKind, setLineKind] = usePageState('commissions.lineKind', '', { url: 'lineKind' });
+  const [from, setFrom] = usePageState('commissions.from', '', { url: 'from' });
+  const [to, setTo] = usePageState('commissions.to', '', { url: 'to' });
   const [summary, setSummary] = useState<CommissionSummary | null>(null);
   const [options, setOptions] = useState<{ projects: string[]; agencies: { id: string; name: string }[] }>({ projects: [], agencies: [] });
   const [openDeal, setOpenDeal] = useState<string | null>(params.get('deal'));

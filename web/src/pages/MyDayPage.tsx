@@ -46,6 +46,7 @@ import {
 } from '../utils/myDayWork';
 import { WorkListDialog, type WorkListOpen } from '../components/WorkList';
 import SearchField from '../components/SearchField';
+import { usePageState } from '../hooks/usePageState';
 
 interface UserOpt { id: string; name: string }
 
@@ -134,9 +135,13 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
   // everyone (owner, 2026-11-02). The server decides for real — see api common/work-visibility.ts —
   // this only decides whether to draw the picker.
   const canViewOthers = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.role ?? '');
-  const [from, setFrom] = useState(dayShift(0)); // default: today
-  const [to, setTo] = useState(dayShift(0));     // default: today
-  const [saleId, setSaleId] = useState<UserOpt | null>(null); // manager-only: view a staff member's day
+  const [from, setFrom] = usePageState('myDay.from', dayShift(0)); // default: today
+  const [to, setTo] = usePageState('myDay.to', dayShift(0));     // default: today
+  // manager-only: view a staff member's day. Held in a box, `{ pick }`: a remembered value must have
+  // the default's shape (usePageState), and a person would not fit where `null` stands.
+  const [seller, setSeller] = usePageState<{ pick: UserOpt | null }>('myDay.seller', { pick: null });
+  const saleId = seller.pick;
+  const setSaleId = (pick: UserOpt | null) => setSeller({ pick });
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
   const [data, setData] = useState<MyDay | null>(null);
   const [editVisit, setEditVisit] = useState<OfficeVisit | null>(null);
@@ -146,10 +151,10 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
   const [work, setWork] = useState<WorkSellers | null>(null);
   const [workError, setWorkError] = useState('');
   const [workOpen, setWorkOpen] = useState<WorkListOpen | null>(null);
-  const [sellerQuery, setSellerQuery] = useState('');
+  const [sellerQuery, setSellerQuery] = usePageState('myDay.sellerQ', '');
   // the visits list: one category, and words anywhere on the row
-  const [visitCat, setVisitCat] = useState('');
-  const [visitQuery, setVisitQuery] = useState('');
+  const [visitCat, setVisitCat] = usePageState('myDay.visitCat', '');
+  const [visitQuery, setVisitQuery] = usePageState('myDay.visitQ', '');
   const nav = useNavigate();
   // "All sellers": everyone this person may see - the ledger answers for exactly those, and a day's
   // plans belong to one person, so this view has the figures and a row for each seller

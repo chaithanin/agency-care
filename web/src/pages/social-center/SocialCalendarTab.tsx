@@ -11,6 +11,7 @@ import { toast } from '../../components/toast';
 import MonthCalendar, { CalendarItem } from '../../components/MonthCalendar';
 import { useAuth } from '../../auth/AuthContext';
 import { can } from '../../auth/roleAccess';
+import { usePageState } from '../../hooks/usePageState';
 import GuidedTaskDrawer, { STATUS_COLOR } from './GuidedTaskDrawer';
 
 /**
@@ -34,8 +35,8 @@ const COLOR: Record<string, CalendarItem['color']> = { ready: 'info', in_progres
 export default function SocialCalendarTab() {
   const { user } = useAuth();
   const manager = can(user, ['admin', 'super_admin', 'manager']);
-  const [view, setView] = useState<'day' | 'week' | 'month'>('week');
-  const [anchor, setAnchor] = useState(todayBkk());
+  const [view, setView] = usePageState<'day' | 'week' | 'month'>('socialCal.view', 'week');
+  const [anchor, setAnchor] = usePageState('socialCal.anchor', todayBkk());
   const [data, setData] = useState<Cal | null>(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<string | null>(null);

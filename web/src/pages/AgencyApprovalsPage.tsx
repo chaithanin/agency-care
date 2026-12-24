@@ -24,6 +24,7 @@ import { AgeCell, AnswerCell, AskedByCell, UrgencyCell } from '../components/age
 import { RequestActivityDrawer } from '../components/agency/RequestActivity';
 import { pathForTab, stageColor } from '../utils/agencyRequests';
 import { NO_DATES, chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
+import { usePageState } from '../hooks/usePageState';
 
 /**
  * Agencies waiting for management sign-off - the Agency Approvals tab of Agency Requests (owner,
@@ -86,7 +87,7 @@ export default function AgencyApprovalsPage() {
   const latest = useRef(0);
   // #40: the day each agency was sent for approval, From–To. The server dates it and narrows it, so
   // the numbers on the tabs count the same dates as the list.
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const [dates, setDates] = usePageState<FromTo>('approvals.dates', NO_DATES);
   const range = chosenDates(dates);
   const daysKey = JSON.stringify(datesParams(range));
   const load = useCallback(() => {

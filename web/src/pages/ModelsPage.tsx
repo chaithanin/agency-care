@@ -82,7 +82,7 @@ export default function ModelsPage() {
   }, []);
   // Filtering before paging, so the box searches every model and not just the page on screen.
   const { query, setQuery, filter, active: searching } = useTextFilter<Model>(
-    (m) => [m.code, m.name, m.category, m.status, m.currentAgency?.name, m.currentAgency?.code],
+    (m) => [m.code, m.name, m.category, m.status, m.currentAgency?.name, m.currentAgency?.code], '', 'models.q',
   );
   const shown = filter(rows);
   const pg = usePagination(shown, 'models');

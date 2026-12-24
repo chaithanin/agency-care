@@ -24,6 +24,7 @@ import ResponsiveFilters from '../components/ResponsiveFilters';
 import HubTabs, { type HubTab } from '../components/HubTabs';
 import { CardSkeleton } from '../components/Skeletons';
 import { formatDate } from '../utils/format';
+import { usePageState } from '../hooks/usePageState';
 import {
   AdRow, AdsSnapshot, CampaignRow, Connection, DASH, DEFAULT_PRESET, DateRange, PRESETS, Preset,
   adInsight, adRows, alerts, byAccount, byCampaign, byGoal, costPerFbRealLead, dayByDay,
@@ -293,11 +294,11 @@ export default function MarketingReportPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const [preset, setPreset] = useState<Preset>(DEFAULT_PRESET);
-  const [custom, setCustom] = useState<DateRange>({ from: '', to: '' });
-  const [account, setAccount] = useState('all');
-  const [metric, setMetric] = useState<Metric>('spend');
-  const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: 'spend', asc: false });
+  const [preset, setPreset] = usePageState<Preset>('mktReport.preset', DEFAULT_PRESET);
+  const [custom, setCustom] = usePageState<DateRange>('mktReport.custom', { from: '', to: '' });
+  const [account, setAccount] = usePageState('mktReport.account', 'all');
+  const [metric, setMetric] = usePageState<Metric>('mktReport.metric', 'spend');
+  const [sort, setSort] = usePageState<{ key: SortKey; asc: boolean }>('mktReport.sort', { key: 'spend', asc: false });
 
   /**
    * Which section is open, read and written as `?tab=`.

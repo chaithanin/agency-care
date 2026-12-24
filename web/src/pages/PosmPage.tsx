@@ -20,6 +20,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
 import StaffName from '../components/StaffName';
+import { usePageState } from '../hooks/usePageState';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface InvItem {
@@ -76,8 +77,8 @@ function StockTab() {
   const { t } = useT();
   const [data, setData] = useState<{ lowStockCount: number; urgentCount: number; items: InvItem[] } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [catFilter, setCatFilter] = useState('all');
-  const [nameSearch, setNameSearch] = useState('');
+  const [catFilter, setCatFilter] = usePageState('posmStock.category', 'all');
+  const [nameSearch, setNameSearch] = usePageState('posmStock.q', '');
 
   // Add item dialog
   const [addOpen, setAddOpen] = useState(false);
@@ -341,12 +342,12 @@ function StockTab() {
 // ─── Tab 2: Agency Distribution Summary ──────────────────────────────────────
 function AgencyTab() {
   const { t } = useT();
-  const [from, setFrom] = useState(monthAgoStr());
-  const [to, setTo] = useState(todayStr());
+  const [from, setFrom] = usePageState('posmAgency.from', monthAgoStr());
+  const [to, setTo] = usePageState('posmAgency.to', todayStr());
   const [rows, setRows] = useState<AgRow[]>([]);
   const [loading, setLoading] = useState(false);
-  const [search, setSearch] = useState('');
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [search, setSearch] = usePageState('posmAgency.q', '');
+  const [expandedId, setExpandedId] = usePageState<string | null>('posmAgency.expanded', null);
   const [loadError, setLoadError] = useState('');
 
   const load = useCallback(() => {
@@ -474,16 +475,16 @@ function AgencyTab() {
 // ─── Tab 3: Distribution Log ──────────────────────────────────────────────────
 function LogTab() {
   const { t } = useT();
-  const [from, setFrom] = useState(monthAgoStr());
-  const [to, setTo] = useState(todayStr());
+  const [from, setFrom] = usePageState('posmLog.from', monthAgoStr());
+  const [to, setTo] = usePageState('posmLog.to', todayStr());
   const [rows, setRows] = useState<DistLog[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<{ id: string; name: string }[]>([]);
-  const [itemFilter, setItemFilter] = useState('');
+  const [itemFilter, setItemFilter] = usePageState('posmLog.item', '');
   // MUI TablePagination uses 0-based page index
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(50);
+  const [page, setPage] = usePageState('posmLog.page', 0);
+  const [rowsPerPage, setRowsPerPage] = usePageState('posmLog.rowsPerPage', 50);
   const [loadError, setLoadError] = useState('');
 
   const load = useCallback((pg: number, rpp: number) => {
@@ -512,6 +513,11 @@ function LogTab() {
   useEffect(() => {
     load(page, rowsPerPage);
   }, [load, page, rowsPerPage]);
+  // a log that shrank under the page it came Back to: its last page, once there are rows at all
+  useEffect(() => {
+    const last = Math.max(0, Math.ceil(total / rowsPerPage) - 1);
+    if (total > 0 && page > last) setPage(last);
+  }, [total, page, rowsPerPage, setPage]);
 
   const quantityTotal = rows.reduce((s, r) => s + r.quantity, 0);
 
@@ -640,7 +646,7 @@ function LogTab() {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function PosmPage() {
   const { t } = useT();
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('posm.tab', 0);
   const [lowCount, setLowCount] = useState(0);
 
   useEffect(() => {

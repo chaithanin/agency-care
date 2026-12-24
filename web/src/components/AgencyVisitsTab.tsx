@@ -33,7 +33,7 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState<VisitRecord | null>(null);
 
-  const { query, setQuery, filter } = useTextFilter<VisitRecord>(visitFields);
+  const { query, setQuery, filter } = useTextFilter<VisitRecord>(visitFields, '', 'agencyVisits.q');
   const shown = filter(rows);
 
   const load = useCallback(async () => {

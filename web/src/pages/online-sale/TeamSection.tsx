@@ -6,6 +6,7 @@ import LoadError from '../../components/LoadError';
 import { TableSkeletonBlock } from '../../components/Skeletons';
 import StaffName from '../../components/StaffName';
 import { presetRange, type DateRange } from '../../components/dateRangePresets';
+import { usePageState } from '../../hooks/usePageState';
 import ArrivedFilter from './ArrivedFilter';
 import { howLong, leadsLink } from './onlineLeads';
 
@@ -52,7 +53,7 @@ const COLUMNS: { label: string; about: string }[] = [
  * from their number.
  */
 export default function TeamSection() {
-  const [range, setRange] = useState<DateRange>(() => presetRange('this_month'));
+  const [range, setRange] = usePageState<DateRange>('onlineTeam.range', () => presetRange('this_month'));
   const [t, setT] = useState<Team | null>(null);
   const [error, setError] = useState('');
 

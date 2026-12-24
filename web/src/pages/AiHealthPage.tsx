@@ -8,6 +8,7 @@ import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { api, errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import StaffName from '../components/StaffName';
@@ -155,7 +156,7 @@ function EmpHealthCard({ emp }: { emp: EmployeeHealth }) {
 }
 
 export default function AiHealthPage() {
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('aiHealth.tab', 0);
   const [data, setData] = useState<HealthSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

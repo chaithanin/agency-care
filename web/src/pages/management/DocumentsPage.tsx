@@ -12,6 +12,7 @@ import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import MgmtNav from './MgmtNav';
 import { BIG, DOCUMENT_CATEGORIES, canManageRecords, categoryLabel } from './mgmt';
+import { usePageState } from '../../hooks/usePageState';
 import { useMgmtSearch } from './MgmtSearchBar';
 import { type EmpOption, useEmployeeOptions } from './MeetingFormDialog';
 import EmptyState from '../../components/EmptyState';
@@ -66,7 +67,7 @@ const dateTime = (iso: string) =>
 export default function DocumentsPage() {
   const { user } = useAuth();
   const canManage = canManageRecords(user);
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = usePageState('mgmtDocs.category', '', { url: 'category' });
   // the box and the dates above the page; `open` is a document found on Home; `waiting=me` - the
   // reminder's link - the documents waiting for my acknowledgement
   const { sp, search, on, set } = useMgmtSearch();
@@ -76,7 +77,7 @@ export default function DocumentsPage() {
   const [data, setData] = useState<ListResult | null>(null);
   const [loadError, setLoadError] = useState('');
   const [editing, setEditing] = useState<Doc | 'new' | null>(null);
-  const [shown, setShown] = useState<Set<string>>(new Set());
+  const [shown, setShown] = usePageState<Set<string>>('mgmtDocs.shown', () => new Set());
   const [acking, setAcking] = useState('');
 
   // A slow answer to an earlier word must not replace the answer to the last one.

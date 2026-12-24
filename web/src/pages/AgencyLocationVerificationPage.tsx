@@ -21,6 +21,7 @@ import LoadError from '../components/LoadError';
 import LocationMap from '../components/LocationMap';
 import { TableSkeleton } from '../components/Skeletons';
 import { formatDateTime } from '../utils/format';
+import { usePageState } from '../hooks/usePageState';
 import {
   agencyLocationApi, AgencyLoc, GeocodeCandidate, DuplicateCluster, LocHistory, SuspiciousResult, STATUS_META,
 } from '../api/agencyLocation';
@@ -52,14 +53,14 @@ export default function AgencyLocationVerificationPage() {
 
   const [items, setItems] = useState<AgencyLoc[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = usePageState('agencyLoc.page', 1);
   const pageSize = 50;
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
-  const [filter, setFilter] = useState('');
+  const [search, setSearch] = usePageState('agencyLoc.q', '', { url: 'q' });
+  const [status, setStatus] = usePageState('agencyLoc.status', '', { url: 'status' });
+  const [filter, setFilter] = usePageState('agencyLoc.filter', '', { url: 'filter' });
 
   const [selected, setSelected] = useState<AgencyLoc | null>(null);
   const [candidate, setCandidate] = useState<GeocodeCandidate | null>(null);

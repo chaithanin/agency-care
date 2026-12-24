@@ -15,6 +15,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { RowNoCell, RowNoHead, RowNoText } from '../components/RowNo';
 import TablePager from '../components/TablePager';
 import ResponsiveFilters from '../components/ResponsiveFilters';
@@ -36,11 +37,11 @@ export default function FocusListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Search and export (owner, 2026-10-02): this was the only agency list with neither.
-  const [q, setQ] = useState('');
-  const [grade, setGrade] = useState('');
-  const [nationality, setNationality] = useState('');
-  const [seller, setSeller] = useState('');
-  const [onlyOverdue, setOnlyOverdue] = useState(false);
+  const [q, setQ] = usePageState('focus.q', '');
+  const [grade, setGrade] = usePageState('focus.grade', '');
+  const [nationality, setNationality] = usePageState('focus.nationality', '');
+  const [seller, setSeller] = usePageState('focus.seller', '');
+  const [onlyOverdue, setOnlyOverdue] = usePageState('focus.overdue', false);
 
   const sellerOptions = useMemo(
     () => [...new Set(rows.flatMap((r) => r.sellers))].sort((a, b) => a.localeCompare(b)),

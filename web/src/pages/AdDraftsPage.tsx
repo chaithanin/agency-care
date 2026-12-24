@@ -7,6 +7,7 @@ import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
 import { PlanChip } from '../components/MarketingApprovalPanel';
 import { formatDateTime } from '../utils/format';
+import { usePageState } from '../hooks/usePageState';
 
 /**
  * Marketing Center → Ad Drafts (2026-11-27, Meta Ads Management Center phase 3).
@@ -27,7 +28,7 @@ const baht = (v: number | null) => (v == null ? null : `฿${v.toLocaleString('e
 
 export default function AdDraftsPage() {
   const nav = useNavigate();
-  const [tab, setTab] = useState<string>('all');
+  const [tab, setTab] = usePageState<string>('adDrafts.state', 'all', { url: 'state' });
   const [rows, setRows] = useState<Row[] | null>(null);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
   const [error, setError] = useState('');

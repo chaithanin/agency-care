@@ -17,6 +17,7 @@ import StaffName from '../components/StaffName';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate } from '../utils/format';
 
 const GRADE_COLOR: Record<string,string> = { A:'#16A34A', B:'#2563EB', C:'#D97706', D:'#DC2626' };
@@ -54,9 +55,9 @@ export default function EvaluationPage() {
   const [success, setSuccess] = useState('');
   const [editItem, setEditItem] = useState<typeof EMPTY & { id?: string } | null>(null);
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string; position: string }[]>([]);
-  const [filterEmp, setFilterEmp] = useState('');
-  const [filterYear, setFilterYear] = useState(new Date().getFullYear());
-  const [searchText, setSearchText] = useState('');
+  const [filterEmp, setFilterEmp] = usePageState('evaluations.employee', '', { url: 'employee' });
+  const [filterYear, setFilterYear] = usePageState('evaluations.year', new Date().getFullYear(), { url: 'year' });
+  const [searchText, setSearchText] = usePageState('evaluations.q', '', { url: 'q' });
 
   const words = searchText.toLowerCase().split(/\s+/).filter(Boolean);
   const filteredItems = items.filter((e) => {

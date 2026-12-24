@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import { reports, type ReportKind, type ReportSummary } from './api';
 import { baht, stageColor } from './format';
 import { useM } from './text';
@@ -13,8 +14,8 @@ const KINDS: { kind: ReportKind; label: string }[] = [
 /** The dashboard and the spreadsheets, for management and Finance. Every figure is the server's; the spreadsheet is generated there too. */
 export default function ReportsPanel() {
   const { m } = useM();
-  const [to, setTo] = useState(day(new Date()));
-  const [from, setFrom] = useState(day(new Date(Date.now() - 29 * 86_400_000)));
+  const [to, setTo] = usePageState('mrReports.to', () => day(new Date()));
+  const [from, setFrom] = usePageState('mrReports.from', () => day(new Date(Date.now() - 29 * 86_400_000)));
   const [data, setData] = useState<ReportSummary | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState<string | null>(null);

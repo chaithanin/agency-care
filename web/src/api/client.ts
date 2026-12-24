@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { nextForFailure } from './sessionExpiry';
 import { endSession } from './sessionState';
+import { rememberReturnPath } from '../utils/navMemory';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL ?? '/api';
 
@@ -99,6 +100,8 @@ function exitToLogin() {
   if (sessionExpiredRedirected) return;
   sessionExpiredRedirected = true;
   tokenStore.clear();
+  // signing in again comes back here (components/SignInReturn), not to Home
+  rememberReturnPath(`${window.location.pathname}${window.location.search}${window.location.hash}`);
   window.location.href = '/login';
 }
 

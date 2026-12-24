@@ -10,6 +10,7 @@ import { api, errMsg } from '../../api/client';
 import { toast } from '../../components/toast';
 import { confirmAction } from '../../components/confirm';
 import LoadError from '../../components/LoadError';
+import { usePageState } from '../../hooks/usePageState';
 import { BIG } from './mgmt';
 
 /**
@@ -199,8 +200,8 @@ export function MeetingBriefing({ meetingId }: { meetingId: string }) {
   const navigate = useNavigate();
   const [data, setData] = useState<Briefing | null>(null);
   const [error, setError] = useState('');
-  const [open, setOpen] = useState<string | null>(null);
-  const [showBookings, setShowBookings] = useState(false);
+  const [open, setOpen] = usePageState<string | null>('meetingBriefing.open', null);
+  const [showBookings, setShowBookings] = usePageState('meetingBriefing.bookings', false);
   const load = () => {
     setError('');
     api.get<Briefing>(`/meetings/${meetingId}/briefing`).then((r) => setData(r.data)).catch((e) => setError(errMsg(e)));

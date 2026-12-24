@@ -42,6 +42,8 @@ import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters'
 import PeopleFilterSelect from '../components/PeopleFilterSelect';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { usePageState } from '../hooks/usePageState';
+import { useOnChange } from '../hooks/useOnChange';
 import GalleryAppointmentDialog from '../components/GalleryAppointmentDialog';
 import GalleryAppointmentDetail, { GalleryStatusChip } from '../components/GalleryAppointmentDetail';
 import { meetingModeColor, meetingModeLabel } from '../api/galleryAppointments';
@@ -530,7 +532,8 @@ export default function AppointmentPage() {
   const [filterAgency, setFilterAgency] = useState(() => searchParams.get('agency') ?? '');
   // Several categories at once, from the page's one list (utils/activityCategory.ts). Empty = all.
   const [filterCategories, setFilterCategories] = useState<string[]>(() => listParam(searchParams.get('cats')));
-  const [listPage, setListPage] = useState(0); // #all-appointments — 0-based page for server pagination
+  // #all-appointments — 0-based page for server pagination; kept for Back, Forward and a reload (usePageState)
+  const [listPage, setListPage] = usePageState('appointments.listPage', 0);
 
   /**
    * The dates and filters live in the address too (owner, 2026-12-10: "when we click on activities
@@ -704,8 +707,14 @@ export default function AppointmentPage() {
   useEffect(() => { fetchDashboard(); }, [fetchDashboard]);
   useEffect(() => { if (view === 'calendar' || exportDialogOpen) fetchEvents(); }, [view, exportDialogOpen, fetchEvents]);
   useEffect(() => { if (view === 'list') fetchList(); }, [view, fetchList]);
-  // #all-appointments — any filter change returns to the first page (avoids landing on an out-of-range offset).
-  useEffect(() => { setListPage(0); }, [filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategories]);
+  // #all-appointments — any filter change returns to the first page (avoids landing on an out-of-range offset);
+  // not when the page appears with the page it came Back with (useOnChange)
+  useOnChange(() => { setListPage(0); }, [filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategories]);
+  // a list that shrank under the page: its last page, once the server has said how many there are
+  useEffect(() => {
+    const last = Math.max(0, Math.ceil(apptTotal / APPT_LIST_PAGE_SIZE) - 1);
+    if (apptTotal > 0 && listPage > last) setListPage(last);
+  }, [apptTotal, listPage, setListPage]);
   useEffect(() => { if (detailId) fetchDetail(detailId); }, [detailId, fetchDetail]);
   // real-time: refetch the current view + dashboard when data changes from another device
   useRealtime(['appointments', 'plans', 'visits', 'matrix'], () => {

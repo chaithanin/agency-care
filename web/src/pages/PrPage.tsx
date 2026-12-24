@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRegisterExport } from '../context/ExportContext';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -144,12 +145,13 @@ export default function PrPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [search, setSearch] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterPriority, setFilterPriority] = useState('');
-  const [filterDept, setFilterDept] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  // kept for Back, Forward and a reload; the search and the selects are in the address too
+  const [search, setSearch] = usePageState('pr.q', '', { url: 'q' });
+  const [filterStatus, setFilterStatus] = usePageState('pr.status', '', { url: 'status' });
+  const [filterPriority, setFilterPriority] = usePageState('pr.priority', '', { url: 'priority' });
+  const [filterDept, setFilterDept] = usePageState('pr.dept', '', { url: 'dept' });
+  const [from, setFrom] = usePageState('pr.from', '');
+  const [to, setTo] = usePageState('pr.to', '');
   const [filesFor, setFilesFor] = useState<PrSummary | null>(null);
 
   useEffect(() => { fetchDashboard(); fetchList(); }, []);

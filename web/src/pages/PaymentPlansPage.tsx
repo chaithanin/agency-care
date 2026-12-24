@@ -51,7 +51,7 @@ export default function PaymentPlansPage() {
   // Milestone labels are searchable, because a plan is usually remembered by what is in it - "the
   // one with 24 instalments" - rather than by the name someone typed when creating it.
   const { query, setQuery, filter, active: searching } = useTextFilter<PlanMaster>(
-    (p) => [p.name, p.description, p.projectName, ...(p.items ?? []).map((i) => i.label)],
+    (p) => [p.name, p.description, p.projectName, ...(p.items ?? []).map((i) => i.label)], '', 'paymentPlans.q',
   );
   const shown = filter(plans);
 

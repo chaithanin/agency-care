@@ -223,7 +223,7 @@ export default function UsersPage({ embedded = false }: { embedded?: boolean } =
    * what is already visible and calling it a search.
    */
   const { query, setQuery, filter, active: searching } = useTextFilter<User>(
-    (u) => [u.name, u.email, roleLabel[u.role] ?? u.role, u.employee?.name, u.employee?.code],
+    (u) => [u.name, u.email, roleLabel[u.role] ?? u.role, u.employee?.name, u.employee?.code], '', 'users.q',
   );
   const base = embedded ? rows.filter((u) => !u.employee) : rows;
   const shown = filter(base);

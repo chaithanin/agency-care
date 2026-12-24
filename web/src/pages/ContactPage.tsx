@@ -15,6 +15,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 
 interface Contact {
@@ -36,7 +37,7 @@ export default function ContactPage() {
   const isMobile = useMediaQuery('(max-width:600px)');
   const [rows, setRows] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = usePageState('contacts.q', '', { url: 'q' });
   const [selected, setSelected] = useState<Contact | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);

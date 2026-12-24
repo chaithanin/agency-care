@@ -27,6 +27,8 @@ import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { businessToday, shiftYmd } from '../utils/today';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import { usePageState } from '../hooks/usePageState';
+import { useOnChange } from '../hooks/useOnChange';
 
 interface DayVisit {
   agencyName: string; status: string; employeeName: string;
@@ -87,24 +89,24 @@ function buildMonthHTML(d: CalData, title: string, month: string, dow: string[],
 const todayStr2 = () => businessToday();
 
 export default function CalendarPage() {
-  const [month, setMonth] = useState(thisMonth());
-  const [empId, setEmpId] = useState('');
-  const [view, setView] = useState<View>('month');
-  const [anchor, setAnchor] = useState(0); // index offset (day/week)
-  const [tlDate, setTlDate] = useState(() => businessToday()); // timeline day
+  const [month, setMonth] = usePageState('calendar.month', thisMonth(), { url: 'month' });
+  const [empId, setEmpId] = usePageState('calendar.seller', '', { url: 'seller' });
+  const [view, setView] = usePageState<View>('calendar.view', 'month');
+  const [anchor, setAnchor] = usePageState('calendar.anchor', 0); // index offset (day/week)
+  const [tlDate, setTlDate] = usePageState('calendar.tlDate', () => businessToday()); // timeline day
   const [data, setData] = useState<CalData | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [rangeMode, setRangeMode] = useState(false);
-  const [rangeFrom, setRangeFrom] = useState(todayStr2());
-  const [rangeTo, setRangeTo] = useState(todayStr2());
+  const [rangeMode, setRangeMode] = usePageState('calendar.rangeMode', false);
+  const [rangeFrom, setRangeFrom] = usePageState('calendar.rangeFrom', todayStr2());
+  const [rangeTo, setRangeTo] = usePageState('calendar.rangeTo', todayStr2());
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Filter state
-  const [filterDateFrom, setFilterDateFrom] = useState('');
-  const [filterDateTo, setFilterDateTo] = useState('');
-  const [filterType, setFilterType] = useState<string[]>([]);
-  const [filterKeyActivity, setFilterKeyActivity] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
+  const [filterDateFrom, setFilterDateFrom] = usePageState('calendar.dateFrom', '');
+  const [filterDateTo, setFilterDateTo] = usePageState('calendar.dateTo', '');
+  const [filterType, setFilterType] = usePageState<string[]>('calendar.type', []);
+  const [filterKeyActivity, setFilterKeyActivity] = usePageState('calendar.keyActivity', '');
+  const [filterStatus, setFilterStatus] = usePageState('calendar.status', '');
 
   /**
    * The filter options come from the data that is actually on the calendar (2026-10-06).
@@ -137,12 +139,12 @@ export default function CalendarPage() {
     () => [...new Set(allVisits.map((v) => v.actionType).filter((a): a is string => !!a))].sort(),
     [allVisits],
   );
-  const [filterCustomer, setFilterCustomer] = useState('');
-  const [filterOwner, setFilterOwner] = useState<string[]>([]);
+  const [filterCustomer, setFilterCustomer] = usePageState('calendar.customer', '');
+  const [filterOwner, setFilterOwner] = usePageState<string[]>('calendar.owner', []);
 
 
   const owners = data?.sales ?? [];
-  const [agencySearch, setAgencySearch] = useState('');
+  const [agencySearch, setAgencySearch] = usePageState('calendar.q', '', { url: 'q' });
 
   const exportCsv = () => {
     if (!data) return;
@@ -255,7 +257,8 @@ export default function CalendarPage() {
   useEffect(() => { load(); }, [load]);
   // real-time: refetch when plans/visits change from another device
   useRealtime(['plans', 'visits', 'matrix'], load);
-  useEffect(() => { setAnchor(0); }, [view, month]);
+  // not on mount: it would undo the range a page came Back with (useOnChange)
+  useOnChange(() => { setAnchor(0); }, [view, month]);
 
   // Click a day: sales=own day off · manager+selected salesperson=that salesperson's day off · manager+everyone=company holiday
   const onDayClick = async (ds: string) => {

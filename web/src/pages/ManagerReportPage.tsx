@@ -33,6 +33,8 @@ import { BigTile, CellNumber, Empty, Fig, Grid, Paged, RowsTable, Section, num, 
 import { PicVisitModal, type PicVisitRef } from './Crm360FlowPage';
 import { AuthPhoto } from '../components/LeadPhotosTab';
 import { businessToday } from '../utils/today';
+import { usePageState } from '../hooks/usePageState';
+import { useOnChange } from '../hooks/useOnChange';
 import { formatDate, formatDateTime, formatMoney, formatMoneyShort } from '../utils/format';
 import { statusLabel } from '../utils/status';
 import { type SearchValue } from '../utils/textMatch';
@@ -294,7 +296,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const from = sp.get('mrFrom') || today;
   const to = sp.get('mrTo') || from;
   const personId = sp.get('mrPerson') || '';
-  const [custom, setCustom] = useState(false);
+  const [custom, setCustom] = usePageState('managerReport.custom', false);
   const [data, setData] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -303,17 +305,17 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const [people, setPeople] = useState<{ employeeId: string; name: string }[]>([]);
   const [targetsOpen, setTargetsOpen] = useState(false);
   const [targetHistory, setTargetHistory] = useState<{ employeeId: string; name: string } | null>(null); // 2026-12-15, #5
-  const [dealFilter, setDealFilter] = useState<DealMove | null>(null);
-  const [roomList, setRoomList] = useState<RoomList | null>(null);
-  const [visitList, setVisitList] = useState<VisitList>('done');
-  const [callList, setCallList] = useState<CallList>('done');
-  const [logList, setLogList] = useState<LogList>('all');
-  const [channel, setChannel] = useState<string | null>(null);
+  const [dealFilter, setDealFilter] = usePageState<DealMove | null>('managerReport.deals', null);
+  const [roomList, setRoomList] = usePageState<RoomList | null>('managerReport.rooms', null);
+  const [visitList, setVisitList] = usePageState<VisitList>('managerReport.visits', 'done');
+  const [callList, setCallList] = usePageState<CallList>('managerReport.calls', 'done');
+  const [logList, setLogList] = usePageState<LogList>('managerReport.log', 'all');
+  const [channel, setChannel] = usePageState<string | null>('managerReport.channel', null);
   const [sellerList, setSellerList] = useState<SellerList | null>(null);
   const [workList, setWorkList] = useState<WorkListOpen | null>(null);
   // the seller cards of the Calls section narrowed to one category, one seller, or both (2026-12-15, #9)
-  const [callCategory, setCallCategory] = useState<SellerCallsCategory | ''>('');
-  const [callSeller, setCallSeller] = useState('');
+  const [callCategory, setCallCategory] = usePageState<SellerCallsCategory | ''>('managerReport.callCategory', '');
+  const [callSeller, setCallSeller] = usePageState('managerReport.callSeller', '');
   const [visitModal, setVisitModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
   const canSetTargets = !!role && TARGET_ROLES.includes(role);
   const canAgencyTeam = !!role && AGENCY_TEAM_ROLES.includes(role);
@@ -367,8 +369,9 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const showVisits = (l: VisitList) => () => { setVisitList(l); scrollTo('agency-visit-rows'); };
   const showCalls = (l: CallList) => () => { setCallList(l); scrollTo('call-plans'); };
   const showLog = (l: LogList) => () => { setLogList(l); scrollTo('call-log'); };
-  // a channel of another range or person may not exist in this one
-  useEffect(() => { setChannel(null); }, [from, to, personId]);
+  // a channel of another range or person may not exist in this one — not when the page comes Back
+  // with the one it had (useOnChange)
+  useOnChange(() => { setChannel(null); }, [from, to, personId]);
   const personParam = (id: string, name: string) => `&employee=${encodeURIComponent(id)}&who=${encodeURIComponent(name)}`;
 
   // office visits behind a figure: the union of the tags the server put on them while counting

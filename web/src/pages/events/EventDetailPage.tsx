@@ -5,6 +5,7 @@ import {
 } from '@mui/material';
 import { ev, evErr, fmtDate, type AdminEvent, type DrillRow } from '../../api/events';
 import { useAuth } from '../../auth/AuthContext';
+import { usePageState } from '../../hooks/usePageState';
 import { EVENTS_ORIGIN } from '../../utils/eventsHost';
 import EventFormDialog from './EventFormDialog';
 import { STATUS_COLOR, canManageEvents } from './EventsAdminPage';
@@ -18,7 +19,7 @@ const Stat = ({ label, value, sub, onClick }: { label: string; value: React.Reac
 export default function EventDetailPage() {
   const { id = '' } = useParams(); const { user } = useAuth();
   const manage = canManageEvents(user?.role) || canManageEvents(user?.activeRole);
-  const [e, setE] = useState<AdminEvent | null>(null); const [tab, setTab] = useState(0); const [err, setErr] = useState(''); const [edit, setEdit] = useState(false);
+  const [e, setE] = useState<AdminEvent | null>(null); const [tab, setTab] = usePageState('eventDetail.tab', 0); const [err, setErr] = useState(''); const [edit, setEdit] = useState(false);
   const load = useCallback(() => { ev.get(id).then(setE, (x) => setErr(evErr(x).message)); }, [id]);
   useEffect(load, [load]);
   async function go(status: string) {
@@ -119,7 +120,7 @@ function Overview({ id }: { id: string }) {
 }
 
 function Registrations({ id }: { id: string }) {
-  const [rows, setRows] = useState<any[] | null>(null); const [status, setStatus] = useState(''); const [err, setErr] = useState('');
+  const [rows, setRows] = useState<any[] | null>(null); const [status, setStatus] = usePageState('eventRegs.status', ''); const [err, setErr] = useState('');
   const load = useCallback(() => { ev.registrations(id, status || undefined).then(setRows, (x) => setErr(evErr(x).message)); }, [id, status]);
   useEffect(load, [load]);
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); load(); } catch (x) { setErr(evErr(x).message); } };

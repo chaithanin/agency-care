@@ -11,6 +11,7 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { confirmAction } from '../components/confirm';
+import { usePageState } from '../hooks/usePageState';
 
 const CATEGORIES = [
   { key: 'visit_type', label: 'Visit Type' },
@@ -36,7 +37,7 @@ function EmptyRow({ cols, what, onCreate }: { cols: number; what: string; onCrea
 }
 
 export default function MasterDataPage() {
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('masterData.tab', 0);
   const [regions, setRegions] = useState<Region[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -50,7 +51,7 @@ export default function MasterDataPage() {
   // Form dialogs
   const [editItem, setEditItem] = useState<Record<string, unknown> | null>(null);
   const [editType, setEditType] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('visit_type');
+  const [selectedCategory, setSelectedCategory] = usePageState('masterData.category', 'visit_type');
   const [saving, setSaving] = useState(false);
 
   const loadAll = async () => {

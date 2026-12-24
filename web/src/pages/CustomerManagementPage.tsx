@@ -38,6 +38,7 @@ import TablePager from '../components/TablePager';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { usePref } from '../hooks/usePref';
+import { usePageState } from '../hooks/usePageState';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDateTime } from '../utils/format';
 import ResponsiveFilters from '../components/ResponsiveFilters';
@@ -277,8 +278,8 @@ export default function CustomerManagementPage() {
   // Server-side paging (UX-016) — rows beyond the first page used to be unreachable
   const page = Math.max(0, (Number(sp.get('page')) || 1) - 1);
   const [pageSize, setPageSize] = usePref<number>('customers.pageSize', 50);
-  const [leftOpen, setLeftOpen] = useState(!isMobile);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [leftOpen, setLeftOpen] = usePageState('customers.leftOpen', !isMobile);
+  const [expanded, setExpanded] = usePageState<string | null>('customers.expanded', null);
 
   const setParam = (k: string, v: string) => {
     const n = new URLSearchParams(sp);
@@ -371,10 +372,10 @@ export default function CustomerManagementPage() {
   };
 
   const counts = data?.counts ?? {};
-  const [regFilter, setRegFilter] = useState<'all' | 'incomplete'>('all');
+  const [regFilter, setRegFilter] = usePageState<'all' | 'incomplete'>('customers.reg', 'all');
   // Calendar view (owner, stage 2) — follow-ups laid out by day, from the same rows as the list.
-  const [ccView, setCcView] = useState<'list' | 'calendar'>('list');
-  const [ccMonth, setCcMonth] = useState(() => businessMonth());
+  const [ccView, setCcView] = usePageState<'list' | 'calendar'>('customers.ccView', 'list');
+  const [ccMonth, setCcMonth] = usePageState('customers.ccMonth', () => businessMonth());
   const rows = (data?.items ?? []).filter(
     (r) => regFilter === 'all' || (!isAgencyRow(r) && !leadRegistration(r).complete),
   );

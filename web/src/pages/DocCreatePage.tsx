@@ -7,6 +7,7 @@ import {
 } from '@mui/material';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useBackTo } from '../hooks/useBackTo';
 import { useDraft } from '../hooks/useDraft';
 import { ArrowBack, Add, Delete, AutoAwesome, ExpandMore, Save } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
@@ -80,6 +81,7 @@ export default function DocCreatePage() {
   useEffect(() => { if (initial === null) setInitial(current); }, [initial, current]);
   const dirty = initial !== null && current !== initial;
   const guard = useUnsavedGuard(dirty && !saving, { page: true });
+  const backToDocs = useBackTo('/docs');
   const draftValue = useMemo(() => ({ form, rows }), [form, rows]);
   const draft = useDraft<{ form: typeof form; rows: ScheduleRow[] }>(isEdit ? null : `new-doc-${docType}`, draftValue, !isEdit && dirty);
   const [draftHandled, setDraftHandled] = useState(false);
@@ -197,7 +199,7 @@ export default function DocCreatePage() {
       <PageBreadcrumbs items={[{ label: 'Signed Forms', to: '/docs' }, { label: isEdit ? `Edit ${DOC_TITLE[docType]}` : `New ${DOC_TITLE[docType]}` }]} />
       <Box display="flex" alignItems="center" gap={1} mb={3}>
         <Tooltip title="Back to Signed Forms">
-          <IconButton aria-label="Back to Signed Forms" onClick={guard(() => navigate('/docs'))}><ArrowBack /></IconButton>
+          <IconButton aria-label="Back to Signed Forms" onClick={guard(backToDocs)}><ArrowBack /></IconButton>
         </Tooltip>
         <Box>
           <Typography variant="h5" fontWeight={700}>{isEdit ? 'Edit' : 'Create'} {DOC_TITLE[docType]}</Typography>

@@ -15,6 +15,7 @@ import StaffName from '../components/StaffName';
 import { formatDateTime } from '../utils/format';
 import FeedDetailDialog from '../components/FeedDetailDialog';
 import { linkOf } from '../utils/activityHistory';
+import { usePageState } from '../hooks/usePageState';
 
 const ACTION_LABELS: Record<string, { label: string; color: string }> = {
   create: { label: 'Create', color: '#16A34A' },
@@ -42,13 +43,13 @@ export default function AuditPage() {
   const [opened, setOpened] = useState<AuditLog | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
-  const [filterAction, setFilterAction] = useState('');
-  const [filterEntity, setFilterEntity] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [search, setSearch] = usePageState('audit.q', '', { url: 'q' });
+  const [filterAction, setFilterAction] = usePageState('audit.action', '', { url: 'action' });
+  const [filterEntity, setFilterEntity] = usePageState('audit.entity', '', { url: 'entity' });
+  const [dateFrom, setDateFrom] = usePageState('audit.from', '');
+  const [dateTo, setDateTo] = usePageState('audit.to', '');
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(0);
+  const [page, setPage] = usePageState('audit.page', 0);
   const LIMIT = 50;
 
   const load = async () => {

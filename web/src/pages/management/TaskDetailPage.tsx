@@ -3,9 +3,10 @@ import {
   Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Grid, Link, MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
-import { Link as RouterLink, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useParams } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
+import { useBackTo } from '../../hooks/useBackTo';
 import MgmtNav from './MgmtNav';
 import { BIG, LATE, PRIORITY, dueLine, isLate, statusOf, type TaskRow } from './mgmt';
 import { DelayMark, LastWords } from './TaskCard';
@@ -84,11 +85,11 @@ function repeatText(freq?: string | null): string {
 
 export default function TaskDetailPage() {
   const { id } = useParams();
-  const nav = useNavigate();
   const { user } = useAuth();
   const isManager = can(user, ADMIN_ROLES);
   // a salesperson has no All tasks page to go back to
   const back = isAboveSales(user) ? { to: '/management/tasks', label: 'all tasks' } : { to: '/management/my-tasks', label: 'my task plan' };
+  const backToList = useBackTo(back.to);
   const [t, setT] = useState<Detail | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -174,7 +175,7 @@ export default function TaskDetailPage() {
   if (!t && loadError) {
     return (
       <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 980, mx: 'auto' }}>
-        <Button onClick={() => nav(back.to)} sx={{ ...bigBtn, mb: 2 }}>← Back to {back.label}</Button>
+        <Button onClick={backToList} sx={{ ...bigBtn, mb: 2 }}>← Back to {back.label}</Button>
         <LoadError what="this task" error={loadError} onRetry={load} />
       </Box>
     );
@@ -189,7 +190,7 @@ export default function TaskDetailPage() {
       <PageBreadcrumbs items={isManager
         ? [{ label: 'Management', to: '/management' }, { label: 'All tasks', to: '/management/tasks' }, { label: t.title }]
         : [{ label: 'My task plan', to: '/management/my-tasks' }, { label: t.title }]} />
-      <Button onClick={() => nav(back.to)} sx={{ ...bigBtn, mb: 2 }}>← Back to {back.label}</Button>
+      <Button onClick={backToList} sx={{ ...bigBtn, mb: 2 }}>← Back to {back.label}</Button>
       <MgmtNav />
 
       {err && <Alert severity="error" sx={{ mb: 2, fontSize: BIG.body }}>{err}</Alert>}

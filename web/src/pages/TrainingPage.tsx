@@ -22,6 +22,7 @@ import { TableSkeleton } from '../components/Skeletons';
 import StaffName from '../components/StaffName';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { usePageState } from '../hooks/usePageState';
 import { isAboveSales } from '../auth/roleAccess';
 
 interface Attachment { name: string; url: string; type?: string; size?: number }
@@ -59,9 +60,9 @@ export default function TrainingPage() {
   const [success, setSuccess] = useState('');
   const [editItem, setEditItem] = useState<FormT | null>(null);
   const [employees, setEmployees] = useState<Emp[]>([]);
-  const [filterEmp, setFilterEmp] = useState('');
-  const [searchText, setSearchText] = useState('');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'passed' | 'failed'>('all');
+  const [filterEmp, setFilterEmp] = usePageState('training.employee', '', { url: 'employee' });
+  const [searchText, setSearchText] = usePageState('training.q', '', { url: 'q' });
+  const [filterStatus, setFilterStatus] = usePageState<'all' | 'passed' | 'failed'>('training.status', 'all', { url: 'status' });
   /**
    * Date range (owner, #87 — "filter training by date range").
    *
@@ -73,8 +74,8 @@ export default function TrainingPage() {
    * It narrows on the SERVER, unlike the search box and status below which narrow the loaded rows,
    * because a date range is how you avoid loading years of records in the first place.
    */
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [dateFrom, setDateFrom] = usePageState('training.from', '');
+  const [dateTo, setDateTo] = usePageState('training.to', '');
   const [uploading, setUploading] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
 

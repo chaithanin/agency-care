@@ -93,7 +93,7 @@ export default function StaffTasks() {
 
   const [list, setList] = useState<{ total: number; rows: TaskRow[] } | null>(null);
   const [listError, setListError] = useState('');
-  const found = useTextFilter<TaskRow>(taskTexts);
+  const found = useTextFilter<TaskRow>(taskTexts, '', 'staffTasks.q');
   const ready = !!data;
   useEffect(() => {
     if (!ready || !show) { setList(null); return undefined; }

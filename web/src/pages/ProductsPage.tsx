@@ -24,6 +24,7 @@ import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import StaffName from '../components/StaffName';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -473,7 +474,7 @@ function ProductForm({ f, onChange, t }: { f: typeof emptyForm; onChange: (v: ty
 export default function ProductsPage() {
   const { t } = useT();
   const [rows, setRows] = useState<Product[]>([]);
-  const [searchQ, setSearchQ] = useState('');
+  const [searchQ, setSearchQ] = usePageState('products.q', '', { url: 'q' });
   const [open, setOpen] = useState(false);
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [form, setForm] = useState({ ...emptyForm });

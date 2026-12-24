@@ -19,6 +19,7 @@ import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
+import { usePageState } from '../hooks/usePageState';
 
 interface Deal {
   no: string;
@@ -56,11 +57,11 @@ export default function VenioDealPage() {
   const [rows, setRows] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
-  const [q, setQ] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [stageFilter, setStageFilter] = useState<string[]>([]); // เลือกได้หลาย stage พร้อมกัน (สเปก)
-  const [pageSize, setPageSize] = useState<number | 'all'>(20);
+  const [q, setQ] = usePageState('venioDeals.q', '');
+  const [dateFrom, setDateFrom] = usePageState('venioDeals.from', '');
+  const [dateTo, setDateTo] = usePageState('venioDeals.to', '');
+  const [stageFilter, setStageFilter] = usePageState<string[]>('venioDeals.stages', []); // เลือกได้หลาย stage พร้อมกัน (สเปก)
+  const [pageSize, setPageSize] = usePageState<number | 'all'>('venioDeals.pageSize', 20);
   // สร้าง task/workflow บน deal (docx 80) — resolve agency จาก customerCode
   const [wfDeal, setWfDeal] = useState<Deal | null>(null);
   const [agencyByCode, setAgencyByCode] = useState<Record<string, string>>({});

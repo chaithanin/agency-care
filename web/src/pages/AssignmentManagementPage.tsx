@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ASSIGNMENT_TABS, assignmentTabFrom } from '../utils/assignmentTabs';
+import { usePageState } from '../hooks/usePageState';
 import { useT } from '../i18n';
 import {
   Alert,
@@ -212,7 +213,7 @@ function PlanDetailPanel({
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
-  const [activeTab, setActiveTab] = useState(0); // 0=items, 1=versions
+  const [activeTab, setActiveTab] = usePageState('assignPlan.tab', 0); // 0=items, 1=versions
 
   const currentVersion = plan.versions.find((v) => v.isCurrent) ?? plan.versions[0];
   const items = currentVersion?.items ?? [];
@@ -633,7 +634,7 @@ export default function AssignmentManagementPage() {
   const [plans, setPlans] = useState<PlanSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = usePageState<string | null>('assignMgmt.plan', null);
   const [detail, setDetail] = useState<PlanDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [generateOpen, setGenerateOpen] = useState(false);
@@ -660,7 +661,7 @@ export default function AssignmentManagementPage() {
   // ─── Tab 3: Assignment History (from AutoAssignPage) ───────────────────────────
   const [history, setHistory] = useState<AssignmentHistory[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [historySearch, setHistorySearch] = useState('');
+  const [historySearch, setHistorySearch] = usePageState('assignMgmt.historyQ', '');
   const [historyError, setHistoryError] = useState<string | null>(null);
 
   // ─── Tab 4: Yearly Plans (from AutoAssignPage) ──────────────────────────────────

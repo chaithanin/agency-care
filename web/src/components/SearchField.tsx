@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { usePageState } from '../hooks/usePageState';
 import {
   Box, Button, IconButton, InputAdornment, TableCell, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
@@ -27,8 +28,12 @@ import { queryWords, textMatches } from '../utils/textMatch';
 /** Pull the searchable text out of one row. Nulls and numbers are fine; they are cleaned here. */
 export type SearchableFields<T> = (row: T) => (string | number | null | undefined)[];
 
-export function useTextFilter<T>(fields: SearchableFields<T>, initial = '') {
-  const [query, setQuery] = useState(initial);
+/**
+ * `name` (`'<page>.q'`) keeps the search with the page for Back, Forward and a reload
+ * (hooks/usePageState, 2026-12-24); without one — a dialog's box — it starts empty each time.
+ */
+export function useTextFilter<T>(fields: SearchableFields<T>, initial = '', name?: string) {
+  const [query, setQuery] = usePageState(name ?? '', initial, { remember: !!name });
 
   const filter = useMemo(() => {
     // No query means no filtering at all — returning the same array keeps referential equality for

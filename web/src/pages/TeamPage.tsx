@@ -15,6 +15,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import { toast } from '../components/toast';
 
@@ -146,7 +147,7 @@ export default function TeamPage() {
   const [ovErr, setOvErr] = useState('');
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = usePageState('team.q', '', { url: 'q' });
   const [loadError, setLoadError] = useState('');
 
   const load = () => {

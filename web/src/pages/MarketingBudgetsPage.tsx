@@ -6,6 +6,7 @@ import {
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import { usePageState } from '../hooks/usePageState';
 import { toast } from '../components/toast';
 import MarketingApprovalPanel, { ChainView, PlanChip } from '../components/MarketingApprovalPanel';
 
@@ -29,12 +30,12 @@ const thisMonth = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangk
 const ALERT_COLOR = { 0: 'primary', 50: 'info', 80: 'warning', 100: 'error' } as const;
 
 export default function MarketingBudgetsPage() {
-  const [mode, setMode] = useState<'month' | 'year'>('month');
-  const [month, setMonth] = useState(thisMonth());
+  const [mode, setMode] = usePageState<'month' | 'year'>('mktBudgets.mode', 'month', { url: 'mode' });
+  const [month, setMonth] = usePageState('mktBudgets.month', thisMonth(), { url: 'month' });
   const period = mode === 'month' ? month : month.slice(0, 4);
   const [data, setData] = useState<Result | null>(null);
   const [error, setError] = useState('');
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = usePageState<string | null>('mktBudgets.open', null);
   const [edit, setEdit] = useState<Partial<Budget> & { amountText?: string } | null>(null);
   const [campaigns, setCampaigns] = useState<{ metaId: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false);

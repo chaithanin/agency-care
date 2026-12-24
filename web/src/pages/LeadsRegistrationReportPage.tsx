@@ -14,6 +14,8 @@ import SearchField, { useTextFilter } from '../components/SearchField';
 import PersonChip from '../components/PersonChip';
 import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
+import { usePageState } from '../hooks/usePageState';
+import { useBackTo } from '../hooks/useBackTo';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
@@ -74,9 +76,10 @@ function ownerPairs(lead: { ownerIds?: string[]; ownerName?: string }): { id: st
 
 export default function LeadsRegistrationReportPage() {
   const navigate = useNavigate();
+  const backToCustomers = useBackTo('/customers');
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [err, setErr] = useState('');
-  const [filter, setFilter] = useState<'all' | 'incomplete' | 'complete'>('all');
+  const [filter, setFilter] = usePageState<'all' | 'incomplete' | 'complete'>('leadsReg.filter', 'all', { url: 'status' });
   const photos = useStaffPhotos();
 
   const load = () => {
@@ -113,8 +116,8 @@ export default function LeadsRegistrationReportPage() {
   // already here (the loader pages through all of them), so both narrow in the browser, and the
   // figures above the list count only the leads they leave. Empty, they leave every lead.
   const management = useIsManagement();
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
-  const [owners, setOwners] = useState<string[]>([]);
+  const [dates, setDates] = usePageState<FromTo>('leadsReg.dates', NO_DATES);
+  const [owners, setOwners] = usePageState<string[]>('leadsReg.owners', []);
   const range = useMemo(() => chosenDates(dates), [dates]);
   const ownerOptions = useMemo(() => peopleOf(enriched.flatMap(ownerPairs), (p) => p), [enriched]);
   const picked = management ? owners : NOBODY;
@@ -136,6 +139,7 @@ export default function LeadsRegistrationReportPage() {
   const { query, setQuery, filter: byText, active: searching } = useTextFilter<typeof enriched[number]>(
     (l) => [l.name, l.phone, l.mobile, l.email, l.nationalId, l.leadType, l.source, l.ownerName,
       ...l.reg.missing],
+    '', 'leadsReg.q',
   );
   const byState = inScope.filter((l) =>
     filter === 'all' ? true : filter === 'complete' ? l.reg.complete : !l.reg.complete);
@@ -164,7 +168,7 @@ export default function LeadsRegistrationReportPage() {
         <AssessmentIcon color="primary" />
         <Typography variant="h5" fontWeight={800}>Leads Registration Report</Typography>
         <Box sx={{ flexGrow: 1 }} />
-        <Button variant="outlined" startIcon={<ArrowBackIcon />} onClick={() => navigate('/customers')}>Back to Customers</Button>
+        <Button variant="outlined" startIcon={<ArrowBackIcon />} onClick={backToCustomers}>Back to Customers</Button>
         <Button variant="outlined" disabled={!leads || !!err} onClick={() => exportTableToPdf('leads-reg-print', 'leads-registration-report', 'Leads Registration Report')}>Export PDF</Button>
         <Button variant="outlined" disabled={!leads || !!err} onClick={exportCsv}>Export CSV</Button>
       </Stack>

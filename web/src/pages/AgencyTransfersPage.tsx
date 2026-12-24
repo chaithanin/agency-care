@@ -18,6 +18,7 @@ import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
@@ -55,7 +56,7 @@ function SellerChip({ name, color, variant }: { name: string; color?: 'primary';
 export default function AgencyTransfersPage() {
   const { user } = useAuth();
   const isManager = can(user, ADMIN_ROLES);
-  const [status, setStatus] = useState('pending');
+  const [status, setStatus] = usePageState('agencyTransfers.status', 'pending', { url: 'status' });
   const [rows, setRows] = useState<Req[] | null>(null);
   const [err, setErr] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -63,13 +64,13 @@ export default function AgencyTransfersPage() {
   // Search (owner, stage 2). Filtering happens before paging, so it looks through every request
   // rather than only the page on screen.
   const { query, setQuery, filter, active: searching } = useTextFilter<Req>(
-    (r) => [r.agency.name, r.agency.code, r.fromName, r.toName, r.requestedByName, r.reason, r.status, r.kind],
+    (r) => [r.agency.name, r.agency.code, r.fromName, r.toName, r.requestedByName, r.reason, r.status, r.kind], '', 'agencyTransfers.q',
   );
   const shown = filter(rows ?? []);
   const pg = usePagination(shown, 'agency-transfers');
 
   // #40: the day a request was made, From–To. The list is the newest 200, so the server narrows it.
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
+  const [dates, setDates] = usePageState<FromTo>('agencyTransfers.dates', NO_DATES);
   const range = chosenDates(dates);
   const daysKey = JSON.stringify(datesParams(range));
 

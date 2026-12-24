@@ -35,6 +35,8 @@ import { toast } from '../components/toast';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import { useNavigate, useParams } from 'react-router-dom';
+import { usePageState } from '../hooks/usePageState';
+import { useBackTo } from '../hooks/useBackTo';
 
 type Person = { id: string; name: string; email: string; photoUrl?: string | null; role?: string | null };
 /** A colleague on the contact list: the same person, plus what the directory knows about them. */
@@ -67,12 +69,13 @@ const formatTime = (value?: string | null) => value ? new Date(value).toLocaleSt
 export default function ChatPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const backToChat = useBackTo('/chat');
   const params = useParams();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(params.conversationId ?? null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [query, setQuery] = useState('');
-  const [messageSearch, setMessageSearch] = useState('');
+  const [query, setQuery] = usePageState('chat.q', '');
+  const [messageSearch, setMessageSearch] = usePageState('chat.messageQ', '');
   const [compose, setCompose] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -654,7 +657,7 @@ export default function ChatPage() {
         ) : (<>
         {active ? <>
           <Stack direction="row" alignItems="center" spacing={1.5} sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
-            <IconButton sx={{ display: { xs: 'inline-flex', md: 'none' } }} onClick={() => { setSelectedId(null); navigate('/chat'); }}><ArrowBackRoundedIcon /></IconButton>
+            <IconButton sx={{ display: { xs: 'inline-flex', md: 'none' } }} onClick={() => { setSelectedId(null); backToChat(); }}><ArrowBackRoundedIcon /></IconButton>
             <Badge color="success" variant="dot" overlap="circular" anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
               invisible={active.type === 'GROUP' || !peerOf(active) || !online.includes(peerOf(active)!.id)}>
               <Avatar src={peerOf(active)?.photoUrl ?? undefined}>

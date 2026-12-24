@@ -11,6 +11,7 @@ import { matchesTeamFilter, personStatusLabel, teamRequestFilters, teamRequestSt
 import { formatDate } from '../../utils/format';
 import { statusColor } from '../../utils/status';
 import { usePagination } from '../../hooks/usePagination';
+import { usePageState } from '../../hooks/usePageState';
 import EmptyState from '../EmptyState';
 import LoadError from '../LoadError';
 import SearchField, { NoMatchRow, useTextFilter } from '../SearchField';
@@ -49,9 +50,9 @@ export default function TeamRequestsList({ rows, error, onRetry, onNew, onlyId, 
   onlyId?: string | null;
   onShowAll?: () => void;
 }) {
-  const [filter, setFilter] = useState<TeamRequestFilter>('all');
+  const [filter, setFilter] = usePageState<TeamRequestFilter>('teamRequests.filter', 'all');
   const { query, setQuery, filter: search } = useTextFilter<TeamRequest>(
-    (r) => [r.title, r.details, r.agency?.name, r.agency?.code, r.askedBy, ...r.people.map((p) => p.name)],
+    (r) => [r.title, r.details, r.agency?.name, r.agency?.code, r.askedBy, ...r.people.map((p) => p.name)], '', 'teamRequests.q',
   );
   const all = rows ?? NONE;
   const only = onlyId ? all.find((r) => r.id === onlyId) : undefined;

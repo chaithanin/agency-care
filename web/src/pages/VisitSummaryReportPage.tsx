@@ -23,6 +23,7 @@ import { useAuth } from '../auth/AuthContext';
 import { seesOnlyOwnVisits } from '../auth/visitScope';
 import ScopeNotice from '../components/ScopeNotice';
 import DrillDown from '../components/DrillDown';
+import { usePageState } from '../hooks/usePageState';
 import { useNavigate } from 'react-router-dom';
 
 type Row = {
@@ -65,11 +66,11 @@ export default function VisitSummaryReportPage() {
   const [emps, setEmps] = useState<EmpOpt[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
-  const [from, setFrom] = useState(daysAgo(30));
-  const [to, setTo] = useState(todayStr());
-  const [employeeId, setEmployeeId] = useState('');
-  const [result, setResult] = useState('');
-  const [q, setQ] = useState('');
+  const [from, setFrom] = usePageState('visitSummary.from', daysAgo(30));
+  const [to, setTo] = usePageState('visitSummary.to', todayStr());
+  const [employeeId, setEmployeeId] = usePageState('visitSummary.employee', '', { url: 'employee' });
+  const [result, setResult] = usePageState('visitSummary.result', '', { url: 'result' });
+  const [q, setQ] = usePageState('visitSummary.q', '', { url: 'q' });
   const pg = usePagination(rows, 'visit-summary');
   const screenDate = (iso: string | null) => formatDate(iso, { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Bangkok' });
 

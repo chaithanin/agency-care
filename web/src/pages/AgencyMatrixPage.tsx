@@ -26,6 +26,7 @@ import StaffName from '../components/StaffName';
 import { ListSkeleton } from '../components/Skeletons';
 import { OFFICE_PURPOSES } from '../constants/purposes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate, formatDateTime } from '../utils/format';
 import { businessToday, monthRange, shiftYmd } from '../utils/today';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
@@ -185,9 +186,9 @@ export default function AgencyMatrixPage() {
   const isMgmt = can(user, ADMIN_ROLES);
 
   const [employees, setEmployees] = useState<Emp[]>([]);
-  const [employeeId, setEmployeeId] = useState('');
-  const [start, setStart] = useState(todayStr());
-  const [half, setHalf] = useState(0); // 0 = days 1-10, 1 = days 11-20
+  const [employeeId, setEmployeeId] = usePageState('matrix.seller', '');
+  const [start, setStart] = usePageState('matrix.start', todayStr());
+  const [half, setHalf] = usePageState('matrix.half', 0); // 0 = days 1-10, 1 = days 11-20
   const [data, setData] = useState<MatrixResp | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -238,8 +239,8 @@ export default function AgencyMatrixPage() {
    * anything written on its cells in these twenty days (report, customer, purpose, reason, tags).
    * Older days are the history search's job, which asks the server.
    */
-  const [query, setQuery] = useState('');
-  const [onlyUnplanned, setOnlyUnplanned] = useState(false);
+  const [query, setQuery] = usePageState('matrix.q', '');
+  const [onlyUnplanned, setOnlyUnplanned] = usePageState('matrix.unplanned', false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const shownAgencies = useMemo(() => {
     const all = data?.agencies ?? [];
@@ -268,7 +269,7 @@ export default function AgencyMatrixPage() {
 
   // ─── mobile view: pick a day → agency list ───
   const isMobile = useMediaQuery('(max-width:600px)');
-  const [mobileDay, setMobileDay] = useState('');
+  const [mobileDay, setMobileDay] = usePageState('matrix.day', '');
   const selDay = useMemo(() => {
     const days = data?.days ?? [];
     return days.find((d) => d.date === mobileDay) ?? days.find((d) => d.date === todayStr()) ?? days[0];

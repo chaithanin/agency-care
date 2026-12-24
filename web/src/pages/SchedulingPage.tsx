@@ -30,6 +30,7 @@ import { statusColor } from '../utils/status';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
+import { usePageState } from '../hooks/usePageState';
 
 interface TeamRow {
   teamId: string;
@@ -117,7 +118,7 @@ export default function SchedulingPage() {
   const { t } = useT();
   const { user } = useAuth();
   const isAdmin = can(user, ADMIN_ROLES);
-  const [month, setMonth] = useState(thisMonth());
+  const [month, setMonth] = usePageState('scheduling.month', thisMonth());
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [coverage, setCoverage] = useState<Coverage | null>(null);
   const [office, setOffice] = useState<Office | null>(null);
@@ -130,14 +131,14 @@ export default function SchedulingPage() {
   const pdfRef = useRef<HTMLDivElement>(null);
 
   // Company Holidays
-  const [holidayMonth, setHolidayMonth] = useState(thisMonth());
+  const [holidayMonth, setHolidayMonth] = usePageState('scheduling.holidayMonth', thisMonth());
   const [companyHolidays, setCompanyHolidays] = useState<Set<string>>(new Set());
   const [holidayLoading, setHolidayLoading] = useState(false);
-  const [holidayOpen, setHolidayOpen] = useState(false);
+  const [holidayOpen, setHolidayOpen] = usePageState('scheduling.holidaysOpen', false);
 
   // Monthly Targets
   const [targets, setTargets] = useState<TargetRow[]>([]);
-  const [targetsOpen, setTargetsOpen] = useState(false);
+  const [targetsOpen, setTargetsOpen] = usePageState('scheduling.targetsOpen', false);
   const [editingCell, setEditingCell] = useState<{ empId: string; field: 'visitTarget' | 'newAgencyTarget' } | null>(null);
   const [editingValue, setEditingValue] = useState('');
 

@@ -53,8 +53,11 @@ describe('switching a tab adds a history entry', () => {
 
 describe('what deliberately still replaces', () => {
   it('a filter synced on every keystroke — one entry per character is worse than none', () => {
-    const effect = VISITS.slice(VISITS.indexOf("set('search', search)") - 300, VISITS.indexOf("set('search', search)") + 400);
-    expect(effect).toMatch(/replace: true/);
+    // The visits filters go into the address through usePageState (2026-12-24), which replaces the
+    // entry it is on, a moment after the last keystroke.
+    expect(VISITS).toContain("usePageState('visits.search', '', { url: 'search' })");
+    const MEMORY = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'web', 'src', 'utils', 'navMemory.ts'), 'utf8');
+    expect(MEMORY).toMatch(/navigateFn\(\{ pathname: job\.path, search, hash: window\.location\.hash \}, \{ replace: true/);
   });
 
   it('the shared filter helper on the customers list', () => {

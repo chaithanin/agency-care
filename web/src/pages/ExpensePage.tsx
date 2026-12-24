@@ -24,6 +24,7 @@ import Attachments from '../components/Attachments';
 import StaffName from '../components/StaffName';
 import { activeDot, AreaGradient, CROSSHAIR, motionProps } from '../components/ui/chartMotion';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import { usePageState } from '../hooks/usePageState';
 
 const CATEGORIES = ['fuel','food','accommodation','other'];
 const CAT_LABELS: Record<string,string> = { fuel:'Fuel', food:'Food', accommodation:'Accommodation', other:'Other' };
@@ -89,17 +90,17 @@ export default function ExpensePage() {
   const [showForm, setShowForm] = useState(false);
   const [receipt, setReceipt] = useState<File | null>(null);
   const [filesFor, setFilesFor] = useState<Expense | null>(null);
-  const [filterStatus, setFilterStatus] = useState('');
+  const [filterStatus, setFilterStatus] = usePageState('expenses.status', '');
   // Date range (owner, 2026-10-02 — month and year used to be the only choice).
-  const [filterFrom, setFilterFrom] = useState('');
-  const [filterTo, setFilterTo] = useState('');
-  const [filterSearch, setFilterSearch] = useState('');
+  const [filterFrom, setFilterFrom] = usePageState('expenses.from', '');
+  const [filterTo, setFilterTo] = usePageState('expenses.to', '');
+  const [filterSearch, setFilterSearch] = usePageState('expenses.q', '');
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string }[]>([]);
   // FR25 pickers — the endpoints that already exist, not new ones.
   const [agencies, setAgencies] = useState<{ id: string; name: string }[]>([]);
   const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
   const [approvers, setApprovers] = useState<{ id: string; name: string }[]>([]);
-  const [filterAgency, setFilterAgency] = useState('');
+  const [filterAgency, setFilterAgency] = usePageState('expenses.agency', '');
   const [historyFor, setHistoryFor] = useState<Expense | null>(null);
   // `?new=1&agencyId=` - opened from an agency's Expenses tab: the form, with that agency chosen (2026-11-26)
   const [searchParams, setSearchParams] = useSearchParams();

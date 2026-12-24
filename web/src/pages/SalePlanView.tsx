@@ -25,6 +25,7 @@ import { ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ddmmyy } from '../utils/exportName';
+import { usePageState } from '../hooks/usePageState';
 
 interface Activity {
   id: string; employeeId: string | null; agencyId: string | null; date: string; type: string; title: string;
@@ -107,24 +108,28 @@ const fmtRange = (from: string, to: string) => {
 };
 
 export default function SalePlanView() {
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
+  // Kept as the time it stands for, so Back, Forward and a reload can bring it back (usePageState
+  // keeps plain values, not a Date)
+  const [weekTime, setWeekTime] = usePageState('salePlan.week', () => startOfWeek(new Date()).getTime());
+  const weekStart = useMemo(() => new Date(weekTime), [weekTime]);
+  const setWeekStart = (d: Date) => setWeekTime(d.getTime());
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
-  const [fType, setFType] = useState<Set<string>>(new Set());
-  const [fStatus, setFStatus] = useState<Set<string>>(new Set());
-  const [fKey, setFKey] = useState<Set<string>>(new Set());
-  const [fCustomer, setFCustomer] = useState<Set<string>>(new Set());
-  const [fOwner, setFOwner] = useState<Set<string>>(new Set());
+  const [fType, setFType] = usePageState<Set<string>>('salePlan.type', () => new Set());
+  const [fStatus, setFStatus] = usePageState<Set<string>>('salePlan.status', () => new Set());
+  const [fKey, setFKey] = usePageState<Set<string>>('salePlan.key', () => new Set());
+  const [fCustomer, setFCustomer] = usePageState<Set<string>>('salePlan.customer', () => new Set());
+  const [fOwner, setFOwner] = usePageState<Set<string>>('salePlan.owner', () => new Set());
   // Any word: agency, customer, person, topic, note (owner, 2026-12-05)
-  const [q, setQ] = useState('');
+  const [q, setQ] = usePageState('salePlan.q', '');
   const qDeferred = useDeferredValue(q);
   const [detailId, setDetailId] = useState<string | null>(null);
   const navigate = useNavigate();
   // An office visit is not an activity the detail dialog knows: it opens on its own page.
   const openActivity = (id: string) => (id.startsWith('ov-') ? navigate(`/office-visits?open=${encodeURIComponent(id.slice(3))}`) : setDetailId(id));
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [onlyPlanned, setOnlyPlanned] = useState(true);
-  const [rangeMode, setRangeMode] = useState<RangeMode>('week');
+  const [expanded, setExpanded] = usePageState<Set<string>>('salePlan.expanded', () => new Set());
+  const [onlyPlanned, setOnlyPlanned] = usePageState('salePlan.onlyPlanned', true);
+  const [rangeMode, setRangeMode] = usePageState<RangeMode>('salePlan.range', 'week');
   const [reloadKey, setReloadKey] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pickCell, setPickCell] = useState<{ empId: string; empName: string; agencyId: string; agencyName: string; date: string } | null>(null);

@@ -7,6 +7,7 @@ import {
   DialogActions, List, ListItem, ListItemText, Avatar, Tooltip, Link, Stack,
 } from '@mui/material';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useBackTo } from '../hooks/useBackTo';
 import {
   ArrowBack, Edit, CheckCircle, FiberManualRecord, AttachFile,
   Send, PlayArrow,
@@ -128,6 +129,7 @@ export default function PrDetailPage() {
   const { t } = useT();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const backToPr = useBackTo('/pr');
   const { user } = useAuth();
   const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
   const photos = useStaffPhotos();
@@ -235,7 +237,7 @@ export default function PrDetailPage() {
       {/* Header */}
       <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={3}>
         <Box display="flex" alignItems="center" gap={1}>
-          <Tooltip title="Back to PR Tracking"><IconButton aria-label="Back to PR Tracking" onClick={() => navigate('/pr')}><ArrowBack /></IconButton></Tooltip>
+          <Tooltip title="Back to PR Tracking"><IconButton aria-label="Back to PR Tracking" onClick={backToPr}><ArrowBack /></IconButton></Tooltip>
           <Box>
             <PageBreadcrumbs items={[{ label: 'PR Tracking', to: '/pr' }, { label: pr.prNumber }]} />
             <Typography variant="h5" fontWeight={700}>{pr.prNumber}</Typography>

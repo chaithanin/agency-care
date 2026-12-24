@@ -157,7 +157,7 @@ describe('routed and shown', () => {
 
   it('the page has the three choices, Seller first and chosen, and sends the others', () => {
     const page = WEB('pages', 'AgencyPerformancePage.tsx');
-    expect(page).toContain("const [sellerRole, setSellerRole] = useState<SellerRole>('seller');");
+    expect(page).toContain("const [sellerRole, setSellerRole] = usePageState<SellerRole>('perf.role', 'seller');");
     expect(page).toMatch(/\{ key: 'seller', label: 'Seller' \},\s*\{ key: 'closer', label: 'Closer' \},\s*\{ key: 'both', label: 'Both' \}/);
     expect(page).toContain("if (role !== 'seller') params.sellerRole = role;");
     expect(page).toContain("if (sellerRole !== 'seller') params.sellerRole = sellerRole;");

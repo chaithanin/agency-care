@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { exportCsv } from '../utils/csvExport';
 import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 import { openStyledReport } from '../utils/saleReports';
@@ -51,10 +52,10 @@ export default function AgencyWorkReport() {
   const { data, loading, error, load, filter } = report;
   const phone = useMediaQuery(useTheme().breakpoints.down('sm'));
   const [open, setOpen] = useState<WorkListOpen | null>(null);
-  const [show, setShow] = useState('');
-  const [sort, setSort] = useState<Sort>({ key: 'total', desc: true });
+  const [show, setShow] = usePageState('agencyWork.show', '');
+  const [sort, setSort] = usePageState<Sort>('agencyWork.sort', { key: 'total', desc: true });
   const fields = useCallback((r: AgencyRow) => [r.name, r.code, r.zone, r.level, ...r.assigned, ...r.workedBy, r.active ? null : 'inactive', r.lastDate && formatDate(r.lastDate)], []);
-  const search = useTextFilter<AgencyRow>(fields);
+  const search = useTextFilter<AgencyRow>(fields, '', 'agencyWork.q');
 
   const total = (r: WorkSums) => COLS.reduce((n, c) => n + (r.counts[c.key] ?? 0), 0);
   const valueOf = (r: AgencyRow, key: string) => (key === 'total' ? total(r) : key === 'name' ? r.name : sumValue(r, key));

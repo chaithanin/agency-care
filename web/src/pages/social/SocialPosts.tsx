@@ -17,13 +17,14 @@ import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
 import { TableSkeleton } from '../../components/Skeletons';
 import { usePagination } from '../../hooks/usePagination';
+import { usePageState } from '../../hooks/usePageState';
 import TablePager from '../../components/TablePager';
 
 export default function SocialPosts() {
   const [posts, setPosts] = useState<any[]>([]);
-  const [status, setStatus] = useState('');
-  const [platform, setPlatform] = useState('');
-  const [q, setQ] = useState('');
+  const [status, setStatus] = usePageState('socialHubPosts.status', '');
+  const [platform, setPlatform] = usePageState('socialHubPosts.platform', '');
+  const [q, setQ] = usePageState('socialHubPosts.q', '');
   const [openId, setOpenId] = useState<string | null>(null);
   const [detail, setDetail] = useState<any>(null);
   const [loading, setLoading] = useState(true);

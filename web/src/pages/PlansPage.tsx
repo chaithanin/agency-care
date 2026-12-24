@@ -56,6 +56,7 @@ import ReportMark, { reportMarkText, type ReportState } from '../components/Repo
 import { REPORT_TYPES, planReportType, reportTypeByKey } from '../utils/reportTypes';
 import { PLAN_CATEGORIES, callOrTextOpen, countByCategory, planCategoryKey, planCategoryName } from '../utils/planCategory';
 import { textMatches } from '../utils/textMatch';
+import { usePageState } from '../hooks/usePageState';
 
 const blankPlanForm = () => ({
   agencyId: '', employeeId: '', date: todayStr(), time: '', note: '',
@@ -232,8 +233,8 @@ export default function PlansPage() {
   // Calendar view (owner, stage 2). Starts on the month the date filter starts in, so opening it
   // shows the period already being looked at rather than jumping to today.
   const navigate = useNavigate();
-  const [planView, setPlanView] = useState<'list' | 'calendar'>('list');
-  const [planMonth, setPlanMonth] = useState(() => q0.from.slice(0, 7));
+  const [planView, setPlanView] = usePageState<'list' | 'calendar'>('plans.view', 'list');
+  const [planMonth, setPlanMonth] = usePageState('plans.month', () => q0.from.slice(0, 7));
   const [dateTo, setDateTo] = useState(q0.to);
   // Several sellers at once (owner, 2026-10-02 - stage 2), the most repeated ask in management's
   // document. An empty list means everyone, exactly as the single empty value did.

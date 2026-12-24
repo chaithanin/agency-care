@@ -20,6 +20,7 @@ import { businessToday } from '../utils/today';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { useT } from '../i18n';
+import { usePageState } from '../hooks/usePageState';
 
 interface Stop {
   order: number;
@@ -39,7 +40,7 @@ const todayStr = () => businessToday();
 
 export default function RoutePage() {
   const { t } = useT();
-  const [date, setDate] = useState(todayStr());
+  const [date, setDate] = usePageState('route.date', todayStr);
   const [data, setData] = useState<RoutePlan | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

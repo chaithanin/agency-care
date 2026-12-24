@@ -1,6 +1,8 @@
 import { splitTags } from '../components/agency/AgencyTagsEditor';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams} from 'react-router-dom';
+import { usePageState } from '../hooks/usePageState';
+import { useOnChange } from '../hooks/useOnChange';
 import {
   Alert,
   Avatar,
@@ -735,20 +737,22 @@ export default function AgenciesPage() {
   const [geoResult, setGeoResult] = useState('');
 
   // ── Search / Filter ───────────────────────────────────────────────────────
-  const [filterQ, setFilterQ] = useState('');
-  const [filterGrade, setFilterGrade] = useState('');
-  const [filterOffice, setFilterOffice] = useState('');
-  const [filterSeller, setFilterSeller] = useState('');
-  const [filterClassification, setFilterClassification] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
+  // Kept for Back, Forward and a reload, and written into the address so a filtered list can be
+  // shared (usePageState, 2026-12-24).
+  const [filterQ, setFilterQ] = usePageState('agencies.q', '', { url: 'q' });
+  const [filterGrade, setFilterGrade] = usePageState('agencies.grade', '', { url: 'grade' });
+  const [filterOffice, setFilterOffice] = usePageState('agencies.office', '', { url: 'office' });
+  const [filterSeller, setFilterSeller] = usePageState('agencies.seller', '', { url: 'seller' });
+  const [filterClassification, setFilterClassification] = usePageState('agencies.classification', '', { url: 'class' });
+  const [filterStatus, setFilterStatus] = usePageState('agencies.status', '', { url: 'status' });
   // ค้นในช่อง tag/note โดยเฉพาะ — คั่นด้วย , = ทุกคำต้องเจอ (สเปก: search by 1 tag or few tags)
-  const [filterTags, setFilterTags] = useState('');
+  const [filterTags, setFilterTags] = usePageState('agencies.tags', '', { url: 'tags' });
   // stage มาจาก URL ?stage= (คลิกจากหน้า Pipeline funnel)
-  const [filterStage, setFilterStage] = useState(() => new URLSearchParams(window.location.search).get('stage') ?? '');
+  const [filterStage, setFilterStage] = usePageState('agencies.stage', '', { url: 'stage' });
   // What the agency's most recent activity was, or how long it has been quiet (2026-12-12)
-  const [filterLast, setFilterLast] = useState('');
+  const [filterLast, setFilterLast] = usePageState('agencies.last', '', { url: 'last' });
   // Company / Freelance / Online / not set (2026-12-15) - utils/agencyTypeFilter.ts
-  const [filterType, setFilterType] = useState('');
+  const [filterType, setFilterType] = usePageState('agencies.type', '', { url: 'type' });
 
   const clearFilters = () => {
     setFilterQ(''); setFilterGrade(''); setFilterOffice(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage('');
@@ -761,8 +765,8 @@ export default function AgenciesPage() {
   const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage || filterLast || filterType);
 
   // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
-  const [sortKey, setSortKey] = useState<SortKey | ''>('');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [sortKey, setSortKey] = usePageState<SortKey | ''>('agencies.sort', '', { url: 'sort' });
+  const [sortDir, setSortDir] = usePageState<'asc' | 'desc'>('agencies.dir', 'asc', { url: 'dir' });
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
       // asc → desc → ปิด sort (กลับไปลำดับเดิมจาก server)
@@ -816,7 +820,7 @@ export default function AgenciesPage() {
   };
 
   // Closer เห็นของทั้งทีม — ให้แยกดูได้ว่าอันไหนของตัวเอง อันไหนของลูกทีม
-  const [ownerScope, setOwnerScope] = useState<'all' | 'mine' | 'team'>('all');
+  const [ownerScope, setOwnerScope] = usePageState<'all' | 'mine' | 'team'>('agencies.scope', 'all', { url: 'scope' });
   const hasTeamRows = useMemo(
     () => rows.some((a) => (a as any).ownership === 'mine') && rows.some((a) => (a as any).ownership === 'team'),
     [rows],
@@ -888,10 +892,14 @@ export default function AgenciesPage() {
     setSelectedIds((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
 
   // ── Pagination (10/20/50/100/all) ──────────────────────────────────────────
-  const [pageSize, setPageSize] = useState<number | 'all'>(20);
-  const [page, setPage] = useState(0);
-  useEffect(() => { setPage(0); }, [pageSize, filterQ, filtered.length]);
+  const [pageSize, setPageSize] = usePageState<number | 'all'>('agencies.pageSize', 20);
+  const [page, setPage] = usePageState('agencies.page', 0);
+  // Back to the first page when the search or a filter changes — not when the page appears with the
+  // ones it came Back with, nor when the rows arrive (useOnChange)
+  useOnChange(() => setPage(0), [pageSize, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage, filterLast, filterType, ownerScope]);
   const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(sorted.length / pageSize));
+  // a list that shrank under the page (an agency removed): its last page, once it has rows at all
+  useEffect(() => { if (sorted.length > 0 && page > totalPages - 1) setPage(totalPages - 1); }, [sorted.length, page, totalPages, setPage]);
   const paged = useMemo(
     () => (pageSize === 'all' ? sorted : sorted.slice(page * pageSize, (page + 1) * pageSize)),
     [sorted, page, pageSize],

@@ -20,6 +20,7 @@ import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 import { MangoFreshness, mangoReadText } from '../utils/mangoFreshness';
 import { businessMonth, businessToday } from '../utils/today';
 import { motionProps } from '../components/ui/chartMotion';
+import { usePageState } from '../hooks/usePageState';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -170,17 +171,17 @@ function ChartTooltip({ active, payload, label }: any) {
 // ── Main Component ─────────────────────────────────────────────────────────────
 
 export default function OneReportTab() {
-  const [from, setFrom] = useState(firstOfMonth());
-  const [to, setTo] = useState(todayStr());
-  const [visitTarget, setVisitTarget] = useState('2');
-  const [ohTarget, setOhTarget] = useState('2');
-  const [callTarget, setCallTarget] = useState('7');
+  const [from, setFrom] = usePageState('oneReport.from', firstOfMonth());
+  const [to, setTo] = usePageState('oneReport.to', todayStr());
+  const [visitTarget, setVisitTarget] = usePageState('oneReport.visitTarget', '2');
+  const [ohTarget, setOhTarget] = usePageState('oneReport.ohTarget', '2');
+  const [callTarget, setCallTarget] = usePageState('oneReport.callTarget', '7');
   const [data, setData] = useState<DashData | null>(null);
   const [sales, setSales] = useState<SalesListData | null>(null);
   const [salesError, setSalesError] = useState('');
   const [mango, setMango] = useState<MangoData | null>(null);
   const [mangoError, setMangoError] = useState('');
-  const [mangoBasis, setMangoBasis] = useState<'book' | 'contract' | 'transfer'>('book');
+  const [mangoBasis, setMangoBasis] = usePageState<'book' | 'contract' | 'transfer'>('oneReport.mangoBasis', 'book');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   // Reading Mango is a cache refresh, so it gets its own busy flag: the rest of the page stays

@@ -34,6 +34,7 @@ import { TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatDateTime } from '../utils/format';
 import { NO_DATES, chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
 import type { PersonOption } from '../utils/peopleFilter';
+import { usePageState } from '../hooks/usePageState';
 
 type SubjectType = 'customer' | 'agency';
 
@@ -134,8 +135,8 @@ export default function SaleAssessmentPage() {
   // #40: the day it was assessed, From–To, and for a reviewer the sellers who wrote it. The list is
   // the newest 500, so both are asked of the server, and the totals above count what they leave.
   // A seller has no Seller filter: they only ever see their own.
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
-  const [sellers, setSellers] = useState<string[]>([]);
+  const [dates, setDates] = usePageState<FromTo>('assessments.dates', NO_DATES);
+  const [sellers, setSellers] = usePageState<string[]>('assessments.sellers', [], { url: 'seller' });
   const [people, setPeople] = useState<PersonOption[]>([]);
   const range = chosenDates(dates);
   const filterKey = JSON.stringify({ ...datesParams(range), ...(isReviewer && sellers.length ? { saleOwnerId: sellers.join(',') } : {}) });

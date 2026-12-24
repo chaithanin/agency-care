@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Box, Grid, Paper, Typography, Stack, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { api, errMsg } from '../../api/client';
 import LoadError from '../../components/LoadError';
+import { usePageState } from '../../hooks/usePageState';
 import { PLATFORMS, PLATFORM_META } from './platforms';
 
 interface Overview {
@@ -11,7 +12,7 @@ interface Overview {
 }
 
 export default function SocialAnalytics() {
-  const [days, setDays] = useState(30);
+  const [days, setDays] = usePageState('socialAnalytics.days', 30);
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
 

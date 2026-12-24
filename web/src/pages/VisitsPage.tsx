@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Box, Button, Grid, InputAdornment, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Typography,
@@ -22,6 +21,7 @@ import WrittenReport from '../components/WrittenReport';
 import { useDebounced } from '../hooks/useDebounced';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate } from '../utils/format';
 import { phoneCards } from '../utils/phoneCards';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
@@ -40,19 +40,20 @@ interface Opt { id: string; name: string }
 export default function VisitsPage() {
   const { user } = useAuth();
   const canDownload = ['manager', 'admin', 'super_admin'].includes(String(user?.role));
-  const [params, setParams] = useSearchParams();
 
   const [rows, setRows] = useState<VisitRecord[]>([]);
   const [counts, setCounts] = useState({ total: 0, logged: 0, planned: 0, withPhotos: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [search, setSearch] = useState(params.get('search') ?? '');
-  const [visitType, setVisitType] = useState(params.get('visitType') ?? '');
-  const [saleId, setSaleId] = useState(params.get('saleId') ?? '');
-  const [agencyId, setAgencyId] = useState(params.get('agencyId') ?? '');
-  const [projectId, setProjectId] = useState(params.get('projectId') ?? '');
-  const [from, setFrom] = useState(params.get('from') ?? '');
-  const [to, setTo] = useState(params.get('to') ?? '');
+  // In the address under the names they always had, and kept for Back, Forward and a reload
+  // (usePageState, which also writes them into the address)
+  const [search, setSearch] = usePageState('visits.search', '', { url: 'search' });
+  const [visitType, setVisitType] = usePageState('visits.visitType', '', { url: 'visitType' });
+  const [saleId, setSaleId] = usePageState('visits.saleId', '', { url: 'saleId' });
+  const [agencyId, setAgencyId] = usePageState('visits.agencyId', '', { url: 'agencyId' });
+  const [projectId, setProjectId] = usePageState('visits.projectId', '', { url: 'projectId' });
+  const [from, setFrom] = usePageState('visits.from', '', { url: 'from' });
+  const [to, setTo] = usePageState('visits.to', '', { url: 'to' });
   const [adding, setAdding] = useState(false);
   // the row whose photos are open, and at which one (2026-12-12: a thumbnail opens its own photo)
   const [viewing, setViewing] = useState<{ row: VisitRecord; index: number } | null>(null);
@@ -125,15 +126,6 @@ export default function VisitsPage() {
       api.get<Opt[]>('/users/options').then((r) => r.data ?? []).catch(() => []),
     ]).then(([a, p, u]) => { setAgencies(a); setProjects(p); setUsers(u); });
   }, []);
-
-  useEffect(() => {
-    const next = new URLSearchParams();
-    const set = (k: string, v: string) => { if (v) next.set(k, v); };
-    set('search', search); set('visitType', visitType); set('saleId', saleId);
-    set('agencyId', agencyId); set('projectId', projectId); set('from', from); set('to', to);
-    setParams(next, { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, visitType, saleId, agencyId, projectId, from, to]);
 
   const tiles = useMemo(() => ([
     { label: 'Visits in view', value: counts.total },

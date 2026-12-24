@@ -26,6 +26,7 @@ import TablePager from '../components/TablePager';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -58,14 +59,14 @@ export default function DepositTrackingPage() {
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [dialogErr, setDialogErr] = useState('');
   const [msg, setMsg] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = usePageState('deposits.q', '', { url: 'q' });
 
   // Edit dialog
   // #40: the deposit day From–To and, for management, the sales rep. A deposit with no deposit day
   // goes by the day it was recorded. The whole list is here, so both narrow in the browser.
   const management = useIsManagement();
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
-  const [reps, setReps] = useState<string[]>([]);
+  const [dates, setDates] = usePageState<FromTo>('deposits.dates', NO_DATES);
+  const [reps, setReps] = usePageState<string[]>('deposits.reps', [], { url: 'seller' });
   const range = chosenDates(dates);
   const repOptions = useMemo(() => peopleOf(rows, (d) => d.lead?.assignedTo), [rows]);
 

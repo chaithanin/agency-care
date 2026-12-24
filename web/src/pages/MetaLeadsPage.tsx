@@ -11,6 +11,7 @@ import LoadError from '../components/LoadError';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { formatDateTime } from '../utils/format';
+import { usePageState } from '../hooks/usePageState';
 
 /**
  * Marketing Center → Meta Leads (2026-11-26, Meta Ads Management Center phase 2).
@@ -83,8 +84,8 @@ function PagesReadNotice({ data }: { data: ListResult }) {
 export default function MetaLeadsPage() {
   const { user } = useAuth();
   const isAdmin = can(user, ['admin', 'super_admin']);
-  const [days, setDays] = useState(30);
-  const [outcome, setOutcome] = useState('all');
+  const [days, setDays] = usePageState('metaLeads.days', 30, { url: 'days' });
+  const [outcome, setOutcome] = usePageState('metaLeads.outcome', 'all', { url: 'outcome' });
   const [data, setData] = useState<ListResult | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

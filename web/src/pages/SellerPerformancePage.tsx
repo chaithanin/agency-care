@@ -22,6 +22,7 @@ import { api, errMsg } from '../api/client';
 import DrillDown from '../components/DrillDown';
 import SellerPerformanceRecords, { type CoverageSlice, type SellerFigure, type SellerRecordsOpen } from '../components/SellerPerformanceRecords';
 import { businessToday } from '../utils/today';
+import { usePageState } from '../hooks/usePageState';
 import { PdfExportButton } from '../utils/pdf';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { useT } from '../i18n';
@@ -139,18 +140,22 @@ function Num({ n, label, onClick, bold }: { n: number; label: string; onClick: (
 export default function SellerPerformancePage() {
   const { t } = useT();
   const [data, setData] = useState<Perf | null>(null);
-  const [selId, setSelId] = useState<string | undefined>();
+  const [selId, setSelId] = usePageState<string | undefined>('sellerPerf.sel', undefined);
   const pdfRef = useRef<HTMLDivElement>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  const [searchQuery, setSearchQuery] = usePageState('sellerPerf.q', '', { url: 'q' });
+  const [startDate, setStartDate] = usePageState('sellerPerf.from', '');
+  const [endDate, setEndDate] = usePageState('sellerPerf.to', '');
   // Several sellers compared at once (owner, 2026-10-02) - the most repeated ask in management's
   // document, on a page that could only ever show one. Picking none leaves the page as it was.
-  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareIds, setCompareIds] = usePageState<string[]>('sellerPerf.compare', []);
   // One agency every figure is narrowed to (2026-12-15, #47: "a search by agency"), and the records
   // behind a figure, when one is clicked (#46 / #47).
-  const [agency, setAgency] = useState<AgencyOption | null>(null);
-  const [agencyQ, setAgencyQ] = useState('');
+  // Held in a box, `{ pick }`: a remembered value must have the default's shape (usePageState), and
+  // an agency would not fit where `null` stands.
+  const [agencyPick, setAgencyPick] = usePageState<{ pick: AgencyOption | null }>('sellerPerf.agency', { pick: null });
+  const agency = agencyPick.pick;
+  const setAgency = (pick: AgencyOption | null) => setAgencyPick({ pick });
+  const [agencyQ, setAgencyQ] = usePageState('sellerPerf.agencyQ', '');
   const [agencyOptions, setAgencyOptions] = useState<AgencyOption[]>([]);
   const [records, setRecords] = useState<SellerRecordsOpen | null>(null);
 

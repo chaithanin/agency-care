@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Chip, Button, IconButton, ToggleButtonGroup, ToggleButton,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Tooltip, Alert, Divider,
@@ -17,6 +16,7 @@ import { confirmAction } from '../components/confirm';
 import LoadError from '../components/LoadError';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import StaffName from '../components/StaffName';
+import { usePageState } from '../hooks/usePageState';
 
 interface Sched {
   id: string; employeeId: string; employeeName: string; date: string;
@@ -63,22 +63,26 @@ const emptyForm = { id: '', employeeId: '', type: 'working' as string, startTime
 export default function StaffCalendarPage() {
   const { user } = useAuth();
   const isAdmin = can(user, ADMIN_ROLES);
-  const [mode, setMode] = useState<'month' | 'week'>('month');
+  const [mode, setMode] = usePageState<'month' | 'week'>('staffCal.mode', 'month');
   /**
    * Opening on a date from the link (owner, stage 2 — "all plans and activities, linked to the
    * staff calendar"). The agency matrix links here with the twenty-day window it is showing, and
    * landing on today instead would throw away the period the person was looking at. An absent or
    * unreadable date simply means today, as before.
+   *
+   * Kept as its yyyy-mm-dd, in the address's same `?date=`, so Back, Forward and a reload come to the
+   * month or week that was on screen (usePageState; a Date would not survive being kept).
    */
-  const [sp] = useSearchParams();
-  const [cursor, setCursor] = useState(() => {
-    const d = sp.get('date');
+  const [cursorDay, setCursorDay] = usePageState('staffCal.date', () => ymd(new Date()), { url: 'date' });
+  const cursor = useMemo(() => {
+    const d = cursorDay;
     if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
       const parsed = new Date(`${d}T00:00:00`);
       if (!Number.isNaN(parsed.getTime())) return parsed;
     }
     return new Date();
-  });
+  }, [cursorDay]);
+  const setCursor = (next: Date | ((c: Date) => Date)) => setCursorDay(ymd(typeof next === 'function' ? next(cursor) : next));
   const [items, setItems] = useState<Sched[]>([]);
   const [emps, setEmps] = useState<Emp[]>([]);
   const [err, setErr] = useState('');

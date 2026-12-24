@@ -12,6 +12,7 @@ import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate } from '../utils/format';
 import {
   STEP_STATE, agencyCustomersLink, journeyQuery, monthSoFar, nextStep, onTimeRate, stepTitle,
@@ -68,9 +69,9 @@ export default function ViewingJourneysPage() {
 // ── Journeys ─────────────────────────────────────────────────────────────────────────────
 
 function JourneysTab() {
-  const [status, setStatus] = useState('open');
-  const [seller, setSeller] = useState('');
-  const [attention, setAttention] = useState(false);
+  const [status, setStatus] = usePageState('journeys.status', 'open');
+  const [seller, setSeller] = usePageState('journeys.seller', '');
+  const [attention, setAttention] = usePageState('journeys.attention', false);
   const [data, setData] = useState<JourneyList | null>(null);
   const [err, setErr] = useState('');
   const [writing, setWriting] = useState<{ journey: Journey; step: JourneyStep } | null>(null);
@@ -230,7 +231,7 @@ function OutcomeDialog({ title, hint, outcomes, action, url, onClose }: {
 // ── By seller ────────────────────────────────────────────────────────────────────────────
 
 function SellersTab() {
-  const [range, setRange] = useState(() => monthSoFar());
+  const [range, setRange] = usePageState('journeySellers.range', () => monthSoFar());
   const [data, setData] = useState<SellerReport | null>(null);
   const [err, setErr] = useState('');
   const load = useCallback(() => {

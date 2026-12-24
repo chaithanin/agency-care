@@ -4,6 +4,7 @@ import {
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import { usePageState } from '../hooks/usePageState';
 
 /**
  * Marketing → Campaign Results (2026-11-27, Meta Ads Management Center phase 5).
@@ -30,7 +31,7 @@ const n = (v: number) => v.toLocaleString('en-US');
 const META_BG = 'rgba(8,102,255,0.05)';
 
 export default function CampaignResultsPage() {
-  const [days, setDays] = useState(30);
+  const [days, setDays] = usePageState('campaignResults.days', 30, { url: 'days' });
   const [data, setData] = useState<Result | null>(null);
   const [error, setError] = useState('');
 

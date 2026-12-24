@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useBackTo } from '../hooks/useBackTo';
 import {
   Alert, Box, Button, Checkbox, CircularProgress, Divider, FormControlLabel, Grid, IconButton, MenuItem, Paper, Stack, TextField,
   ToggleButton, ToggleButtonGroup, Typography,
@@ -61,6 +62,7 @@ const fromLocal = (v: string) => (v ? new Date(`${v}:00+07:00`).toISOString() : 
 export default function AdDraftEditorPage() {
   const { id = 'new' } = useParams();
   const nav = useNavigate();
+  const backToDrafts = useBackTo('/marketing/drafts');
   const isNew = id === 'new';
   const [draft, setDraft] = useState<Draft | null>(null);
   const [spec, setSpec] = useState<Spec>(blank());
@@ -174,7 +176,7 @@ export default function AdDraftEditorPage() {
           {draft && <Typography variant="caption" color="text.secondary">v{draft.version} · by {draft.createdBy} · changed {formatDateTime(draft.updatedAt)}</Typography>}
         </Box>
         <Stack direction="row" gap={1}>
-          <Button onClick={() => nav('/marketing/drafts')}>All drafts</Button>
+          <Button onClick={backToDrafts}>All drafts</Button>
           {editable && <Button variant="contained" disabled={busy || (!dirty && !isNew) || !accountId} onClick={save}>Save</Button>}
           {draft && (draft.state === 'draft' || draft.state === 'rejected') && (
             <Button variant="contained" color="success" disabled={busy || dirty || !!draft.problems.length} onClick={() => post('submit', 'Sent for approval')}>Send for approval</Button>

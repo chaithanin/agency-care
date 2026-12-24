@@ -32,6 +32,7 @@ import { motionProps } from '../components/ui/chartMotion';
 import { toast } from '../components/toast';
 import { useRegisterExport } from '../context/ExportContext';
 import { usePagination } from '../hooks/usePagination';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 import { businessToday } from '../utils/today';
 import { CategoryBoxes, QuickSearches, ReportSearchBox } from '../components/AgencyReportFilters';
@@ -372,8 +373,8 @@ function Place({ n, main, meaning }: { n: number | undefined; main: boolean; mea
 
 function ReportTab({ ctx }: { ctx: Ctx }) {
   const { data, rows } = ctx;
-  const [filter, setFilter] = useState<ReportFilter>(NO_FILTER);
-  const [topBy, setTopBy] = useState<Measure>(TAB_ORDER.report.first);
+  const [filter, setFilter] = usePageState<ReportFilter>('scoreReport.filter', NO_FILTER);
+  const [topBy, setTopBy] = usePageState<Measure>('scoreReport.topBy', TAB_ORDER.report.first);
   const set = (part: Partial<ReportFilter>) => setFilter((f) => ({ ...f, ...part }));
   const list = useMemo(() => reportRows(rows, filter, topBy, data.tagLabels), [rows, filter, topBy, data.tagLabels]);
   const choices = useMemo(() => categoryChoices(rows, filter, data.tagLabels), [rows, filter, data.tagLabels]);
@@ -564,9 +565,12 @@ function GradeChart({ grades }: { grades: Record<Grade, number> }) {
 
 function RankingTab({ ctx }: { ctx: Ctx }) {
   const { data, rows } = ctx;
-  const [query, setQuery] = useState('');
-  const [by, setBy] = useState<Measure>(TAB_ORDER.ranking.first);
-  const [seller, setSeller] = useState<SellerPerformance | null>(null);
+  const [query, setQuery] = usePageState('scoreRank.q', '');
+  const [by, setBy] = usePageState<Measure>('scoreRank.by', TAB_ORDER.ranking.first);
+  // the seller's id is what is remembered; their figures are this answer's
+  const [sellerId, setSellerId] = usePageState<string | null>('scoreRank.seller', null);
+  const seller = useMemo(() => data.sellers.find((s) => s.employeeId === sellerId) ?? null, [data.sellers, sellerId]);
+  const setSeller = (s: SellerPerformance | null) => setSellerId(s ? s.employeeId : null);
   const list = useMemo(() => {
     const mine = seller ? new Set(seller.agencyIds) : null;
     const found = filterRows(mine ? rows.filter((r) => mine.has(r.id)) : rows, { query }, data.tagLabels);
@@ -696,7 +700,7 @@ const SELLER_BY: Record<SellerBy, string> = { units: 'Units sold', customers: 'C
 
 function SellerSection({ data, onSeller }: { data: Overview; onSeller: (s: SellerPerformance) => void }) {
   const theme = useTheme();
-  const [by, setBy] = useState<SellerBy>('units');
+  const [by, setBy] = usePageState<SellerBy>('scoreSellers.by', 'units');
   const sellers = useMemo(() => [...data.sellers].sort((a, b) => b[by] - a[by] || b.units - a.units || b.visits - a.visits || a.name.localeCompare(b.name)), [data.sellers, by]);
   const chart = sellers.slice(0, 8).map((s) => ({ name: s.name, visits: s.visits, calls: s.calls, customers: s.customers, units: s.units }));
   const series: { key: ActivityPart; label: string; color: string }[] = [
@@ -783,10 +787,10 @@ const TAG_FILTERS: ActivityTag[] = ['call', 'message', 'brought_customer', 'sold
 
 function ListTab({ ctx }: { ctx: Ctx }) {
   const { data, rows } = ctx;
-  const [query, setQuery] = useState('');
-  const [tags, setTags] = useState<ActivityTag[]>([]);
-  const [grades, setGrades] = useState<Grade[]>([]);
-  const [howOpen, setHowOpen] = useState(false);
+  const [query, setQuery] = usePageState('scoreList.q', '');
+  const [tags, setTags] = usePageState<ActivityTag[]>('scoreList.tags', []);
+  const [grades, setGrades] = usePageState<Grade[]>('scoreList.grades', []);
+  const [howOpen, setHowOpen] = usePageState('scoreList.howOpen', false);
   const list = useMemo(
     () => rankBy(filterRows(rows, { query, tags, grades }, data.tagLabels), TAB_ORDER.list.first, TAB_ORDER.list.then),
     [rows, query, tags, grades, data.tagLabels],
