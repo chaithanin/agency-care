@@ -76,7 +76,7 @@ import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { ASSIGNEE_POSITIONS, assigneeChoices, managesAssignments, mayAssignAgencies } from '../auth/assignmentAccess';
 import { useRealtime } from '../realtime/realtime';
 import { businessToday } from '../utils/today';
-import { eventHref, withUpcoming } from '../utils/timelineEvents';
+import { eventHref, planUpdateOf, withUpcoming } from '../utils/timelineEvents';
 import {
   LAST_ACTIVITY_FILTERS, LAST_KIND_COLOR, LAST_KIND_LABEL, matchesLastActivity, noteByline, sinceLabel,
   type LastActivity, type LatestNote,
@@ -414,6 +414,9 @@ function TimelineDotIcon({ icon }: { icon?: string }) {
 
 function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agencyId: string; agencyName: string; onClose: () => void; onEdit: () => void }) {
   const { t } = useT();
+  // the Update button is on the viewer's own plans, and an open plan is overdue once its day has passed
+  const { user } = useAuth();
+  const today = businessToday();
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -572,10 +575,20 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
            * rule, `eventHref`: a plan opens its own page, an office visit, a customer's note or photo, a
            * promotion theirs; an entry with nowhere to go stays as it was. Back returns to this History
            * (`agencies.historyOf`).
+           *
+           * Update (owner, 2026-12-26: "easy for seller so they can update their activities from
+           * here"): the seller's own open plans, and their done ones with nothing written, carry an
+           * Update button that opens the plan at the step it needs (`planUpdateOf`, `?update=1`).
+           * The link's box covers the whole row and the button sits above it, so neither is inside
+           * the other.
            */
           const href = eventHref(ev);
-          const row = (
-          <>
+          const update = planUpdateOf(ev, user?.employee?.id, today);
+          return (
+          <Box key={i} sx={{
+            position: 'relative', display: 'flex', gap: 2, mb: 1, pt: 1, px: 1, mx: -1, borderRadius: 2,
+            ...(href ? { '&:hover': { bgcolor: 'action.hover' } } : {}),
+          }}>
             {/* Dot + connector */}
             <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
               <TimelineDotIcon icon={ev.icon} />
@@ -584,15 +597,41 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
               )}
             </Box>
             {/* Content */}
-            <Box sx={{ flex: 1, pb: 1 }}>
+            <Box sx={{ flex: 1, pb: 1, minWidth: 0 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                <Typography variant="body2" fontWeight={700}>{ev.description}</Typography>
+                {href ? (
+                  <Typography component={RouterLink} to={href} aria-label={`Open: ${ev.description}`} variant="body2" fontWeight={700}
+                    sx={{
+                      color: 'inherit', textDecoration: 'none',
+                      // the whole row opens it: the link's box is stretched over the row
+                      '&::after': { content: '""', position: 'absolute', inset: 0, borderRadius: 2 },
+                      '&:focus-visible': { outline: 'none' },
+                      '&:focus-visible::after': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
+                    }}>
+                    {ev.description}
+                  </Typography>
+                ) : (
+                  <Typography variant="body2" fontWeight={700}>{ev.description}</Typography>
+                )}
                 <Typography variant="caption" color="text.disabled" sx={{ whiteSpace: 'nowrap', ml: 1 }}>
                   {formatDateTime(ev.date)}
                 </Typography>
               </Stack>
               {ev.actor && (
                 <Typography variant="caption" color="text.secondary">{t('ag.by')} {ev.actor}</Typography>
+              )}
+              {update && (
+                <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 0.75 }}>
+                  {/* above the row's link, so pressing it opens the step and not just the page */}
+                  <Button component={RouterLink} to={update.href} size="small" variant="contained"
+                    color={update.overdue ? 'warning' : 'primary'} startIcon={<EditNoteIcon />}
+                    aria-label={`${update.label}: ${ev.description}`} sx={{ position: 'relative', zIndex: 1 }}>
+                    {update.label}
+                  </Button>
+                  {update.overdue && update.label === 'Update' && (
+                    <Typography variant="caption" color="warning.main" fontWeight={700}>Overdue</Typography>
+                  )}
+                </Stack>
               )}
               {ev.type === 'visit' && ev.metadata && (
                 <Stack direction="row" spacing={0.5} mt={0.5} flexWrap="wrap" useFlexGap>
@@ -624,20 +663,7 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
             {href
               ? <ChevronRightIcon fontSize="small" color="action" sx={{ alignSelf: 'center', flexShrink: 0 }} />
               : <Box sx={{ width: 20, flexShrink: 0 }} />}
-          </>
-          );
-          return href ? (
-            <Box key={i} component={RouterLink} to={href} aria-label={`Open: ${ev.description}`}
-              sx={{
-                display: 'flex', gap: 2, mb: 1, pt: 1, px: 1, mx: -1, borderRadius: 2,
-                color: 'inherit', textDecoration: 'none', cursor: 'pointer',
-                '&:hover': { bgcolor: 'action.hover' },
-                '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
-              }}>
-              {row}
-            </Box>
-          ) : (
-            <Box key={i} sx={{ display: 'flex', gap: 2, mb: 1, pt: 1, px: 1, mx: -1 }}>{row}</Box>
+          </Box>
           );
         })}
       </DialogContent>

@@ -47,7 +47,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import EventBusyOutlinedIcon from '@mui/icons-material/EventBusyOutlined';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
@@ -265,6 +265,25 @@ export default function VisitDetailPage() {
   useEffect(() => {
     load(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+  /**
+   * Opened from the Update button on an agency's History (owner, 2026-12-26: "easy for seller so they
+   * can update their activities from here"): straight to the step the plan needs - the check-in, the
+   * call or text, or the report - which is what `formsRef` holds. Once: the address loses `update`,
+   * so a reload or coming Back to this page does not jump again. A finished report's forms are folded,
+   * so they are opened first and scrolled to when open, as its Edit does.
+   */
+  const [params, setParams] = useSearchParams();
+  const toStep = params.get('update') === '1';
+  useEffect(() => {
+    if (!toStep || !plan) return;
+    const rest = new URLSearchParams(params);
+    rest.delete('update');
+    setParams(rest, { replace: true });
+    const written = [plan.report?.summary, plan.report?.conversation, plan.report?.problems, plan.report?.actionPlan].some((v) => !!v?.trim());
+    if (written && plan.status === 'done') { scrollToForm.current = true; setFormsOpen(true); }
+    else requestAnimationFrame(() => formsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toStep, !!plan]);
   useEffect(() => {
     if (!plan) return;
     api.get<RptStatus>(`/visits/plans/${id}/report-status`)
