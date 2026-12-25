@@ -28,7 +28,7 @@ import { WorkLedgerService, type Ledger } from '../work-ledger/work-ledger.servi
 import { toCsv, toXlsx } from '../events/reports.service';
 import {
   CHANNEL_LABEL, CUSTOMER_STATUS_LABEL, EXPORT_LIMIT, FIGURES, RECORDS_PAGE, RESERVATION_STATUS_LABEL, TASK_STATE_LABEL,
-  type Figure, type IntelFilters, type OverviewAnswer, type RecordsAnswer,
+  type AgencyChartsAnswer, type Figure, type IntelFilters, type OverviewAnswer, type RecordsAnswer,
 } from './intelligence.contract';
 import {
   DIMS_OF, LEGACY_BASIS, LOST_STATUSES, NO_FACT, activityTypeOf, assertRangeLength, channelOf, customerStatusOf, customersOnce,
@@ -40,6 +40,7 @@ import {
 } from './intelligence.rows';
 import { OVERVIEW_AGENCY_ROWS, overviewOf, type AgencyInfo, type Dataset, type PersonInfo } from './intelligence.figures';
 import { recordsOf } from './intelligence.records';
+import { agencyChartsOf } from './intelligence.agency-charts';
 import { summaryWorkbook } from './intelligence.export';
 
 /** A guard on the reads summed in memory, not a working limit; the answer says when one was reached. */
@@ -136,6 +137,12 @@ export class IntelligenceService {
   async overview(user: RequestUser, raw: Partial<Record<keyof IntelFilters, unknown>>): Promise<OverviewAnswer> {
     const ds = await this.collect(user, raw, { recent: true, texts: false });
     return overviewOf(ds);
+  }
+
+  /** The charts under Top performers on Agency Report & Score (intelligence.agency-charts.ts). */
+  async agencyCharts(user: RequestUser, raw: Partial<Record<keyof IntelFilters, unknown>>): Promise<AgencyChartsAnswer> {
+    const ds = await this.collect(user, raw, { recent: false, texts: false });
+    return agencyChartsOf(ds);
   }
 
   async records(user: RequestUser, raw: Record<string, unknown>): Promise<RecordsAnswer> {

@@ -102,7 +102,7 @@ const BAR_TOP = 20;
 const inSightOf = (ds: Pick<Dataset, 'inSight'>) => (id: string) => !ds.inSight || ds.inSight.includes(id);
 
 /** The people a fact is credited to, limited to the ones the reader may see. */
-const creditedTo = (ds: Pick<Dataset, 'inSight'>, f: { people: readonly string[] }) => f.people.filter(inSightOf(ds));
+export const creditedTo = (ds: Pick<Dataset, 'inSight'>, f: { people: readonly string[] }) => f.people.filter(inSightOf(ds));
 
 // ─── agencies ──────────────────────────────────────────────────────────────────────────────────
 

@@ -21,7 +21,7 @@ function sheet(wb: ExcelJS.Workbook, name: string, cols: readonly Col[], rows: r
   ws.columns = cols.map((c) => ({ header: c.label, key: c.key, width: Math.min(48, Math.max(12, c.label.length + 2)) }));
   ws.getRow(1).font = { bold: true };
   for (const r of rows) ws.addRow(Object.fromEntries(cols.map((c) => [c.key, cellOf(r[c.key])])));
-  const sums = totalsOf(cols, rows.map((cells, i) => ({ id: String(i), entity: 'project', cells: cells as Record<string, string | number | null>, to: null, agencyId: null, agencyName: null, sellerId: null, leadId: null, dealId: null, taskId: null })));
+  const sums = totalsOf(cols, rows.map((cells, i) => ({ id: String(i), entity: 'project', cells: cells as Record<string, string | number | null>, to: null, agencyId: null, agencyName: null, sellerId: null, leadId: null, dealId: null, taskId: null, chat: null })));
   if (rows.length && Object.keys(sums).length) {
     const total = ws.addRow(Object.fromEntries(cols.map((c, i) => [c.key, i === 0 ? `${totalsLabel} (${rows.length})` : sums[c.key] ?? ''])));
     total.font = { bold: true };

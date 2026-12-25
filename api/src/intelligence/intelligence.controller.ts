@@ -42,6 +42,12 @@ export class IntelligenceController {
     return this.service.overview(user, q);
   }
 
+  /** The charts under Top performers on Agency Report & Score, for `?from&to` and the same filters. */
+  @Get('agency-charts')
+  agencyCharts(@CurrentUser() user: RequestUser, @Query() q: Q) {
+    return this.service.agencyCharts(user, q);
+  }
+
   /** The records behind one number: `?figure=&key=&skip=` and the same filters; 100 a page. */
   @Get('records')
   records(@CurrentUser() user: RequestUser, @Query() q: Q) {

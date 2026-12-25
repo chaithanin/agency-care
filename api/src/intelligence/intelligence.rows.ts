@@ -9,7 +9,7 @@ import type { WorkSource } from '../work-ledger/work-ledger.rules';
 import {
   CHANNEL_LABEL, CUSTOMER_STATUS_LABEL, JOURNEY_LABEL, RESERVATION_STATUS_LABEL, TASK_STATE_LABEL, AGENCY_CLASS_LABEL,
   type AgencyClass, type AgencyScoreRow, type IntelColumn, type IntelRow, type JourneyStep, type ProjectRow,
-  type RowEntity, type SellerScoreRow, type TaskState, type CustomerStatus,
+  type RecordChatRef, type RowEntity, type SellerScoreRow, type TaskState, type CustomerStatus,
 } from './intelligence.contract';
 import { furthestStep, type Fact } from './intelligence.rules';
 
@@ -277,12 +277,24 @@ export const sellerLink = (id: string, from: string, to: string) => `/reports?se
 
 const row = (
   id: string, entity: RowEntity, cells: IntelRow['cells'], to: string | null,
-  ids: Partial<Pick<IntelRow, 'agencyId' | 'agencyName' | 'sellerId' | 'leadId' | 'dealId' | 'taskId'>> = {},
+  ids: Partial<Pick<IntelRow, 'agencyId' | 'agencyName' | 'sellerId' | 'leadId' | 'dealId' | 'taskId' | 'chat'>> = {},
 ): IntelRow => ({
   id, entity, cells, to,
   agencyId: ids.agencyId ?? null, agencyName: ids.agencyName ?? null, sellerId: ids.sellerId ?? null,
   leadId: ids.leadId ?? null, dealId: ids.dealId ?? null, taskId: ids.taskId ?? null,
+  chat: ids.chat ?? (ids.taskId ? { type: 'task', id: ids.taskId } : null),
 });
+
+/**
+ * The chat of a work-ledger record (owner, 2026-12-25: "i can communicate from here on the
+ * activities"): a seller's reported visit, call or message is a VisitPlan, a showroom visit an
+ * OfficeVisit (api/src/record-chat/record-chat.rules.ts RECORD_TYPES). The others have none.
+ */
+export function chatOf(f: { source: WorkSource; recordId: string }): RecordChatRef | null {
+  if (f.source === 'plan') return { type: 'visit_plan', id: f.recordId };
+  if (f.source === 'office_visit') return { type: 'office_visit', id: f.recordId };
+  return null;
+}
 
 const joined = (xs: readonly (string | null | undefined)[]) => xs.filter(Boolean).join(', ') || null;
 const reportWords: Record<string, string> = { written: 'Written', missing: 'Missing', waiting: 'Not due yet', cancelled: 'Cancelled' };
@@ -298,7 +310,9 @@ export function activityRow(f: ActivityFact): IntelRow {
       ? { ...common, purpose: f.purpose, followUpStatus: f.followUpState ? FOLLOW_UP_LABEL[f.followUpState] : null, report: f.reportState ? reportWords[f.reportState] ?? f.reportState : null }
       : { ...common, receivedBy: f.receivedBy, projects: f.projectsText, unit: f.unit, customer: f.customer };
   const entity: RowEntity = f.type === 'comm' ? 'communication' : f.source === 'office_visit' ? 'office_visit' : 'visit';
-  return row(f.id, entity, cells, activityLink(f), { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.people[0] ?? null, leadId: f.leadId, dealId: f.bookingId });
+  return row(f.id, entity, cells, activityLink(f), {
+    agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.people[0] ?? null, leadId: f.leadId, dealId: f.bookingId, chat: chatOf(f),
+  });
 }
 
 export function followUpRow(f: FollowUpFact): IntelRow {
@@ -306,7 +320,11 @@ export function followUpRow(f: FollowUpFact): IntelRow {
   return row(f.id, f.taskId ? 'task' : 'communication', {
     due: f.due, status: FOLLOW_UP_LABEL[f.state], seller: f.sellerName, agency: f.agencyName, action: f.action, from: f.from,
     channel: f.channel ? CHANNEL_LABEL[f.channel] : null, closed: f.closedAt,
-  }, to, { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.people[0] ?? null, taskId: f.taskId });
+  }, to, {
+    agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.people[0] ?? null, taskId: f.taskId,
+    // the conversation of a chain of follow-ups is the one of the record it started from (record-chat.rules.ts)
+    chat: chatOf({ source: f.activitySource, recordId: f.activityRecordId }) ?? (f.taskId ? { type: 'task', id: f.taskId } : null),
+  });
 }
 
 export function customerRow(f: CustomerFact): IntelRow {

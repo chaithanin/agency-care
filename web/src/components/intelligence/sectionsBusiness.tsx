@@ -274,7 +274,7 @@ export function SalesSection() {
 
 const agencyRow = (r: AgencyScoreRow): IntelRow => ({
   id: r.agencyId, entity: 'agency', cells: { name: r.name }, to: `/agencies/${r.agencyId}`, agencyId: r.agencyId, agencyName: r.name,
-  sellerId: null, leadId: null, dealId: null, taskId: null,
+  sellerId: null, leadId: null, dealId: null, taskId: null, chat: null,
 });
 
 export function AgenciesSection() {
