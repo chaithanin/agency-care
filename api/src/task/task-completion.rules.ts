@@ -23,12 +23,25 @@
  *   - the request carries a valid report (`completion`), or
  *   - the task already has one (it was completed with a report, reopened, and is closed again), or
  *   - the task carries the Management flow's work report (Discussion Summary and Visit Result, handed
- *     in on its Management page) - that report is what happened and the result, or
- *   - the task was opened for a request (approval, PR, expense claim, leave, agency request): its Done
- *     is the request's DECISION, made through the request's own service and its own rule - only its
- *     approver may, anybody else is refused there (403) - and that service closes the task, like the
- *     system does. The decision and its note are kept on the request. A report sent with it is still
- *     judged, and kept on the task if the task really closed.
+ *     in on its Management page) - that report is what happened and the result.
+ *
+ * ── A task opened for a request (approval, PR, expense claim, leave, agency request) ──
+ *
+ * Its Done is the request's DECISION, made through the request's own service and its own rule - only
+ * its approver may, anybody else is refused there (403). The owner, 2026-12-25 ("Require it too"): that
+ * Done asks for the report as well. Every such Done carries its OWN report - one written for an earlier
+ * decision does not count, because an agency request is decided in stages, and each stage's Done is a
+ * decision of its own. The report is kept on the task once the decision went through, whether the
+ * task closed or (an agency request moving on to its next stage) stays open for the next people.
+ * It is asked wherever a person makes that Done from the task side:
+ *
+ *   PATCH /tasks/:id status done            the Tasks page (TaskService.update)
+ *   POST /management/tasks/:id/decide       "Approve the request" on the task page (decideRecord)
+ *   POST /management/tasks/:id/approve      refused for these tasks: it carries no report
+ *
+ * Rejecting stays as it was: a Cancelled carries its reason, and Done is what the report is for.
+ * A decision made on the request's own page (Approval Center, PR, Expenses, Leave, Agency Requests)
+ * closes the task the way the system does, below.
  *
  * ── Done by the system: never asked (none of them goes through TaskService.update) ──
  *
@@ -116,13 +129,17 @@ export function decidesRequest(task: CompletingTask): boolean {
   return DECIDES_REQUEST.includes(managedIn(task) ?? '');
 }
 
+/** Said when a request's task is approved through a path that carries no report. */
+export const DECIDE_WITH_REPORT = 'This task decides a request: approve it on the task page, with what happened and the result.';
+
 /**
  * Why a person may not set this task to done with this request, or null when they may. `sent` is the
  * request's `completion` - undefined (or null) when it carries none.
  */
 export function completionRefusal(task: CompletingTask, sent: unknown): string | null {
   if (sent !== undefined && sent !== null) return completionProblem(sent);
-  if (decidesRequest(task)) return null;
+  // a request's Done is a decision, and each decision carries its own report (owner, 2026-12-25)
+  if (decidesRequest(task)) return COMPLETION_REQUIRED;
   if (completionOf(task.report) || hasWorkReport(task.report)) return null;
   return COMPLETION_REQUIRED;
 }

@@ -14,6 +14,10 @@ import {
   canApproveLeave, LEAVE_APPROVER_ROLES, leaveDecisionError, mayDecideLeave, NOT_A_LEAVE_APPROVER,
 } from '../../src/leave/leave-approval.rules';
 import { fallbackLeaveDeciders } from '../../src/leave/leave-task-link.rules';
+import { DECIDE_WITH_REPORT } from '../../src/task/task-completion.rules';
+
+/** A completion report: a request's Done carries one (owner, 2026-12-25; src/task/task-completion.rules.ts). */
+const DONE_REPORT = { whatHappened: 'Read the request and its papers', result: 'Decided as the request asked' };
 
 /**
  * Who approves leave - the owner's decisions of 2026-12-01, through every door.
@@ -326,9 +330,9 @@ describe('door 3 - the leave\'s Management task', () => {
     const l = await ask(w, 'max');
     const t = w.prisma.task.rows[0];
     expect(t.assigneeIds).not.toContain('e-max');
-    await expect(w.tasks.update(MAX, t.id, { status: 'done' } as never)).rejects.toThrow(OWN);
-    await expect(w.mgmt.decideRecord(MAX, t.id, 'approve')).rejects.toThrow(OWN);
-    await expect(w.mgmt.approve(MAX, t.id)).rejects.toThrow(OWN);
+    await expect(w.tasks.update(MAX, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow(OWN);
+    await expect(w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT)).rejects.toThrow(OWN);
+    await expect(w.mgmt.approve(MAX, t.id)).rejects.toThrow(DECIDE_WITH_REPORT);
     expect(w.prisma.leaveRequest.rows[0]).toMatchObject({ id: l.id, status: 'pending' });
     untouched(w);
   });
@@ -339,14 +343,14 @@ describe('door 3 - the leave\'s Management task', () => {
     const t = w.prisma.task.rows[0];
     t.assigneeIds = ['e-max', 'e-cole'];
     await expect(w.tasks.update(COLE, t.id, { status: 'cancelled', reason: 'No' } as never)).rejects.toThrow(NOT_A_LEAVE_APPROVER);
-    await expect(w.mgmt.decideRecord(COLE, t.id, 'approve')).rejects.toThrow(NOT_A_LEAVE_APPROVER);
+    await expect(w.mgmt.decideRecord(COLE, t.id, 'approve', undefined, DONE_REPORT)).rejects.toThrow(NOT_A_LEAVE_APPROVER);
     untouched(w);
   });
 
   it('the manager closing it approves the leave; another manager closes a manager\'s', async () => {
     const w = world();
     const l = await ask(w, 'anna');
-    await w.tasks.update(MAX, w.prisma.task.rows[0].id, { status: 'done' } as never);
+    await w.tasks.update(MAX, w.prisma.task.rows[0].id, { status: 'done', completion: DONE_REPORT } as never);
     decided(w, l, 'approved', 'u-max');
     const w2 = world();
     const own = await ask(w2, 'max');
@@ -374,7 +378,7 @@ describe('door 3 - the leave\'s Management task', () => {
     Object.assign(t, { assignedToId: 'e-cole', assigneeIds: ['e-cole'] }); // as the 30 Nov rule left it
     expect((await w.linked.closableBy([t], COLE)).size).toBe(0);
     expect((await w.linked.closableBy([t], MAX)).has(t.id)).toBe(true);
-    await w.mgmt.decideRecord(MAX, t.id, 'approve');
+    await w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT);
     decided(w, l, 'approved', 'u-max');
   });
 });

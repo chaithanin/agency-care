@@ -45,10 +45,13 @@ const rel = (p: string) => relative(WEB, p).replace(/\\/g, '/');
 const ALL = sources(WEB).map((p) => ({ file: rel(p), src: readFileSync(p, 'utf8') }));
 
 describe('the dialog', () => {
-  it('asks What happened and Result, both required', () => {
-    expect(DIALOG).toMatch(/field\('What happened', whatHappened/);
-    expect(DIALOG).toMatch(/field\('Result', result/);
+  it('asks What happened and Result, both required - the fields the task page\'s Approve uses too', () => {
+    expect(DIALOG).toMatch(/field\('whatHappened', 'What happened'/);
+    expect(DIALOG).toMatch(/field\('result', 'Result'/);
     expect(DIALOG).toMatch(/label=\{label\} required/);
+    expect(DIALOG).toContain('export function CompletionFields(');
+    expect(DIALOG).toMatch(/<CompletionFields value=\{\{ whatHappened, result \}\}/);
+    expect(DIALOG).toContain('const ok = completionReady({ whatHappened, result });');
   });
 
   it(`its limits are the server's: at least ${COMPLETION_MIN} characters that are not spaces, at most ${COMPLETION_MAX}`, () => {
@@ -58,7 +61,8 @@ describe('the dialog', () => {
   });
 
   it('Save stays closed until both are long enough, and while it saves', () => {
-    expect(DIALOG).toMatch(/const ok = ready\(whatHappened\) && ready\(result\);/);
+    expect(DIALOG).toContain('export const completionReady = (d: CompletionDraft) => ready(d.whatHappened) && ready(d.result);');
+    expect(DIALOG).toMatch(/const ok = completionReady\(\{ whatHappened, result \}\);/);
     expect(DIALOG).toMatch(/disabled=\{busy \|\| !ok\}/);
   });
 
@@ -79,7 +83,7 @@ describe('the dialog', () => {
     expect(DIALOG).toMatch(/The same report is written on each of the \$\{count\} tasks/);
   });
 
-  it('the tasks whose Done is a request\'s decision are the server\'s list - no report is asked for those', () => {
+  it('the tasks whose Done is a request\'s decision are the server\'s list - theirs asks for the report too, starting blank', () => {
     const listed = /export const DECIDES_REQUEST: readonly string\[\] = \[([^\]]+)\]/.exec(DIALOG)?.[1].match(/'[a-z_]+'/g)?.map((x) => x.slice(1, -1));
     expect(listed).toEqual([...DECIDES_REQUEST]);
   });
@@ -137,15 +141,17 @@ describe('no screen marks a task done without it', () => {
 
   it('the Tasks page: the row\'s Done, its Status menu, the edit form and the bulk bar all ask for the report', () => {
     const src = web('pages', 'TasksPage.tsx');
-    expect(src).toMatch(/onClick=\{\(\) => doneOf\(tk\)\}><CheckCircleOutlineIcon/);
-    expect(src).toMatch(/if \(to === 'done'\) \{ doneOf\(tk\); return; \}/);
-    expect(src).toMatch(/if \(body\.status === 'done' && !decidesRequest\(editTask\.managedIn\)\) \{[\s\S]{0,300}askDone\(editTask, rest/);
+    expect(src).toMatch(/onClick=\{\(\) => askDone\(tk\)\}><CheckCircleOutlineIcon/);
+    expect(src).toMatch(/if \(to === 'done'\) \{ askDone\(tk\); return; \}/);
+    expect(src).toMatch(/if \(body\.status === 'done'\) \{[\s\S]{0,300}askDone\(editTask, rest/);
     expect(src).toMatch(/setCompleteFor\(\{ ids, save: \(c\) => runBulk\('done', ids, undefined, c\) \}\)/);
     expect(src).toMatch(/'\/tasks\/bulk-status', \{ ids: part, status, reason, completion \}/);
     expect(src).toMatch(/count=\{completeFor\?\.ids\.length \?\? 1\}/);
-    // setStatus is handed 'done' only for a request's decision (the request's own rule decides it)
-    expect(src).toContain("const doneOf = (tk: Task) => (decidesRequest(tk.managedIn) ? setStatus(tk.id, 'done') : askDone(tk));");
-    expect(src.match(/setStatus\([^)]*'done'\)/g)).toHaveLength(1);
+    // a request's task too (owner, 2026-12-25): no Done goes out without the dialog, and a request's
+    // starts blank - each decision writes its own report, never the one an earlier stage left
+    expect(src.match(/setStatus\([^)]*'done'\)/g)).toBeNull();
+    expect(src).not.toContain('doneOf');
+    expect(src).toContain('initial: decidesRequest(tk.managedIn) ? null : completionOf(tk.report),');
   });
 
   it('Home\'s overdue list: Done opens the dialog and sends the one report with the ticked tasks', () => {
@@ -166,6 +172,29 @@ describe('no screen marks a task done without it', () => {
     const tasks = web('pages', 'TasksPage.tsx');
     expect(tasks).toMatch(/const setStatus = async \(id: string, status: string\) => \{\s*try \{ await api\.patch\(`\/tasks\/\$\{id\}`, \{ status \}\); load\(\); \}/);
     expect(web('components', 'task', 'TaskActivityActions.tsx')).toMatch(/patch\(\{ status: 'pending' \}, 'Marked as not done\.'\)/);
+  });
+});
+
+describe('the task page\'s "Approve the request" (a request\'s Done) asks for the report too', () => {
+  const page = () => web('pages', 'management', 'TaskDetailPage.tsx');
+
+  it('the Approve dialog has the same two fields, blank each time it opens, and stays shut until they are written', () => {
+    const src = page();
+    expect(src).toContain('<CompletionFields value={decisionReport} onChange={setDecisionReport} disabled={busy} autoFocus />');
+    expect(src).toMatch(/setDecisionReport\(NO_REPORT\); setDeciding\('approve'\)/);
+    expect(src).toContain("(deciding === 'approve' && !completionReady(decisionReport))");
+  });
+
+  it('it sends the report with the decision, and a refusal keeps the dialog open with what was written', () => {
+    const src = page();
+    expect(src).toContain("await act('decide', { action, note: decisionNote, completion }");
+    expect(src).toContain('if (done) setDeciding(null);');
+    expect(src).toMatch(/\{err && <Alert severity="error" sx=\{\{ mb: 2 \}\}>\{err\}<\/Alert>\}\s*\{deciding === 'approve' &&/);
+  });
+
+  it('rejecting keeps its required reason and no report', () => {
+    expect(page()).toContain("(deciding === 'reject' && !decisionNote.trim())");
+    expect(page()).toContain("const completion = action === 'approve'");
   });
 });
 

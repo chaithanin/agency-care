@@ -11,7 +11,7 @@ import { closeTaskData } from '../../src/task-link/task-link.rules';
 import { describeTaskEvent } from '../../src/management/task-conversation.rules';
 import { BulkTaskStatusDto, UpdateTaskDto } from '../../src/task/dto/task.dto';
 import {
-  COMPLETION_MAX, COMPLETION_REQUIRED, DECIDES_REQUEST, completionOf, completionProblem, completionRefusal, decidesRequest, hasWorkReport,
+  COMPLETION_MAX, COMPLETION_REQUIRED, DECIDES_REQUEST, DECIDE_WITH_REPORT, completionOf, completionProblem, completionRefusal, decidesRequest, hasWorkReport,
   readCompletion, withCompletion,
 } from '../../src/task/task-completion.rules';
 
@@ -33,7 +33,9 @@ import {
  *  - the exceptions: a task that already has its report, a Management task whose work report was handed in;
  *  - POST /tasks/bulk-status writes the one report on every task, refuses a bad one once, and without
  *    one lets each task's own rule answer;
- *  - a task closed by deciding its request keeps the report only when it really closed;
+ *  - a task opened for a request asks for it too (owner, 2026-12-25), each decision its own, from the
+ *    Tasks page and from the task page's Approve; the report stays once the decision went through, also
+ *    on a task handed on to the next stage; Management's own Approve, which carries none, is refused;
  *  - the system's own completions are not asked for one, and none goes through the person's path;
  *  - opening a task or commenting on it never changes its status.
  */
@@ -98,7 +100,7 @@ function world(tasks: Row[], linked?: (prisma: Row) => LinkedTaskService) {
   const link = linked?.(prisma);
   const svc = new TaskService(prisma as never, { get: () => undefined } as never, workflow as never,
     audit as never, messaging as never, notif as never, gate as never, undefined, link);
-  return { prisma, svc, audit, workflow, task: (id: string) => prisma.task.rows.find((r: Row) => r.id === id) };
+  return { prisma, svc, audit, workflow, link, task: (id: string) => prisma.task.rows.find((r: Row) => r.id === id) };
 }
 
 const plain = (over: Row = {}): Row => ({
@@ -331,16 +333,18 @@ describe('POST /tasks/bulk-status - Done', () => {
   });
 });
 
-// ── a task closed by deciding its request ──────────────────────────────────────────
+// ── a task opened for a request ──────────────────────────────────────────────────
 
-describe('a task opened for a request: Done is the request\'s decision, made by the request\'s own rule', () => {
+describe('a task opened for a request: Done is the request\'s decision, and it carries its own report (owner, 2026-12-25)', () => {
   const approval = (over: Row = {}) => plain({ id: 'R', tag: 'approval_request', type: 'auto', sourceType: 'approval_request', sourceId: 'ar-1', status: 'pending', ...over });
   /** The request's own service: approving closes the task (closeForRecord), or hands it on, still open. */
+  const decided = jest.fn();
   const decider = (how: 'close' | 'hand_on') => (prisma: Row) => {
     const linked = new LinkedTaskService(prisma as never);
     linked.register('approval_request', {
-      beforeTaskStatus: async (task, next, actor) => {
-        if (how === 'close') return linked.closeForRecord('approval_request', task.sourceId!, next as 'done', { actorId: actor.id, note: 'Approved' });
+      beforeTaskStatus: async (task, next, actor, opts) => {
+        decided(next, opts?.note ?? null);
+        if (how === 'close') return linked.closeForRecord('approval_request', task.sourceId!, next as 'done', { actorId: actor.id, note: opts?.note ?? 'Approved' });
         return prisma.task.update({ where: { id: task.id }, data: { assignedToId: 'e-max', assigneeIds: ['e-max'] } });
       },
       describe: async () => null,
@@ -348,6 +352,10 @@ describe('a task opened for a request: Done is the request\'s decision, made by 
     });
     return linked;
   };
+  /** The same task from Management's side: the task page's Approve (decideRecord) and Management's own Approve. */
+  const mgmtOf = (w: ReturnType<typeof world>) =>
+    new ManagementService(w.prisma as never, { createInAppFor: jest.fn(async () => null) } as never, {} as never, undefined, w.link, w.audit as never);
+  beforeEach(() => decided.mockClear());
 
   it('the kinds are the ones Management\'s quick Done leaves to the request, and all of them are managed elsewhere', () => {
     expect([...DECIDES_REQUEST].sort()).toEqual(['agency_request', 'approval_request', 'expense_claim', 'leave_request', 'purchase_request']);
@@ -355,38 +363,95 @@ describe('a task opened for a request: Done is the request\'s decision, made by 
     const listed = /const DECIDED_ON_THE_RECORD = \[([^\]]+)\]/.exec(quick)?.[1].match(/'[a-z_]+'/g)?.map((x) => x.slice(1, -1)).sort();
     expect(listed).toEqual([...DECIDES_REQUEST].sort());
     expect(decidesRequest(approval() as never)).toBe(true);
-    // a help request is work done, not a decision: its Done still asks for the report
+    // a help request is work done, not a decision: its Done asks for the report as any task's does
     expect(decidesRequest(plain({ tag: 'help_request', helpRequestId: 'h1' }) as never)).toBe(false);
     expect(completionRefusal(plain({ tag: 'help_request', helpRequestId: 'h1' }) as never, undefined)).toBe(COMPLETION_REQUIRED);
   });
 
-  it('decided with no report: the request\'s service decides it and closes the task, as on the request\'s page', async () => {
+  it('NEGATIVE - Done with no report is refused, in plain words, before anything is decided', async () => {
     const w = world([approval()], decider('close'));
-    await w.svc.update(SAM, 'R', { status: 'done' } as never);
-    expect(w.task('R').status).toBe('done');
-    expect(w.task('R').report).toBeNull();
+    await expect(w.svc.update(SAM, 'R', { status: 'done' } as never)).rejects.toThrow(new BadRequestException(COMPLETION_REQUIRED));
+    expect(decided).not.toHaveBeenCalled();
+    expect(w.task('R')).toMatchObject({ status: 'pending', report: null });
+    expect(w.prisma.task.update).not.toHaveBeenCalled();
   });
 
-  it('NEGATIVE - a report sent with it is still judged: a short one is refused before anything is decided', async () => {
+  it('NEGATIVE - a short report is refused the same way, before anything is decided', async () => {
     const w = world([approval()], decider('close'));
     await expect(w.svc.update(SAM, 'R', { status: 'done', completion: { whatHappened: 'ok', result: 'Approved the request' } } as never))
       .rejects.toThrow('Write at least 5 characters under "What happened".');
+    expect(decided).not.toHaveBeenCalled();
     expect(w.task('R').status).toBe('pending');
     expect(w.prisma.taskComment.create).not.toHaveBeenCalled();
   });
 
-  it('decided and closed: the task keeps the report', async () => {
-    const w = world([approval()], decider('close'));
-    await w.svc.update(SAM, 'R', { status: 'done', completion: REPORT } as never);
-    expect(w.task('R').status).toBe('done');
-    expect(w.task('R').report.completion).toMatchObject(REPORT);
+  it('NEGATIVE - a report an earlier decision left does not count: every decision writes its own', async () => {
+    const earlier = { completion: { ...REPORT, at: '2026-12-24T03:00:00.000Z', byUserId: 'u-max', byName: 'Max' } };
+    expect(completionRefusal(approval({ report: earlier }) as never, undefined)).toBe(COMPLETION_REQUIRED);
+    const w = world([approval({ report: earlier })], decider('close'));
+    await expect(w.svc.update(SAM, 'R', { status: 'done' } as never)).rejects.toThrow(COMPLETION_REQUIRED);
+    expect(decided).not.toHaveBeenCalled();
+    // CONTROL - a task that is not a request's keeps the old rule: its report from before still counts
+    expect(completionRefusal(plain({ status: 'pending', report: earlier }) as never, undefined)).toBeNull();
   });
 
-  it('one stage approved and the task handed on, still open: the report is not left on it for the next people', async () => {
+  it('decided and closed: the task keeps the report, with who wrote it', async () => {
+    const w = world([approval()], decider('close'));
+    await w.svc.update(SAM, 'R', { status: 'done', completion: REPORT } as never);
+    expect(decided).toHaveBeenCalledWith('done', null);
+    expect(w.task('R').status).toBe('done');
+    expect(w.task('R').report.completion).toMatchObject({ ...REPORT, byUserId: 'u-sam' });
+  });
+
+  it('one stage approved and the task handed on, still open: that stage\'s report stays on it', async () => {
     const w = world([approval()], decider('hand_on'));
     await w.svc.update(SAM, 'R', { status: 'done', completion: REPORT } as never);
+    expect(w.task('R')).toMatchObject({ status: 'pending', assignedToId: 'e-max' });
+    expect(w.task('R').report.completion).toMatchObject({ ...REPORT, byUserId: 'u-sam' });
+  });
+
+  it('the task page\'s "Approve the request" asks for it too: refused with none or a short one, nothing decided', async () => {
+    const w = world([approval()], decider('close'));
+    const mgmt = mgmtOf(w);
+    await expect(mgmt.decideRecord(MAX, 'R', 'approve')).rejects.toThrow(new BadRequestException(COMPLETION_REQUIRED));
+    await expect(mgmt.decideRecord(MAX, 'R', 'approve', 'Fine by me', { whatHappened: 'Read it', result: 'ok' }))
+      .rejects.toThrow('Write at least 5 characters under "Result".');
+    expect(decided).not.toHaveBeenCalled();
+    expect(w.task('R')).toMatchObject({ status: 'pending', report: null });
+    expect(w.prisma.task.update).not.toHaveBeenCalled();
+  });
+
+  it('approved from the task page with the report: decided, closed, the report kept and in the History', async () => {
+    const w = world([approval({ report: { photos: [{ url: '/a.jpg' }] } })], decider('close'));
+    const out = await mgmtOf(w).decideRecord(MAX, 'R', 'approve', 'Fine by me', REPORT) as Row;
+    expect(decided).toHaveBeenCalledWith('done', 'Fine by me');
+    expect(w.task('R').status).toBe('done');
+    expect(w.task('R').report).toEqual({ photos: [{ url: '/a.jpg' }], completion: expect.objectContaining({ ...REPORT, byUserId: 'u-max', byName: 'Max Manager' }) });
+    expect(out.report.completion).toMatchObject(REPORT);
+    expect(w.audit.log).toHaveBeenCalledWith('u-max', 'update', 'task', 'R', expect.objectContaining({
+      changes: ['completion'], before: { completion: null }, after: expect.objectContaining({ completion: REPORT.result }),
+    }));
+  });
+
+  it('approved from the task page on a stage that hands the task on: the stage\'s report stays on the open task', async () => {
+    const w = world([approval()], decider('hand_on'));
+    await mgmtOf(w).decideRecord(MAX, 'R', 'approve', undefined, REPORT);
     expect(w.task('R').status).toBe('pending');
-    expect(w.task('R').report).toBeNull();
+    expect(w.task('R').report.completion).toMatchObject({ ...REPORT, byUserId: 'u-max' });
+  });
+
+  it('CONTROL - rejecting from the task page carries its reason, not a report', async () => {
+    const w = world([approval()], decider('close'));
+    await mgmtOf(w).decideRecord(MAX, 'R', 'reject', 'Over budget');
+    expect(decided).toHaveBeenCalledWith('cancelled', 'Over budget');
+    expect(w.task('R')).toMatchObject({ status: 'cancelled', report: null });
+  });
+
+  it('NEGATIVE - Management\'s own Approve carries no report, so it is refused on a request\'s task, nothing decided', async () => {
+    const w = world([approval()], decider('close'));
+    await expect(mgmtOf(w).approve(MAX, 'R')).rejects.toThrow(new BadRequestException(DECIDE_WITH_REPORT));
+    expect(decided).not.toHaveBeenCalled();
+    expect(w.task('R').status).toBe('pending');
   });
 });
 

@@ -22,6 +22,7 @@ import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
 import { ONBOARDING_TASK_TAG } from '../agency-onboarding/onboarding-work.rules';
 import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } from '../task/task-overdue.rules';
 import { allowedStatuses, canChangeTask, managedIn, mayOpenTask } from '../task/task-edit.rules';
+import { DECIDE_WITH_REPORT, completionOf, completionRefusal, decidesRequest, readCompletion, stampCompletion, withCompletion } from '../task/task-completion.rules';
 import { TEAM_REQUEST_WHERE, isTeamRequestTask } from '../task/agency-team-request.rules';
 import { NOT_PRIVATE, maySeeTask, maySetVisibility, cannotBePrivate, privateOwnerFor, seenBy, taskViewer, visibilityOf } from '../task/task-private.rules';
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
@@ -941,6 +942,9 @@ export class ManagementService {
     // A task opened for an approval request is approved by that request's APPROVER (who need not be
     // Management), and by nobody else - not even Management (owner, 2026-11-30).
     const t = await this.load(user, id);
+    // a request's Done carries its completion report (owner, 2026-12-25), and this call carries none:
+    // the task page decides it through decideRecord below, with the report
+    if (decidesRequest(t)) throw new BadRequestException(DECIDE_WITH_REPORT);
     const handled = await this.viaRecord(t, 'done', user);
     if (handled) return handled;
     if (!this.isManager(user)) throw new ForbiddenException('Only Management can approve');
@@ -960,14 +964,34 @@ export class ManagementService {
    * Decide the record a task was opened for, from the task page (owner, 2026-11-30). Approve closes
    * the task as done, reject cancels it - both through the record's own service and its own rule
    * (for an approval request: its approver only), which is where the 403 for anybody else comes from.
+   *
+   * Approve is the task's Done, so it carries the completion report - what happened and the result
+   * (owner, 2026-12-25: "Require it too"; task/task-completion.rules.ts). It is judged before anything
+   * is decided, and kept on the task once the decision went through - also when an agency request
+   * moved on to its next stage and the task stays open. Reject carries its reason, as before.
    */
-  async decideRecord(user: RequestUser, id: string, action: string, note?: string) {
+  async decideRecord(user: RequestUser, id: string, action: string, note?: string, sent?: unknown) {
     if (action !== 'approve' && action !== 'reject') throw new BadRequestException('action must be approve or reject');
     const t = await this.load(user, id);
     if (!t.sourceType || !t.sourceId) throw new BadRequestException('This task was not opened for a request');
-    const handled = await this.viaRecord(t, action === 'approve' ? 'done' : 'cancelled', user, note?.trim() || undefined);
+    const approve = action === 'approve';
+    if (approve) {
+      const why = completionRefusal(t, sent);
+      if (why) throw new BadRequestException(why);
+    }
+    const written = approve && sent != null ? readCompletion(sent) : null;
+    const handled = await this.viaRecord(t, approve ? 'done' : 'cancelled', user, note?.trim() || undefined);
     if (!handled) throw new BadRequestException('Nothing to decide on this task');
-    return handled;
+    if (!written) return handled;
+    const completion = stampCompletion(written, user);
+    const report = withCompletion(t.report, completion) as Prisma.InputJsonValue;
+    await this.prisma.task.update({ where: { id }, data: { report } });
+    // the History line says the report was written, with its result (task-conversation.rules.ts)
+    this.audited(user, 'update', t, {
+      changes: ['completion'], before: { completion: completionOf(t.report)?.result ?? null },
+      after: { title: t.title ?? null, completion: completion.result },
+    });
+    return { ...handled, report };
   }
 
   /**

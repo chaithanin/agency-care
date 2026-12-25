@@ -36,6 +36,8 @@ export interface CompletionReport extends CompletionDraft { at?: string; byUserI
 /** Characters that are not spaces. */
 const solid = (s: string) => s.replace(/\s/g, '').length;
 const ready = (s: string) => solid(s) >= COMPLETION_MIN && s.trim().length <= COMPLETION_MAX;
+/** Both parts written well enough for the server to keep them. */
+export const completionReady = (d: CompletionDraft) => ready(d.whatHappened) && ready(d.result);
 
 /** The completion report a task carries (its `report.completion`), or null. */
 export function completionOf(report: unknown): CompletionReport | null {
@@ -52,8 +54,9 @@ export function completionOf(report: unknown): CompletionReport | null {
 
 /**
  * The tasks whose Done is the DECISION of the request they were opened for (approval, PR, expense claim,
- * leave, agency request): the request's own rule decides it - only its approver - and closes the task,
- * so no completion report is asked. The server's list: api/src/task/task-completion.rules.ts
+ * leave, agency request): the request's own rule decides it - only its approver. That Done asks for the
+ * report too (owner, 2026-12-25), and it starts blank: each decision writes its own, never the one an
+ * earlier stage of an agency request left. The server's list: api/src/task/task-completion.rules.ts
  * DECIDES_REQUEST (kept in step by api/test/web/task-completion-report-web.spec.ts).
  */
 export const DECIDES_REQUEST: readonly string[] = ['approval_request', 'purchase_request', 'expense_claim', 'leave_request', 'agency_request'];
@@ -100,7 +103,7 @@ export default function CompleteTaskDialog({
     setFiles([]); setErr(''); setBusy(false);
   }, [open, initial?.whatHappened, initial?.result]);
 
-  const ok = ready(whatHappened) && ready(result);
+  const ok = completionReady({ whatHappened, result });
   const pick = (list: FileList | null) => {
     const chosen = Array.from(list ?? []);
     const big = chosen.filter((f) => f.size > MAX_FILE_MB * 1024 * 1024);
@@ -133,20 +136,6 @@ export default function CompleteTaskDialog({
     onClose();
   };
 
-  const field = (label: string, value: string, set: (v: string) => void, hint: string, autoFocus = false) => {
-    const short = value.length > 0 && solid(value) < COMPLETION_MIN;
-    const long = value.trim().length > COMPLETION_MAX;
-    return (
-      <TextField
-        label={label} required fullWidth multiline minRows={3} autoFocus={autoFocus} value={value}
-        onChange={(e) => set(e.target.value)} disabled={busy} error={short || long}
-        placeholder={hint}
-        helperText={long ? `At most ${COMPLETION_MAX} characters` : short ? `At least ${COMPLETION_MIN} characters` : `${value.trim().length} / ${COMPLETION_MAX}`}
-        inputProps={{ maxLength: COMPLETION_MAX + 200 }}
-      />
-    );
-  };
-
   return (
     <Dialog open={open} onClose={() => !busy && onClose()} maxWidth="sm" fullWidth onClick={(e) => e.stopPropagation()}>
       <DialogTitle sx={{ fontWeight: 800 }}>
@@ -161,8 +150,8 @@ export default function CompleteTaskDialog({
               ? `Write what happened and the result. The same report is written on each of the ${count} tasks, and Management sees it on every one.`
               : 'Write what happened and the result. Management sees this report on the task.'}
           </Typography>
-          {field('What happened', whatHappened, setWhatHappened, 'e.g. Called the customer and went through the payment plan', true)}
-          {field('Result', result, setResult, 'e.g. The customer will visit the show unit on Saturday')}
+          <CompletionFields value={{ whatHappened, result }} disabled={busy} autoFocus
+            onChange={(v) => { setWhatHappened(v.whatHappened); setResult(v.result); }} />
           {many ? (
             <Typography variant="caption" color="text.secondary">Files are added on each task's own page.</Typography>
           ) : (
@@ -191,6 +180,35 @@ export default function CompleteTaskDialog({
         </Button>
       </DialogActions>
     </Dialog>
+  );
+}
+
+/**
+ * The report's two fields, with their limits - this dialog's, and the task page's "Approve the request"
+ * (a request's Done, which asks the report too).
+ */
+export function CompletionFields({ value, onChange, disabled, autoFocus = false }: {
+  value: CompletionDraft; onChange: (v: CompletionDraft) => void; disabled?: boolean; autoFocus?: boolean;
+}) {
+  const field = (key: keyof CompletionDraft, label: string, hint: string, focus = false) => {
+    const text = value[key];
+    const short = text.length > 0 && solid(text) < COMPLETION_MIN;
+    const long = text.trim().length > COMPLETION_MAX;
+    return (
+      <TextField
+        label={label} required fullWidth multiline minRows={3} autoFocus={focus} value={text}
+        onChange={(e) => onChange({ ...value, [key]: e.target.value })} disabled={disabled} error={short || long}
+        placeholder={hint}
+        helperText={long ? `At most ${COMPLETION_MAX} characters` : short ? `At least ${COMPLETION_MIN} characters` : `${text.trim().length} / ${COMPLETION_MAX}`}
+        inputProps={{ maxLength: COMPLETION_MAX + 200 }}
+      />
+    );
+  };
+  return (
+    <>
+      {field('whatHappened', 'What happened', 'e.g. Called the customer and went through the payment plan', autoFocus)}
+      {field('result', 'Result', 'e.g. The customer will visit the show unit on Saturday')}
+    </>
   );
 }
 

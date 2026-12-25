@@ -14,6 +14,9 @@ import {
 import { APPROVAL_TASK_SOURCE, APPROVAL_TASK_TAG } from '../../src/approvals/approval-task-link.rules';
 import { allowedStatuses, fieldRefusal, managedIn, statusChangeRefusal } from '../../src/task/task-edit.rules';
 
+/** A completion report: a request's Done carries one (owner, 2026-12-25; src/task/task-completion.rules.ts). */
+const DONE_REPORT = { whatHappened: 'Read the request and its papers', result: 'Decided as the request asked' };
+
 /**
  * A purchase request (PR Tracking) opens a linked Management task that follows the PR's step
  * (owner, 2026-11-30).
@@ -305,7 +308,7 @@ describe('an approver decides from the task', () => {
     const spy = jest.spyOn(w.prs, 'changeStatus');
     w.outbox.emit.mockClear(); w.audit.log.mockClear(); w.prisma.task.update.mockClear(); w.prisma.purchaseRequest.update.mockClear();
 
-    const out = await w.mgmt.decideRecord(BOSS, t.id, 'approve') as Row;
+    const out = await w.mgmt.decideRecord(BOSS, t.id, 'approve', undefined, DONE_REPORT) as Row;
 
     expect(spy).toHaveBeenCalledWith(pr.id, 'u-boss', 'manager', 'approved', undefined, BOSS);
     expect(prRow(w)).toMatchObject({ status: 'approved', approvedAt: expect.any(Date) });
@@ -313,9 +316,11 @@ describe('an approver decides from the task', () => {
     expect(events(w)).toEqual(['pr_approved']);
     expect(w.audit.log).toHaveBeenCalledWith('u-boss', 'approve', 'purchase_request', pr.id, expect.objectContaining({ after: expect.objectContaining({ status: 'approved' }) }));
     expect(out).toMatchObject({ id: t.id, status: 'done', doneAt: expect.any(Date) });
-    // no loop: the PR once, the task once
+    // no loop: the PR once
     expect(w.prisma.purchaseRequest.update).toHaveBeenCalledTimes(1);
-    expect(w.prisma.task.update).toHaveBeenCalledTimes(1);
+    // the task once for the decision, then once for its completion report - nothing else in that write
+    expect(w.prisma.task.update).toHaveBeenCalledTimes(2);
+    expect(w.prisma.task.update.mock.calls[1][0].data).toEqual({ report: expect.objectContaining({ completion: expect.objectContaining(DONE_REPORT) }) });
     expect(comments(w).pop()).toBe(`Boss approved PR ${pr.prNumber}. This task is completed.`);
   });
 
@@ -331,7 +336,7 @@ describe('an approver decides from the task', () => {
   it('a manager who is not the named approver may decide too - exactly as on the PR page', async () => {
     const w = world();
     await waiting(w);
-    await w.mgmt.approve(MAX, taskRow(w).id);
+    await w.mgmt.decideRecord(MAX, taskRow(w).id, 'approve', undefined, DONE_REPORT);
     expect(prRow(w).status).toBe('approved');
     expect(taskRow(w).status).toBe('done');
   });
@@ -364,22 +369,22 @@ describe('nobody else decides from the task - and nothing is written when they t
   it('the REQUESTER marking the task done does not approve their own PR', async () => {
     const w = await opened();
     // the shared rule's words since 2026-12-01 (common/approver-rank.ts)
-    await expect(w.tasks.update(ANNA, taskRow(w).id, { status: 'done' } as never)).rejects.toThrow('You cannot approve your own request');
-    await expect(w.mgmt.decideRecord(ANNA, taskRow(w).id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.tasks.update(ANNA, taskRow(w).id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow('You cannot approve your own request');
+    await expect(w.mgmt.decideRecord(ANNA, taskRow(w).id, 'approve', undefined, DONE_REPORT)).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });
 
   it('a MANAGER who raised the PR cannot approve it from its task either', async () => {
     const w = await opened('u-max');
-    await expect(w.mgmt.decideRecord(MAX, taskRow(w).id, 'approve')).rejects.toThrow('You cannot approve your own request');
-    await expect(w.tasks.update(MAX, taskRow(w).id, { status: 'done' } as never)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.mgmt.decideRecord(MAX, taskRow(w).id, 'approve', undefined, DONE_REPORT)).rejects.toThrow('You cannot approve your own request');
+    await expect(w.tasks.update(MAX, taskRow(w).id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });
 
   it('a salesperson not on it is refused', async () => {
     const w = await opened();
-    await expect(w.tasks.update(CAT, taskRow(w).id, { status: 'done' } as never)).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(w.mgmt.decideRecord(CAT, taskRow(w).id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.tasks.update(CAT, taskRow(w).id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.mgmt.decideRecord(CAT, taskRow(w).id, 'approve', undefined, DONE_REPORT)).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });
 
@@ -392,7 +397,7 @@ describe('nobody else decides from the task - and nothing is written when they t
   it('a draft cannot be decided from its task; starting it is fine', async () => {
     const w = world();
     await raise(w);
-    await expect(w.mgmt.decideRecord(BOSS, taskRow(w).id, 'approve')).rejects.toThrow('has not been submitted yet');
+    await expect(w.mgmt.decideRecord(BOSS, taskRow(w).id, 'approve', undefined, DONE_REPORT)).rejects.toThrow('has not been submitted yet');
     expect(prRow(w).status).toBe('draft');
     await w.tasks.update(ANNA, taskRow(w).id, { status: 'in_progress' } as never);
     expect(taskRow(w).status).toBe('in_progress');
@@ -526,7 +531,7 @@ describe('other tasks are untouched', () => {
   it('IVY (admin, no staff record) deciding works through the same service', async () => {
     const w = world();
     await waiting(w);
-    await w.mgmt.decideRecord(IVY, taskRow(w).id, 'approve');
+    await w.mgmt.decideRecord(IVY, taskRow(w).id, 'approve', undefined, DONE_REPORT);
     expect(prRow(w).status).toBe('approved');
   });
 });

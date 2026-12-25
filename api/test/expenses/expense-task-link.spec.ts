@@ -14,6 +14,10 @@ import {
 } from '../../src/expenses/expense-task-link.rules';
 import { APPROVAL_TASK_SOURCE, APPROVAL_TASK_TAG } from '../../src/approvals/approval-task-link.rules';
 import { allowedStatuses, fieldRefusal, managedIn, statusChangeRefusal } from '../../src/task/task-edit.rules';
+import { DECIDE_WITH_REPORT } from '../../src/task/task-completion.rules';
+
+/** A completion report: a request's Done carries one (owner, 2026-12-25; src/task/task-completion.rules.ts). */
+const DONE_REPORT = { whatHappened: 'Read the request and its papers', result: 'Decided as the request asked' };
 
 /**
  * An expense claim opens a linked Management task, and the two decide together (owner, 2026-11-30).
@@ -296,7 +300,7 @@ describe('deciding from the task goes through ExpensesService.decide', () => {
     w.outbox.emit.mockClear();
     w.prisma.expenseReport.update.mockClear();
 
-    const out = await w.mgmt.decideRecord(MIA, t.id, 'approve') as Row;
+    const out = await w.mgmt.decideRecord(MIA, t.id, 'approve', undefined, DONE_REPORT) as Row;
 
     expect(decide).toHaveBeenCalledTimes(1);
     expect(decide).toHaveBeenCalledWith({ userId: 'u-mia', role: 'manager', employeeId: null, activeRole: 'manager', additionalRoles: [] }, e.id, 'approve', undefined);
@@ -307,7 +311,9 @@ describe('deciding from the task goes through ExpensesService.decide', () => {
     expect(w.audit.log).toHaveBeenCalledWith('u-mia', 'approve', 'expense', e.id, expect.any(Object));
     expect(out).toMatchObject({ id: t.id, status: 'done', doneAt: expect.any(Date) });
     expect(w.prisma.expenseReport.update).toHaveBeenCalledTimes(1);
-    expect(w.prisma.task.update).toHaveBeenCalledTimes(1);
+    // the task once for the decision, then once for its completion report - nothing else in that write
+    expect(w.prisma.task.update).toHaveBeenCalledTimes(2);
+    expect(w.prisma.task.update.mock.calls[1][0].data).toEqual({ report: expect.objectContaining({ completion: expect.objectContaining(DONE_REPORT) }) });
     expect(w.prisma.taskComment.rows.map((c: Row) => c.body)).toEqual(['Mia approved the expense claim. This task is completed.']);
   });
 
@@ -335,7 +341,7 @@ describe('deciding from the task goes through ExpensesService.decide', () => {
   it('an admin may step in for the named approver from the task, as on the page', async () => {
     const w = world();
     await file(w);
-    await w.tasks.update(ADA, w.prisma.task.rows[0].id, { status: 'done' } as never);
+    await w.tasks.update(ADA, w.prisma.task.rows[0].id, { status: 'done', completion: DONE_REPORT } as never);
     expect(w.prisma.expenseReport.rows[0]).toMatchObject({ status: 'approved', approvedById: 'u-ada' });
     expect(w.prisma.task.rows[0].status).toBe('done');
   });
@@ -373,17 +379,18 @@ describe('nobody else decides from the task', () => {
 
   it('the CLAIMANT marking the task done does not approve their own claim - every door refuses', async () => {
     const { w, t } = await opened();
-    await expect(w.tasks.update(SAM, t.id, { status: 'done' } as never)).rejects.toThrow('Only a manager can approve or reject an expense');
-    await expect(w.mgmt.decideRecord(SAM, t.id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(w.mgmt.approve(SAM, t.id)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.tasks.update(SAM, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow('Only a manager can approve or reject an expense');
+    await expect(w.mgmt.decideRecord(SAM, t.id, 'approve', undefined, DONE_REPORT)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.mgmt.approve(SAM, t.id)).rejects.toThrow(DECIDE_WITH_REPORT);
     untouched(w);
   });
 
   it('a manager who is not the named approver cannot either - Management\'s own Approve is refused on this task', async () => {
     const { w, t } = await opened();
-    await expect(w.mgmt.approve(MAX, t.id)).rejects.toThrow('This expense is assigned to another approver');
+    await expect(w.mgmt.approve(MAX, t.id)).rejects.toThrow(DECIDE_WITH_REPORT);
+    await expect(w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT)).rejects.toThrow('This expense is assigned to another approver');
     await expect(w.mgmt.reject(MAX, t.id, 'No')).rejects.toThrow('This expense is assigned to another approver');
-    await expect(w.tasks.update(MAX, t.id, { status: 'done' } as never)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.tasks.update(MAX, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });
 
@@ -469,8 +476,8 @@ describe('the claim changes while it waits', () => {
     expect(w.prisma.task.rows[0]).toMatchObject({ id, assignedToId: 'e-max', assigneeIds: ['e-max'], title: 'Expense: ฿1,400 fuel - Sam' });
     expect(w.prisma.taskComment.rows.map((c: Row) => c.body)).toEqual(['Sam changed the approver to Max.']);
     // and the old approver no longer decides it, from the task or anywhere
-    await expect(w.tasks.update(MIA, id, { status: 'done' } as never)).rejects.toThrow('assigned to another approver');
-    await w.tasks.update(MAX, id, { status: 'done' } as never);
+    await expect(w.tasks.update(MIA, id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow('assigned to another approver');
+    await w.tasks.update(MAX, id, { status: 'done', completion: DONE_REPORT } as never);
     expect(w.prisma.expenseReport.rows[0]).toMatchObject({ status: 'approved', approvedById: 'u-max' });
   });
 

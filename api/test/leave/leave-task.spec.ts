@@ -14,6 +14,10 @@ import {
   taskStatusForLeave, taskTitleFor,
 } from '../../src/leave/leave-task-link.rules';
 import { allowedStatuses, fieldRefusal, managedIn, statusChangeRefusal } from '../../src/task/task-edit.rules';
+import { DECIDE_WITH_REPORT } from '../../src/task/task-completion.rules';
+
+/** A completion report: a request's Done carries one (owner, 2026-12-25; src/task/task-completion.rules.ts). */
+const DONE_REPORT = { whatHappened: 'Read the request and its papers', result: 'Decided as the request asked' };
 
 /**
  * A leave request opens a linked Management task, and the two decide together (owner, 2026-11-30).
@@ -288,12 +292,14 @@ describe('a leave approver decides from the task, through the Leave service', ()
     const l = await ask(w);
     const t = w.prisma.task.rows[0];
     w.audit.log.mockClear();
-    const out = await w.mgmt.decideRecord(BOSS, t.id, 'approve') as Row;
+    const out = await w.mgmt.decideRecord(BOSS, t.id, 'approve', undefined, DONE_REPORT) as Row;
     expect(w.approve).toHaveBeenCalledWith(l.id, BOSS);
     expect(w.prisma.leaveRequest.rows[0]).toMatchObject({ status: 'approved', approvedById: 'u-boss', approvedAt: expect.any(Date) });
     expect(out).toMatchObject({ id: t.id, status: 'done', doneAt: expect.any(Date) });
     expect(w.prisma.leaveRequest.update).toHaveBeenCalledTimes(1);
-    expect(w.prisma.task.update).toHaveBeenCalledTimes(1);
+    // the task once for the decision, then once for its completion report - nothing else in that write
+    expect(w.prisma.task.update).toHaveBeenCalledTimes(2);
+    expect(w.prisma.task.update.mock.calls[1][0].data).toEqual({ report: expect.objectContaining({ completion: expect.objectContaining(DONE_REPORT) }) });
     expect(w.audit.log).toHaveBeenCalledWith('u-boss', 'approve', 'leave_request', l.id, { name: 'Anna' });
     expect(w.prisma.taskComment.rows.map((c: Row) => c.body)).toEqual(['Boss approved the leave request. This task is completed.']);
     nothingSent(w);
@@ -314,18 +320,18 @@ describe('a leave approver decides from the task, through the Leave service', ()
     await ask(w);
     await ask(w, 'anna', { startDate: '2026-12-10', endDate: '2026-12-10', days: 1 });
     const [a, b] = w.prisma.task.rows;
-    await w.tasks.update(BOSS, a.id, { status: 'done' } as never);
+    await w.tasks.update(BOSS, a.id, { status: 'done', completion: DONE_REPORT } as never);
     await w.tasks.update(BOSS, b.id, { status: 'cancelled', reason: 'Too short notice' } as never);
     expect(w.prisma.leaveRequest.rows.map((r: Row) => r.status)).toEqual(['approved', 'rejected']);
     expect(w.prisma.leaveRequest.rows[1].rejectedReason).toBe('Too short notice');
     expect(w.prisma.task.rows.map((t: Row) => t.status)).toEqual(['done', 'cancelled']);
   });
 
-  it('another manager - not only the one holding the task - may decide it too, with Management\'s own Approve', async () => {
+  it('another manager - not only the one holding the task - may decide it too, on the task page', async () => {
     const w = world();
     await ask(w);
     const t = w.prisma.task.rows[0];
-    await w.mgmt.approve(MAX, t.id);
+    await w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT);
     expect(w.approve).toHaveBeenCalledWith(t.sourceId, MAX);
     expect(w.prisma.task.rows[0].status).toBe('done');
     nothingSent(w);
@@ -356,8 +362,8 @@ describe('nobody else decides from the task', () => {
     const w = world();
     await ask(w);
     const t = w.prisma.task.rows[0];
-    await expect(w.tasks.update(ANNA, t.id, { status: 'done' } as never)).rejects.toThrow(NOT_A_LEAVE_APPROVER);
-    await expect(w.mgmt.decideRecord(ANNA, t.id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.tasks.update(ANNA, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow(NOT_A_LEAVE_APPROVER);
+    await expect(w.mgmt.decideRecord(ANNA, t.id, 'approve', undefined, DONE_REPORT)).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });
 
@@ -366,8 +372,8 @@ describe('nobody else decides from the task', () => {
     await ask(w, 'cara');
     const t = w.prisma.task.rows[0];
     expect(t).toMatchObject({ assignedToId: 'e-boss', createdById: 'u-cara' });
-    await expect(w.tasks.update(CARA, t.id, { status: 'done' } as never)).rejects.toThrow('You cannot approve your own request - someone more senior has to');
-    await expect(w.mgmt.decideRecord(CARA, t.id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.tasks.update(CARA, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow('You cannot approve your own request - someone more senior has to');
+    await expect(w.mgmt.decideRecord(CARA, t.id, 'approve', undefined, DONE_REPORT)).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });
 
