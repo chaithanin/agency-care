@@ -1,6 +1,6 @@
 import { splitTags } from '../components/agency/AgencyTagsEditor';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams} from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useSearchParams} from 'react-router-dom';
 import { usePageState } from '../hooks/usePageState';
 import { useOnChange } from '../hooks/useOnChange';
 import {
@@ -76,7 +76,7 @@ import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { ASSIGNEE_POSITIONS, assigneeChoices, managesAssignments, mayAssignAgencies } from '../auth/assignmentAccess';
 import { useRealtime } from '../realtime/realtime';
 import { businessToday } from '../utils/today';
-import { withUpcoming } from '../utils/timelineEvents';
+import { eventHref, planUpdateOf, withUpcoming } from '../utils/timelineEvents';
 import {
   LAST_ACTIVITY_FILTERS, LAST_KIND_COLOR, LAST_KIND_LABEL, matchesLastActivity, noteByline, sinceLabel,
   type LastActivity, type LatestNote,
@@ -414,6 +414,9 @@ function TimelineDotIcon({ icon }: { icon?: string }) {
 
 function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agencyId: string; agencyName: string; onClose: () => void; onEdit: () => void }) {
   const { t } = useT();
+  // the Update button is on the viewer's own plans, and an open plan is overdue once its day has passed
+  const { user } = useAuth();
+  const today = businessToday();
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -565,8 +568,27 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
         {!loading && !err && events.length === 0 && (
           <EmptyState icon={<HistoryIcon />} title={t('ag.noHistory')} message="Visits, calls and changes for this agency are recorded here automatically." />
         )}
-        {events.map((ev, i) => (
-          <Box key={i} sx={{ display: 'flex', gap: 2, mb: 2 }}>
+        {events.map((ev, i) => {
+          /**
+           * Press an activity to open it (owner, 2026-12-25): the rows here were text only, while the
+           * agency's full History (components/AgencyTimeline.tsx) already opened the same entries. Same
+           * rule, `eventHref`: a plan opens its own page, an office visit, a customer's note or photo, a
+           * promotion theirs; an entry with nowhere to go stays as it was. Back returns to this History
+           * (`agencies.historyOf`).
+           *
+           * Update (owner, 2026-12-26: "easy for seller so they can update their activities from
+           * here"): the seller's own open plans, and their done ones with nothing written, carry an
+           * Update button that opens the plan at the step it needs (`planUpdateOf`, `?update=1`).
+           * The link's box covers the whole row and the button sits above it, so neither is inside
+           * the other.
+           */
+          const href = eventHref(ev);
+          const update = planUpdateOf(ev, user?.employee?.id, today);
+          return (
+          <Box key={i} sx={{
+            position: 'relative', display: 'flex', gap: 2, mb: 1, pt: 1, px: 1, mx: -1, borderRadius: 2,
+            ...(href ? { '&:hover': { bgcolor: 'action.hover' } } : {}),
+          }}>
             {/* Dot + connector */}
             <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
               <TimelineDotIcon icon={ev.icon} />
@@ -575,15 +597,41 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
               )}
             </Box>
             {/* Content */}
-            <Box sx={{ flex: 1, pb: 1 }}>
+            <Box sx={{ flex: 1, pb: 1, minWidth: 0 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                <Typography variant="body2" fontWeight={700}>{ev.description}</Typography>
+                {href ? (
+                  <Typography component={RouterLink} to={href} aria-label={`Open: ${ev.description}`} variant="body2" fontWeight={700}
+                    sx={{
+                      color: 'inherit', textDecoration: 'none',
+                      // the whole row opens it: the link's box is stretched over the row
+                      '&::after': { content: '""', position: 'absolute', inset: 0, borderRadius: 2 },
+                      '&:focus-visible': { outline: 'none' },
+                      '&:focus-visible::after': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
+                    }}>
+                    {ev.description}
+                  </Typography>
+                ) : (
+                  <Typography variant="body2" fontWeight={700}>{ev.description}</Typography>
+                )}
                 <Typography variant="caption" color="text.disabled" sx={{ whiteSpace: 'nowrap', ml: 1 }}>
                   {formatDateTime(ev.date)}
                 </Typography>
               </Stack>
               {ev.actor && (
                 <Typography variant="caption" color="text.secondary">{t('ag.by')} {ev.actor}</Typography>
+              )}
+              {update && (
+                <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 0.75 }}>
+                  {/* above the row's link, so pressing it opens the step and not just the page */}
+                  <Button component={RouterLink} to={update.href} size="small" variant="contained"
+                    color={update.overdue ? 'warning' : 'primary'} startIcon={<EditNoteIcon />}
+                    aria-label={`${update.label}: ${ev.description}`} sx={{ position: 'relative', zIndex: 1 }}>
+                    {update.label}
+                  </Button>
+                  {update.overdue && update.label === 'Update' && (
+                    <Typography variant="caption" color="warning.main" fontWeight={700}>Overdue</Typography>
+                  )}
+                </Stack>
               )}
               {ev.type === 'visit' && ev.metadata && (
                 <Stack direction="row" spacing={0.5} mt={0.5} flexWrap="wrap" useFlexGap>
@@ -611,8 +659,13 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
               )}
               {i < events.length - 1 && <Divider sx={{ mt: 1.5 }} />}
             </Box>
+            {/* the arrow says the row opens; a row that does not keeps its room, so the dates line up */}
+            {href
+              ? <ChevronRightIcon fontSize="small" color="action" sx={{ alignSelf: 'center', flexShrink: 0 }} />
+              : <Box sx={{ width: 20, flexShrink: 0 }} />}
           </Box>
-        ))}
+          );
+        })}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{t('common.close')}</Button>
@@ -727,8 +780,10 @@ export default function AgenciesPage() {
 
   // tier/stage dialog
 
-  // timeline dialog
-  const [timelineFor, setTimelineFor] = useState<Agency | null>(null);
+  // timeline dialog - kept for Back (2026-12-25): an activity opened from it leaves the page, and Back
+  // should land on the History it was opened from, not on the bare list.
+  const [timelineFor, setTimelineFor] = usePageState<{ id: string; name: string } | null>('agencies.historyOf', null);
+  const openHistory = (a: Agency) => setTimelineFor({ id: a.id, name: a.name });
 
   // commission dialog
   const [commissionFor, setCommissionFor] = useState<Agency | null>(null);
@@ -1263,7 +1318,7 @@ export default function AgenciesPage() {
                           </Stack>
                         )}
                         <Typography variant="caption" color="text.secondary" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
-                          onClick={() => setTimelineFor(a)}>
+                          onClick={() => openHistory(a)}>
                           {t('c.code')}: {a.code}
                         </Typography>
                         {cd && <Chip size="small" color={cd.color} label={cd.label} sx={{ mt: 0.3, height: 18, fontSize: 10, display: 'flex', width: 'fit-content' }} />}
@@ -1345,7 +1400,7 @@ export default function AgenciesPage() {
                     <Button size="small" startIcon={<ArticleOutlinedIcon fontSize="small" />} onClick={() => navigate(`/agencies/${a.id}/form`)}>
                       {t('ag.formBtn')}
                     </Button>
-                    <Button size="small" startIcon={<HistoryIcon fontSize="small" />} onClick={() => setTimelineFor(a)}>
+                    <Button size="small" startIcon={<HistoryIcon fontSize="small" />} onClick={() => openHistory(a)}>
                       {t('ag.history')}
                     </Button>
                     <Tooltip title="Commission / Bonus">
@@ -1438,7 +1493,7 @@ export default function AgenciesPage() {
                   <TableCell>
                     <Tooltip title={`History of ${a.name}`}>
                       <Typography variant="body2" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
-                        onClick={() => setTimelineFor(a)}>
+                        onClick={() => openHistory(a)}>
                         {a.code}
                       </Typography>
                     </Tooltip>
@@ -1575,7 +1630,7 @@ export default function AgenciesPage() {
                         />
                       </Tooltip>
                       <Button size="small" startIcon={<HistoryIcon fontSize="small" />}
-                        onClick={() => setTimelineFor(a)}>
+                        onClick={() => openHistory(a)}>
                         {t('ag.history')}
                       </Button>
                     </Stack>
@@ -1646,12 +1701,19 @@ export default function AgenciesPage() {
       </Dialog>
 
       {/* ─── Agency Timeline ─── */}
-      {timelineFor && (
+      {timelineFor?.id && (
         <AgencyTimelineDialog
           agencyId={timelineFor.id}
           agencyName={timelineFor.name}
           onClose={() => setTimelineFor(null)}
-          onEdit={() => { const a = timelineFor; setTimelineFor(null); openEdit(a); }}
+          onEdit={async () => {
+            const ref = timelineFor;
+            setTimelineFor(null);
+            // the History keeps the agency's id and name only; the form wants the whole agency
+            const a = rows.find((x) => x.id === ref.id)
+              ?? await api.get<Agency>(`/agencies/${ref.id}`).then((r) => r.data).catch((e) => { toast.error(errMsg(e)); return null; });
+            if (a) openEdit(a);
+          }}
         />
       )}
       {/* ─── Commission / Bonus ─── */}

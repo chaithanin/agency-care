@@ -177,6 +177,38 @@ export function eventHref(e: TimelineEvent): string | null {
   }
 }
 
+/** What the Update button on one of the seller's own plans says, and where it opens. */
+export interface PlanUpdate { href: string; label: string; overdue: boolean }
+
+/**
+ * The Update button on the seller's own plans in an agency's History (owner, 2026-12-26: "this page
+ * need to be easely for seller so they can update their activities from here"; the owner chose an
+ * Update button on the seller's own open or overdue plans).
+ *
+ * Only a plan (`visit`) whose seller is the person looking (`authorEmployeeId`), and only while it
+ * still asks for something:
+ *  - open (any status but done and cancelled - a postponed or rescheduled plan still wants a date):
+ *    "Update", marked overdue once its day has passed;
+ *  - done with nothing written on it (`summary` is everything the seller wrote, the server's
+ *    planWritten): "Write the report", overdue by being done.
+ * It opens the plan's own page with `?update=1`, which takes it straight to the step it needs
+ * (VisitDetailPage): the check-in, the call or text, or the report.
+ */
+export function planUpdateOf(e: TimelineEvent, myEmployeeId: string | null | undefined, today: string): PlanUpdate | null {
+  if (e.type !== 'visit' || !myEmployeeId) return null;
+  const m = e.metadata ?? {};
+  if (!m.authorEmployeeId || m.authorEmployeeId !== myEmployeeId) return null;
+  const href = eventHref(e);
+  if (!href) return null;
+  const to = `${href}?update=1`;
+  if (m.status === 'cancelled') return null;
+  if (m.status === 'done') {
+    return String(m.summary ?? '').trim() ? null : { href: to, label: 'Write the report', overdue: true };
+  }
+  const day = String(e.date ?? '').slice(0, 10); // a plan's day, kept at UTC midnight
+  return { href: to, label: 'Update', overdue: /^\d{4}-\d{2}-\d{2}$/.test(day) && day < today };
+}
+
 /**
  * The mark on an entry about another seller's customer (owner, 2026-12-10; api timeline-sight.rules):
  * the server keeps the entry and leaves out its phone, note, photos and link. The server's own words
