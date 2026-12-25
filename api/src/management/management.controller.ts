@@ -92,8 +92,9 @@ export class ManagementController {
    * decide is the record's own rule, checked in its service (the approver, and nobody else).
    */
   @Post('tasks/:id/decide')
-  decide(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { action: 'approve' | 'reject'; note?: string }) {
-    return this.svc.decideRecord(user, id, body?.action, body?.note);
+  decide(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { action: 'approve' | 'reject'; note?: string; completion?: unknown }) {
+    // approve carries the completion report (what happened, result) - task/task-completion.rules.ts
+    return this.svc.decideRecord(user, id, body?.action, body?.note, body?.completion);
   }
 
   @Patch('tasks/:id/checklist')

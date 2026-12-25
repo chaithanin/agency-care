@@ -11,6 +11,9 @@ import { ApprovalsController } from '../../src/approvals/approvals.controller';
 import { NOT_A_PR_APPROVER, prDecisionRefusal } from '../../src/pr/pr-workflow';
 import { approverRankError } from '../../src/common/approver-rank';
 
+/** A completion report: a request's Done carries one (owner, 2026-12-25; src/task/task-completion.rules.ts). */
+const DONE_REPORT = { whatHappened: 'Read the request and its papers', result: 'Decided as the request asked' };
+
 /**
  * Who approves whose purchase request (owner, 2026-12-01).
  *
@@ -314,9 +317,9 @@ describe('door 3 - the linked Management task', () => {
     const w = world();
     const pr = await waiting(w, 'u-boss', 'u-max');
     const t = taskOf(w, pr.id);
-    await expect(w.mgmt.decideRecord(CLEO, t.id, 'approve')).rejects.toThrow(TOP);
-    await expect(w.tasks.update(CLEO, t.id, { status: 'done' } as never)).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(w.mgmt.decideRecord(BOSS, t.id, 'approve')).rejects.toThrow(OWN);
+    await expect(w.mgmt.decideRecord(CLEO, t.id, 'approve', undefined, DONE_REPORT)).rejects.toThrow(TOP);
+    await expect(w.tasks.update(CLEO, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.mgmt.decideRecord(BOSS, t.id, 'approve', undefined, DONE_REPORT)).rejects.toThrow(OWN);
     nothingWritten(w, pr.id);
   });
 
@@ -329,7 +332,7 @@ describe('door 3 - the linked Management task', () => {
     expect(await w.prs.describeForTask(t, MAX)).toMatchObject({ canDecide: true, decider: 'Max' });
     expect((await w.prs.closableBy([t], CLEO)).size).toBe(0);
     expect((await w.prs.closableBy([t], MAX)).size).toBe(1);
-    await w.mgmt.decideRecord(MAX, t.id, 'approve');
+    await w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT);
     expect(prOf(w, pr.id).status).toBe('approved');
     expect(taskOf(w, pr.id).status).toBe('done');
   });

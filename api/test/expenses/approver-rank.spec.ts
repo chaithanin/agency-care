@@ -11,6 +11,9 @@ import { ApprovalsController, decides } from '../../src/approvals/approvals.cont
 import { approverRankError } from '../../src/common/approver-rank';
 import { claimDecisionError, eligibleApprover, namedApproverError } from '../../src/expenses/expenses.rules';
 
+/** A completion report: a request's Done carries one (owner, 2026-12-25; src/task/task-completion.rules.ts). */
+const DONE_REPORT = { whatHappened: 'Read the request and its papers', result: 'Decided as the request asked' };
+
 /**
  * Who approves whose expense claim (owner, 2026-12-01).
  *
@@ -207,8 +210,8 @@ async function everyDoorRefuses(w: World, t: Row, e: Row, who: string, text: str
   await expect(w.svc.decide(pageActor(who), e.id, 'reject', 'No')).rejects.toThrow(text);
   await expect(w.ctl.doAction(req(user(who)), 'expense', e.id, { action: 'approve' })).rejects.toThrow(text);
   if (t) {
-    await expect(w.mgmt.decideRecord(user(who), t.id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(w.tasks.update(user(who), t.id, { status: 'done' } as never)).rejects.toThrow();
+    await expect(w.mgmt.decideRecord(user(who), t.id, 'approve', undefined, DONE_REPORT)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.tasks.update(user(who), t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow();
   }
   nothingWritten(w);
   // and no door offers them the decision

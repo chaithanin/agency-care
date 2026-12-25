@@ -386,7 +386,7 @@ export default function TasksPage() {
       if (editCancelling) body.reason = editForm.reason.trim();
     }
     if (!Object.keys(body).length) { setEditOpen(false); setEditTask(null); return; }
-    if (body.status === 'done' && !decidesRequest(editTask.managedIn)) {
+    if (body.status === 'done') {
       // the other changes go with the Done, once the report is written
       const rest = { ...body };
       delete rest.status;
@@ -410,23 +410,23 @@ export default function TasksPage() {
   /**
    * Done, from any control on this page - the row's button, its Status menu, the edit dialog, the bulk
    * bar - asks for the completion report first: what happened and the result (owner, 2026-12-24). The
-   * dialog calls `save`, which is the same Done as before with the report in its body.
+   * dialog calls `save`, which is the same Done as before with the report in its body. A task opened for
+   * a request asks it too - its Done is the request's decision (owner, 2026-12-25) - and starts blank:
+   * each decision writes its own report, never the one an earlier stage of an agency request left.
    */
   const [completeFor, setCompleteFor] = useState<{
     ids: string[]; title?: string; initial?: CompletionDraft | null; save: (c: CompletionDraft) => Promise<void>;
   } | null>(null);
   const askDone = (tk: Task, extra: Record<string, unknown> = {}, after?: () => void) => setCompleteFor({
-    ids: [tk.id], title: tk.title, initial: completionOf(tk.report),
+    ids: [tk.id], title: tk.title, initial: decidesRequest(tk.managedIn) ? null : completionOf(tk.report),
     save: async (c) => { await completeTask(tk.id, c, extra); after?.(); load(); },
   });
-  /** Done on a row - except where Done is the decision of the request the task was opened for, made by that request's rule. */
-  const doneOf = (tk: Task) => (decidesRequest(tk.managedIn) ? setStatus(tk.id, 'done') : askDone(tk));
 
   /** A choice in the row's Status menu: cancelling asks for the reason first. */
   const chooseStatus = (tk: Task, to: TaskStatus) => {
     setStatusMenu(null);
     if (to === 'cancelled') { setCancelReason(''); setCancelFor(tk); return; }
-    if (to === 'done') { doneOf(tk); return; }
+    if (to === 'done') { askDone(tk); return; }
     setStatus(tk.id, to);
   };
   const statusText = (s: string) => EXTRA_STATUS_LABEL[s] ?? t(`tk.${s}`);
@@ -782,7 +782,7 @@ export default function TasksPage() {
                     )}
                     {canEditRow(tk) && isOpen(tk.status) && nextOf(tk).includes('done') && (
                       <Tooltip title={t('tk.done')}>
-                        <IconButton size="small" color="success" aria-label={t('tk.done')} onClick={() => doneOf(tk)}><CheckCircleOutlineIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" color="success" aria-label={t('tk.done')} onClick={() => askDone(tk)}><CheckCircleOutlineIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                     {canEditRow(tk) && isOpen(tk.status) && tk.managedIn !== 'management' && (

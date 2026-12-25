@@ -12,6 +12,10 @@ import {
   AD_TASK_SOURCE, AGENCY_REQUEST_TASK_TAG, MATERIAL_TASK_SOURCE, endReason, orderHolders, stepOf, taskEndFor, taskTitleFor,
 } from '../../src/agency-request-task/agency-request-task.rules';
 import { allowedStatuses, fieldRefusal, managedIn, statusChangeRefusal } from '../../src/task/task-edit.rules';
+import { DECIDE_WITH_REPORT } from '../../src/task/task-completion.rules';
+
+/** A completion report: a request's Done carries one (owner, 2026-12-25; src/task/task-completion.rules.ts). */
+const DONE_REPORT = { whatHappened: 'Read the request and its papers', result: 'Decided as the request asked' };
 
 /**
  * Agency Requests open a linked Management task that follows the request stage by stage
@@ -291,7 +295,7 @@ describe('Marketing Materials: the task follows the request', () => {
     const t = w.prisma.task.rows[0];
     const approve = jest.spyOn(w.materials, 'approve');
     w.notif.createInAppFor.mockClear();
-    const out = await w.tasks.update(MAX, t.id, { status: 'done' } as never) as Row;
+    const out = await w.tasks.update(MAX, t.id, { status: 'done', completion: DONE_REPORT } as never) as Row;
 
     expect(approve).toHaveBeenCalledTimes(1);
     expect(r.stage).toBe('approved');
@@ -312,9 +316,9 @@ describe('Marketing Materials: the task follows the request', () => {
     const w = world();
     const r = await askMaterial(w);
     const t = w.prisma.task.rows[0];
-    await w.mgmt.decideRecord(MAX, t.id, 'approve');
+    await w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT);
     w.prisma.task.update.mockClear();
-    await expect(w.tasks.update(SUP, t.id, { status: 'done' } as never)).rejects.toThrow('Deliver or cancel this on the material request itself');
+    await expect(w.tasks.update(SUP, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow('Deliver or cancel this on the material request itself');
     await expect(w.mgmt.decideRecord(MAX, t.id, 'reject', 'No')).rejects.toBeInstanceOf(BadRequestException);
     expect(r.stage).toBe('approved');
     expect(w.prisma.task.update).not.toHaveBeenCalled();
@@ -325,7 +329,7 @@ describe('Marketing Materials: the task follows the request', () => {
     const w = world();
     const r = await askMaterial(w);
     const t = w.prisma.task.rows[0];
-    await w.mgmt.decideRecord(MAX, t.id, 'approve');
+    await w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT);
     await w.materials.deliver(await actorOf(w, SUP), r.id, { locationId: 'loc-main', receivedBy: 'Khun Somchai' });
 
     expect(r.stage).toBe('delivered');
@@ -335,7 +339,7 @@ describe('Marketing Materials: the task follows the request', () => {
     expect(comments(w)).toContain('Sup delivered the materials. This task is completed.');
 
     // the task closed the same way again: brought into line, nothing delivered twice
-    await w.tasks.update(SUP, t.id, { status: 'done' } as never).catch(() => null);
+    await w.tasks.update(SUP, t.id, { status: 'done', completion: DONE_REPORT } as never).catch(() => null);
     expect(w.inventory.postTogether).toHaveBeenCalledTimes(1);
     await expect(w.mgmt.decideRecord(MAX, t.id, 'reject', 'Undo')).rejects.toThrow('already Delivered');
     expect(r.stage).toBe('delivered');
@@ -374,9 +378,9 @@ describe('Marketing Materials: the task follows the request', () => {
     w.prisma.task.update.mockClear();
     w.prisma.materialRequest.updateMany.mockClear();
     w.notif.createInAppFor.mockClear();
-    await expect(w.tasks.update(ANNA, t.id, { status: 'done' } as never)).rejects.toThrow('Only a manager can approve a request');
-    await expect(w.mgmt.decideRecord(ANNA, t.id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(w.mgmt.approve(ANNA, t.id)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.tasks.update(ANNA, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow('Only a manager can approve a request');
+    await expect(w.mgmt.decideRecord(ANNA, t.id, 'approve', undefined, DONE_REPORT)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.mgmt.approve(ANNA, t.id)).rejects.toThrow(DECIDE_WITH_REPORT);
     await expect(w.mgmt.reject(ANNA, t.id, 'withdraw')).rejects.toBeInstanceOf(ForbiddenException);
     expect(approve).not.toHaveBeenCalled();
     expect(r.stage).toBe('pending');
@@ -407,7 +411,7 @@ describe('Marketing Materials: the task follows the request', () => {
       path: `/material-requests/${r.id}`, filesEntity: 'material_request', afterApprove: expect.stringContaining('Agency Support'),
     });
     expect(anna).toMatchObject({ canDecide: false, hint: 'Waiting for a manager to approve or reject it.', filesEntity: 'material_request' });
-    await w.mgmt.decideRecord(MAX, t.id, 'approve');
+    await w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT);
     const sup = (await w.mgmt.get(SUP, t.id) as Row).source;
     expect(sup).toMatchObject({ status: 'pending', stageLabel: 'Approved', canDecide: false, decider: 'Agency Support', hint: expect.stringContaining('Deliver or cancel this on the material request itself') });
   });
@@ -437,7 +441,7 @@ describe('Advertising Support: the task walks the approval chain', () => {
     const setStatus = jest.spyOn(w.ads, 'setStatus');
     const seen: string[] = [];
     for (let i = 0; i < 4; i++) {
-      await w.tasks.update(i % 2 ? MIA : MAX, t.id, { status: 'done' } as never);
+      await w.tasks.update(i % 2 ? MIA : MAX, t.id, { status: 'done', completion: DONE_REPORT } as never);
       seen.push(`${r.stage}|${w.prisma.task.rows[0].status}|${w.prisma.task.rows[0].title.split(': ')[1]}`);
     }
     expect(approve).toHaveBeenCalledTimes(4);
@@ -447,10 +451,10 @@ describe('Advertising Support: the task walks the approval chain', () => {
       'ceo|pending|CEO final approval',
       'approved|pending|Mark Running',
     ]);
-    await w.mgmt.decideRecord(MAX, t.id, 'approve');
+    await w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT);
     expect(r.stage).toBe('running');
     expect(w.prisma.task.rows[0].status).toBe('pending');
-    await w.mgmt.approve(MIA, t.id);
+    await w.mgmt.decideRecord(MIA, t.id, 'approve', undefined, DONE_REPORT);
     expect(setStatus.mock.calls.map((c) => c[2])).toEqual(['running', 'completed']);
     expect(r.stage).toBe('completed');
     expect(w.prisma.task.rows).toHaveLength(1);
@@ -472,7 +476,7 @@ describe('Advertising Support: the task walks the approval chain', () => {
     expect(a).toMatchObject({ stage: 'rejected', rejectReason: 'Budget too high' });
     expect(ta).toMatchObject({ status: 'cancelled', reason: 'Advertising request rejected: Budget too high' });
 
-    for (let i = 0; i < 4; i++) await w.mgmt.decideRecord(MAX, tb.id, 'approve');
+    for (let i = 0; i < 4; i++) await w.mgmt.decideRecord(MAX, tb.id, 'approve', undefined, DONE_REPORT);
     expect(b.stage).toBe('approved');
     await expect(w.tasks.update(MAX, tb.id, { status: 'cancelled', reason: 'Stop' } as never)).rejects.toThrow('not rejected from its task');
     expect(b.stage).toBe('approved');
@@ -484,7 +488,7 @@ describe('Advertising Support: the task walks the approval chain', () => {
     const t = w.prisma.task.rows[0];
     w.prisma.advertisingRequest.update.mockClear();
     w.prisma.task.update.mockClear();
-    await expect(w.tasks.update(ANNA, t.id, { status: 'done' } as never)).rejects.toThrow('Only Management can approve');
+    await expect(w.tasks.update(ANNA, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow('Only Management can approve');
     await expect(w.mgmt.decideRecord(ANNA, t.id, 'reject', 'no')).rejects.toBeInstanceOf(ForbiddenException);
     expect(r.stage).toBe('marketing');
     expect(w.prisma.advertisingRequest.update).not.toHaveBeenCalled();
@@ -573,7 +577,7 @@ describe('the Tasks page (#466 rules) knows agency request tasks belong to their
     // waiting for approval: a manager on it may approve or reject from the list
     expect((await list(MAX))!.allowedStatuses).toEqual(['in_progress', 'done', 'cancelled']);
     // approved: Agency Support holds it, but delivering is done on the request - so only Start
-    await w.mgmt.decideRecord(MAX, w.prisma.task.rows[0].id, 'approve');
+    await w.mgmt.decideRecord(MAX, w.prisma.task.rows[0].id, 'approve', undefined, DONE_REPORT);
     expect((await list(SUP))!.allowedStatuses).toEqual(['in_progress']);
   });
 });

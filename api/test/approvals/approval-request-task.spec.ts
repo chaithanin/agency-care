@@ -14,6 +14,10 @@ import {
 import { canDecideRequest } from '../../src/approvals/approval-request.rules';
 import { closeTaskData, orderedEmployeeIds, sourceOf } from '../../src/task-link/task-link.rules';
 import { allowedStatuses, fieldRefusal, managedIn, statusChangeRefusal } from '../../src/task/task-edit.rules';
+import { DECIDE_WITH_REPORT } from '../../src/task/task-completion.rules';
+
+/** A completion report: a request's Done carries one (owner, 2026-12-25; src/task/task-completion.rules.ts). */
+const DONE_REPORT = { whatHappened: 'Read the request and its papers', result: 'Decided as the request asked' };
 
 /**
  * A general approval request opens a linked Management task, and the two decide together
@@ -262,13 +266,15 @@ describe('the approver decides from the task', () => {
     const r = await ask(w);
     const t = w.prisma.task.rows[0];
     w.notif.createInAppFor.mockClear();
-    const out = await w.mgmt.decideRecord(BOSS, t.id, 'approve') as Row;
+    const out = await w.mgmt.decideRecord(BOSS, t.id, 'approve', undefined, DONE_REPORT) as Row;
 
     expect(w.prisma.approvalRequest.rows[0]).toMatchObject({ status: 'approved', decidedAt: expect.any(Date) });
     expect(out).toMatchObject({ id: t.id, status: 'done', doneAt: expect.any(Date) });
-    // no loop: the request once, the task once
+    // no loop: the request once
     expect(w.prisma.approvalRequest.update).toHaveBeenCalledTimes(1);
-    expect(w.prisma.task.update).toHaveBeenCalledTimes(1);
+    // the task once for the decision, then once for its completion report - nothing else in that write
+    expect(w.prisma.task.update).toHaveBeenCalledTimes(2);
+    expect(w.prisma.task.update.mock.calls[1][0].data).toEqual({ report: expect.objectContaining({ completion: expect.objectContaining(DONE_REPORT) }) });
     // exactly what a decision in the Center sends: the requester and everybody tagged, once each
     expect(sent(w).sort()).toEqual(['approval_request_decided:u-anna', 'approval_request_decided:u-cat', 'approval_request_decided:u-dan']);
     expect(w.audit.log).toHaveBeenCalledWith('u-boss', 'update', 'approval_request', r.id, { status: 'approved', via: 'management_task' });
@@ -290,20 +296,24 @@ describe('the approver decides from the task', () => {
     await ask(w);
     await ask(w, { title: 'Second' });
     const [a, b] = w.prisma.task.rows;
-    await w.tasks.update(BOSS, a.id, { status: 'done' } as never);
+    await w.tasks.update(BOSS, a.id, { status: 'done', completion: DONE_REPORT } as never);
     await w.tasks.update(BOSS, b.id, { status: 'cancelled', reason: 'Not this quarter' } as never);
     expect(w.prisma.approvalRequest.rows.map((r: Row) => r.status)).toEqual(['approved', 'rejected']);
     expect(w.prisma.approvalRequest.rows[1].decisionNote).toBe('Not this quarter');
     expect(w.prisma.task.rows.map((t: Row) => t.status)).toEqual(['done', 'cancelled']);
   });
 
-  it('Management\'s own Approve button, pressed by the approver, decides the request too', async () => {
+  it('Management\'s own Approve carries no report, so even the approver decides on the task page, with one', async () => {
     const w = world();
     await ask(w, { approverId: 'u-max', ccUserIds: [] });
     const t = w.prisma.task.rows[0];
     expect(t.assignedToId).toBe('e-max');
-    await w.mgmt.approve(MAX, t.id);
+    // a request's Done carries its completion report (owner, 2026-12-25)
+    await expect(w.mgmt.approve(MAX, t.id)).rejects.toThrow(DECIDE_WITH_REPORT);
+    expect(w.prisma.approvalRequest.rows[0].status).toBe('pending');
+    await w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT);
     expect(w.prisma.approvalRequest.rows[0].status).toBe('approved');
+    expect(w.prisma.task.rows[0].report.completion).toMatchObject({ ...DONE_REPORT, byUserId: 'u-max' });
     expect(w.prisma.task.rows[0].status).toBe('done');
     // and it is the request's message, not the task's "approved and closed"
     expect(sent(w)).not.toContain('management_task_flow:u-max');
@@ -339,15 +349,15 @@ describe('nobody else decides from the task', () => {
 
   it('the REQUESTER marking the task done does not approve their own request - every door refuses', async () => {
     const { w, t } = await opened();
-    await expect(w.tasks.update(ANNA, t.id, { status: 'done' } as never)).rejects.toThrow('Only the approver of this request can approve or reject it');
-    await expect(w.mgmt.decideRecord(ANNA, t.id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(w.mgmt.approve(ANNA, t.id)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.tasks.update(ANNA, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow('Only the approver of this request can approve or reject it');
+    await expect(w.mgmt.decideRecord(ANNA, t.id, 'approve', undefined, DONE_REPORT)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.mgmt.approve(ANNA, t.id)).rejects.toThrow(DECIDE_WITH_REPORT);
     untouched(w);
   });
 
   it('somebody TAGGED, though on the task, cannot approve or reject it', async () => {
     const { w, t } = await opened();
-    await expect(w.mgmt.decideRecord(CAT, t.id, 'approve')).rejects.toThrow('Only the approver');
+    await expect(w.mgmt.decideRecord(CAT, t.id, 'approve', undefined, DONE_REPORT)).rejects.toThrow('Only the approver');
     await expect(w.mgmt.reject(CAT, t.id, 'No')).rejects.toThrow('Only the approver');
     await expect(w.tasks.update(CAT, t.id, { status: 'cancelled', reason: 'No' } as never)).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
@@ -355,8 +365,9 @@ describe('nobody else decides from the task', () => {
 
   it('a MANAGER who is not the approver cannot either - Management\'s Approve is refused on this task', async () => {
     const { w, t } = await opened();
-    await expect(w.mgmt.approve(MAX, t.id)).rejects.toThrow('Only the approver');
-    await expect(w.tasks.update(MAX, t.id, { status: 'done' } as never)).rejects.toThrow('Only the approver');
+    await expect(w.mgmt.approve(MAX, t.id)).rejects.toThrow(DECIDE_WITH_REPORT);
+    await expect(w.mgmt.decideRecord(MAX, t.id, 'approve', undefined, DONE_REPORT)).rejects.toThrow('Only the approver');
+    await expect(w.tasks.update(MAX, t.id, { status: 'done', completion: DONE_REPORT } as never)).rejects.toThrow('Only the approver');
     untouched(w);
   });
 
@@ -531,7 +542,8 @@ describe('the pages', () => {
 
   it('the task page decides through the task route, and links back to the request', () => {
     const src = page('management/TaskDetailPage.tsx');
-    expect(src).toContain("await act('decide', { action, note: decisionNote }");
+    // approving carries the completion report (owner, 2026-12-25)
+    expect(src).toContain("await act('decide', { action, note: decisionNote, completion }");
     expect(src).toContain('<Link component={RouterLink} to={t.source.path}');
     expect(src).toContain('Only the approver can approve or reject this request.');
   });

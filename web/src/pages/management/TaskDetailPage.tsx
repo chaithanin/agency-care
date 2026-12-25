@@ -15,7 +15,7 @@ import LoadError from '../../components/LoadError';
 import PageBreadcrumbs from '../../components/PageBreadcrumbs';
 import TaskComments from '../../components/TaskComments';
 import { TaskCustomerPanel, TaskHistory, TaskPeopleBanner, TaskQuickControls, type HubTask } from '../../components/task/TaskHubPanels';
-import { CompletionReportView } from '../../components/task/CompleteTaskDialog';
+import { CompletionFields, CompletionReportView, completionReady, type CompletionDraft } from '../../components/task/CompleteTaskDialog';
 import Attachments, { type AttachEntity } from '../../components/Attachments';
 import { ChannelPicker } from '../../components/ActivityChannel';
 import { channelText, isActivityChannel } from '../../utils/activityChannel';
@@ -86,6 +86,9 @@ function repeatText(freq?: string | null): string {
   return 'Yes';
 }
 
+/** The Approve dialog's report before anything is written. */
+const NO_REPORT: CompletionDraft = { whatHappened: '', result: '' };
+
 export default function TaskDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
@@ -102,6 +105,8 @@ export default function TaskDetailPage() {
   // deciding the request this task was opened for (approve / reject), from here
   const [deciding, setDeciding] = useState<'approve' | 'reject' | null>(null);
   const [decisionNote, setDecisionNote] = useState('');
+  // approving is the task's Done, so it carries the completion report (owner, 2026-12-25); it starts blank
+  const [decisionReport, setDecisionReport] = useState<CompletionDraft>(NO_REPORT);
   const [team, setTeam] = useState<{ employeeId: string; name: string; position?: string }[]>([]);
   const [reassignTo, setReassignTo] = useState('');
   const [addWho, setAddWho] = useState('');
@@ -164,10 +169,11 @@ export default function TaskDetailPage() {
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
+  /** True when the server took it; its refusal is shown on the page otherwise. */
   const act = async (path: string, body?: unknown, msg?: string) => {
     setBusy(true); setErr(''); setOk('');
-    try { await api.post(`/management/tasks/${id}/${path}`, body ?? {}); if (msg) setOk(msg); load(); }
-    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { await api.post(`/management/tasks/${id}/${path}`, body ?? {}); if (msg) setOk(msg); load(); return true; }
+    catch (e) { setErr(errMsg(e)); return false; } finally { setBusy(false); }
   };
   const toggle = async (index: number) => {
     try { await api.patch(`/management/tasks/${id}/checklist`, { index }); load(); } catch (e) { setErr(errMsg(e)); }
@@ -327,9 +333,9 @@ export default function TaskDetailPage() {
             {t.source.status === 'pending' && t.source.canDecide && (
               <>
                 <Button fullWidth variant="contained" color="success" sx={bigBtn} disabled={busy}
-                  onClick={() => { setDecisionNote(''); setDeciding('approve'); }}>Approve the request</Button>
+                  onClick={() => { setErr(''); setDecisionNote(''); setDecisionReport(NO_REPORT); setDeciding('approve'); }}>Approve the request</Button>
                 <Button fullWidth variant="outlined" color="error" sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }} disabled={busy}
-                  onClick={() => { setDecisionNote(''); setDeciding('reject'); }}>Reject the request</Button>
+                  onClick={() => { setErr(''); setDecisionNote(''); setDeciding('reject'); }}>Reject the request</Button>
               </>
             )}
             {t.source.status === 'pending' && !t.source.canDecide && (
@@ -564,17 +570,30 @@ export default function TaskDetailPage() {
                 ? 'decided exactly as on the Leave page, and this task will close.'
                 : 'the requester and everybody tagged will be told, and this task will close.'}
           </Typography>
+          {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
+          {deciding === 'approve' && (
+            <Stack spacing={2} sx={{ mb: 2 }}>
+              <Typography variant="body2" color="text.secondary">
+                Write what happened and the result. Management sees this report on the task.
+              </Typography>
+              <CompletionFields value={decisionReport} onChange={setDecisionReport} disabled={busy} autoFocus />
+            </Stack>
+          )}
           <TextField fullWidth multiline minRows={2} value={decisionNote} onChange={(e) => setDecisionNote(e.target.value)}
-            label={deciding === 'reject' ? 'Reason for rejection (required)' : 'Notes (optional)'} sx={{ '& textarea': { fontSize: BIG.body } }} />
+            label={deciding === 'reject' ? 'Reason for rejection (required)' : 'Notes for the request (optional)'} sx={{ '& textarea': { fontSize: BIG.body } }} />
         </DialogContent>
         <DialogActions sx={{ p: 2.5, gap: 1.5 }}>
           <Button onClick={() => setDeciding(null)} sx={bigBtn}>Cancel</Button>
           <Button variant="contained" color={deciding === 'approve' ? 'success' : 'error'} sx={bigBtn}
-            disabled={busy || (deciding === 'reject' && !decisionNote.trim())}
+            disabled={busy || (deciding === 'reject' && !decisionNote.trim()) || (deciding === 'approve' && !completionReady(decisionReport))}
             onClick={async () => {
               const action = deciding;
-              await act('decide', { action, note: decisionNote }, action === 'approve' ? (t.source?.afterApprove ? 'Done. The request has moved on.' : 'Request approved. This task is completed.') : 'Request rejected. This task is cancelled.');
-              setDeciding(null);
+              const completion = action === 'approve'
+                ? { whatHappened: decisionReport.whatHappened.trim(), result: decisionReport.result.trim() }
+                : undefined;
+              const done = await act('decide', { action, note: decisionNote, completion }, action === 'approve' ? (t.source?.afterApprove ? 'Done. The request has moved on.' : 'Request approved. This task is completed.') : 'Request rejected. This task is cancelled.');
+              // a refusal keeps the dialog open with what was written; the page shows the server's words
+              if (done) setDeciding(null);
             }}>
             {deciding === 'approve' ? 'Approve' : 'Reject'}
           </Button>

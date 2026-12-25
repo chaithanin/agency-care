@@ -656,10 +656,10 @@ export class TaskService {
     }
     if (dto.tag !== undefined) data.tag = dto.tag;
     if (dto.reason !== undefined && !viaRecord) data.reason = dto.reason.trim();
-    // Kept with the task only when it really closed: approving one stage of an agency request may hand
-    // the task on to the next stage's people, still open - the report was about a stage, not the task.
-    const kept = completion && (!viaRecord || viaRecord.status === 'done') ? completion : null;
-    if (kept) data.report = withCompletion(task.report, kept) as Prisma.InputJsonValue;
+    // Kept with the task once the Done went through - also when a request's decision left it open
+    // (an agency request handed on to its next stage's people): that report is the stage's decision,
+    // and each stage's Done writes its own (owner, 2026-12-25; task-completion.rules.ts).
+    if (completion) data.report = withCompletion(task.report, completion) as Prisma.InputJsonValue;
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
     if (privateOwnerId !== undefined) data.privateOwnerId = privateOwnerId;
     if (dto.dueTime !== undefined) data.dueTime = dto.dueTime || null;
@@ -701,7 +701,7 @@ export class TaskService {
         title: dto.title, description: dto.description, priority: dto.priority, tag: dto.tag,
         reason: dto.reason, customerName: dto.customerName,
         // the History line says the report was written, with its result (management/task-conversation.rules.ts)
-        completion: kept?.result,
+        completion: completion?.result,
         dueDate: dto.dueDate !== undefined ? day(dto.dueDate) : undefined,
         dueTime: dto.dueTime !== undefined ? (dto.dueTime || null) : undefined,
         status: nextStatus,
