@@ -16,6 +16,8 @@ import { photoCountLabel } from '../utils/photoStrip';
 interface Change { field: string; label: string; before: string; after: string }
 interface Detail {
   kind: string; action?: string; entity?: string; title?: string;
+  /** The page it came in on, as the feed card says it (api home/feed-facts.rules.ts). */
+  from?: string | null;
   actor?: string; actorPhoto?: string | null; occurredAt?: string;
   changes?: Change[]; context?: Record<string, string>;
   link?: string | null; remark?: string | null;
@@ -74,6 +76,9 @@ export default function FeedDetailDialog({ feedId, onClose, fallbackLink }: {
             <Typography variant="caption" color="text.secondary">
               {data?.actor ?? '—'} · {fmtDT(data?.occurredAt)}
             </Typography>
+            {data?.from && (
+              <Typography variant="caption" color="text.secondary" display="block">From {data.from}</Typography>
+            )}
           </Box>
         </Stack>
         <Tooltip title="Close"><IconButton size="small" aria-label="Close" onClick={onClose}><CloseIcon /></IconButton></Tooltip>

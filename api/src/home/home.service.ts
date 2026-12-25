@@ -12,7 +12,7 @@ import {
 import { labelFromKey, prettyValue } from './pretty-value';
 import { bangkokDay, capitalise, feedKindOf, foldFeed, matrixFeedEntry, planChange, reportHeadline, shortDay } from './feed-describe.rules';
 import { SELLING_POSITIONS } from '../common/positions';
-import { CHANNEL_NOT_RECORDED, channelOfKind, channelOfRecord, channelText } from '../common/activity-channel';
+import { channelOfKind, channelOfRecord, channelText } from '../common/activity-channel';
 import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { NotificationService } from '../notification/notification.service';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
@@ -26,6 +26,7 @@ import { workVisibility } from '../common/work-visibility';
 import { mainSellerByAgency } from '../assignment/agency-sellers.rules';
 import { readSellerRows } from '../assignment/agency-sellers';
 import { LeadForm, ONLINE_DEFAULT_DAYS, OnlineRow, onlineCard, onlineFeedSql, onlineSourcesFor } from './feed-online.rules';
+import { bookingFacts, changeFacts, factsOf, feedFrom, leadFacts, recordFacts, withoutEmptyFields } from './feed-facts.rules';
 
 const DAY = 86400000;
 
@@ -198,6 +199,10 @@ export class HomeService {
 
     // the viewer's sight, applied inside each source's query (null = a manager, everything)
     const fs = await this.feedSight(viewer);
+    // Where each card came in, and what was keyed in (feed-facts.rules.ts, owner 2026-12-26). While
+    // respond.io is hidden its records still say the page they landed on, never "respond.io".
+    const respondIo = !respondIoHidden();
+    const from = (src: Parameters<typeof feedFrom>[0], who: Parameters<typeof feedFrom>[1] = {}) => feedFrom(src, { ...who, respondIo });
 
     // customer sub-records (conversation/deal/task/case/expense/quotation/...)
     if (!type || (FEED_RECORD_KINDS as readonly string[]).includes(type)) {
@@ -222,17 +227,23 @@ export class HomeService {
         // #29 (owner, 2026-12-15): a General Note says how it was done - "General Note · conversation"
         // was the record's kind printed for a note written without one
         const channel = r.kind === 'conversation' ? channelOfRecord(d) : null;
+        // what was written, without the "Buyer type: null." an outside writer leaves in it
+        const text = withoutEmptyFields(d.description || d.note || '');
         posts.push({
           id: `cr-${r.id}`, type: r.kind,
           actor: writer?.name,
           actorPhoto: writer?.photoUrl ?? null,
           occurredAt: r.createdAt,
           ...(r.kind === 'conversation' ? { channel } : {}),
-          title: r.kind === 'conversation' ? (channel ? channelText(channel) : d.subject || d.conversationType || `Channel ${CHANNEL_NOT_RECORDED.toLowerCase()}`)
+          // "Channel not recorded" was the headline of a note written with no channel: it said what
+          // the note lacked, not what it was. The kind chip already says General Note.
+          title: r.kind === 'conversation' ? (channel ? channelText(channel) : d.subject || d.conversationType || 'Wrote a note')
             : d.subject || d.dealName || d.conversationType || d.contractName || d.eventName || r.kind,
           customerName: leadMap.get(r.customerLeadId) ?? '',
-          description: d.description || d.note || d.callOutcome || '',
+          description: text,
           status: r.status ?? undefined,
+          from: from({ kind: 'record', recordKind: r.kind }, { actor: writer?.name, text: d.description || d.note }),
+          facts: recordFacts(r.kind, d),
         });
       }
     }
@@ -262,6 +273,8 @@ export class HomeService {
           customerName: t.agency?.name ?? t.customerName ?? '',
           description: t.description ?? '',
           status: t.status,
+          from: from({ kind: 'task', sourceType: t.sourceType, type: t.type }, { actor: t.assignedTo?.name }),
+          facts: factsOf([['Due', t.dueDate], ['Priority', t.priority === 'medium' ? null : t.priority]]),
           // who handed it out, answered for the cards shown (feed-assigned.rules.ts)
           assign: { kind: 'task', type: t.type, createdById: t.createdById, assignedToId: t.assignedToId, assigneeUserId: t.assignedTo?.userId ?? null } satisfies AssignSource,
         });
@@ -296,6 +309,11 @@ export class HomeService {
           title: reportHeadline(r.visitPlan),
           customerName: r.visitPlan?.agency?.name ?? '',
           description: [recipient ? `Spoke with ${recipient}` : null, r.summary].filter(Boolean).join(' · '),
+          from: from({ kind: 'report' }),
+          facts: factsOf([
+            ['Interest level', r.interestLevel], ['Purposes', r.purposes], ['New leads', r.newLeads || null],
+            ['Conversation', r.conversation], ['Problems', r.problems], ['Action plan', r.actionPlan], ['Next visit', r.nextVisitDate],
+          ], 5),
           ...(r.visitPlan ? { assign: planAssign(r.visitPlan, r.visitPlan.employee?.userId) } : {}),
         });
       }
@@ -310,22 +328,33 @@ export class HomeService {
       });
       const agIds = [...new Set(bookings.map((b) => b.agencyId).filter(Boolean) as string[])];
       const saleIds = [...new Set(bookings.map((b) => b.saleId).filter(Boolean) as string[])];
-      const [ags, sales] = await Promise.all([
+      const projIds = [...new Set(bookings.map((b) => b.projectId).filter(Boolean) as string[])];
+      const [ags, sales, projs] = await Promise.all([
         agIds.length ? this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [],
         saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true, photoUrl: true } }) : [],
+        projIds.length ? this.prisma.project.findMany({ where: { id: { in: projIds } }, select: { id: true, name: true } }).catch(() => []) : [],
       ]);
       const agMap = new Map(ags.map((a) => [a.id, a.name]));
       const saleMap = new Map(sales.map((s) => [s.id, s.name]));
       const salePhoto = new Map(sales.map((s) => [s.id, s.photoUrl]));
+      const projMap = new Map((projs as { id: string; name: string }[]).map((x) => [x.id, x.name]));
       for (const b of bookings) {
+        const project = (b.projectId ? projMap.get(b.projectId) : undefined) ?? b.projectName ?? null;
+        const actor = b.saleId ? saleMap.get(b.saleId) : undefined;
+        const agencyName = b.agencyId ? agMap.get(b.agencyId) : undefined;
         posts.push({
           id: `bk-${b.id}`, type: 'booking', occurredAt: b.createdAt,
-          actor: b.saleId ? saleMap.get(b.saleId) : undefined,
+          actor,
           actorPhoto: b.saleId ? salePhoto.get(b.saleId) ?? null : null,
-          title: `Booking · ${b.status}`,
-          customerName: (b.agencyId ? agMap.get(b.agencyId) : undefined) ?? b.projectName ?? '',
-          description: [b.customerName, b.unit].filter(Boolean).join(' · '),
+          // the project is the news; "Booking · open" repeated the status chip under it
+          title: project ? `Booking · ${project}` : `Booking · ${b.status}`,
+          // the agency, else the customer: the project is in the title already
+          customerName: agencyName ?? b.customerName ?? project ?? '',
+          // the unit, the price and the viewing day are facts now; nothing is said twice
+          description: '',
           status: b.status,
+          from: from({ kind: 'booking', dataSource: b.dataSource }, { actor }),
+          facts: bookingFacts({ ...b, projectName: project }, [...(project ? ['project' as const] : []), ...(agencyName ? [] : ['customer' as const])]),
         });
       }
     }
@@ -345,6 +374,7 @@ export class HomeService {
           customerName: d.lead?.agencyName ?? '',
           description: `THB ${Number(d.depositAmount).toLocaleString()}${d.paymentMethod ? ' · ' + d.paymentMethod : ''}`,
           status: d.depositStatus,
+          from: from({ kind: 'deposit' }),
         });
       }
     }
@@ -381,6 +411,11 @@ export class HomeService {
           status: o.status,
           photos,
           photoCount: photos.length,
+          from: from({ kind: 'office_visit' }, { actor: o.saleId ? saleMap.get(o.saleId) : null }),
+          facts: factsOf([
+            ['Where', [o.location, o.locationDetail].filter(Boolean).join(' · ')], ['Met how', o.meetingMode],
+            ['Brought', o.broughtCustomer], ['Result', o.result], ['Next action', o.nextAction], ['Next visit', o.nextVisitDate],
+          ], 5),
         });
       }
     }
@@ -425,6 +460,16 @@ export class HomeService {
       const ovAgs = ovAgIds.length ? await this.prisma.agency.findMany({ where: { id: { in: ovAgIds } }, select: { id: true, name: true } }) : [];
       const ovAgMap = new Map(ovAgs.map((x) => [x.id, x.name]));
       const ovMap = new Map((ovs as any[]).map((o) => [o.id, o]));
+      // "Added a customer" named nobody: a customer's audit row keeps only what changed. The
+      // customer knows their name and what they were registered with (owner, 2026-12-26).
+      const leadIds = [...new Set(audits.filter((a) => a.entity === 'customer_lead').map((a) => a.entityId).filter(Boolean) as string[])];
+      const auLeads = leadIds.length ? await this.prisma.customerLead.findMany({
+        where: { id: { in: leadIds } },
+        select: { id: true, name: true, phone: true, mobile: true, email: true, interestedIn: true, qualProject: true, qualBudget: true,
+          qualUnitType: true, qualPurpose: true, qualTimeline: true, source: true, onlineChannel: true, leadType: true,
+          nationality: true, languageTag: true, agencyName: true, note: true, dataSource: true },
+      }).catch(() => [] as any[]) : [];
+      const leadById = new Map((auLeads as any[]).map((l) => [l.id, l]));
       const verb: Record<string, string> = { create: 'added', update: 'updated', delete: 'deleted', assign: 'assigned', unassign: 'unassigned', restore: 'restored', approve: 'approved', login: 'logged in', impersonate: 'impersonated' };
       const entLabel: Record<string, string> = { agency: 'Agency', appointment: 'Appointment', booking: 'Booking', office_visit: 'Office visit', customer_lead: 'Customer', plans: 'Plan', agency_location: 'Agency location' };
       for (const a of audits as any[]) {
@@ -441,6 +486,7 @@ export class HomeService {
             customerName: (a.entityId ? agMap.get(a.entityId) : undefined) ?? '',
             description: [m.day ? `For ${shortDay(m.day) ?? m.day}` : '', meta.reason ? `Reason: ${meta.reason}` : ''].filter(Boolean).join(' · '),
             status: meta.status,
+            from: from({ kind: 'audit', entity: 'agency_matrix' }, { actor: a.user?.name }),
             // the same tick changed several times on one day is one card
             foldKey: `agency_matrix|${a.userId ?? ''}|${a.entityId ?? ''}|${m.kind}|${bangkokDay(a.createdAt)}`, changeKey: m.title, foldNoun: `${m.label} mark`,
           });
@@ -464,6 +510,10 @@ export class HomeService {
             customerName: plan?.agency?.name ?? meta.after?.agency ?? meta.agencyName ?? '',
             // a create already says the date in its title
             description: a.action !== 'create' && day ? `Plan date: ${day}` : '',
+            from: from({ kind: 'audit', entity: 'visit_plan' }, { actor: a.user?.name }),
+            facts: a.action === 'update'
+              ? changeFacts(Array.isArray(meta.changes) ? meta.changes : [], meta.before ?? {}, { ...meta, ...(meta.after ?? {}) }, (k) => this.fieldLabel(k), (v) => this.pretty(v), 3)
+              : factsOf([['Note', plan?.note]]),
             // One person's edits to one plan on one day are one card (see foldFeed).
             ...(a.action === 'update' && a.entityId
               ? { foldKey: `plan|${a.userId ?? ''}|${a.entityId}|${bangkokDay(a.createdAt)}`, changeKey: change.key, foldNoun: noun }
@@ -474,14 +524,21 @@ export class HomeService {
         }
         const ov = a.entity === 'office_visit' && a.entityId ? ovMap.get(a.entityId) : undefined;
         const ovAgency = ov?.agencyId ? ovAgMap.get(ov.agencyId) : undefined;
+        const lead = a.entity === 'customer_lead' && a.entityId ? leadById.get(a.entityId) : undefined;
         const name = a.entity === 'agency'
           ? (a.entityId ? agMap.get(a.entityId) : undefined)
           : ov
             ? [ov.customerName, ovAgency].filter(Boolean).join(' · ')
-            : (meta.agencyName || meta.customerName || meta.apptNo || '');
+            : (meta.agencyName || meta.customerName || lead?.name || meta.apptNo || '');
         const changes: string[] = Array.isArray(meta.changes) ? meta.changes : [];
         const noun = String(entLabel[a.entity] ?? a.entity.replace(/_/g, ' ')).toLowerCase();
         const changedLine = changes.length ? `Changed ${changes.map((c) => labelFromKey(c).toLowerCase()).join(', ')}` : '';
+        // a new customer: what they were registered with; an edit: what it was and what it is now
+        const auFacts = a.action === 'create' && lead
+          ? leadFacts(lead)
+          : a.action === 'update'
+            ? changeFacts(changes, meta.before ?? {}, { ...meta, ...(meta.after ?? {}) }, (k) => this.fieldLabel(k), (v) => this.pretty(v))
+            : [];
         posts.push({
           id: `au-${a.id}`, type: a.entity, occurredAt: a.createdAt,
           actor: a.user?.name,
@@ -491,9 +548,12 @@ export class HomeService {
           customerName: name ?? '',
           description: [
             ov ? [officeVisitPurposeLabel(ov.purpose), shortDay(ov.visitAt)].filter(Boolean).join(' · ') : '',
-            changedLine || meta.action || '',
+            // "Changed status, note" says again what the facts below spell out
+            (auFacts.length ? '' : changedLine) || meta.action || '',
           ].filter(Boolean).join(' — '),
           status: meta.status,
+          from: from({ kind: 'audit', entity: a.entity }, { actor: a.user?.name, dataSource: lead?.dataSource }),
+          facts: auFacts,
           ...(a.action === 'update' && a.entityId
             ? { foldKey: `${a.entity}|${a.userId ?? ''}|${a.entityId}|${bangkokDay(a.createdAt)}`, changeKey: changes.join(','), line: changedLine || undefined, foldNoun: noun }
             : {}),
@@ -525,6 +585,11 @@ export class HomeService {
           status: 'done',
           photos,
           photoCount: photos.length,
+          from: from({ kind: 'checkin' }),
+          facts: factsOf([
+            ['Met with', [c.contactName, c.contactPosition].filter(Boolean).join(' · ')],
+            ['Duration', c.durationMinutes == null ? null : `${c.durationMinutes} min`],
+          ]),
           ...(c.visitPlan ? { assign: planAssign(c.visitPlan, c.visitPlan.employee?.userId) } : {}),
         });
       }
@@ -559,6 +624,7 @@ export class HomeService {
           status: a.priority,
           link: `/news?id=${a.id}`,
           isPinned: a.isPinned,
+          from: from({ kind: 'announcement' }),
         });
       }
     }
@@ -587,6 +653,9 @@ export class HomeService {
       const out = { ...p };
       for (const k of ['foldKey', 'changeKey', 'foldNoun', 'line', 'assign']) delete out[k];
       if (p.assign) out.assignedBy = assigned(p.assign);
+      // a folded card lists its changes; the facts of the newest one alone would read as all of them
+      if ((p.count ?? 1) > 1 && Array.isArray(p.details) && p.details.length) delete out.facts;
+      if (Array.isArray(out.facts) && !out.facts.length) delete out.facts;
       return out;
     });
   }
@@ -1045,6 +1114,9 @@ export class HomeService {
     // only what the viewer's feed could list opens (owner, 2026-12-10)
     await this.assertFeedItem(prefix, id, viewer);
     const viewerId = viewer.id;
+    // the page it came in on, as the card says it (feed-facts.rules.ts)
+    const respondIo = !respondIoHidden();
+    const from = (src: Parameters<typeof feedFrom>[0], who: Parameters<typeof feedFrom>[1] = {}) => feedFrom(src, { ...who, respondIo });
 
     if (prefix === 'au') {
       const a = await this.prisma.auditLog.findUnique({
@@ -1079,6 +1151,7 @@ export class HomeService {
       // บริบทของสิ่งที่ถูกแก้ — ให้รู้ว่าแก้ของ agency ไหน วันไหน
       let context: Record<string, string> = {};
       let link: string | null = null;
+      let leadSource: string | null = null;
       if (a.entity === 'visit_plan' && a.entityId) {
         const vp = await this.prisma.visitPlan.findUnique({
           where: { id: a.entityId },
@@ -1111,6 +1184,19 @@ export class HomeService {
           // filtered list that still has to be read and clicked.
           link = `/agencies/${a.entityId}`;
         }
+      } else if (a.entity === 'customer_lead' && a.entityId) {
+        // the customer, with what they were registered with: the row itself keeps only what changed
+        const l = await this.prisma.customerLead.findUnique({
+          where: { id: a.entityId },
+          select: { name: true, phone: true, mobile: true, email: true, interestedIn: true, qualProject: true, qualBudget: true,
+            qualUnitType: true, qualPurpose: true, qualTimeline: true, source: true, onlineChannel: true, leadType: true,
+            nationality: true, languageTag: true, agencyName: true, note: true, dataSource: true },
+        }).catch(() => null);
+        if (l) {
+          context = { Customer: l.name, ...Object.fromEntries(leadFacts(l).map((f) => [f.label, f.value])), ...(l.note?.trim() ? { Note: l.note.trim() } : {}) };
+          link = `/customers/${a.entityId}`;
+          leadSource = l.dataSource;
+        }
       } else if (meta.agencyName || meta.customerName) {
         context = { Name: meta.agencyName ?? meta.customerName };
       }
@@ -1120,6 +1206,7 @@ export class HomeService {
         kind: 'audit',
         action: a.action,
         entity: a.entity,
+        from: from({ kind: 'audit', entity: a.entity }, { actor: a.user?.name, dataSource: leadSource }),
         actor: a.user?.name ?? 'System',
         actorPhoto: a.user?.photoUrl ?? null,
         occurredAt: a.createdAt,
@@ -1143,6 +1230,7 @@ export class HomeService {
         return {
           kind: r.kind,
           title: d.subject || d.dealName || d.conversationType || d.contractName || d.eventName || customerRecordLabel(r.kind),
+          from: from({ kind: 'record', recordKind: r.kind }, { actor: writer?.name, text: d.description || d.note }),
           actor: writer?.name ?? 'System',
           actorPhoto: writer?.photoUrl ?? null,
           occurredAt: r.createdAt,
@@ -1159,13 +1247,14 @@ export class HomeService {
       task: async () => {
         const t = await this.prisma.task.findUnique({
           where: { id },
-          select: { title: true, description: true, status: true, dueDate: true, createdAt: true, type: true, ...PRIVATE_TASK_SELECT,
+          select: { title: true, description: true, status: true, dueDate: true, createdAt: true, type: true, sourceType: true, ...PRIVATE_TASK_SELECT,
             agency: { select: { name: true } }, assignedTo: { select: { name: true, userId: true } } },
         });
         if (t?.privateOwnerId && !maySeeTask(await taskViewer(this.prisma, viewerId), t)) return null;
         if (!t) return null;
         const by = await this.assignedOne({ kind: 'task', type: t.type, createdById: t.createdById, assignedToId: t.assignedToId, assigneeUserId: t.assignedTo?.userId ?? null });
         return { kind: 'task', title: t.title, occurredAt: t.createdAt, link: `/management/tasks/${id}`,
+          from: from({ kind: 'task', sourceType: t.sourceType, type: t.type }),
           context: { Status: t.status ?? '—', Due: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : '—',
             Agency: t.agency?.name ?? '—', 'Assigned to': t.assignedTo?.name ?? '—',
             ...assignedLine(by),
@@ -1175,7 +1264,7 @@ export class HomeService {
         const n = await this.prisma.announcement.findUnique({
           where: { id }, select: { title: true, summary: true, content: true, createdAt: true, priority: true },
         });
-        return n && { kind: 'announcement', title: n.title, occurredAt: n.createdAt, link: `/news?id=${id}`,
+        return n && { kind: 'announcement', title: n.title, occurredAt: n.createdAt, link: `/news?id=${id}`, from: from({ kind: 'announcement' }),
           context: { Priority: n.priority ?? '—', ...((n.summary || n.content) ? { Message: (n.summary || n.content) as string } : {}) } };
       },
       ov: async () => {
@@ -1195,6 +1284,7 @@ export class HomeService {
         const ovPhotos = photoUrls(o.photos);
         return {
           kind: 'office_visit',
+          from: from({ kind: 'office_visit' }, { actor: ovSale?.name }),
           photos: ovPhotos,
           title: `Office visit · ${officeVisitPurposeLabel(o.purpose) || '—'}`,
           actor: ovSale?.name,
@@ -1237,6 +1327,7 @@ export class HomeService {
         const ciBy = c.visitPlan ? await this.assignedOne(planAssign(c.visitPlan, c.visitPlan.employee?.userId)) : null;
         return {
           kind: 'checkin',
+          from: from({ kind: 'checkin' }),
           photos: photoUrls(c.photos),
           title: 'Site Visit check-in',
           actor: c.employee?.name,
@@ -1278,6 +1369,7 @@ export class HomeService {
         const purposes = Array.isArray(r.purposes) ? r.purposes.filter(Boolean).join(' · ') : '';
         return {
           kind: 'visit_report',
+          from: from({ kind: 'report' }),
           // the same words as the feed card it was opened from: "Called by phone report", "Texted via LINE report"
           title: `${reportHeadline(r.visitPlan)} report`,
           actor: r.visitPlan?.employee?.name,
@@ -1311,7 +1403,7 @@ export class HomeService {
             sellingPrice: true, bookingFee: true, deposit: true, paymentMethod: true,
             customerName: true, customerPhone: true, dealType: true, dealName: true, note: true,
             lostReason: true, nextFollowUpAt: true, contractNo: true, contractDate: true,
-            agencyId: true, saleId: true, closerId: true },
+            agencyId: true, saleId: true, closerId: true, dataSource: true },
         });
         if (!b) return null;
         // Booking keeps ids, not relations — same resolve-by-id the feed does
@@ -1327,6 +1419,7 @@ export class HomeService {
         return {
           kind: 'booking',
           title: `Booking · ${b.status}`,
+          from: from({ kind: 'booking', dataSource: b.dataSource }, { actor: bkSale?.name }),
           actor: bkSale?.name,
           actorPhoto: bkSale?.photoUrl ?? null,
           occurredAt: b.createdAt,
@@ -1372,6 +1465,7 @@ export class HomeService {
         return {
           kind: 'deposit',
           title: `Deposit · ${d.depositStatus}`,
+          from: from({ kind: 'deposit' }),
           occurredAt: d.createdAt,
           // The only one still pointing at a list, and deliberately: `DepositTrackingPage` has
           // no detail route and reads no `?open=`, so there is nothing to link to. Inventing a

@@ -31,6 +31,7 @@ import PlaceIcon from '@mui/icons-material/PlaceRounded';
 import StorefrontIcon from '@mui/icons-material/StorefrontRounded';
 import GroupsIcon from '@mui/icons-material/GroupsRounded';
 import BusinessIcon from '@mui/icons-material/BusinessRounded';
+import InputIcon from '@mui/icons-material/InputRounded';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
@@ -128,6 +129,37 @@ const KIND_STYLE: Record<string, { color: string; icon: typeof EventIcon; label?
   respondio: { color: '#2F54EB', icon: ChatIcon, label: 'respond.io' },
   chat: { color: '#475569', icon: ChatIcon, label: 'Chat' },
 };
+
+/**
+ * What was keyed in, as label and value, and the page it came in on (api home/feed-facts.rules.ts;
+ * owner, 2026-12-26: "show what is the activities data information key in ... from which page").
+ */
+interface FeedFact { label: string; value: string }
+
+function FeedFacts({ facts }: { facts?: FeedFact[] }) {
+  if (!Array.isArray(facts) || !facts.length) return null;
+  return (
+    // a run of "Label: value" that wraps as the card is wide: the middle column is narrow on a laptop
+    <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', columnGap: 1.75, rowGap: 0.25 }}>
+      {facts.map((f) => (
+        <Typography key={f.label} variant="body2" sx={{ lineHeight: 1.45, overflowWrap: 'anywhere', maxWidth: '100%' }}>
+          <Box component="span" sx={{ color: 'text.secondary' }}>{f.label}: </Box>
+          <Box component="span" sx={{ fontWeight: 600 }}>{f.value}</Box>
+        </Typography>
+      ))}
+    </Box>
+  );
+}
+
+function FeedFrom({ from }: { from?: string | null }) {
+  if (!from) return null;
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="flex-start" sx={{ mt: 0.25, color: 'text.secondary', minWidth: 0 }}>
+      <InputIcon sx={{ fontSize: 15, mt: '2px' }} aria-hidden />
+      <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>From {from}</Typography>
+    </Stack>
+  );
+}
 
 /** Who handed out a task or an activity (api home/feed-assigned.rules.ts); absent when nobody can say. */
 interface AssignedBy { how: 'person' | 'self' | 'auto' | 'ai'; label: string; name: string | null; photo: string | null }
@@ -254,7 +286,8 @@ export default function HomePage() {
   const feedWords = feedSearch.toLowerCase().split(/\s+/).filter(Boolean);
   const shownFeed = feedWords.length
     ? feed.filter((p: any) => {
-        const hay = [p.actor, p.title, p.customerName, p.description, p.type, p.kindLabel, p.assignedBy?.label, ...(p.details ?? [])].filter(Boolean).join(' ').toLowerCase();
+        const hay = [p.actor, p.title, p.customerName, p.description, p.type, p.kindLabel, p.assignedBy?.label, p.from, ...(p.details ?? []),
+          ...(p.facts ?? []).map((f: FeedFact) => `${f.label} ${f.value}`)].filter(Boolean).join(' ').toLowerCase();
         return feedWords.every((w) => hay.includes(w));
       })
     : feed;
@@ -483,6 +516,7 @@ export default function HomePage() {
                             </Stack>
 
                             <Typography variant="body1" fontWeight={600} sx={{ mt: 0.5, lineHeight: 1.35, overflowWrap: 'anywhere' }}>{p.title}</Typography>
+                            <FeedFrom from={p.from} />
 
                             {p.customerName && (
                               <Stack direction="row" alignItems="center" spacing={0.75} sx={{ mt: 0.5, minWidth: 0 }}>
@@ -492,6 +526,7 @@ export default function HomePage() {
                               </Stack>
                             )}
                             {!p.customerName && p.status && <Chip size="small" label={String(p.status).replace(/_/g, ' ')} sx={{ mt: 0.5, height: 18, fontSize: 10, textTransform: 'capitalize' }} />}
+                            <FeedFacts facts={p.facts} />
 
                             {Array.isArray(p.details) && p.details.length > 0 && (
                               <Box component="ul" sx={{ m: 0, mt: 0.75, pl: 2.5, color: 'text.secondary' }}>
@@ -501,7 +536,7 @@ export default function HomePage() {
                               </Box>
                             )}
                             {p.description && (
-                              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{p.description}</Typography>
+                              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, whiteSpace: 'pre-line', display: '-webkit-box', WebkitLineClamp: 5, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{p.description}</Typography>
                             )}
                             <PhotoStrip photos={p.photos} label={p.title} size={96} wrap />
                           </Box>
