@@ -44,7 +44,8 @@ describe('the agency page is reachable from every list of agencies', () => {
 
   it('the history dialog is still reachable, from the code and the History button', () => {
     const src = read('AgenciesPage.tsx');
-    expect([...src.matchAll(/setTimelineFor\(a\)/g)].length).toBeGreaterThanOrEqual(2);
+    // through openHistory since 2026-12-25, which keeps the open History for Back
+    expect([...src.matchAll(/openHistory\(a\)/g)].length).toBeGreaterThanOrEqual(2);
   });
 
   it('opening the profile is reachable from the keyboard, not only by mouse', () => {
