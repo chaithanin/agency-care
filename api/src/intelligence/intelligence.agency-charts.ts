@@ -1,0 +1,164 @@
+/**
+ * The charts under Top performers on Agency Report & Score (owner, 2026-12-25: "add more graph same
+ * style as top performer, that show different figure such as which agency we called this week and by
+ * which seller made the call ... also visit them, visit us, bring customer, see which projects, how
+ * many customer by which agency, how many sold, or holding by which project and seller and price").
+ *
+ * Owner's choices (2026-12-25): the charts follow the page's period; one colour a bar, the sellers
+ * on hover; counted like the Management Dashboard. So this counts from the very facts
+ * `overviewOf` and `recordsOf` count (intelligence.figures.ts, intelligence.records.ts), already
+ * narrowed by the reader's sight and every filter, and a bar opens the records of exactly what it
+ * counts. Pure.
+ */
+import { round2 } from '../common/money';
+import {
+  AGENCY_CHARTS, AGENCY_CHART_BARS, AGENCY_CHART_PARTS,
+  type AgencyChart, type AgencyChartBar, type AgencyChartKey, type AgencyChartsAnswer, type ChartParts, type Figure,
+} from './intelligence.contract';
+import { creditedTo, type Dataset } from './intelligence.figures';
+import type { ActivityFact, CustomerFact, HoldFact, SaleFact } from './intelligence.rows';
+
+/** How one chart reads its facts. */
+interface Plan<T> {
+  by: 'agency' | 'project';
+  figure: Figure;
+  figureKey: string | null;
+  items: readonly T[];
+  keysOf: (t: T) => readonly (string | null | undefined)[];
+  /** Default 1 a record. */
+  value?: (t: T) => number;
+  amount?: (t: T) => number;
+  missing?: (t: T) => boolean;
+  extra?: Record<string, (t: T) => number>;
+  agencyOf: (t: T) => string | null;
+}
+
+interface Tally { value: number; amount: number }
+
+const add = (m: Map<string, Tally>, k: string, value: number, amount: number) => {
+  const t = m.get(k) ?? { value: 0, amount: 0 };
+  t.value += value;
+  t.amount += amount;
+  m.set(k, t);
+};
+
+/** The largest first (ties by name), the first AGENCY_CHART_PARTS by name, the rest summed. */
+function partsOf(m: Map<string, Tally>, labelOf: (id: string) => string, money: boolean): ChartParts {
+  const all = [...m.entries()]
+    .map(([id, t]) => ({ id, label: labelOf(id), value: round2(t.value), amount: money ? round2(t.amount) : null }))
+    .sort((a, b) => b.value - a.value || (b.amount ?? 0) - (a.amount ?? 0) || a.label.localeCompare(b.label));
+  const parts = all.slice(0, AGENCY_CHART_PARTS);
+  const rest = all.slice(AGENCY_CHART_PARTS);
+  return { parts, more: rest.length ? { count: rest.length, value: round2(rest.reduce((n, p) => n + p.value, 0)) } : null };
+}
+
+function chartOf<T extends { people: readonly string[] }>(
+  ds: Dataset, key: AgencyChartKey, plan: Plan<T>, names: { person: (id: string) => string; agency: (id: string) => string },
+): AgencyChart {
+  const money = !!plan.amount;
+  const valueOf = plan.value ?? (() => 1);
+  const amountOf = plan.amount ?? (() => 0);
+  const bars = new Map<string, {
+    value: number; amount: number; missing: number; extra: Record<string, number>;
+    sellers: Map<string, Tally>; agencies: Map<string, Tally>;
+  }>();
+  let total = 0;
+  let amount = 0;
+  let missing = 0;
+  for (const t of plan.items) {
+    const keys = [...new Set(plan.keysOf(t).filter((k): k is string => !!k))];
+    if (!keys.length) continue;
+    const v = valueOf(t);
+    const a = amountOf(t);
+    const gap = plan.missing?.(t) ? 1 : 0;
+    // each record once in the chart's total, even when it is on two project bars
+    total += v;
+    amount += a;
+    missing += gap;
+    const people = creditedTo(ds, t);
+    const agency = plan.agencyOf(t);
+    for (const k of keys) {
+      const b = bars.get(k) ?? {
+        value: 0, amount: 0, missing: 0, extra: Object.fromEntries(Object.keys(plan.extra ?? {}).map((e) => [e, 0])),
+        sellers: new Map<string, Tally>(), agencies: new Map<string, Tally>(),
+      };
+      b.value += v;
+      b.amount += a;
+      b.missing += gap;
+      for (const [e, f] of Object.entries(plan.extra ?? {})) b.extra[e] = round2(b.extra[e] + f(t));
+      for (const p of people) add(b.sellers, p, v, a);
+      if (plan.by === 'project' && agency) add(b.agencies, agency, v, a);
+      bars.set(k, b);
+    }
+  }
+  const labelOf = (k: string) => (plan.by === 'agency' ? names.agency(k) : k);
+  const all: AgencyChartBar[] = [...bars.entries()].map(([k, b]) => ({
+    key: k,
+    label: labelOf(k),
+    value: round2(b.value),
+    amount: money ? round2(b.amount) : null,
+    reportsMissing: plan.missing ? b.missing : null,
+    extra: b.extra,
+    sellers: partsOf(b.sellers, names.person, money),
+    agencies: plan.by === 'project' ? partsOf(b.agencies, names.agency, money) : null,
+  }));
+  all.sort((x, y) => y.value - x.value || (y.amount ?? 0) - (x.amount ?? 0) || x.label.localeCompare(y.label));
+  return {
+    key, by: plan.by, figure: plan.figure, figureKey: plan.figureKey,
+    bars: all.slice(0, AGENCY_CHART_BARS),
+    barsTotal: all.length,
+    total: round2(total),
+    amount: money ? round2(amount) : null,
+    reportsMissing: plan.missing ? missing : null,
+  };
+}
+
+const missingReport = (f: ActivityFact) => f.reportState === 'missing';
+
+/** Every chart of AGENCY_CHARTS, in that order. */
+export function agencyChartsOf(ds: Dataset): AgencyChartsAnswer {
+  const people = new Map(ds.people.map((p) => [p.id, p.name]));
+  const agencies = new Map(ds.agencies.map((a) => [a.id, a.name]));
+  const names = { person: (id: string) => people.get(id) ?? 'Unknown', agency: (id: string) => agencies.get(id) ?? 'Agency' };
+  const acts = (type: ActivityFact['type']) => ds.activities.filter((f) => f.type === type);
+  const introduced = ds.customers.filter((c) => c.introduced);
+  const byAgency = (f: { agencyId: string | null }) => [f.agencyId];
+  const agencyOf = (f: { agencyId: string | null }) => f.agencyId;
+  const holdExtra = { holding: (h: HoldFact) => (h.side === 'reservation' ? 0 : 1), reservation: (h: HoldFact) => (h.side === 'reservation' ? 1 : 0) };
+  const saleExtra = { deals: () => 1 };
+  const units = (s: SaleFact) => s.units;
+  const saleValue = (s: SaleFact) => s.value;
+  const holdValue = (h: HoldFact) => h.value;
+
+  const plans: { [K in AgencyChartKey]: () => AgencyChart } = {
+    communications: () => chartOf<ActivityFact>(ds, 'communications', {
+      by: 'agency', figure: 'communications', figureKey: null, items: acts('comm'), keysOf: byAgency, agencyOf, missing: missingReport,
+      extra: { calls: (f) => (f.call ? 1 : 0), texts: (f) => (f.text ? 1 : 0) },
+    }, names),
+    visits: () => chartOf<ActivityFact>(ds, 'visits', {
+      by: 'agency', figure: 'visits', figureKey: null, items: acts('visit'), keysOf: byAgency, agencyOf, missing: missingReport,
+    }, names),
+    visited_us: () => chartOf<ActivityFact>(ds, 'visited_us', {
+      by: 'agency', figure: 'visited_us', figureKey: null, items: acts('visitedUs'), keysOf: byAgency, agencyOf,
+    }, names),
+    customers: () => chartOf<CustomerFact>(ds, 'customers', {
+      by: 'agency', figure: 'customers', figureKey: null, items: introduced, keysOf: byAgency, agencyOf,
+    }, names),
+    customers_by_project: () => chartOf<CustomerFact>(ds, 'customers_by_project', {
+      by: 'project', figure: 'customers', figureKey: null, items: introduced, keysOf: (c) => c.projects, agencyOf,
+    }, names),
+    sales: () => chartOf<SaleFact>(ds, 'sales', {
+      by: 'agency', figure: 'sales', figureKey: null, items: ds.sales, keysOf: byAgency, agencyOf, value: units, amount: saleValue, extra: saleExtra,
+    }, names),
+    sales_by_project: () => chartOf<SaleFact>(ds, 'sales_by_project', {
+      by: 'project', figure: 'sales', figureKey: null, items: ds.sales, keysOf: (s) => [s.project], agencyOf, value: units, amount: saleValue, extra: saleExtra,
+    }, names),
+    holdings: () => chartOf<HoldFact>(ds, 'holdings', {
+      by: 'agency', figure: 'holdings', figureKey: 'all', items: ds.holds, keysOf: byAgency, agencyOf, amount: holdValue, extra: holdExtra,
+    }, names),
+    holdings_by_project: () => chartOf<HoldFact>(ds, 'holdings_by_project', {
+      by: 'project', figure: 'holdings', figureKey: 'all', items: ds.holds, keysOf: (h) => [h.project], agencyOf, amount: holdValue, extra: holdExtra,
+    }, names),
+  };
+  return { range: ds.range, sees: ds.sees, notes: ds.notes, charts: AGENCY_CHARTS.map((k) => plans[k]()) };
+}

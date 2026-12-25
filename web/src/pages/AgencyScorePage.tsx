@@ -39,6 +39,7 @@ import { CategoryBoxes, QuickSearches, ReportSearchBox } from '../components/Age
 import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
 import { AgenciesDialog, RecordsDialog, type RecordsOf } from '../components/AgencyScoreRecords';
 import { ChartKeys } from '../components/intelligence/IntelBlocks';
+import AgencyActivityCharts from '../components/agency/AgencyActivityCharts';
 import {
   CATEGORIES, NO_FILTER, categoryChoices, isFiltered, placesOf, quickCounts, readingOf, reportRows, totalsOf, type Category, type ReportFilter,
 } from '../utils/agencyReportSearch';
@@ -79,6 +80,8 @@ const TAG_COLOR: Record<ActivityTag, 'primary' | 'info' | 'secondary' | 'default
 interface Ctx {
   data: Overview;
   rows: ScoreRow[];
+  /** The page's period, for the charts under Top performers (they count it themselves). */
+  period: PeriodChoice;
   periodText: string;
   openRecords: (row: ScoreRow, kind: RecordKind) => void;
   openSheet: (row: ScoreRow) => void;
@@ -136,7 +139,7 @@ export default function AgencyScorePage() {
 
   const periodText = data?.period?.label ?? (period.kind === 'all' ? 'All years' : '');
   const ctx: Ctx | null = data ? {
-    data, rows, periodText: periodText || 'All years',
+    data, rows, period, periodText: periodText || 'All years',
     openRecords: (row, kind) => setRecords({ row, kind }),
     openSheet: setSheetFor,
     toggleFocus,
@@ -417,6 +420,9 @@ function ReportTab({ ctx }: { ctx: Ctx }) {
           <GradeChart grades={totals.grades} />
         </Box>
       </Section>
+
+      {/* owner, 2026-12-25: more charts in this style - calls, visits, customers, projects, sales and holds, by seller */}
+      <AgencyActivityCharts period={ctx.period} periodText={ctx.periodText} />
 
       <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
         <Toolbar count={list.length} total={rows.length} exportId="agency-report-table" exportName="agency-report" title={title}>

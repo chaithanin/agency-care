@@ -16,7 +16,7 @@ describe('Management Dashboard: who may open it', () => {
 
   it('serves the three answers', () => {
     const proto = IntelligenceController.prototype as unknown as Record<string, unknown>;
-    for (const name of ['overview', 'records', 'export']) expect(typeof proto[name]).toBe('function');
+    for (const name of ['overview', 'agencyCharts', 'records', 'export']) expect(typeof proto[name]).toBe('function');
   });
 
   it('management and the sales team pass', () => {

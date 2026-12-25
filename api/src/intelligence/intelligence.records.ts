@@ -129,6 +129,7 @@ function keyLabel(figure: Figure, key: string): string {
   switch (figure) {
     case 'communications': case 'texts':
       if (isChannel(key)) return CHANNEL_LABEL[key];
+      if (figure === 'communications' && key === 'no_report') return 'Without a report';
       break;
     case 'calls':
       if (isChannel(key)) return CHANNEL_LABEL[key];
@@ -152,6 +153,7 @@ function keyLabel(figure: Figure, key: string): string {
     case 'reservations': case 'holdings':
       if (isReservationStatus(key)) return RESERVATION_STATUS_LABEL[key];
       if (key === 'expiring') return 'Expiring within 7 days';
+      if (figure === 'holdings' && key === 'all') return 'Holding and reservation';
       break;
     case 'tasks':
       if (isTaskState(key)) return TASK_STATE_LABEL[key];
@@ -167,6 +169,7 @@ function keyLabel(figure: Figure, key: string): string {
 
 /** The extra words a key adds to the definition, when it changes what is listed. */
 function keyCounts(figure: Figure, key: string | null): string | null {
+  if (figure === 'holdings' && key === 'all') return 'With this key both sides are listed: holdings and reservations.';
   if (figure === 'holdings' && (key === 'expiring' || key === 'expired')) {
     return 'With this key both sides are listed - holdings and reservations - whose hold-until date is '
       + (key === 'expired' ? 'before today.' : 'today or in the next 7 days.');
@@ -179,6 +182,7 @@ function keyCounts(figure: Figure, key: string | null): string | null {
     return `From ${key === 'this_week' ? 'the Monday of this week' : 'the 1st of this month'} to today, every other filter applied; the dates chosen do not change it.`;
   }
   if (figure === 'visits' && key === 'no_report') return 'Only the visits whose report was due and is still not written.';
+  if (figure === 'communications' && key === 'no_report') return 'Only the calls and messages whose report was due and is still not written.';
   return null;
 }
 
@@ -206,7 +210,10 @@ export function recordsOf(ds: Dataset, figure: Figure, key: string | null): Reco
 
   switch (figure) {
     case 'agencies_contacted': return out(COLUMNS.agencyContacted, contactedAgencies(ds).map(contactedRow));
-    case 'communications': return out(COLUMNS.communication, byChannel(acts('comm')).sort(newestFirst).map(activityRow));
+    case 'communications': {
+      const xs = k === 'no_report' ? acts('comm').filter((f) => f.reportState === 'missing') : byChannel(acts('comm'));
+      return out(COLUMNS.communication, xs.sort(newestFirst).map(activityRow));
+    }
     case 'calls': {
       const pool = k === 'this_week' || k === 'this_month' ? ds.recent : ds.activities;
       const since = k === 'this_week' ? ds.weekStart : k === 'this_month' ? ds.monthStart : null;
@@ -237,10 +244,10 @@ export function recordsOf(ds: Dataset, figure: Figure, key: string | null): Reco
       return out(COLUMNS.customer, xs.map(customerRow));
     }
     case 'reservations': case 'holdings': {
-      const bothSides = figure === 'holdings' && (k === 'expired' || k === 'expiring' || k === 'reservation');
+      const bothSides = figure === 'holdings' && (k === 'all' || k === 'expired' || k === 'expiring' || k === 'reservation');
       const side = (h: HoldFact) => (bothSides ? true : figure === 'reservations' ? h.side === 'reservation' : h.side !== 'reservation');
       const xs = ds.holds.filter((h) => side(h)
-        && (!k || (k === 'expiring' ? h.expiring : k === 'expired' ? h.expired : h.side === k)));
+        && (!k || k === 'all' || (k === 'expiring' ? h.expiring : k === 'expired' ? h.expired : h.side === k)));
       return out(COLUMNS.hold, xs.sort(soonestFirst).map(holdRow));
     }
     case 'sales': return out(COLUMNS.sale, [...ds.sales].sort((a, b) => b.date.localeCompare(a.date) || b.value - a.value).map(saleRow));

@@ -147,7 +147,16 @@ export interface IntelRow {
   leadId: string | null;
   dealId: string | null;
   taskId: string | null;
+  /** The chat on the record (components/RecordChat.tsx), when it has one; null for the others. */
+  chat: RecordChatRef | null;
 }
+
+/**
+ * The records with a chat (api/src/record-chat): a visit, call or message a seller reported (a
+ * VisitPlan), a showroom visit, a task. The phone log, the Agency Matrix ticks and appointments have
+ * none: their page is where they are talked about.
+ */
+export interface RecordChatRef { type: 'visit_plan' | 'office_visit' | 'task'; id: string }
 
 export interface RecordsAnswer {
   figure: Figure;
@@ -260,6 +269,77 @@ export interface OverviewAnswer {
   };
 }
 
+// ─── the charts on Agency Report & Score ───────────────────────────────────────────
+
+/**
+ * The charts under Top performers on Agency Report & Score (owner, 2026-12-25: "add more graph same
+ * style as top performer ... which agency we called ... and by which seller made the call", visits,
+ * visits to us, customers brought, their projects, units sold and holdings by project, seller and
+ * price). Counted from the same facts as this dashboard (owner's choice, 2026-12-25), so a bar opens
+ * GET /intelligence/records for its `figure` and `key`, narrowed by the bar (agencyId= or project=).
+ */
+export const AGENCY_CHARTS = [
+  'communications',       // calls and messages, a bar per agency
+  'visits',               // our visits to the agency
+  'visited_us',           // the agency at our office or showroom
+  'customers',            // customers the agency brought
+  'customers_by_project', // the same customers, a bar per project they asked about
+  'sales',                // units sold (won deals), a bar per agency
+  'sales_by_project',     // units sold, a bar per project
+  'holdings',             // holding and reservation on the board now, a bar per agency
+  'holdings_by_project',  // the same, a bar per project
+] as const;
+export type AgencyChartKey = (typeof AGENCY_CHARTS)[number];
+
+/** The bars a chart shows: the largest, as Top performers shows ten. */
+export const AGENCY_CHART_BARS = 10;
+/** The people (or agencies) a bar names one by one; the rest are summed as `more`. */
+export const AGENCY_CHART_PARTS = 12;
+
+/** One seller, or one agency, inside a bar. */
+export interface ChartPart { id: string; label: string; value: number; amount: number | null }
+export interface ChartParts { parts: ChartPart[]; more: { count: number; value: number } | null }
+
+export interface AgencyChartBar {
+  /** The agency id, or the project name. */
+  key: string;
+  label: string;
+  /** What the chart counts: calls and messages, visits, customers, units, deals. */
+  value: number;
+  /** Money: the sales value, or the price of the deals on hold; null where the chart counts no money. */
+  amount: number | null;
+  /** Calls and visits: how many of them still have no report; null for the other charts. */
+  reportsMissing: number | null;
+  /** Split of `value` by kind: calls / texts, holding / reservation. */
+  extra: Record<string, number>;
+  sellers: ChartParts;
+  /** A project bar: the agencies the records came from; null on an agency bar. */
+  agencies: ChartParts | null;
+}
+
+export interface AgencyChart {
+  key: AgencyChartKey;
+  /** A bar is an agency or a project. */
+  by: 'agency' | 'project';
+  /** What a bar opens: GET /intelligence/records?figure=&key=, narrowed by the bar. */
+  figure: Figure;
+  figureKey: string | null;
+  bars: AgencyChartBar[];
+  /** Agencies (or projects) with something to show, before the largest are kept. */
+  barsTotal: number;
+  /** Over every record the chart counts, not only the bars shown. */
+  total: number;
+  amount: number | null;
+  reportsMissing: number | null;
+}
+
+export interface AgencyChartsAnswer {
+  range: { from: string; to: string; today: string };
+  sees: 'company' | 'team' | 'self';
+  notes: string[];
+  charts: AgencyChart[];
+}
+
 // ─── the web side: the calls the Management Dashboard makes ───────────────────────────────────────
 // Everything ABOVE this line is a copy of api/src/intelligence/intelligence.contract.ts, letter for
 // letter (api/test/intelligence/contract-in-step.spec.ts and api/test/web/management-dashboard.spec.ts
@@ -281,6 +361,11 @@ export function filterParams(f: IntelFilters): Record<string, string> {
 /** GET /intelligence/overview - every figure on the page, for these filters. */
 export function getOverview(filters: IntelFilters, signal?: AbortSignal): Promise<OverviewAnswer> {
   return api.get<OverviewAnswer>('/intelligence/overview', { params: filterParams(filters), signal }).then((r) => r.data);
+}
+
+/** GET /intelligence/agency-charts - the charts under Top performers on Agency Report & Score. */
+export function getAgencyCharts(filters: IntelFilters, signal?: AbortSignal): Promise<AgencyChartsAnswer> {
+  return api.get<AgencyChartsAnswer>('/intelligence/agency-charts', { params: filterParams(filters), signal }).then((r) => r.data);
 }
 
 /** GET /intelligence/records - the records behind one figure, a page of RECORDS_PAGE at a time. */

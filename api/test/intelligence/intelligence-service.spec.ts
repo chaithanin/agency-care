@@ -306,3 +306,98 @@ describe('Management Dashboard export', () => {
     await expect(svc.exportFile(manager, { ...PERIOD, figure: 'summary', format: 'csv' })).rejects.toThrow(BadRequestException);
   });
 });
+
+describe('Agency Report & Score: the charts under Top performers (owner, 2026-12-25)', () => {
+  const chart = (a: Awaited<ReturnType<IntelligenceService['agencyCharts']>>, key: string) => a.charts.find((c) => c.key === key)!;
+  const bar = (a: Awaited<ReturnType<IntelligenceService['agencyCharts']>>, key: string, barKey: string) => chart(a, key).bars.find((b) => b.key === barKey)!;
+
+  it('has every chart, in order, each a bar per agency or per project', async () => {
+    const { svc } = setup();
+    const a = await svc.agencyCharts(manager, PERIOD);
+    expect(a.charts.map((c) => `${c.key}:${c.by}`)).toEqual([
+      'communications:agency', 'visits:agency', 'visited_us:agency', 'customers:agency', 'customers_by_project:project',
+      'sales:agency', 'sales_by_project:project', 'holdings:agency', 'holdings_by_project:project',
+    ]);
+    expect(a.range).toMatchObject({ from: '2026-12-01', to: '2026-12-20' });
+  });
+
+  it('says which agency was called or messaged, by which seller, and how many reports are missing', async () => {
+    const { svc } = setup();
+    const a = await svc.agencyCharts(manager, PERIOD);
+    const siam = bar(a, 'communications', 'a1');
+    expect(siam).toMatchObject({ label: 'Siam Homes', value: 2, extra: { calls: 1, texts: 1 }, reportsMissing: 0, amount: null, agencies: null });
+    expect(siam.sellers).toEqual({ parts: [{ id: 'anna', label: 'ANNA', value: 2, amount: null }], more: null });
+    const visit = bar(a, 'visits', 'a1');
+    expect(visit).toMatchObject({ value: 1, reportsMissing: 1 });
+    expect(chart(a, 'visits').reportsMissing).toBe(1);
+    expect(bar(a, 'visited_us', 'a2')).toMatchObject({ label: 'Bangkok Realty', value: 1, reportsMissing: null });
+    expect(bar(a, 'visited_us', 'a2').sellers.parts.map((p) => p.id)).toEqual(['ben']);
+  });
+
+  it('shows customers by agency and by project, the project bars naming the agencies', async () => {
+    const { svc } = setup();
+    const a = await svc.agencyCharts(manager, PERIOD);
+    expect(bar(a, 'customers', 'a1')).toMatchObject({ value: 1 });
+    const unio = bar(a, 'customers_by_project', 'Unio');
+    expect(unio).toMatchObject({ label: 'Unio', value: 1 });
+    expect(unio.agencies).toEqual({ parts: [{ id: 'a1', label: 'Siam Homes', value: 1, amount: null }], more: null });
+  });
+
+  it('shows units sold and the deals on hold with their price, by agency, project and seller', async () => {
+    const { svc } = setup();
+    const a = await svc.agencyCharts(manager, PERIOD);
+    const sold = bar(a, 'sales', 'a1');
+    expect(sold).toMatchObject({ value: 1, amount: 3_000_000, extra: { deals: 1 } });
+    // the sale person and the closer are both credited, as on the dashboard
+    expect(sold.sellers.parts.map((p) => [p.id, p.value, p.amount])).toEqual([['anna', 1, 3_000_000], ['cara', 1, 3_000_000]]);
+    expect(chart(a, 'sales')).toMatchObject({ total: 1, amount: 3_000_000, barsTotal: 1 });
+    expect(bar(a, 'sales_by_project', 'Unio')).toMatchObject({ value: 1, amount: 3_000_000 });
+    // the reservation is on the board now, whatever the dates
+    const held = bar(a, 'holdings', 'a2');
+    expect(held).toMatchObject({ value: 1, amount: 2_000_000, extra: { holding: 0, reservation: 1 } });
+    expect(chart(a, 'holdings')).toMatchObject({ figure: 'holdings', figureKey: 'all' });
+    expect(bar(a, 'holdings_by_project', 'Rich').agencies?.parts.map((p) => p.label)).toEqual(['Bangkok Realty']);
+  });
+
+  it('every bar opens records that add up to the bar', async () => {
+    const { svc } = setup();
+    const a = await svc.agencyCharts(manager, PERIOD);
+    for (const c of a.charts) {
+      for (const b of c.bars) {
+        const narrow = c.by === 'agency' ? { agencyId: b.key } : { project: b.key };
+        const r = await svc.records(manager, { ...PERIOD, ...narrow, figure: c.figure, ...(c.figureKey ? { key: c.figureKey } : {}) });
+        const counted = c.figure === 'sales' ? Number(r.totals.units ?? r.total) : r.total;
+        expect([c.key, b.key, counted]).toEqual([c.key, b.key, b.value]);
+      }
+    }
+  });
+
+  it('a salesperson sees only their own work in the charts', async () => {
+    const { svc } = setup('self');
+    const a = await svc.agencyCharts(seller, PERIOD);
+    expect(a.sees).toBe('self');
+    const named = a.charts.flatMap((c) => c.bars.flatMap((b) => b.sellers.parts.map((p) => p.id)));
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.every((id) => id === 'anna')).toBe(true);
+  });
+
+  it('the records: calls and messages without a report, both sides of a hold, and the chat of each record', async () => {
+    const { svc } = setup();
+    const missing = await svc.records(manager, { ...PERIOD, figure: 'communications', key: 'no_report' });
+    expect(missing.total).toBe(0);
+    expect(missing.counts).toContain('whose report was due and is still not written');
+    expect((await svc.records(manager, { ...PERIOD, figure: 'holdings' })).total).toBe(0);
+    const both = await svc.records(manager, { ...PERIOD, figure: 'holdings', key: 'all' });
+    expect(both.total).toBe(1);
+    expect(both.title).toContain('Holding and reservation');
+
+    const comms = await svc.records(manager, { ...PERIOD, figure: 'communications' });
+    const chats = Object.fromEntries(comms.rows.map((r) => [r.id, r.chat]));
+    expect(chats['plan:p1']).toEqual({ type: 'visit_plan', id: 'p1' });
+    expect(chats['phone:c1']).toBeNull();
+    const us = await svc.records(manager, { ...PERIOD, figure: 'visited_us' });
+    expect(us.rows[0].chat).toEqual({ type: 'office_visit', id: 'o1' });
+    const tasks = await svc.records(manager, { ...PERIOD, figure: 'tasks' });
+    expect(tasks.rows.every((r) => r.chat?.type === 'task' && r.chat.id === r.taskId)).toBe(true);
+  });
+});

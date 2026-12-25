@@ -11,6 +11,8 @@ import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import PersonSearchRoundedIcon from '@mui/icons-material/PersonSearchRounded';
 import TaskAltRoundedIcon from '@mui/icons-material/TaskAltRounded';
 import ApartmentRoundedIcon from '@mui/icons-material/ApartmentRounded';
+import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
+import RecordChat from '../RecordChat';
 import AgencyQuickActions from '../agency/AgencyQuickActions';
 import AgencyNotesCard from '../agency/AgencyNotesCard';
 import AgencyTimeline from '../AgencyTimeline';
@@ -27,11 +29,14 @@ import type { IntelRow } from '../../api/intelligence';
  *     deadline; read the communication history;
  *   on a customer - assign a follow-up on the customer, open the customer;
  *   on a deal - assign a follow-up on the deal, open the deal;
- *   on a task - open it (it is completed there, with its report).
+ *   on a task - open it (it is completed there, with its report);
+ *   on a record with a chat (a seller's visit, call or message, a showroom visit, a task) - the chat
+ *     on it (owner, 2026-12-25: "i can communicate from here on the activities"): tag people, it
+ *     rings them, and a message can become a task or a reminder (components/RecordChat.tsx).
  *
  * `onDone` runs after anything was saved, so the list and the page's figures are read again.
  */
-type Open = null | 'follow' | 'office' | 'note' | 'history';
+type Open = null | 'follow' | 'office' | 'note' | 'history' | 'chat';
 
 const OPEN_WORD: Record<IntelRow['entity'], string> = {
   communication: 'Open the communication', visit: 'Open the visit', office_visit: 'Open the showroom visit', customer: 'Open the customer',
@@ -54,7 +59,8 @@ export default function RowActions({ row, onDone }: { row: IntelRow; onDone: () 
 
   const items = [
     row.to && { key: 'open', icon: <OpenInNewRoundedIcon fontSize="small" />, text: OPEN_WORD[row.entity], on: go(row.to) },
-    follow && { key: 'follow', icon: <AssignmentIndRoundedIcon fontSize="small" />, text: row.sellerId ? 'Assign a follow-up to the salesperson' : 'Assign a follow-up', on: pick('follow') },
+    row.chat && { key: 'chat', icon: <ForumRoundedIcon fontSize="small" />, text: 'Chat on this record', on: pick('chat') },
+    follow && { key: 'follow', icon: <AssignmentIndRoundedIcon fontSize="small" />, text: row.sellerId ? 'Send a task or reminder to the salesperson' : 'Send a task or reminder', on: pick('follow') },
     agency && { key: 'office', icon: <StorefrontRoundedIcon fontSize="small" />, text: 'Record a showroom visit', on: pick('office') },
     agency && { key: 'note', icon: <StickyNote2RoundedIcon fontSize="small" />, text: 'Add a communication note', on: pick('note') },
     agency && { key: 'history', icon: <HistoryRoundedIcon fontSize="small" />, text: 'Communication history', on: pick('history') },
@@ -87,6 +93,14 @@ export default function RowActions({ row, onDone }: { row: IntelRow; onDone: () 
           originLabel={row.agencyName ?? customer ?? undefined} />
       )}
       {open === 'office' && agency && <OfficeVisitDialog open onClose={close} onSaved={done} presetAgencyId={agency.id} />}
+      {open === 'chat' && row.chat && (
+        <Dialog open onClose={done} maxWidth="sm" fullWidth onClick={(e) => e.stopPropagation()}>
+          <DialogTitle sx={{ pr: 6 }}>Chat: {about}
+            <IconButton aria-label="Close" onClick={done} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+          </DialogTitle>
+          <DialogContent dividers><RecordChat type={row.chat.type} id={row.chat.id} maxHeight={420} /></DialogContent>
+        </Dialog>
+      )}
       {open === 'note' && agency && (
         <Dialog open onClose={done} maxWidth="sm" fullWidth onClick={(e) => e.stopPropagation()}>
           <DialogTitle sx={{ pr: 6 }}>Communication note: {agency.name}
