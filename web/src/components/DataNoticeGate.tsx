@@ -68,6 +68,11 @@ function isNoticeAnswer(v: unknown): v is NoticeStatus {
  * go to the inner Paper unchanged, so the card looks and behaves as before. The sign sits outside
  * the card, on the dimmed screen. When the window is short, the card shrinks and its text scrolls,
  * as before; the sign stays visible.
+ *
+ * The warning mark in the sign blinks (owner, 2026-12-25: "ทำเครื่องหมายตกใจสีแดงให้กระพริบ" - make the
+ * red exclamation mark blink). Once every 1.2 seconds, well under the three flashes a second that
+ * can set off a seizure; only the mark, not the word; and it stays still on a device set to reduce
+ * motion, as the app's other moving signs do.
  */
 const AttentionPaper = forwardRef<HTMLDivElement, PaperProps>(function AttentionPaper(props, ref) {
   return (
@@ -92,7 +97,18 @@ const AttentionPaper = forwardRef<HTMLDivElement, PaperProps>(function Attention
           userSelect: 'none',
         }}
       >
-        <WarningAmberRoundedIcon aria-hidden sx={{ fontSize: '1em' }} />
+        <WarningAmberRoundedIcon
+          aria-hidden
+          sx={{
+            fontSize: '1em',
+            animation: 'attention-blink 1.2s ease-in-out infinite',
+            '@keyframes attention-blink': {
+              '0%, 50%, 100%': { opacity: 1 },
+              '65%, 85%': { opacity: 0.1 },
+            },
+            '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+          }}
+        />
         {ATTENTION}
       </Box>
       <Paper ref={ref} {...props} />

@@ -157,6 +157,18 @@ describe('the screen', () => {
     expect(gate.indexOf('{ATTENTION}')).toBeLessThan(gate.indexOf('<Paper ref={ref} {...props} />'));
   });
 
+  it('the warning mark in the sign blinks, slowly, and stays still when motion is reduced (owner, 2026-12-25)', () => {
+    const icon = gate.slice(gate.indexOf('<WarningAmberRoundedIcon'), gate.indexOf('{ATTENTION}'));
+    expect(icon).toContain("animation: 'attention-blink 1.2s ease-in-out infinite'");
+    expect(icon).toContain("'@keyframes attention-blink'");
+    expect(icon).toContain("'@media (prefers-reduced-motion: reduce)': { animation: 'none' }");
+    // one blink every 1.2 s: far below three flashes a second
+    const seconds = Number(/attention-blink ([\d.]+)s/.exec(icon)?.[1]);
+    expect(seconds).toBeGreaterThanOrEqual(1);
+    // only the mark blinks: the word and the card do not
+    expect(gate.match(/animation:/g)).toHaveLength(2);
+  });
+
   it('has one button and cannot be closed any other way', () => {
     expect(gate.match(/<Button\b/g)).toHaveLength(1);
     expect(gate).toMatch(/disableEscapeKeyDown/);
