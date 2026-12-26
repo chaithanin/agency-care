@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { usePageState } from '../hooks/usePageState';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import {
   Autocomplete, Box, Button, Chip, Divider, Drawer, IconButton, LinearProgress, Link as MuiLink, Stack, TextField,
@@ -51,16 +52,27 @@ interface LogRow {
 interface Person { id: string; name: string; former?: boolean }
 interface Account { id: string; name: string; isActive?: boolean }
 
-/** The drawer itself. Mounted by either button; reads the page it is opened on. */
-export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+/**
+ * The drawer itself. Mounted by either button; reads the page it is opened on.
+ *
+ * Opening it is a step of the history, and so is an entry opened in it (owner, 2026-12-26: "if we
+ * click click and then want to go back send us to the back page we been"): Back closes the top one,
+ * and Back from a record opened out of it finds it open, searched as it was. `memo` keeps the two
+ * buttons' drawers apart; `onLeave` closes it where it is, for a link that is leaving anyway (stepping
+ * back in the same click would undo the link).
+ */
+export function ActivityHistoryDrawer({ open, onClose, onLeave, memo = 'historyBar' }: {
+  open: boolean; onClose: () => void; onLeave?: () => void; memo?: string;
+}) {
+  const leave = onLeave ?? onClose;
   const loc = useLocation();
   const page = pageEntityOf(loc.pathname);
   const startScope: Scope = page?.record ? 'record' : page ? 'page' : 'all';
   const [scope, setScope] = useState<Scope>(startScope);
-  const [person, setPerson] = useState<Person | null>(null);
+  const [person, setPerson] = usePageState<Person | null>(`${memo}.person`, null);
   const [people, setPeople] = useState<Person[]>([]);
-  const [text, setText] = useState('');
-  const [search, setSearch] = useState('');
+  const [text, setText] = usePageState(`${memo}.text`, '');
+  const [search, setSearch] = useState(() => text.trim());
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [total, setTotal] = useState(0);
   // the server could not carry every online deal and customer in one query: the oldest are left out
@@ -69,7 +81,7 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
   const [loadingMore, setLoadingMore] = useState(false);
   const [retry, setRetry] = useState(0);
   // the entry opened: what changed, its record, and a conversation with whoever did it
-  const [opened, setOpened] = useState<LogRow | null>(null);
+  const [opened, setOpened] = usePageState<LogRow | null>(`${memo}.opened`, null, { step: true });
 
   // A new page opens on that page's own scope.
   useEffect(() => { setScope(startScope); }, [loc.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -133,7 +145,7 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
         {page && chip('page', page.label)}
         {chip('all', 'All activity')}
         <Box sx={{ flex: 1 }} />
-        <Button size="small" component={RouterLink} to="/audit" onClick={onClose}>Full audit log</Button>
+        <Button size="small" component={RouterLink} to="/audit" onClick={leave}>Full audit log</Button>
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} sx={{ px: 2, pb: 1.5 }}>
         <Autocomplete
@@ -186,7 +198,7 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
                   <Chip size="small" variant="outlined" label={r.entity.replace(/_/g, ' ')} sx={{ height: 18, fontSize: 10.5 }} />
                   <Typography variant="caption" color="text.secondary">{bangkokDateTime(r.createdAt)}</Typography>
                   {to && (
-                    <MuiLink component={RouterLink} to={to} onClick={(e) => { e.stopPropagation(); onClose(); }}
+                    <MuiLink component={RouterLink} to={to} onClick={(e) => { e.stopPropagation(); leave(); }}
                       variant="caption" underline="hover">Open the record</MuiLink>
                   )}
                   <Typography variant="caption" color="primary.main" sx={{ ml: 'auto' }}>Details &amp; comments ›</Typography>
@@ -229,7 +241,7 @@ export function PageHistoryButton() {
   const { user } = useAuth();
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down('sm'));
-  const [open, setOpen] = useState(false);
+  const [open, setOpen, setOpenHere] = usePageState('historyPage.open', false, { step: true });
   if (!can(user, AUDIT_ROLES)) return null;
   return (
     <>
@@ -248,7 +260,7 @@ export function PageHistoryButton() {
           </Button>
         </Tooltip>
       )}
-      <ActivityHistoryDrawer open={open} onClose={() => setOpen(false)} />
+      <ActivityHistoryDrawer memo="historyPage" open={open} onClose={() => setOpen(false)} onLeave={() => setOpenHere(false)} />
     </>
   );
 }
@@ -256,7 +268,7 @@ export function PageHistoryButton() {
 /** The top-bar icon: the same drawer, on every page. */
 export default function ActivityHistoryButton() {
   const { user } = useAuth();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen, setOpenHere] = usePageState('historyBar.open', false, { step: true });
   if (!can(user, AUDIT_ROLES)) return null;
   return (
     <>
@@ -266,7 +278,7 @@ export default function ActivityHistoryButton() {
           <HistoryRoundedIcon fontSize="small" />
         </IconButton>
       </Tooltip>
-      <ActivityHistoryDrawer open={open} onClose={() => setOpen(false)} />
+      <ActivityHistoryDrawer memo="historyBar" open={open} onClose={() => setOpen(false)} onLeave={() => setOpenHere(false)} />
     </>
   );
 }

@@ -7,6 +7,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import ImageNotSupportedOutlinedIcon from '@mui/icons-material/ImageNotSupportedOutlined';
 import { errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import { photoFailure, type PhotoFailure } from '../utils/photoFailure';
 import { CardSkeleton } from './Skeletons';
 import LoadError from './LoadError';
@@ -50,7 +51,8 @@ export default function LeadPhotosTab({ leadId }: { leadId: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [lightbox, setLightbox] = useState<string | null>(null);
+  // the photo opened large is a step of the history: Back closes it (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been")
+  const [lightbox, setLightbox] = usePageState<string | null>('leadPhotos.open', null, { step: true });
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = () => {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { usePageState } from '../../hooks/usePageState';
 import {
   Alert, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, Paper, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Typography, useMediaQuery, useTheme,
@@ -53,7 +54,8 @@ export default function TargetHistoryDialog({ employeeId, name, until, onClose }
   const [data, setData] = useState<TargetHistoryData | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
-  const [work, setWork] = useState<WorkListOpen | null>(null);
+  // the list behind a number is a step of the history (owner, 2026-12-26): Back closes it, Back from a record opened out of it reopens it
+  const [work, setWork] = usePageState<WorkListOpen | null>('targetHistory.list', null, { step: true });
 
   useEffect(() => {
     let live = true;

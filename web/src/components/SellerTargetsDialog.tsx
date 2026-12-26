@@ -8,6 +8,7 @@ import PersonAddAlt1RoundedIcon from '@mui/icons-material/PersonAddAlt1Rounded';
 import PersonRemoveRoundedIcon from '@mui/icons-material/PersonRemoveRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import { api, errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import PersonChip from './PersonChip';
 import LoadError from './LoadError';
 import SearchField, { NoMatchRow, useTextFilter } from './SearchField';
@@ -87,7 +88,8 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
   const [others, setOthers] = useState<Other[]>([]);
   const [toAdd, setToAdd] = useState<Other | null>(null);
   const [listing, setListing] = useState(''); // the person whose place on the list is being saved
-  const [history, setHistory] = useState<{ id: string; name: string } | null>(null); // whose past months are open (2026-12-15, #5)
+  // whose past months are open (2026-12-15, #5); a step of the history, so Back closes it (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been")
+  const [history, setHistory] = usePageState<{ id: string; name: string } | null>('sellerTargets.history', null, { step: true });
 
   const fields = useCallback((r: TargetRow) => [r.name, r.seller?.code, r.seller?.position, r.seller?.team], []);
   const search = useTextFilter<TargetRow>(fields);

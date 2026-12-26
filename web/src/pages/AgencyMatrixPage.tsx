@@ -241,7 +241,8 @@ export default function AgencyMatrixPage() {
    */
   const [query, setQuery] = usePageState('matrix.q', '');
   const [onlyUnplanned, setOnlyUnplanned] = usePageState('matrix.unplanned', false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  // a step of the history (owner, 2026-12-26): Back closes it, Back from an agency opened out of it reopens it
+  const [historyOpen, setHistoryOpen] = usePageState('matrix.historyOpen', false, { step: true });
   const shownAgencies = useMemo(() => {
     const all = data?.agencies ?? [];
     if (!query.trim() && !onlyUnplanned) return all;
@@ -1540,14 +1541,15 @@ function MatrixHistoryDialog({ employeeId, staffId, employeeName, initialQuery, 
   employeeName: string; initialQuery: string;
   onClose: () => void; onOpenDay: (day: string) => void;
 }) {
-  const [q, setQ] = useState(initialQuery);
-  const [to, setTo] = useState(todayStr());
-  const [from, setFrom] = useState(shiftYmd(todayStr(), -89));
-  const [onlyUnplanned, setOnlyUnplanned] = useState(false);
+  // kept with the box's step, so it comes back searched as it was left
+  const [q, setQ] = usePageState('matrixHistory.q', initialQuery);
+  const [to, setTo] = usePageState('matrixHistory.to', todayStr());
+  const [from, setFrom] = usePageState('matrixHistory.from', shiftYmd(todayStr(), -89));
+  const [onlyUnplanned, setOnlyUnplanned] = usePageState('matrixHistory.unplanned', false);
   const [res, setRes] = useState<HistoryResp | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
-  const [timelineFor, setTimelineFor] = useState<string | null>(null);
+  const [timelineFor, setTimelineFor] = usePageState<string | null>('matrixHistory.agency', null, { step: true });
 
   const search = useCallback(() => {
     setLoading(true); setErr('');

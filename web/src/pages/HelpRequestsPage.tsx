@@ -110,6 +110,9 @@ export default function HelpRequestsPage() {
   const [outcomeChoice, setOutcomeChoice] = useState('');
   const [outcomeNote, setOutcomeNote] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  // The request opened here is a step of the history (only its id is kept): Back from its task comes
+  // back to it, Back with it open closes it. One a link opened (`?id=`) shows on the link's own entry.
+  const [detailId, setDetailId, setDetailIdHere] = usePageState<string | null>('helpRequests.open', null, { step: true });
   const [detail, setDetail] = useState<HelpRequest | null>(null);
   const [comment, setComment] = useState('');
   const [rejectFor, setRejectFor] = useState<HelpRequest | null>(null);
@@ -163,19 +166,23 @@ export default function HelpRequestsPage() {
 
   // deep link ?id=... opens the detail
   const openId = sp.get('id');
-  const openDetail = useCallback(async (id: string) => {
+  const readDetail = useCallback(async (id: string) => {
     try { const { data } = await api.get<HelpRequest>(`/help-requests/${id}`); setDetail(data); }
-    catch (e) { setErr(errMsg(e)); }
-  }, []);
-  useEffect(() => { if (openId) openDetail(openId); }, [openId, openDetail]);
+    // it cannot be shown: closed where it is, the browser is not stepped Back on its own
+    catch (e) { setErr(errMsg(e)); setDetailIdHere(null); }
+  }, [setDetailIdHere]);
+  // read when it opens, and again when Back or Forward brings it back
+  useEffect(() => { setDetail(null); if (detailId) void readDetail(detailId); }, [detailId, readDetail]);
+  const openDetail = (id: string) => setDetailId(id);
+  useEffect(() => { if (openId) setDetailIdHere(openId); }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const closeDetail = () => {
-    setDetail(null); setComment('');
-    const n = new URLSearchParams(sp); n.delete('id'); setSp(n, { replace: true });
+    setDetailId(null); setComment('');
+    if (sp.has('id')) { const n = new URLSearchParams(sp); n.delete('id'); setSp(n, { replace: true }); }
   };
 
   const act = async (fn: () => Promise<unknown>) => {
-    try { await fn(); load(); if (detail) await openDetail(detail.id); }
+    try { await fn(); load(); if (detail) await readDetail(detail.id); }
     catch (e) { setErr(errMsg(e)); }
   };
   const accept = (r: HelpRequest) => act(() => api.post(`/help-requests/${r.id}/accept`));
@@ -366,7 +373,7 @@ export default function HelpRequestsPage() {
       </Paper>
 
       {/* Detail + timeline */}
-      <Dialog open={!!detail} onClose={closeDetail} maxWidth="sm" fullWidth>
+      <Dialog open={!!detailId && !!detail} onClose={closeDetail} maxWidth="sm" fullWidth>
         {detail && (
           <>
             <DialogTitle sx={{ pb: 1 }}>

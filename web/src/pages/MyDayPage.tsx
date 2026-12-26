@@ -150,7 +150,8 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
   // the work ledger's figures for the person on screen, or for All sellers (utils/myDayWork.ts)
   const [work, setWork] = useState<WorkSellers | null>(null);
   const [workError, setWorkError] = useState('');
-  const [workOpen, setWorkOpen] = useState<WorkListOpen | null>(null);
+  // The records behind a work figure: a step of the history, so Back from a record opened in it comes back to it
+  const [workOpen, setWorkOpen] = usePageState<WorkListOpen | null>('myDay.work', null, { step: true });
   const [sellerQuery, setSellerQuery] = usePageState('myDay.sellerQ', '');
   // the visits list: one category, and words anywhere on the row
   const [visitCat, setVisitCat] = usePageState('myDay.visitCat', '');

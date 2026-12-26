@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { can } from '../auth/roleAccess';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useBackTo } from '../hooks/useBackTo';
+import { usePageState } from '../hooks/usePageState';
 import {
   Avatar, Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
   CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead,
@@ -109,7 +110,9 @@ function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen
   const [err, setErr] = useState('');
   const [taskRows, setTaskRows] = useState<AgencyTask[] | null>(null);
   const [tasksErr, setTasksErr] = useState(false);
-  const [opened, setOpened] = useState<OpenFigure | null>(null);
+  // The card whose records are open: a step of the history (owner, 2026-12-26), so Back from a record
+  // opened out of the list finds it open again. Only the card's name is kept; the rest is today's.
+  const [openedFigure, setOpenedFigure] = usePageState<string | null>('agency.figure', null, { step: true });
   useEffect(() => {
     setR(null); setErr('');
     api.get<Relationship>(`/agencies/${agencyId}/relationship`)
@@ -199,9 +202,13 @@ function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen
     ...f,
     open: (f.figure === 'tasksDone' || f.figure === 'tasksPending') && !taskRows
       ? undefined
-      : () => setOpened({ figure: f.figure, label: f.label, value: f.value, tabLabel: f.tab?.label, onTab: f.tab?.go }),
+      : () => setOpenedFigure(f.figure),
     openLabel: `${f.label}: show the records behind ${f.value}`,
   }));
+  const shown = raw.find((f) => f.figure === openedFigure);
+  const opened: OpenFigure | null = shown
+    ? { figure: shown.figure, label: shown.label, value: shown.value, tabLabel: shown.tab?.label, onTab: shown.tab?.go }
+    : null;
 
   return (
     <Box>
@@ -230,7 +237,7 @@ function RelationshipCard({ agencyId, onOpen, tags }: { agencyId: string; onOpen
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
         Tags: {(tags ?? '').split(',').map((x) => x.trim()).filter(Boolean).join(', ') || NOT_RECORDED}
       </Typography>
-      <RelationshipRecordsDialog agencyId={agencyId} open={opened} tasks={taskRows} onClose={() => setOpened(null)} />
+      <RelationshipRecordsDialog agencyId={agencyId} open={opened} tasks={taskRows} onClose={() => setOpenedFigure(null)} />
     </Box>
   );
 }
@@ -255,7 +262,9 @@ export default function AgencyDetailPage() {
   // `?tab=Booking` / `?tab=Mango Sales` — a report's number opens the agency on the tab that holds
   // the records behind it (owner, 2026-11-26: "when I click the number it opens the data").
   const [sp] = useSearchParams();
-  const [tab, setTab] = useState<TabName>(() => {
+  // The tab is the profile's place: kept for Back, Forward and a reload (owner, 2026-12-26), so a record
+  // opened from History and Back finds History again.
+  const [tab, setTab] = usePageState<TabName>('agency.tab', () => {
     const t = sp.get('tab');
     if (t === 'Mango Sales' && can(user, MANGO_SALES_ROLES)) return t;
     if (t === 'Booking' && can(user, BOOKING_TAB_ROLES)) return t;
@@ -263,8 +272,8 @@ export default function AgencyDetailPage() {
     return t && (TABS as readonly string[]).includes(t) ? (t as TabName) : 'Overview';
   });
   // Timeline kinds pre-selected when a figure opens the Activity tab; a plain tab click clears them.
-  const [timelineTypes, setTimelineTypes] = useState<string[] | undefined>(undefined);
-  const openRows: OpenRows = (t, types) => { setTimelineTypes(types); setTab(t); };
+  const [timelineTypes, setTimelineTypes] = usePageState<string[] | null>('agency.timelineTypes', null);
+  const openRows: OpenRows = (t, types) => { setTimelineTypes(types ?? null); setTab(t); };
   const [taskOpen, setTaskOpen] = useState(false);
   const [tabKey, setTabKey] = useState(0);
   // The agency's details and links are edited in the same dialog the agency lists use (2026-12-10).
@@ -437,7 +446,7 @@ export default function AgencyDetailPage() {
             <Box key={tabKey}>
             {tab === 'Visits' && <AgencyVisitsTab agencyId={String(id)} />}
             {/* Keyed by the pre-selected kinds: the timeline reads them once, when it mounts. */}
-            {tab === 'Activity' && <AgencyTimeline key={(timelineTypes ?? []).join(',')} agencyId={String(id)} initialTypes={timelineTypes} />}
+            {tab === 'Activity' && <AgencyTimeline key={(timelineTypes ?? []).join(',')} agencyId={String(id)} initialTypes={timelineTypes ?? undefined} />}
             {tab === 'Leads & Deals' && <AgencyLeadsTab agency={a} />}
             {tab === 'Staff' && <AgencyStaffTab agencyId={String(id)} />}
             {tab === 'Tasks' && <AgencyTasksTab agencyId={String(id)} />}

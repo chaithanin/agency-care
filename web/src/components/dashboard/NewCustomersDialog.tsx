@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import Close from '@mui/icons-material/Close';
 import { api, errMsg } from '../../api/client';
+import { usePageState } from '../../hooks/usePageState';
 import { usePagination } from '../../hooks/usePagination';
 import { formatDate } from '../../utils/format';
 import { NOT_RECORDED, assignedText, leadBriefText, type LeadBrief } from '../../utils/leadBrief';
@@ -102,11 +103,16 @@ export default function NewCustomersDialog({ open, query: scope, range, onClose 
   const [rows, setRows] = useState<NewLeadRow[] | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [info, setInfo] = useState<NewLeadRow | null>(null);
-  const [onlyOpen, setOnlyOpen] = useState(false);
+  // The customer opened and the photo viewer are steps of the history, and the search is kept, so Back
+  // from a customer page opened out of here finds the list as it was (owner, 2026-12-26: "if we click
+  // click and then want to go back send us to the back page we been"). Only the row's id is kept.
+  const [infoId, setInfoId] = usePageState<string | null>('newCustomers.info', null, { step: true });
+  const info = infoId ? rows?.find((r) => r.id === infoId) ?? null : null;
+  const setInfo = (r: NewLeadRow | null) => setInfoId(r?.id ?? null);
+  const [onlyOpen, setOnlyOpen] = usePageState('newCustomers.onlyOpen', false);
   /** The Photo Evidence viewer for one lead: its photo record ids and which one is showing. */
-  const [photos, setPhotos] = useState<{ name: string; ids: string[]; i: number } | null>(null);
-  const { query, setQuery, filter } = useTextFilter<NewLeadRow>(fields);
+  const [photos, setPhotos] = usePageState<{ name: string; ids: string[]; i: number } | null>('newCustomers.photos', null, { step: true });
+  const { query, setQuery, filter } = useTextFilter<NewLeadRow>(fields, '', 'newCustomers.q');
 
   useEffect(() => {
     if (!open) return undefined;
@@ -117,7 +123,12 @@ export default function NewCustomersDialog({ open, query: scope, range, onClose 
       .catch((e) => { if (current) setError(errMsg(e)); }); // not an empty list: "no new customers" would be a wrong answer
     return () => { current = false; };
   }, [open, scope, attempt]);
-  useEffect(() => { if (open) { setQuery(''); setOnlyOpen(false); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Closed on the page, it starts unsearched next time; opened again by Back or Forward, it is as it was.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) { setQuery(''); setOnlyOpen(false); }
+    wasOpen.current = open;
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const all = rows ?? [];
   const shown = filter(all).filter((r) => !onlyOpen || notContacted(r));

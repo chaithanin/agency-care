@@ -349,9 +349,11 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
   const [dateTo, setDateTo] = usePageState('deals.dateTo', '');
   const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [], tags: [] });
   const [stagesOpen, setStagesOpen] = useState(false);
-  const [reportOpen, setReportOpen] = useState(false);
+  // The report and a deal opened on the board are steps of the history: Back from a page opened in
+  // them comes back to them, Back with one open closes it, Forward opens it again.
+  const [reportOpen, setReportOpen] = usePageState('deals.report', false, { step: true });
   const [venioOpen, setVenioOpen] = useState(false);
-  const [openDealId, setOpenDealId] = useState<string | null>(null);
+  const [openDealId, setOpenDealId, setOpenDealIdHere] = usePageState<string | null>('deals.openDeal', null, { step: true });
   // เปิดดีลจากลิงก์ (?open=<id>) — เช่น หลังกด Create Deal จากหน้าลูกค้า
   // และ (?q=<คำค้น>) — เช่น มาจาก Dashboard Holding drill (pre-filter board by booking no.)
   const [sp, setSp] = useSearchParams();
@@ -365,7 +367,7 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
     // Before this the link opened the whole board, unfiltered, and looked like it had worked.
     // They and ?q= are the filters' own params now (usePageState above); only ?open= is taken out.
     if (o) {
-      setOpenDealId(o);
+      setOpenDealIdHere(o); // the link's own entry shows it: no step is added for it
       const n = new URLSearchParams(sp);
       n.delete('open');
       setSp(n, { replace: true });
@@ -2474,17 +2476,19 @@ function DealReport({ owners, initialOwner, dateField: boardDateField, dateFrom:
 }) {
   const [data, setData] = useState<ReportResp | null>(null);
   // B2 (owner, 2026-12-09, 64.jpg): the report's own dates and search, starting from the board's
-  const [dateField, setDateField] = useState(boardDateField ?? '');
-  const [dateFrom, setDateFrom] = useState(boardFrom ?? '');
-  const [dateTo, setDateTo] = useState(boardTo ?? '');
-  const [qInput, setQInput] = useState('');
-  const [q, setQ] = useState('');
+  // Kept with the report's step (usePageState), so Back from a deal opened in it finds it as it was.
+  const [dateField, setDateField] = usePageState('dealReport.dateField', boardDateField ?? '');
+  const [dateFrom, setDateFrom] = usePageState('dealReport.from', boardFrom ?? '');
+  const [dateTo, setDateTo] = usePageState('dealReport.to', boardTo ?? '');
+  const [qInput, setQInput] = usePageState('dealReport.q', '');
+  const [q, setQ] = useState(() => qInput.trim());
   useEffect(() => { const t = setTimeout(() => setQ(qInput.trim()), 350); return () => clearTimeout(t); }, [qInput]);
-  const [cell, setCell] = useState<ReportCell | null>(null);
+  // The deals behind a figure: a step of the history too
+  const [cell, setCell] = usePageState<ReportCell | null>('dealReport.cell', null, { step: true });
   // Multi-select Salesperson + Closer. Rule: at most ONE side may hold >1 selection — when a 2nd is
   // picked on one side, the other trims to a single value (A1: shared deals stay one combined row).
-  const [ownerIds, setOwnerIds] = useState<string[]>(initialOwner ? [initialOwner] : []);
-  const [closerIds, setCloserIds] = useState<string[]>([]);
+  const [ownerIds, setOwnerIds] = usePageState<string[]>('dealReport.owners', initialOwner ? [initialOwner] : []);
+  const [closerIds, setCloserIds] = usePageState<string[]>('dealReport.closers', []);
   const [note, setNote] = useState('');
   const onOwners = (ids: string[]) => {
     if (ids.length > 1 && closerIds.length > 1) { setCloserIds(closerIds.slice(0, 1)); setNote('Only one closer can be selected when multiple salespeople are chosen.'); }
@@ -2496,7 +2500,7 @@ function DealReport({ owners, initialOwner, dateField: boardDateField, dateFrom:
     else setNote('');
     setCloserIds(ids);
   };
-  const [sort, setSort] = useState<ReportSort>(null); // presentation-only column sort; null = server/default order
+  const [sort, setSort] = usePageState<ReportSort>('dealReport.sort', null); // presentation-only column sort; null = server/default order
   const [err, setErr] = useState('');
 
   // Single source of truth for the displayed row order — used by the table AND both exports.

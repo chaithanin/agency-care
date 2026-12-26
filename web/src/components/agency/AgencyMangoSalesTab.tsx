@@ -4,6 +4,7 @@ import {
   Alert, Box, Button, Chip, Link, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../../api/client';
+import { usePageState } from '../../hooks/usePageState';
 import { TableSkeletonBlock } from '../Skeletons';
 import EmptyState from '../EmptyState';
 import MangoCustomerDialog from '../MangoCustomerDialog';
@@ -35,7 +36,8 @@ const money = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 
 export default function AgencyMangoSalesTab({ agencyId }: { agencyId: string }) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [customer, setCustomer] = useState<string | null>(null);
+  // the customer opened is a step of the history: Back closes it (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been")
+  const [customer, setCustomer, setCustomerHere] = usePageState<string | null>('agencyMango.customer', null, { step: true });
 
   useEffect(() => {
     setData(null);
@@ -100,7 +102,7 @@ export default function AgencyMangoSalesTab({ agencyId }: { agencyId: string }) 
         </Table>
       </Paper>
       <Button size="small" sx={{ mt: 1 }} component={RouterLink} to="/agencies?section=sales">Open Agency Sales</Button>
-      <MangoCustomerDialog name={customer} onClose={() => setCustomer(null)} />
+      <MangoCustomerDialog name={customer} onClose={() => setCustomer(null)} onLeave={() => setCustomerHere(null)} />
     </Box>
   );
 }

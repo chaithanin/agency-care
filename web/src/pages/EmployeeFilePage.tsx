@@ -16,6 +16,7 @@ import { formatDate, formatMoney } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { useBackTo } from '../hooks/useBackTo';
+import { usePageState } from '../hooks/usePageState';
 import StaffName from '../components/StaffName';
 
 const GRADE_COLOR: Record<string, string> = { A: '#16A34A', B: '#2563EB', C: '#D97706', D: '#DC2626' };
@@ -45,7 +46,8 @@ export default function EmployeeFilePage() {
   const [trainings, setTrainings] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState(0);
+  // Kept with the entry: Back from a page opened on a tab comes back to that tab (usePageState)
+  const [tab, setTab] = usePageState('employeeFile.tab', 0);
   const [loadError, setLoadError] = useState('');
 
   const load = useCallback(() => {

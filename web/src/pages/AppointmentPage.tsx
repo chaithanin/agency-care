@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useCallback } from 'react';
+import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import { toast } from '../components/toast';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Tabs, Tab, Button, IconButton,
@@ -366,7 +366,9 @@ export default function AppointmentPage() {
   const initialView = (['dashboard', 'calendar', 'list', 'saleplan', 'meetinglog'].includes(searchParams.get('view') ?? '')
     ? searchParams.get('view')
     : 'dashboard') as 'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog';
-  const [view, setView] = useState<'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog'>(initialView);
+  // Each view switch is its own entry (below); the view is kept with it, so Back to an entry shows the
+  // view it was on and not the last one chosen (usePageState).
+  const [view, setView] = usePageState<'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog'>('appointments.view', initialView);
   const isMobile = useMediaQuery('(max-width:600px)');
   // Pushes: switching view is one deliberate click, so Back should return to the view you left.
   // The `?appointment=` cleanup below still replaces — pushing there would make Back reopen the
@@ -404,12 +406,20 @@ export default function AppointmentPage() {
 
   const addOpen = false; // the old create form is retired — New Appointment opens the gallery booking form
   const [editOpen, setEditOpen] = useState(false);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  // An appointment opened on the page is a step of the history: Back from a page opened in it comes
+  // back to it, and Back with it open closes it. One a link opened (`?appointment=`) is shown on the
+  // link's own entry, as before (`shownHere`).
+  const [detailId, stepDetailId, setDetailIdHere] = usePageState<string | null>('appointments.detail', null, { step: true });
   const routerNav = useNavigate();
   // Rows can be real appointments or site-visit plans (from "+ Add Plan") — open the right screen
   // Gallery appointments (meetingMode set) open their own dialog — history, postpone, cancel with reason.
   const [galleryNewOpen, setGalleryNewOpen] = useState(false);
-  const [galleryDetailId, setGalleryDetailId] = useState<string | null>(null);
+  const [galleryDetailId, stepGalleryDetailId, setGalleryDetailIdHere] = usePageState<string | null>('appointments.galleryDetail', null, { step: true });
+  const linkOpens = useRef(false);
+  const setDetailId = (id: string | null) => (linkOpens.current ? setDetailIdHere : stepDetailId)(id);
+  const setGalleryDetailId = (id: string | null) => (linkOpens.current ? setGalleryDetailIdHere : stepGalleryDetailId)(id);
+  /** What `open` shows goes on the entry on screen: no step of the history is added for it. */
+  const shownHere = (open: () => void) => { linkOpens.current = true; try { open(); } finally { linkOpens.current = false; } };
   // Notifications (alarm, booked, postponed, cancelled) link to /appointments?appointment=<id>,
   // and so do the two lists that hold BOTH kinds of row — My Day and the Dashboard's Today card.
   const linkedAppointment = searchParams.get('appointment');
@@ -435,9 +445,9 @@ export default function AppointmentPage() {
     if (!linkedAppointment) return;
     let cancelled = false;
     api.get(`/appointments/${linkedAppointment}`)
-      .then((r) => { if (!cancelled) openAppointment(linkedAppointment, r.data?.meetingMode); })
+      .then((r) => { if (!cancelled) shownHere(() => openAppointment(linkedAppointment, r.data?.meetingMode)); })
       // The id may be gone or unreadable; the gallery dialog reports that case properly already.
-      .catch(() => { if (!cancelled) setGalleryDetailId(linkedAppointment); });
+      .catch(() => { if (!cancelled) setGalleryDetailIdHere(linkedAppointment); });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedAppointment]);

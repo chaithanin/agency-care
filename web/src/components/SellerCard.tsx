@@ -7,6 +7,7 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import AddTaskIcon from '@mui/icons-material/AddTask';
 import { api, errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import CreateWorkflowDialog from './CreateWorkflowDialog';
 import { statusColor, statusLabel } from '../utils/status';
@@ -36,7 +37,7 @@ const Paper2 = ({ children }: { children: any }) => (
 );
 
 export default function SellerCard({ employeeId, onClose }: { employeeId: string | null; onClose: () => void }) {
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = usePageState('sellerCard.tab', 0); // kept for Back and Forward (owner, 2026-12-26); back to the first tab when closed
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState('');
   const [taskOpen, setTaskOpen] = useState(false);

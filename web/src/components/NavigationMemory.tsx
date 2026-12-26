@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigationType } from 'react-router-dom';
 import type { BoxScroll } from '../utils/pageState';
-import { flushParams, moveParams, navStore, noteHistoryStep } from '../utils/navMemory';
+import { flushParams, moveParams, navStore, noteHistoryStep, stepSettled } from '../utils/navMemory';
 
 /**
  * Where each step of the history was scrolled to, put back on Back and Forward (owner, 2026-12-24:
@@ -17,7 +17,10 @@ import { flushParams, moveParams, navStore, noteHistoryStep } from '../utils/nav
  * (a wheel, a key, a tap) stops it: somebody who has started scrolling is not pulled back.
  *
  * A table with its own scrollbar (a TableContainer with a maximum height) is kept too, by its place
- * among the page's tables.
+ * among the page's tables; and so is an open box's list (a dialog's or a drawer's records), numbered
+ * apart from the page's tables so a table still loading under it never takes its place (2026-12-26:
+ * Back from an agency opened far down the Management Dashboard's records finds the records open at
+ * that row).
  *
  * Opening another page starts it at the top, which a single-page app does not do by itself: a record
  * opened from far down a list used to open far down too. Changing only the address's query (a tab,
@@ -28,10 +31,21 @@ const RESTORE_FOR_MS = 5000;
 /** Once there, held for a moment in case something above it is still drawing. */
 const HOLD_MS = 350;
 const SAVE_DELAY_MS = 120;
-const BOXES = '#main-content .MuiTableContainer-root, #main-content [data-scroll-memory]';
+const PAGE_BOXES = '#main-content .MuiTableContainer-root, #main-content [data-scroll-memory]';
+/** An open box's scrolling parts: a dialog (whichever of its parts scrolls) or a drawer that opens over the page. */
+const OPEN_BOXES = [
+  '.MuiDialog-root .MuiDialog-container', '.MuiDialog-root .MuiDialogContent-root', '.MuiDialog-root .MuiTableContainer-root',
+  '.MuiDialog-root [data-scroll-memory]', '.MuiDrawer-modal .MuiDrawer-paper', '.MuiDrawer-modal [data-scroll-memory]',
+].join(', ');
+/** An open box's parts are numbered from here, apart from the page's own tables. */
+const OPEN_BASE = 1000;
 
-function boxes(): HTMLElement[] {
-  return Array.from(document.querySelectorAll<HTMLElement>(BOXES));
+/** Every scrolling part kept, by its number. */
+function boxes(): Map<number, HTMLElement> {
+  const out = new Map<number, HTMLElement>();
+  document.querySelectorAll<HTMLElement>(PAGE_BOXES).forEach((el, i) => out.set(i, el));
+  document.querySelectorAll<HTMLElement>(OPEN_BOXES).forEach((el, i) => out.set(OPEN_BASE + i, el));
+  return out;
 }
 
 function readBoxes(): BoxScroll[] {
@@ -90,6 +104,7 @@ export default function NavigationMemory() {
     const now = { key: location.key, path: location.pathname };
     if (was && was.key === now.key && was.path === now.path) return;
     here.current = now;
+    stepSettled();
     noteHistoryStep({ k: now.key, p: now.path }, navigationType);
 
     // a page that replaced its own address is still the same step of the history
@@ -147,14 +162,14 @@ function restore(y: number, kept: BoxScroll[], done: () => void): () => void {
     const room = doc.scrollHeight - window.innerHeight;
     const els = boxes();
     const windowFits = room >= y - 1;
-    const boxesFit = kept.every(([i, top]) => { const el = els[i]; return !!el && el.scrollHeight - el.clientHeight >= top - 1; });
+    const boxesFit = kept.every(([i, top]) => { const el = els.get(i); return !!el && el.scrollHeight - el.clientHeight >= top - 1; });
     const timedOut = performance.now() - started > RESTORE_FOR_MS;
 
     if (windowFits || timedOut) {
       if (Math.abs(window.scrollY - Math.min(y, Math.max(0, room))) > 1) window.scrollTo(0, Math.min(y, Math.max(0, room)));
     }
     for (const [i, top] of kept) {
-      const el = els[i];
+      const el = els.get(i);
       if (el && (el.scrollHeight - el.clientHeight >= top - 1 || timedOut) && Math.abs(el.scrollTop - top) > 1) el.scrollTop = top;
     }
     if ((windowFits && boxesFit) || timedOut) {

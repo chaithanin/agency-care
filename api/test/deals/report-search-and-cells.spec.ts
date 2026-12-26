@@ -89,7 +89,8 @@ describe('B2 - the keyword search is the board\'s own', () => {
 describe('B2 - the report dialog', () => {
   const page = readFileSync(join(__dirname, '../../../web/src/pages/DealsPage.tsx'), 'utf8');
   it('has its own search, "Show deals by" and From / To, starting from the board\'s', () => {
-    expect(page).toContain('const [dateField, setDateField] = useState(boardDateField ?? \'\');');
+    // kept with the report's step of the history (2026-12-26), still starting from the board's
+    expect(page).toContain("const [dateField, setDateField] = usePageState('dealReport.dateField', boardDateField ?? '');");
     expect(page).toContain('label="Search" placeholder="Customer, phone, project, agency, seller"');
     expect(page).toContain('if (q) p.q = q;');
   });

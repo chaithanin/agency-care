@@ -38,7 +38,8 @@ export default function LineContactsTab({ initialType, drillAt = 0 }: { initialT
   const [status, setStatus] = usePageState('lineContacts.status', '');
   const [agencyId, setAgencyId] = usePageState('lineContacts.agency', '');
   const [sel, setSel] = useState<string[]>([]);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // the contact opened is a step of the history: Back closes it (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been")
+  const [openId, setOpenId] = usePageState<string | null>('lineContacts.open', null, { step: true });
   const [agencies, setAgencies] = useState<{ id: string; name: string }[]>([]);
 
   // A drill from the overview's counters picks the type. The tab also comes back with a type of its

@@ -210,16 +210,17 @@ describe('the routes and the page', () => {
   });
 
   it('the drill asks for the table\'s own range, and a row opens its report', () => {
-    expect(PAGE).toContain('new URLSearchParams({ employeeId: s.id, bucket, from, to })');
+    // the drill keeps only the seller and the bucket with the history; its rows are read when it shows
+    expect(PAGE).toContain('new URLSearchParams({ employeeId: sellerOpen.seller.id, bucket: sellerOpen.bucket, from, to })');
     expect(PAGE).toContain('/dashboard/seller-plans?');
     expect(PAGE).toContain('/dashboard/seller-agencies?');
-    const drill = PAGE.slice(PAGE.indexOf('<ListDialog open={!!sellerDrill}'), PAGE.indexOf('<ListDialog open={!!report}'));
+    const drill = PAGE.slice(PAGE.indexOf('<ListDialog open={!!sellerDrill}'), PAGE.indexOf('<ListDialog open={!!reportId}'));
     expect(drill).toContain('onOpen={(r) => openReport(r.id)}');
   });
 
   it('the report modal is rendered after the drill, so it opens on top of it', () => {
     const drill = PAGE.indexOf('<ListDialog open={!!sellerDrill}');
-    const report = PAGE.indexOf('<ListDialog open={!!report}');
+    const report = PAGE.indexOf('<ListDialog open={!!reportId}');
     expect(drill).toBeGreaterThan(-1);
     expect(report).toBeGreaterThan(drill);
   });

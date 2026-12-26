@@ -192,7 +192,8 @@ describe('remembered: the filters, the section, the records open over it', () =>
   });
 
   it('the records open, their search and the pages read are kept - Back from a record reopens the same list', () => {
-    expect(PAGE).toMatch(/usePageState<Drill \| null>\('mgmt\.drill', null\)/);
+    // since 2026-12-26 a step of the history too: Back closes it (back-forward-everywhere.spec.ts)
+    expect(PAGE).toMatch(/usePageState<Drill \| null>\('mgmt\.drill', null, \{ step: true \}\)/);
     expect(PAGE).toMatch(/usePageState\('mgmt\.drillQ', ''\)/);
     expect(PAGE).toMatch(/usePageState\('mgmt\.drillPages', 1\)/);
     expect(PAGE).toMatch(/<RecordsDialog drill=\{drill\}/);

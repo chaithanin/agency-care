@@ -93,7 +93,7 @@ describe('on screen', () => {
     // with the deal's board (2026-12-08): an online deal opens on the Online Pipeline
     expect(d).toContain('fallbackLink={opened ? linkOf(opened.entity, opened.entityId, opened.pipeline) : null}');
     // the inline link still goes straight to the record, without also opening the entry
-    expect(d).toContain('onClick={(e) => { e.stopPropagation(); onClose(); }}');
+    expect(d).toContain('onClick={(e) => { e.stopPropagation(); leave(); }}');
   });
 
   it('so does a row of the full audit log', () => {
@@ -112,7 +112,8 @@ describe('on screen', () => {
   it('Home opens the activity a notification links to, and forgets it on close', () => {
     const h = read('web', 'src', 'pages', 'HomePage.tsx');
     expect(h).toContain("const feedParam = params.get('feed');");
-    expect(h).toContain('useEffect(() => { if (feedParam) setFeedDetailId(feedParam); }, [feedParam]);');
+    // opened where it is, adding no step of the history (back-forward-everywhere.spec.ts)
+    expect(h).toContain('useEffect(() => { if (feedParam) setFeedDetailHere(feedParam); }, [feedParam, setFeedDetailHere]);');
     expect(h).toContain("next.delete('feed'); setParams(next, { replace: true });");
   });
 

@@ -219,7 +219,8 @@ const moneyOf = (v: number | string | undefined) => { const n = Number(v ?? 0); 
 
 function SalesKpiView({ kpi }: { kpi: EmployeeKpi }) {
   const { t } = useT();
-  const [drill, setDrill] = useState<Drill | null>(null);
+  // A step of the history: Back from a record opened in it comes back to it, Back closes it.
+  const [drill, setDrill] = usePageState<Drill | null>('kpi.drill', null, { step: true });
   const open = (n: number | undefined, type: string, label: string) =>
     (n && kpi.employeeId ? () => setDrill({ employeeId: kpi.employeeId as string, name: kpi.employee?.name ?? '', period: kpi.period, type, label }) : undefined);
   const sold = moneyOf(kpi.salesActual);
@@ -287,9 +288,10 @@ function SellerRecordsDialog({ drill, onClose }: { drill: Drill; onClose: () => 
   const [rows, setRows] = useState<DrillRow[] | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  // Calendar view of the records behind a KPI figure (owner, stage 2).
-  const [view, setView] = useState<'list' | 'calendar'>('list');
-  const search = useTextFilter<DrillRow>(drillFields);
+  // Calendar view of the records behind a KPI figure (owner, stage 2). Kept, with the search, for
+  // Back from a record opened here.
+  const [view, setView] = usePageState<'list' | 'calendar'>('kpiRecords.view', 'list');
+  const search = useTextFilter<DrillRow>(drillFields, '', 'kpiRecords.q');
   const shown = search.filter(rows ?? []);
   const { employeeId, period, type } = drill;
   useEffect(() => {
@@ -420,8 +422,8 @@ function TeamKpiTable({
   const photos = useStaffPhotos();
   const { t } = useT();
   const isMobile = useMediaQuery('(max-width:600px)');
-  // Drill-down modal (click a number → view the actual records)
-  const [drill, setDrill] = useState<Drill | null>(null);
+  // Drill-down modal (click a number → view the actual records); a step of the history, as above
+  const [drill, setDrill] = usePageState<Drill | null>('kpiTeam.drill', null, { step: true });
   const openDrill = (r: TeamKpiRow, type: string, label: string) =>
     setDrill({ employeeId: r.employeeId, name: r.employee?.name ?? '', period: r.period, type, label });
   const numCell = (r: TeamKpiRow, val: number, type: string, label: string, alert = false, text?: string) => (

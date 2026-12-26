@@ -49,6 +49,7 @@ import { assignedText, type LeadBrief } from '../utils/leadBrief';
 import { LeadAppointments, LeadContacted, LeadDiscussed, LeadNext, LeadPipeline } from '../components/LeadBriefView';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { useBackTo } from '../hooks/useBackTo';
+import { usePageState } from '../hooks/usePageState';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 const LEAD_SOURCE_LABEL: Record<string, string> = { agency: 'Agency', online: 'Online', call: 'Call', walk_in: 'Walk-in', other: 'Other' };
@@ -102,7 +103,9 @@ export default function CustomerDetailPage() {
   const askedTab = searchParams.get('tab') || '';
   const resolvedTab = LEGACY_TAB[askedTab] ?? askedTab;
   const initialTab = visibleTabs.includes(resolvedTab) ? resolvedTab : 'Home';
-  const [tab, setTab] = useState(initialTab);
+  // Kept with the entry (usePageState): Back from a record opened on a tab comes back to that tab, not Home.
+  // A link's `?tab=` still chooses the tab when the page is opened.
+  const [tab, setTab] = usePageState('customer.tab', initialTab);
   const [editOpen, setEditOpen] = useState(false);
   const [convertOpen, setConvertOpen] = useState(false);
   const [repeatOpen, setRepeatOpen] = useState(false);

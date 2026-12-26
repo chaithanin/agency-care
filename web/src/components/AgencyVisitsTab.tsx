@@ -8,6 +8,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { errMsg } from '../api/client';
 import { visitsApi, type VisitRecord } from '../api/visits';
 import { useAuth } from '../auth/AuthContext';
+import { usePageState } from '../hooks/usePageState';
 import AddVisitDialog from './AddVisitDialog';
 import VisitTypeChip from './VisitTypeChip';
 import EmptyState from './EmptyState';
@@ -31,7 +32,10 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
-  const [viewing, setViewing] = useState<VisitRecord | null>(null);
+  // The visit whose photos are open: a step of the history (owner, 2026-12-26: "if we click click and
+  // then want to go back send us to the back page we been"). Only its id is kept; the row is today's.
+  const [viewingId, setViewingId] = usePageState<string | null>('agencyVisits.photos', null, { step: true });
+  const viewing = viewingId ? rows.find((r) => r.id === viewingId) ?? null : null;
 
   const { query, setQuery, filter } = useTextFilter<VisitRecord>(visitFields, '', 'agencyVisits.q');
   const shown = filter(rows);
@@ -103,7 +107,7 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
                     {r.discussionTopics.length > 0 && <Typography variant="caption" color="text.secondary" display="block">{r.discussionTopics.join(', ')}</Typography>}
                     {(r.written || !r.discussionTopics.length) && <WrittenReport text={r.written} query={query} empty="—" />}
                   </TableCell>
-                  <TableCell><PhotoPill count={r.photoCount} onClick={() => setViewing(r)} /></TableCell>
+                  <TableCell><PhotoPill count={r.photoCount} onClick={() => setViewingId(r.id)} /></TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -115,7 +119,7 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
       <PhotoLightbox
         open={!!viewing} visitId={viewing?.id ?? ''} photos={viewing?.photos ?? []}
         canDownload={canDownload} title={viewing ? `${viewing.visitTypeLabel} · ${formatDate(viewing.at)}` : undefined}
-        onClose={() => setViewing(null)}
+        onClose={() => setViewingId(null)}
       />
     </Box>
   );

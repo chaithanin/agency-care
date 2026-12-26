@@ -24,6 +24,7 @@ import AddTaskDialog from '../components/AddTaskDialog';
 import AgencyTimeline from '../components/AgencyTimeline';
 import { toast } from '../components/toast';
 import { useDebounced } from '../hooks/useDebounced';
+import { usePageState } from '../hooks/usePageState';
 import { useRealtime } from '../realtime/realtime';
 import DateRangeFilter, { presetRange, type DateRange } from '../components/DateRangeFilter';
 
@@ -140,7 +141,9 @@ export default function MeetingLogView() {
   const [action, setAction] = useState(() => sp.get('mlAction') ?? '');
   const [error, setError] = useState<string | null>(null);
   const [reminding, setReminding] = useState<MeetingLogRow | null>(null);
-  const [history, setHistory] = useState<MeetingLogRow | null>(null);
+  // The agency's history drawer is a step of the history: Back from a page opened in it comes back to it.
+  // Only the agency is kept, not the row.
+  const [history, setHistory] = usePageState<Pick<MeetingLogRow, 'agencyId' | 'agencyName'> | null>('meetingLog.history', null, { step: true });
   const rows = data?.rows ?? [];
   const types = data?.types ?? DEFAULT_TYPES;
   // the next actions of the rows in the period, for the filter; the one chosen stays on offer
@@ -336,7 +339,7 @@ export default function MeetingLogView() {
                     </Tooltip>
                     {r.agencyId && (
                       <Tooltip title="The agency's last activities and history">
-                        <IconButton size="small" aria-label={`History of ${r.agencyName ?? 'the agency'}`} onClick={() => setHistory(r)}><HistoryIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" aria-label={`History of ${r.agencyName ?? 'the agency'}`} onClick={() => setHistory({ agencyId: r.agencyId, agencyName: r.agencyName })}><HistoryIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                   </TableCell>

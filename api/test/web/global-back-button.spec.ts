@@ -72,10 +72,10 @@ describe('the button itself', () => {
 
 describe('what it does not claim to do', () => {
   it('the pages with a fixed "back to the list" button keep it', () => {
-    // Two different promises. "Back to agencies" always lands on the list; the Layout button lands
-    // on wherever you were. Replacing one with the other would quietly change what those buttons do.
-    // Since 2026-12-24 the list it lands on is the list as it was left (useBackTo: a step back when
-    // the step behind is the list, the list with its last choices when it is not).
+    // The page keeps its own arrow, labelled with the list it belongs to. Since 2026-12-26 it makes the
+    // same promise as the Layout button whenever this tab has a page of ours behind - Back, to wherever
+    // you were (owner: "if we click click and then want to go back send us to the back page we been") -
+    // and lands on the list, as last left, only for a page opened afresh (back-forward-everywhere.spec).
     const AGENCY = WEB('pages', 'AgencyDetailPage.tsx');
     expect(AGENCY).toContain("const backToAgencies = useBackTo('/agencies');");
     expect(AGENCY).toContain('onClick={backToAgencies}');

@@ -201,10 +201,11 @@ export default function PrFormPage() {
         // only worked after saving; this keeps that true of the server and untrue of the person.
         if (pending.length) await uploadPending(res.data.id);
         draft.clear();
-        navigate(`/pr/${res.data.id}`);
+        // the form gives way to what it made: Back from the request goes where the form was opened from
+        navigate(`/pr/${res.data.id}`, { replace: true });
         return;
       }
-      navigate(`/pr/${id}`);
+      navigate(`/pr/${id}`, { replace: true });
     } catch (e) {
       setError(errMsg(e));
     } finally {

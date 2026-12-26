@@ -18,6 +18,7 @@ import MusicNoteIcon from '@mui/icons-material/MusicNote';
 import AddTaskIcon from '@mui/icons-material/AddTask';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { confirmAction } from './confirm';
 import LoadError from './LoadError';
@@ -69,7 +70,9 @@ function Field({ label, value }: { label: string; value?: any }) {
 export default function AgencyCard({ agencyId, onClose, onSaved, initialTab = 0 }: {
   agencyId: string | null; onClose: () => void; onSaved?: () => void; initialTab?: number;
 }) {
-  const [tab, setTab] = useState(initialTab);
+  // The tab is the card's place: kept for Back and Forward (owner, 2026-12-26: "if we click click and
+  // then want to go back send us to the back page we been"); it goes back to `initialTab` when closed.
+  const [tab, setTab] = usePageState('agencyCard.tab', initialTab);
   const [data, setData] = useState<any>(null);
   const [noteOpen, setNoteOpen] = useState(false);
   const [err, setErr] = useState('');

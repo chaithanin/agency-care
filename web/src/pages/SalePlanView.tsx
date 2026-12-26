@@ -124,7 +124,8 @@ export default function SalePlanView() {
   // Any word: agency, customer, person, topic, note (owner, 2026-12-05)
   const [q, setQ] = usePageState('salePlan.q', '');
   const qDeferred = useDeferredValue(q);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  // The activity opened here is a step of the history: Back from a page opened in it comes back to it.
+  const [detailId, setDetailId] = usePageState<string | null>('salePlan.detail', null, { step: true });
   const navigate = useNavigate();
   // An office visit is not an activity the detail dialog knows: it opens on its own page.
   const openActivity = (id: string) => (id.startsWith('ov-') ? navigate(`/office-visits?open=${encodeURIComponent(id.slice(3))}`) : setDetailId(id));

@@ -171,7 +171,8 @@ export default function DocCreatePage() {
           }
         }
       }
-      navigate(`/docs/${newId}`);
+      // the form gives way to what it made: Back from the document goes where the form was opened from
+      navigate(`/docs/${newId}`, { replace: true });
     } catch (e) { setError(errMsg(e)); }
     finally { setSaving(false); }
   };
@@ -189,7 +190,7 @@ export default function DocCreatePage() {
     try {
       const targetId = docId ?? id!;
       await api.post(`/docs/${targetId}/generate-schedule`, { agencies: selectedAgencies });
-      navigate(`/docs/${targetId}`);
+      navigate(`/docs/${targetId}`, { replace: true });
     } catch (e) { setError(errMsg(e)); }
     finally { setGenerating(false); }
   };

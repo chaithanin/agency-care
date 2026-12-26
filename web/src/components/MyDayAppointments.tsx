@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Button, Chip, List, ListItem, ListItemButton, ListItemText, Paper, Stack, Typography } from '@mui/material';
 import { errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import {
   GalleryAppointment, apptKindColor, apptKindLabel, arrivalLabel, bkkTime, canArriveNow, galleryApi,
 } from '../api/galleryAppointments';
@@ -42,7 +43,8 @@ export default function MyDayAppointments({ saleId, onArrived, onCount }: {
   const canWrite = !!user?.role && !['read_only', 'agency_user'].includes(user.role);
   const [rows, setRows] = useState<GalleryAppointment[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // the appointment opened is a step of the history: Back closes it (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been")
+  const [openId, setOpenId] = usePageState<string | null>('myDayAppointments.open', null, { step: true });
   const [arriving, setArriving] = useState<GalleryAppointment | null>(null);
 
   const load = useCallback(() => {

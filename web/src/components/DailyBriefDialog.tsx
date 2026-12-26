@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { usePageState } from '../hooks/usePageState';
 import {
   Box, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Divider, List,
   ListItemButton, ListItemText, Stack, Typography,
@@ -48,7 +48,7 @@ export interface DailyBriefDialogProps {
 export default function DailyBriefDialog({ open, total, groups, onClose, onOpenItem }: DailyBriefDialogProps) {
   const urgent = groups.filter((g) => g.severity === 'error').reduce((n, g) => n + g.items.length, 0);
   // Kept while the popup is away, so coming Back finds the same group still unfolded.
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [openKey, setOpenKey] = usePageState<string | null>('dailyBrief.group', null);
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="daily-brief-title">

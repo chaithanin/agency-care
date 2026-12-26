@@ -381,7 +381,7 @@ export default function AgencyPromotionFormPage() {
         await sendTemplateFiles(ids);
         // Straight to the list: there is no single record to open, and the list is where the N new
         // ones are. The count comes from the server's own tally, not from what was asked for.
-        navigate(`/agency-care/promotions?issued=${data.created}`);
+        navigate(`/agency-care/promotions?issued=${data.created}`, { replace: true });
         return;
       }
       const { data } = isEdit
@@ -391,7 +391,8 @@ export default function AgencyPromotionFormPage() {
       if (!isEdit) draft.clear();
       if (!isEdit && pendingFiles.length && data?.id) await uploadPending('agency_promotion', data.id, pendingFiles);
       if (!isEdit && data?.id) await sendTemplateFiles([data.id]);
-      navigate(`/agency-care/promotions/${data.id}`);
+      // the form gives way to what it made: Back from the promotion goes where the form was opened from
+      navigate(`/agency-care/promotions/${data.id}`, { replace: true });
     } catch (e) {
       setErr(errMsg(e));
     } finally {

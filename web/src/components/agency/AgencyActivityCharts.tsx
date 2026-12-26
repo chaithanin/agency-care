@@ -86,7 +86,7 @@ export default function AgencyActivityCharts({ period, periodText, handle }: { p
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [again, setAgain] = useState(0);
-  const [drill, setDrill] = usePageState<Drill | null>('scoreReport.chartsDrill', null);
+  const [drill, setDrill] = usePageState<Drill | null>('scoreReport.chartsDrill', null, { step: true });
   const [drillDates, setDrillDates] = usePageState<DateRange | null>('scoreReport.chartsDrillDates', null);
   const [drillQ, setDrillQ] = usePageState('scoreReport.chartsDrillQ', '');
   const [drillPages, setDrillPages] = usePageState('scoreReport.chartsDrillPages', 1);

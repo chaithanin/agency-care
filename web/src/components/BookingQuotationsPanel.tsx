@@ -6,6 +6,7 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import LaunchRoundedIcon from '@mui/icons-material/LaunchRounded';
 import RequestQuoteRoundedIcon from '@mui/icons-material/RequestQuoteRounded';
 import { api, errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import LoadError from './LoadError';
 import RecordActions from './RecordActions';
 import SearchField from './SearchField';
@@ -42,7 +43,9 @@ export default function BookingQuotationsPanel({ from, to, period, agencyId }: {
   const [data, setData] = useState<Resp | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [sel, setSel] = useState<QuotationRow | null>(null);
+  // the quotation opened is a step of the history: Back closes it (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been"). Only its number is kept.
+  const [selNo, setSelNo] = usePageState<string | null>('bookingQuotations.open', null, { step: true });
+  const setSel = (q: QuotationRow | null) => setSelNo(q?.quotationNo ?? null);
 
   useEffect(() => {
     let alive = true;
@@ -53,8 +56,9 @@ export default function BookingQuotationsPanel({ from, to, period, agencyId }: {
     return () => { alive = false; };
   }, [from, to, agencyId, retry]);
 
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = usePageState('bookingQuotations.q', '');
   const all = data?.rows ?? [];
+  const sel = selNo ? all.find((q) => q.quotationNo === selNo) ?? null : null;
   const rows = all.filter((q) => textMatches([
     formatDate(q.createdAt), q.quotationNo, q.agencyName ?? q.agencyRef, q.customer, q.seller, q.project, q.unit, q.status,
   ], query));

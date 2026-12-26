@@ -308,6 +308,24 @@ export function stepBehind(kv: KeyValue | null, idx: number): StackStep | null {
   return readStack(kv)[String(idx - 1)] ?? null;
 }
 
+/**
+ * A page that only fills in a form: a new record, or changes to one. It is never gone Back to from
+ * the record it made, which would open the empty form again.
+ */
+export function isFormPath(path: string): boolean {
+  return /\/(new|create|edit|form)$/.test(pathOf(path));
+}
+
+/**
+ * What an in-page "Back to …" does (owner, 2026-12-26: "if we click click and then want to go back
+ * send us to the back page we been"): Back, as the browser's button, whenever this tab has a page of
+ * ours behind - the list, a report, a dashboard, a box of records it was opened from. Only a page
+ * opened afresh (a link from LINE, a new tab), or one whose step behind is a form, opens the list.
+ */
+export function backGoesBack(behind: StackStep | null): boolean {
+  return !!behind && typeof behind.p === 'string' && behind.p.startsWith('/') && !isFormPath(behind.p);
+}
+
 /** Just the path of an address: `/agencies?tab=x#y` → `/agencies`. */
 export function pathOf(to: string): string {
   const cut = to.search(/[?#]/);

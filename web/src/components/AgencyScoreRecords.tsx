@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePageState } from '../hooks/usePageState';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
   Alert, Avatar, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, Link, Stack, ToggleButton, ToggleButtonGroup, Typography,
@@ -41,11 +42,21 @@ export function RecordsDialog({ open, params, periodText, onClose }: {
   const [answer, setAnswer] = useState<RecordsAnswer | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [query, setQuery] = useState('');
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
-  const [history, setHistory] = useState<RecordRow | null>(null);
-  // another number was pressed: its list starts unsearched
-  useEffect(() => { setQuery(''); setDates(NO_DATES); setHistory(null); }, [open]);
+  // Kept for Back and Forward (owner, 2026-12-26: "if we click click and then want to go back send us to
+  // the back page we been"): a record opened from here and Back finds the list searched as it was; a
+  // record's history is a step of its own, so Back returns from it to the list.
+  const [query, setQuery] = usePageState('scoreRecords.q', '');
+  const [dates, setDates] = usePageState<FromTo>('scoreRecords.dates', NO_DATES);
+  const [history, setHistory, setHistoryHere] = usePageState<RecordRow | null>('scoreRecords.history', null, { step: true });
+  // another number was pressed: its list starts unsearched. `forKey` is the list the search belongs to, so a
+  // list that comes back with Back or Forward keeps its own.
+  const openKey = open ? JSON.stringify([open.row?.id ?? null, open.kind, open.label ?? null]) : '';
+  const [forKey, setForKey] = usePageState('scoreRecords.for', '');
+  useEffect(() => {
+    if (!openKey || openKey === forKey) return;
+    setQuery(''); setDates(NO_DATES); setHistoryHere(null); setForKey(openKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openKey]);
 
   const range = readDates(dates, businessToday());
   // the dates chosen here are asked of the server, so they also reach records the list was too long to carry
@@ -258,9 +269,16 @@ export function AgenciesDialog({ open, tagLabels, periodText, onRecords, onClose
   onRecords: (row: ScoreRow, kind: RecordKind) => void; onClose: () => void;
 }) {
   const nav = useNavigate();
-  const [query, setQuery] = useState('');
-  const [dates, setDates] = useState<FromTo>(NO_DATES);
-  useEffect(() => { setQuery(''); setDates(NO_DATES); }, [open]);
+  // kept for Back from an agency opened out of the list, as the records' (above)
+  const [query, setQuery] = usePageState('scoreAgencies.q', '');
+  const [dates, setDates] = usePageState<FromTo>('scoreAgencies.dates', NO_DATES);
+  const openKey = open ? JSON.stringify([open.title, open.rows.length]) : '';
+  const [forKey, setForKey] = usePageState('scoreAgencies.for', '');
+  useEffect(() => {
+    if (!openKey || openKey === forKey) return;
+    setQuery(''); setDates(NO_DATES); setForKey(openKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openKey]);
   const range = readDates(dates, businessToday());
   const fields = (r: ScoreRow) => [r.name, r.code, r.province, r.zone, ...r.sellers.map((s) => s.name), ...r.tags.map((t) => tagLabels[t])];
   // the latest contact first; the ones never in contact last

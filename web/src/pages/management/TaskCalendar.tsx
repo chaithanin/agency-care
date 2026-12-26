@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { usePageState } from '../../hooks/usePageState';
 import {
   Box, Button, ButtonBase, Dialog, DialogContent, DialogTitle, IconButton, Paper, Stack, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
@@ -34,7 +35,8 @@ export default function TaskCalendar({ month, onMonth, rows, total, undated, tod
   picked: string[];
 }) {
   const phone = useMediaQuery(useTheme().breakpoints.down('md'));
-  const [open, setOpen] = useState<string | null>(null);
+  // The day's whole list is a step of the history: Back from a task opened in it comes back to it
+  const [open, setOpen] = usePageState<string | null>('taskCalendar.day', null, { step: true });
   const { cells, byDay } = useMemo(() => buildMonthGrid(month, rows.map((t) => ({ ...t, date: t.firstDue }))), [month, rows]);
   const days = [...byDay.keys()].sort();
   const whose = (t: TaskRow) => {

@@ -25,7 +25,8 @@ export default function SocialPosts() {
   const [status, setStatus] = usePageState('socialHubPosts.status', '');
   const [platform, setPlatform] = usePageState('socialHubPosts.platform', '');
   const [q, setQ] = usePageState('socialHubPosts.q', '');
-  const [openId, setOpenId] = useState<string | null>(null);
+  // The post opened here is a step of the history: Back closes it, Forward opens it again
+  const [openId, setOpenId] = usePageState<string | null>('socialHubPosts.open', null, { step: true });
   const [detail, setDetail] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
