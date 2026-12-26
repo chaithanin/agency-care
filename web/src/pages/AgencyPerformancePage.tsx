@@ -12,7 +12,7 @@ import { api, errMsg } from '../api/client';
 import RecordActions from '../components/RecordActions';
 import AddTaskDialog from '../components/AddTaskDialog';
 import SearchField from '../components/SearchField';
-import { formatDate, formatMoney } from '../utils/format';
+import { formatDate } from '../utils/format';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
@@ -26,7 +26,12 @@ import { usePageState } from '../hooks/usePageState';
 import PerformanceBySeller from '../components/agency/PerformanceBySeller';
 
 /**
- * Agency Performance — deals introduced per agency, per year.
+ * Agency Performance — the customers each agency brought, per year.
+ *
+ * Customers, not deals, since 2026-12-26: the owner found the numbers per year wrong, because a cell
+ * counted every deal (cancelled ones too) in a list called "brought customers". A cell is now the
+ * customers the agency brought, each once, in the year it first brought them, as the agency's
+ * Customers Brought tab counts them; sold is a deal at Booking or a later stage.
  *
  * Built to the sheet the owner already keeps (2026-11-09): agency down the side, years across the
  * top, a Grand Total column and a Grand Total row.
@@ -42,19 +47,27 @@ interface Agency {
   name: string;
   byYear: Record<string, number>;
   total: number;
-  /** Deals in a won stage among those counted, and the units on them (owner, 2026-11-26). */
-  sold?: { deals: number; units: number };
+  /** The customers counted who booked - a deal at Booking or later - their deals and the units on them. */
+  sold?: { customers?: number; deals: number; units: number };
   /** Who looks after the agency — its active assignments. */
   sellers?: string[];
   /** The same sellers with their EMPLOYEE ids, for the task dialog's assignee (owner, 2026-11-30). */
   sellerEmployees?: { id: string; name: string }[];
 }
 
-interface PerfDeal {
-  id: string; bookingNo: string; dealName: string | null; customerName: string | null;
-  projectName: string | null; unit: string | null; roomType: string | null; units: number;
-  value: number; date: string | null; byProxy: boolean; stage: string; won: boolean; lost: boolean;
-  sale: string | null; closer: string | null;
+type Source = 'lead' | 'office_visit' | 'appointment' | 'deal';
+/** The Customers Brought tab's words for where a customer came in. */
+const SOURCE_LABEL: Record<Source, string> = {
+  lead: 'Lead', office_visit: 'Office visit', appointment: 'Appointment', deal: 'Deal',
+};
+
+/** One customer behind a row (`GET /agencies/performance/customers`). */
+interface PerfCustomer {
+  key: string; name: string; phone: string | null; leadId: string | null;
+  firstBroughtAt: string | null; byProxy: boolean; sources: Source[];
+  officeVisits: number; appointments: number; deals: number;
+  furthestStage: { key: string; label: string; won: boolean; lost: boolean } | null;
+  sold: { deals: number; units: number }; sellers: string[]; projects: string[];
 }
 
 interface Performance {
@@ -63,31 +76,32 @@ interface Performance {
   agencies: Agency[];
   grandTotal: { byYear: Record<string, number>; total: number };
   undated: number;
-  /** Placed by the Venio mirror's expected close date because the import recorded no deal date. */
+  /** Customers placed by a deal's Venio expected close date, because the import recorded no deal date. */
   byProxyDate: number;
-  /** Dated after today, so in no year column — a performance report covers what has happened. */
+  /** Customers first brought after today, so in no year column — a performance report covers what has happened. */
   future: number;
   definition: string;
   projects?: string[];
-  soldTotal?: { deals: number; units: number };
+  soldTotal?: { customers?: number; deals: number; units: number };
   /** `'none'` when the list is the agencies that brought customers and sold nothing (2026-12-03). */
   soldFilter?: 'none' | null;
   /** The salesperson the figures count (picked, or a search that is one person's name), 2026-12-05. */
   seller?: { employeeId: string; name: string } | null;
-  /** Their deals as the seller, the closer or either, as the server applied it (2026-12-15, #41). */
+  /** Their customers as the seller, the closer or either, as the server applied it (2026-12-15, #41). */
   sellerRole?: SellerRole;
   /** The text search as applied - empty when the typed words were a salesperson's name. */
   q?: string | null;
-  /** Under that filter: agencies left out because their only won deal has no date or a future one. */
+  /** Under that filter: agencies left out because their only customer who booked has no date or a future one. */
   soldUncountedLeftOut?: number;
-  /** Agencies listed, from the server - the "no agency recorded" row is not one. */
+  /** Agencies listed, from the server. */
   agencyCount?: number;
 }
 
 /**
- * Whose deals a picked person's figures are (owner, 2026-12-15, #41: a seller who closes for others read
- * "No deals"). Seller is the default and what the page always counted; Both counts a deal once even
- * when the person is its seller and its closer (api/src/agency/agency.service.ts performanceSellerSql).
+ * Whose customers a picked person's figures are (owner, 2026-12-15, #41: a seller who closes for others
+ * read "No deals"). Seller is the default and what the page always counted; Both counts a customer once
+ * even when the person sells to them and closes for them (api/src/agency/performance-customers.rules.ts
+ * customerPasses).
  */
 type SellerRole = 'seller' | 'closer' | 'both';
 const SELLER_ROLES: { key: SellerRole; label: string }[] = [
@@ -96,9 +110,9 @@ const SELLER_ROLES: { key: SellerRole; label: string }[] = [
   { key: 'both', label: 'Both' },
 ];
 /** What the figures are, in words, for the line under the filters. */
-const roleText = (name: string, role: SellerRole) => (role === 'closer' ? `Deals closed by ${name} (as the closer)`
-  : role === 'both' ? `Deals of ${name} as the seller or the closer (each deal once)`
-  : `Deals sold by ${name} (as the seller, not as closer)`);
+const roleText = (name: string, role: SellerRole) => (role === 'closer' ? `Customers ${name} closes for (as the closer)`
+  : role === 'both' ? `Customers of ${name} as the seller or the closer (each customer once)`
+  : `Customers of ${name} as the seller (not as closer)`);
 
 /** A blank cell, not a zero. A 0 reads as "we checked and there were none". */
 const cell = (n?: number) => (n ? n.toLocaleString('en-US') : '');
@@ -121,7 +135,7 @@ export default function AgencyPerformancePage() {
   /** `?project=` (owner, 2026-11-26: "search by project, see per project how many units they sold"). */
   const [project, setProject] = usePageState<string | null>('perf.project', null);
   const [allProjects, setAllProjects] = useState<string[]>([]);
-  /** The row whose deals are open in the dialog. */
+  /** The row whose customers are open in the dialog. */
   const [opened, setOpened] = useState<Agency | null>(null);
   /** The row a task is being raised on (owner, 2026-11-30: "assign a task ... to contact this agency"). */
   const [taskFor, setTaskFor] = useState<Agency | null>(null);
@@ -141,15 +155,16 @@ export default function AgencyPerformancePage() {
     return () => clearTimeout(t);
   }, [typed]);
   /**
-   * "Brought customers, not sold" (requested 2026-12-03): only the agencies that introduced deals in
-   * this selection and won none of them. Sent as `?sold=none` and decided by the server, for the
-   * same reason as the search - the Grand Total row must be the total of the rows listed.
+   * "Brought customers, not sold" (requested 2026-12-03): only the agencies that brought customers in
+   * this selection and none of whom booked - no deal at Booking or later (2026-12-26). Sent as
+   * `?sold=none` and decided by the server, for the same reason as the search - the Grand Total row
+   * must be the total of the rows listed.
    */
   const [onlyUnsold, setOnlyUnsold] = usePageState('perf.unsold', false);
   /**
    * One salesperson's figures, matched by id on the server (owner, 2026-12-05: "when we search by
-   * seller the report figure shows wrong data"). Counts the deals they SOLD - not the ones they
-   * closed for someone else, and not every deal of the agencies they look after.
+   * seller the report figure shows wrong data"). Counts the customers they SELL to - not the ones they
+   * close for someone else, and not every customer of the agencies they look after.
    */
   // kept as an object with an empty id for "nobody": a remembered object cannot stand in for a null default
   const [pickedSeller, setPickedSeller] = usePageState<{ id: string; name: string }>('perf.seller', { id: '', name: '' });
@@ -196,9 +211,9 @@ export default function AgencyPerformancePage() {
 
   /**
    * The running number of each row - 1, 2, 3 ... (requested 2026-12-03: "running number ... so we
-   * can see total how many agency"). Only agencies are numbered: the "No agency recorded" row is
-   * deals with nobody behind them, so it gets no number and the last number is the agency count.
-   * Numbered in the order the server sent, which is the order on screen.
+   * can see total how many agency"). Every row is an agency (a customer is always one agency's), so
+   * the last number is the agency count. Numbered in the order the server sent, which is the order on
+   * screen.
    */
   const rowNo = useMemo(() => {
     const m = new Map<Agency, number>();
@@ -318,9 +333,9 @@ export default function AgencyPerformancePage() {
         {(project || data?.q || sellerShown) && (
           <Typography variant="caption" color="text.secondary">
             {[
-              project ? `Deals and units sold in ${project} only` : '',
+              project ? `Customers for ${project} and the units sold in it only` : '',
               sellerShown ? roleText(sellerShown.name, data?.sellerRole ?? sellerRole) : '',
-              data?.q ? `Deals matching “${data.q}” only` : '',
+              data?.q ? `Customers matching “${data.q}” only` : '',
             ].filter(Boolean).join(' · ')}{' — the totals count these'}
           </Typography>
         )}
@@ -346,7 +361,7 @@ export default function AgencyPerformancePage() {
             <Button size="small" onClick={() => setPicked([])} disabled={!picked.length}>All years</Button>
           </>
         )}
-        <Tooltip title="Only the agencies that brought us customers in this selection and have no sale in it">
+        <Tooltip title="Only the agencies that brought us customers in this selection, none of whom has a deal at Booking or a later stage">
           <Button size="small" color="warning" aria-pressed={onlyUnsold}
             variant={onlyUnsold ? 'contained' : 'outlined'}
             onClick={() => setOnlyUnsold((v) => !v)}
@@ -358,7 +373,7 @@ export default function AgencyPerformancePage() {
           <Typography variant="caption" color="text.secondary">
             {[
               picked.length > 0 ? `Totals below cover ${picked.length === 1 ? 'this year' : 'these years'} only` : '',
-              onlyUnsold ? 'Only agencies with no sale in this selection' : '',
+              onlyUnsold ? 'Only agencies none of whose customers here has booked' : '',
             ].filter(Boolean).join(' · ')}
           </Typography>
         )}
@@ -377,31 +392,31 @@ export default function AgencyPerformancePage() {
         ) : !data.agencies.length && q ? (
           <EmptyState
             title="No agency matches"
-            message={`Nothing matches “${q}” by agency name or code, seller, customer, unit or booking number${picked.length || project ? ' in this selection' : ''}.`}
+            message={`Nothing matches “${q}” by agency name or code, customer, unit, booking number or project${picked.length || project ? ' in this selection' : ''}.`}
           >
             <Button size="small" onClick={() => setTyped('')}>Clear search</Button>
           </EmptyState>
         ) : !data.agencies.length ? (
           <EmptyState
-            title={picked.length || project ? 'No deals for this selection' : 'No deals to report yet'}
+            title={picked.length || project ? 'No customers for this selection' : 'No customers to report yet'}
             message={picked.length || project
               ? 'Pick another year or project, or clear the filters.'
-              : 'Figures appear once deals carry a booking date.'}
+              : 'Figures appear once agencies bring us customers.'}
           />
         ) : (
         <>
 
-      {/* Said out loud rather than left out of the total. These deals exist; this report cannot
+      {/* Said out loud rather than left out of the total. These customers exist; this report cannot
           place them in a year, and a reader who is not told will take the Grand Total for the lot. */}
-      {/* A proxy the reader has to know about. Those deals came in from Venio, which did not record
-          the day the deal was made, so they are placed by the day they were expected to close.
-          Close enough to be useful, not the same thing, and silence here would make it look like a
-          measured fact. */}
+      {/* A proxy the reader has to know about. Their only date is a deal that came in from Venio, which
+          did not record the day the deal was made, so they are placed by the day it was expected to
+          close. Close enough to be useful, not the same thing, and silence here would make it look
+          like a measured fact. */}
       {data.byProxyDate > 0 && (
         <Alert severity="warning" sx={{ mb: 2 }}>
-          <b>{data.byProxyDate.toLocaleString('en-US')} deal(s) are placed by their expected close
-          date</b>, not by a deal date — the Venio import did not record one. Their year is close
-          but not exact. Re-importing with a deal date would fix it at the source.
+          <b>{data.byProxyDate.toLocaleString('en-US')} customer(s) are placed by a deal's expected close
+          date</b>, not by the day they came — their only date is a deal the Venio import kept no deal
+          date for. Their year is close but not exact.
         </Alert>
       )}
 
@@ -410,27 +425,28 @@ export default function AgencyPerformancePage() {
           happened, which reads as a data fault rather than as one open deal. */}
       {data.future > 0 && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          <b>{data.future.toLocaleString('en-US')} deal(s) are dated after today</b> — usually a
-          deal still open, carrying the date it is expected to close. This report covers work
+          <b>{data.future.toLocaleString('en-US')} customer(s) are dated after today</b> — usually an
+          imported deal still open, carrying the date it is expected to close. This report covers work
           already done, so they are in no year column.
         </Alert>
       )}
 
       {data.undated > 0 && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          <b>{data.undated.toLocaleString('en-US')} deal(s) carry no date at all</b>, so they sit in
-          no year column and are not in any total below.
+          <b>{data.undated.toLocaleString('en-US')} customer(s) carry no date at all</b> — imported
+          without the day they registered or the deal was made — so they sit in no year column and are
+          not in any total below.
         </Alert>
       )}
 
-      {/* Under the "not sold" filter: agencies whose only sale is a deal this report cannot place
-          in a year. Their Sold cell would be blank, but they HAVE sold, so they are not listed -
-          and the reader is told how many, rather than left to wonder where they went. */}
+      {/* Under the "not sold" filter: agencies whose only customer who booked is one this report
+          cannot place in a year. Their Sold cell would be blank, but they HAVE sold, so they are not
+          listed - and the reader is told how many, rather than left to wonder where they went. */}
       {onlyUnsold && (data.soldUncountedLeftOut ?? 0) > 0 && (
         <Alert severity="info" sx={{ mb: 2 }}>
           <b>{data.soldUncountedLeftOut!.toLocaleString('en-US')} agency(ies) are not listed</b> although
-          their sold column would be blank: each has a won deal with no date or a date after today,
-          so it has sold even if no year column shows it.
+          their sold column would be blank: each has a customer who booked but carries no date or a date
+          after today, so it has sold even if no year column shows it.
         </Alert>
       )}
 
@@ -481,7 +497,7 @@ export default function AgencyPerformancePage() {
           <TableBody>
             {data.agencies.map((a) => (
               <TableRow key={a.agencyId ?? a.name} hover onClick={() => setOpened(a)} sx={{ cursor: 'pointer' }}
-                selected={!!a.agencyId && sel.has(a.agencyId)} title="Open the deals behind this row">
+                selected={!!a.agencyId && sel.has(a.agencyId)} title="Open the customers behind this row">
                 <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
                   {rowNo.get(a) ?? ''}
                 </TableCell>
@@ -494,7 +510,7 @@ export default function AgencyPerformancePage() {
                   </TableCell>
                 )}
                 {/* The name opens the agency's profile (owner, 2026-11-30); the rest of the row
-                    still opens the deals behind it. stopPropagation keeps one click one action. */}
+                    still opens the customers behind it. stopPropagation keeps one click one action. */}
                 <TableCell>
                   {a.agencyId ? (
                     <MuiLink component={RouterLink} to={`/agencies/${a.agencyId}`} underline="hover"
@@ -504,7 +520,7 @@ export default function AgencyPerformancePage() {
                   ) : a.name}
                 </TableCell>
                 <TableCell sx={{ color: a.sellers?.length || sellerShown ? 'text.primary' : 'text.disabled', whiteSpace: 'nowrap' }}>
-                  {/* Under a seller filter the figures are that person's deals, so the column says so;
+                  {/* Under a seller filter the figures are that person's customers, so the column says so;
                       the agency's own assigned seller follows, smaller, when it is someone else. */}
                   {sellerShown ? (
                     <>
@@ -546,7 +562,7 @@ export default function AgencyPerformancePage() {
       {/* the ticked agencies: Create Visit Plans; Assign seller for managers (AgencyBulkActions) */}
       {canAct && <AgencyBulkActions selected={selectedAgencies} onClear={sel.clear} onRemove={sel.toggle} />}
       {opened && (
-        <PerformanceDealsDialog agency={opened} years={picked} project={project} sellerRole={sellerRole} q={q} sellerId={seller?.id ?? ''} onClose={() => setOpened(null)} />
+        <PerformanceCustomersDialog agency={opened} years={picked} project={project} sellerRole={sellerRole} q={q} sellerId={seller?.id ?? ''} onClose={() => setOpened(null)} />
       )}
       {/* The agency profile's own Add task dialog and route (POST /tasks with the agencyId), not a
           second task system: the task shows on the agency's Tasks tab and timeline like any other.
@@ -561,16 +577,19 @@ export default function AgencyPerformancePage() {
   );
 }
 
+
 /**
- * The deals behind one row (owner, 2026-11-26: "when we click we can see the units they sold for
- * us, and the data we have"). Same years and project as the row, from the server, so the list adds
- * up to the number clicked. Each deal opens on the Deals board, where it is edited.
+ * The customers behind one row (owner, 2026-11-26: "when we click we can see the units they sold for
+ * us, and the data we have"; customers since 2026-12-26). Same years, project, search and seller as the
+ * row, from the server, so the list adds up to the number clicked. A customer opens on their lead,
+ * where they are worked on; one with no lead (a deal or a visit only) has no page of their own.
  */
-function PerformanceDealsDialog({ agency, years, project, q, sellerId, sellerRole, onClose }: {
+function PerformanceCustomersDialog({ agency, years, project, q, sellerId, sellerRole, onClose }: {
   agency: Agency; years: number[]; project: string | null; q: string; sellerId: string; sellerRole: SellerRole; onClose: () => void;
 }) {
-  const [rows, setRows] = useState<PerfDeal[] | null>(null);
-  const [sold, setSold] = useState<{ deals: number; units: number } | null>(null);
+  const [rows, setRows] = useState<PerfCustomer[] | null>(null);
+  const [sold, setSold] = useState<{ customers: number; deals: number; units: number } | null>(null);
+  const [left, setLeft] = useState({ undated: 0, future: 0 });
   const [capped, setCapped] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [onlySold, setOnlySold] = useState(false);
@@ -583,12 +602,20 @@ function PerformanceDealsDialog({ agency, years, project, q, sellerId, sellerRol
     if (q) params.q = q;
     if (sellerId) params.sellerId = sellerId;
     if (sellerRole !== 'seller') params.sellerRole = sellerRole;
-    api.get<{ deals: PerfDeal[]; sold: { deals: number; units: number }; capped: boolean }>('/agencies/performance/deals', { params })
-      .then((r) => { setRows(r.data.deals ?? []); setSold(r.data.sold); setCapped(!!r.data.capped); })
+    api.get<{ customers: PerfCustomer[]; sold: { customers: number; deals: number; units: number }; capped: boolean; undated: number; future: number }>(
+      '/agencies/performance/customers', { params },
+    )
+      .then((r) => {
+        setRows(r.data.customers ?? []);
+        setSold(r.data.sold);
+        setCapped(!!r.data.capped);
+        setLeft({ undated: r.data.undated ?? 0, future: r.data.future ?? 0 });
+      })
       .catch((e) => setError(errMsg(e)));
   }, [agency.agencyId, years, project, q, sellerId, sellerRole]);
 
-  const shown = (rows ?? []).filter((d) => !onlySold || d.won);
+  const shown = (rows ?? []).filter((c) => !onlySold || c.sold.deals > 0);
+  const notInList = left.undated + left.future;
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="lg">
       <DialogTitle sx={{ pb: 0.5 }}>
@@ -606,57 +633,69 @@ function PerformanceDealsDialog({ agency, years, project, q, sellerId, sellerRol
           : (
             <>
               <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={1.5}>
-                <Chip label={`${rows.length.toLocaleString('en-US')} deal(s)`} onClick={() => setOnlySold(false)}
+                <Chip label={`${rows.length.toLocaleString('en-US')} customer(s)`} onClick={() => setOnlySold(false)}
                   color={!onlySold ? 'primary' : 'default'} variant={!onlySold ? 'filled' : 'outlined'} />
-                <Chip label={`Sold: ${sold?.units ?? 0} unit(s) in ${sold?.deals ?? 0} deal(s)`} onClick={() => setOnlySold(true)}
+                <Chip label={`Sold: ${sold?.units ?? 0} unit(s) to ${sold?.customers ?? 0} customer(s)`} onClick={() => setOnlySold(true)}
                   color={onlySold ? 'success' : 'default'} variant={onlySold ? 'filled' : 'outlined'} />
-                {capped && <Typography variant="caption" color="warning.main">Showing the latest 1,000 deals only.</Typography>}
+                {capped && <Typography variant="caption" color="warning.main">Showing the first 2,000 customers only.</Typography>}
               </Stack>
-              {!shown.length ? <Typography variant="body2" color="text.secondary">No deals.</Typography> : (
+              {notInList > 0 && (
+                <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+                  Not in this list: {notInList.toLocaleString('en-US')} more customer(s) of this agency with no date or a date after today,
+                  as in the notes above the table.
+                </Typography>
+              )}
+              {!shown.length ? <Typography variant="body2" color="text.secondary">No customers.</Typography> : (
                 <TableContainer sx={{ maxHeight: 520, overflowX: 'auto' }}>
                   <Table size="small" stickyHeader>
                     <TableHead>
                       <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper', whiteSpace: 'nowrap' } }}>
-                        <TableCell>Date</TableCell><TableCell>Deal</TableCell><TableCell>Customer</TableCell>
-                        <TableCell>Project / unit</TableCell><TableCell align="right">Units</TableCell>
-                        <TableCell align="right">Value</TableCell><TableCell>Stage</TableCell>
-                        <TableCell>Sale / closer</TableCell><TableCell />
+                        <TableCell>First brought</TableCell><TableCell>Customer</TableCell><TableCell>Came in as</TableCell>
+                        <TableCell>Furthest stage</TableCell><TableCell align="right">Sold units</TableCell>
+                        <TableCell>Seller</TableCell><TableCell />
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {shown.map((d) => (
-                        <TableRow key={d.id} hover>
+                      {shown.map((c) => (
+                        <TableRow key={c.key} hover>
                           <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                            {d.date ? formatDate(d.date) : '—'}
-                            {d.byProxy && <Typography variant="caption" color="text.secondary" display="block">expected close</Typography>}
+                            {c.firstBroughtAt ? formatDate(c.firstBroughtAt) : '—'}
+                            {c.byProxy && <Typography variant="caption" color="text.secondary" display="block">expected close</Typography>}
                           </TableCell>
                           <TableCell>
-                            <MuiLink component={RouterLink} to={`/deals?open=${d.id}`} underline="hover">{d.bookingNo}</MuiLink>
-                            {d.dealName && <Typography variant="caption" color="text.secondary" display="block">{d.dealName}</Typography>}
-                          </TableCell>
-                          <TableCell>{d.customerName || '—'}</TableCell>
-                          <TableCell>
-                            {d.projectName || '—'}
-                            {(d.unit || d.roomType) && (
-                              <Typography variant="caption" color="text.secondary" display="block">
-                                {[d.unit, d.roomType].filter(Boolean).join(' · ')}
-                              </Typography>
+                            {c.leadId
+                              ? <MuiLink component={RouterLink} to={`/customers/${c.leadId}`} underline="hover">{c.name}</MuiLink>
+                              : c.name}
+                            {c.phone && <Typography variant="caption" color="text.secondary" display="block">{c.phone}</Typography>}
+                            {c.projects.length > 0 && (
+                              <Typography variant="caption" color="text.secondary" display="block">{c.projects.join(' · ')}</Typography>
                             )}
                           </TableCell>
-                          <TableCell align="right">{d.units}</TableCell>
-                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{d.value ? formatMoney(d.value) : '—'}</TableCell>
                           <TableCell>
-                            <Chip size="small" label={d.stage} color={d.won ? 'success' : d.lost ? 'error' : 'default'}
-                              variant={d.won || d.lost ? 'filled' : 'outlined'} />
+                            {c.sources.map((x) => SOURCE_LABEL[x]).join(' · ')}
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              {[
+                                c.officeVisits ? `${c.officeVisits} office visit(s)` : '',
+                                c.appointments ? `${c.appointments} appointment(s)` : '',
+                                c.deals ? `${c.deals} deal(s)` : '',
+                              ].filter(Boolean).join(' · ')}
+                            </Typography>
                           </TableCell>
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                            {d.sale || '—'}
-                            {d.closer && <Typography variant="caption" color="text.secondary" display="block">Closer: {d.closer}</Typography>}
+                          <TableCell>
+                            {c.furthestStage ? (
+                              <Chip size="small" label={c.furthestStage.label}
+                                color={c.sold.deals > 0 ? 'success' : c.furthestStage.lost ? 'default' : 'info'}
+                                variant={c.sold.deals > 0 ? 'filled' : 'outlined'} />
+                            ) : <Typography variant="caption" color="text.secondary">No deal</Typography>}
                           </TableCell>
+                          <TableCell align="right" sx={{ fontWeight: c.sold.units ? 700 : 400, color: c.sold.units ? 'success.main' : 'text.secondary' }}>
+                            {c.sold.units || ''}
+                          </TableCell>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>{c.sellers.length ? c.sellers.join(', ') : '—'}</TableCell>
                           <TableCell>
                             <RecordActions r={{
-                              link: `/deals?open=${d.id}`, openLabel: 'Open deal', dealId: d.id,
-                              agencyId: agency.agencyId, agencyName: agency.name, customerName: d.customerName,
+                              link: c.leadId ? `/customers/${c.leadId}` : null, openLabel: 'Open customer', leadId: c.leadId,
+                              agencyId: agency.agencyId, agencyName: agency.name, customerName: c.name,
                             }} />
                           </TableCell>
                         </TableRow>

@@ -1,7 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { Prisma } from '@prisma/client';
-import { AgencyService } from '../../src/agency/agency.service';
+import { fakeDb, serviceOn, SAMPLE as RECORDS } from './performance-fake-db';
 import {
   agenciesWithoutSales, buildPerformanceTable, performanceSoldFilter, type PerformanceRow,
 } from '../../src/agency/agency-performance.rules';
@@ -14,17 +13,18 @@ import {
  *  - "add button 'Agency bring customer and not sold for us' - we want to see the agency list
  *    performance whom bring us the customer but they did not sold for us".
  *
- * What "not sold" means here: an agency that INTRODUCED deals in the selection (years, project,
- * search) and has no deal in a won stage in that same selection - the rows whose Sold units cell is
- * blank. One exception, proved below: an agency whose won deal has no date or a future date has a
- * blank cell and HAS sold, so it is left out of the list and counted, not listed.
+ * What "not sold" means here: an agency that BROUGHT customers in the selection (years, project,
+ * search) none of whom has a deal at Booking or a later stage (owner, 2026-12-26; it was "no won deal"
+ * among the deals introduced before) - the rows whose Sold units cell is blank. One exception, proved
+ * below: an agency whose only customer who booked has no date or a future one has a blank cell and HAS
+ * sold, so it is left out of the list and counted, not listed. The customers themselves are proved in
+ * performance-customers.spec.ts.
  *
  * What these tests prove:
  *  - the rule: which agencies stay, which go, and that the totals are the totals of what stays;
  *  - the negative cases: an agency that sold is never listed; the "no agency recorded" row is never
  *    listed; an agency whose only sale is undated is left out AND counted;
- *  - the service applies it only when asked, with one extra query that carries the same project
- *    and search as the rest of the report;
+ *  - the service applies it only when asked, to the same customers as the rest of the report;
  *  - the page sends `sold=none`, numbers only agencies, and says how many there are.
  */
 
@@ -103,78 +103,50 @@ describe('the rule: agencies that brought customers and sold nothing', () => {
   });
 });
 
-/** A database that answers each query of the report the way Postgres would for SAMPLE. */
-function fakeDb(opts: { uncounted?: string[] } = {}) {
-  const calls: Prisma.Sql[] = [];
-  const db = {
-    $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
-      const q = Prisma.sql(strings, ...(values as never[]));
-      calls.push(q);
-      if (q.sql.includes('GROUP BY b.agency_id, a.name')) {
-        return SAMPLE.map((r) => ({ ...r, deals: BigInt(r.deals) }));
-      }
-      if (q.sql.includes('"undated"')) return [{ undated: 0n, byProxy: 0n, future: 0n }];
-      if (q.sql.includes('SELECT DISTINCT COALESCE')) return [{ name: 'Olympus' }];
-      if (q.sql.includes('"units"')) return [{ agencyId: 'siam', deals: 3n, units: 4n }];
-      if (q.sql.includes('SELECT DISTINCT b.agency_id')) return (opts.uncounted ?? []).map((agencyId) => ({ agencyId }));
-      return [];
-    },
-    dealStage: { findMany: async () => [{ key: 'transferred' }] },
-    // nobody on the staff list is called like the search, so it stays a text search
-    employee: { findMany: async () => [], findFirst: async () => null },
-    agencyAssignment: { findMany: async () => [] },
-  };
-  return { db, calls };
-}
-const service = (db: unknown) =>
-  new AgencyService(db as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
-
 describe('performance() with ?sold=none', () => {
-  it('lists only the agencies with no sale, and the totals and counts are theirs', async () => {
-    const { db } = fakeDb();
-    const r = await service(db).performance(undefined, undefined, undefined, 'none');
-    expect(r.agencies.map((a) => a.name)).toEqual(['Bangkok Realty', 'Pattaya Living']);
-    expect(r.grandTotal.total).toBe(5);
-    expect(r.agencyCount).toBe(2);
+  it('lists only the agencies none of whose customers booked, and the totals and counts are theirs', async () => {
+    const { db } = fakeDb(RECORDS);
+    const r = await serviceOn(db).performance(undefined, undefined, undefined, 'none');
+    // Siam sold (Somchai booked); Pattaya's only buyer is undated, so it is left out (below)
+    expect(r.agencies.map((a) => a.name)).toEqual(['Bangkok Realty']);
+    expect(r.grandTotal.total).toBe(2);
+    expect(r.agencyCount).toBe(1);
     expect(r.soldFilter).toBe('none');
     // every row listed sold nothing, so the sold total of the rows listed is nothing
-    expect(r.soldTotal).toEqual({ deals: 0, units: 0 });
+    expect(r.soldTotal).toEqual({ customers: 0, deals: 0, units: 0 });
     expect(r.agencies.every((a) => a.sold.units === 0)).toBe(true);
   });
 
-  it('CONTROL - without the filter the report is unchanged, and counts agencies but not the no-agency row', async () => {
-    const { db, calls } = fakeDb();
-    const r = await service(db).performance(undefined, undefined, undefined);
-    expect(r.agencies).toHaveLength(4);
+  it('CONTROL - without the filter the report is unchanged: every agency, customers counted once', async () => {
+    const { db } = fakeDb(RECORDS);
+    const r = await serviceOn(db).performance(undefined, undefined, undefined);
+    expect(r.agencies.map((a) => a.name).sort()).toEqual(['Bangkok Realty', 'Pattaya Living', 'Siam Homes']);
     expect(r.agencyCount).toBe(3);
-    expect(r.grandTotal.total).toBe(26);
-    expect(r.soldTotal).toEqual({ deals: 3, units: 4 });
+    expect(r.grandTotal.total).toBe(6);
+    expect(r.soldTotal).toEqual({ customers: 1, deals: 1, units: 2 });
     expect(r.soldFilter).toBeNull();
-    // the extra query is not run when nobody asked for the filter
-    expect(calls.some((c) => c.sql.includes('SELECT DISTINCT b.agency_id'))).toBe(false);
+    expect(r.soldUncountedLeftOut).toBe(0);
   });
 
-  it('NEGATIVE - an agency whose only sale is undated is left out and reported', async () => {
-    const { db } = fakeDb({ uncounted: ['pty'] });
-    const r = await service(db).performance(undefined, undefined, undefined, 'none');
-    expect(r.agencies.map((a) => a.name)).toEqual(['Bangkok Realty']);
+  it('NEGATIVE - an agency whose only customer who booked is undated is left out and reported', async () => {
+    const { db } = fakeDb(RECORDS);
+    const r = await serviceOn(db).performance(undefined, undefined, undefined, 'none');
+    expect(r.agencies.some((a) => a.name === 'Pattaya Living')).toBe(false);
     expect(r.soldUncountedLeftOut).toBe(1);
   });
 
-  it('the extra query looks for WON deals with no countable date, under the same project and search', async () => {
-    const { db, calls } = fakeDb();
-    await service(db).performance(undefined, 'Olympus', 'anna', 'none');
-    const q = calls.find((c) => c.sql.includes('SELECT DISTINCT b.agency_id'));
-    expect(q).toBeDefined();
-    expect(q!.sql).toContain('b.status IN (');
-    expect(q!.values).toContain('transferred');
-    expect(q!.sql).toMatch(/COALESCE\(b\.booking_date, vd\.expected_close_date\) IS NULL\s+OR COALESCE\(b\.booking_date, vd\.expected_close_date\)::date >/);
-    expect(q!.sql).toContain('b.deleted_at IS NULL');
-    // same filters as every other query of the report, with the joins they need
-    expect(q!.values).toContain('Olympus');
-    expect(q!.values).toContain('%anna%');
-    expect(q!.sql).toContain('LEFT JOIN agencies a ON a.id = b.agency_id');
-    expect(q!.sql).toContain('LEFT JOIN projects p ON p.id = b.project_id');
+  it('NEGATIVE - a Reservation is not a sale: Bangkok Realty\'s Ann reserved and is still "not sold"', async () => {
+    const { db } = fakeDb(RECORDS);
+    const r = await serviceOn(db).performance(undefined, undefined, undefined, 'none');
+    expect(r.agencies.find((a) => a.name === 'Bangkok Realty')?.byYear).toEqual({ 2024: 1, 2025: 1 });
+  });
+
+  it('under the same project and search as the rest of the report', async () => {
+    const { db } = fakeDb(RECORDS);
+    const r = await serviceOn(db).performance(undefined, 'Olympus', 'bangkok', 'none');
+    expect(r.project).toBe('Olympus');
+    expect(r.q).toBe('bangkok');
+    expect(r.agencies.map((a) => a.name)).toEqual(['Bangkok Realty']);
   });
 });
 

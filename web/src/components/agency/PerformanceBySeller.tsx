@@ -11,10 +11,10 @@ import EmptyState from '../EmptyState';
 
 export interface SellerRow {
   employeeId: string; name: string; code: string; position: string; team: string | null;
-  agencies: number; byYear: Record<number, number>; total: number; sold: { deals: number; units: number };
+  agencies: number; byYear: Record<number, number>; total: number; sold: { customers?: number; deals: number; units: number };
 }
 interface Answer {
-  years: number[]; grandTotal: { byYear: Record<number, number>; total: number }; soldTotal: { deals: number; units: number };
+  years: number[]; grandTotal: { byYear: Record<number, number>; total: number }; soldTotal: { customers?: number; deals: number; units: number };
   sellers: SellerRow[]; sellersWithNone: number;
 }
 
@@ -45,7 +45,7 @@ export default function PerformanceBySeller({ years, project, onPick }: {
 
   if (error) return <LoadError what="the figures per seller" error={error} onRetry={() => setReload((n) => n + 1)} />;
   if (!data) return <TableSkeletonBlock rows={8} />;
-  if (!data.sellers.length) return <EmptyState title="No seller has deals in this selection" message="Pick another year or project, or clear the filters." />;
+  if (!data.sellers.length) return <EmptyState title="No seller has customers in this selection" message="Pick another year or project, or clear the filters." />;
 
   const download = () => exportCsv(
     ['Seller', 'Code', 'Team', 'Agencies', ...data.years.map(String), 'Grand Total', 'Sold units'],
@@ -57,7 +57,7 @@ export default function PerformanceBySeller({ years, project, onPick }: {
     <>
       <Stack direction="row" alignItems="center" gap={1} mb={1}>
         <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
-          Each row is this report filtered to one seller (as the seller, not as closer). A deal two sellers share is in both rows,
+          Each row is this report filtered to one seller's customers (as the seller, not as closer). A customer two sellers share is in both rows,
           so the rows do not add up to the report's Grand Total ({num(data.grandTotal.total) || 0}).
           {data.sellersWithNone > 0 && ` ${data.sellersWithNone} active seller(s) have nothing in this selection and are not listed.`}
         </Typography>
