@@ -8,6 +8,7 @@ import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import DrillDown from '../DrillDown';
+import StaffName from '../StaffName';
 import { Empty, num } from '../reportBlocks';
 import { usePrefersReducedMotion, CHART_MS } from '../ui/chartMotion';
 import { formatMoney, formatMoneyShort } from '../../utils/format';
@@ -116,7 +117,7 @@ export function Split({ cols = '1fr 1fr', children }: { cols?: string; children:
  * A ranking as horizontal bars: name, bar, value. Each row is a button - keyboard, screen reader and
  * finger all open it - in the Top performers' blue and radius; a zero row does not open.
  */
-export function RankBars({ rows, onPick, canPick, what, format, sub, color, max = 10, empty }: {
+export function RankBars({ rows, onPick, canPick, what, format, sub, color, max = 10, people = false, empty }: {
   rows: Bar[];
   onPick: (b: Bar) => void;
   /** A row the records cannot be narrowed to (a purpose not stated) is shown, not opened. */
@@ -128,6 +129,8 @@ export function RankBars({ rows, onPick, canPick, what, format, sub, color, max 
   sub?: (b: Bar) => string | null;
   color?: string;
   max?: number;
+  /** The rows are our staff, keyed by employee id: each name carries the person's face. */
+  people?: boolean;
   empty: string;
 }) {
   const theme = useTheme();
@@ -159,7 +162,9 @@ export function RankBars({ rows, onPick, canPick, what, format, sub, color, max 
                 width: '100%', textAlign: 'left', px: 1, py: 0.6, borderRadius: 1.5,
                 '&:hover': { bgcolor: 'action.hover' }, '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main' },
               }}>
-              <Typography noWrap title={b.label} sx={{ fontSize: 13.5, fontWeight: 600 }}>{b.label}</Typography>
+              {people
+                ? <Box sx={{ minWidth: 0, '& .MuiTypography-root': { fontSize: 13.5 } }}><StaffName name={b.label} employeeId={b.key} size={22} bold /></Box>
+                : <Typography noWrap title={b.label} sx={{ fontSize: 13.5, fontWeight: 600 }}>{b.label}</Typography>}
               <Box sx={{ height: 14, borderRadius: '0 4px 4px 0', bgcolor: 'action.hover', overflow: 'hidden' }}>
                 <Box sx={{
                   height: '100%', width: drawn ? `${Math.max(2, (b.value / top) * 100)}%` : 0, bgcolor: fill, borderRadius: '0 4px 4px 0',

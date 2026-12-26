@@ -154,6 +154,16 @@ export function cellText(v: string | number | null | undefined, kind: ColumnKind
   }
 }
 
+/**
+ * The people in a `person` cell: the server joins several with ", " (intelligence.rows.ts `joined`).
+ * Each is drawn with their face, found by name - the cells carry names only, and a name finds a face
+ * only when one person answers to it, so a namesake never lends their photo.
+ */
+export function peopleOf(v: string | number | null | undefined): { name: string }[] {
+  if (v == null || v === '') return [];
+  return String(v).split(', ').map((name) => name.trim()).filter(Boolean).map((name) => ({ name }));
+}
+
 /** Columns whose total the answer carries and the table adds up. */
 export const isSummed = (kind: ColumnKind) => kind === 'money' || kind === 'number';
 

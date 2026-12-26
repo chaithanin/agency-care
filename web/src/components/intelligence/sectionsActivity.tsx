@@ -114,7 +114,7 @@ export function CommunicationSection() {
               onPick={(b) => open(drillOf('communications', `Communications · ${CHANNEL_LABEL[b.key as Channel] ?? b.label}`, b.key))} />
           </Panel>
           <Panel title="By salesperson">
-            <RankBars rows={c.bySeller} what="communications" empty="Nobody communicated with an agency for these filters." color="#7C3AED"
+            <RankBars people rows={c.bySeller} what="communications" empty="Nobody communicated with an agency for these filters." color="#7C3AED"
               onPick={(b) => open(drillOf('communications', `Communications · ${b.label}`, null, narrowBy.seller(b)))} />
           </Panel>
         </Split>
@@ -154,7 +154,7 @@ export function VisitsSection() {
         </Box>
         <Split cols="1fr 1fr">
           <Panel title="By salesperson">
-            <RankBars rows={v.bySeller} what="visits" empty="No visit to an agency for these filters."
+            <RankBars people rows={v.bySeller} what="visits" empty="No visit to an agency for these filters."
               onPick={(b) => open(drillOf('visits', `Visits · ${b.label}`, null, narrowBy.seller(b)))} />
           </Panel>
           <Panel title="By purpose" hint="What the visit was for, as the salesperson reported it.">
@@ -214,7 +214,7 @@ export function CustomersSection() {
             onPick={(b) => open(drillOf('customers', `Customers · ${b.label}`, null, narrowBy.agency(b)))} />
         </Panel>
         <Panel title="By salesperson">
-          <RankBars rows={c.bySeller} what="customers" color={theme.palette.success.main} empty="No customer for these filters."
+          <RankBars people rows={c.bySeller} what="customers" color={theme.palette.success.main} empty="No customer for these filters."
             onPick={(b) => open(drillOf('customers', `Customers · ${b.label}`, null, narrowBy.seller(b)))} />
         </Panel>
       </Split>

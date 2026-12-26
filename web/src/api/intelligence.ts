@@ -124,7 +124,12 @@ export const FIGURES = [
 ] as const;
 export type Figure = (typeof FIGURES)[number];
 
-export type ColumnKind = 'text' | 'date' | 'datetime' | 'number' | 'money' | 'percent' | 'status';
+/**
+ * How a column's values read. `person`: our staff - one name, or several joined by ", " - which the
+ * page draws with each one's photo (owner, 2026-12-26: "every time when there is seller name there will
+ * also be his profile picture"); an export writes the names as text.
+ */
+export type ColumnKind = 'text' | 'date' | 'datetime' | 'number' | 'money' | 'percent' | 'status' | 'person';
 export interface IntelColumn { key: string; label: string; kind: ColumnKind }
 
 /** What a row is, so the page offers the right actions on it. */

@@ -18,6 +18,7 @@ import { usePagination } from '../hooks/usePagination';
 import { usePageState } from '../hooks/usePageState';
 import { RowNoCell, RowNoHead, RowNoText } from '../components/RowNo';
 import TablePager from '../components/TablePager';
+import StaffName, { StaffNames } from '../components/StaffName';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { exportCsv } from '../utils/csvExport';
 import AgencyBulkActions from '../components/agency/AgencyBulkActions';
@@ -183,7 +184,9 @@ export default function FocusListPage() {
                       {r.grade ? <Chip size="small" color={r.grade.startsWith('A') ? 'success' : 'default'} label={r.grade} /> : <Typography variant="caption" color="text.disabled">—</Typography>}
                     </Stack>
                     <Typography variant="caption"><b>Zone:</b> {r.zone || '—'}</Typography>
-                    <Typography variant="caption"><b>Assigned To:</b> {r.sellers.join(', ') || '—'}</Typography>
+                    <Typography variant="caption"><b>Assigned To:</b>{' '}
+                      {r.sellers.length ? r.sellers.map((n, i) => <span key={`${n}-${i}`}>{i ? ', ' : ''}<StaffName inline variant="caption" size={16} name={n} /></span>) : '—'}
+                    </Typography>
                     <Typography variant="caption"><b>Last Contact:</b> {formatDate(r.lastContact)}</Typography>
                   </Stack>
                 </Paper>
@@ -223,7 +226,7 @@ export default function FocusListPage() {
                       <Typography variant="caption" color="text.secondary">{r.code}{r.phone ? ` · ${r.phone}` : ''}</Typography></TableCell>
                     <TableCell>{r.grade ? <Chip size="small" color={r.grade.startsWith('A') ? 'success' : 'default'} label={r.grade} /> : <Typography variant="caption" color="text.disabled">—</Typography>}</TableCell>
                     <TableCell><Typography variant="caption">{r.zone || '—'}</Typography></TableCell>
-                    <TableCell><Typography variant="caption">{r.sellers.join(', ') || '—'}</Typography></TableCell>
+                    <TableCell><StaffNames people={r.sellers.map((name) => ({ name }))} variant="caption" size={20} /></TableCell>
                     <TableCell><Typography variant="caption">{formatDate(r.lastContact)}</Typography></TableCell>
                     <TableCell align="center">
                       <Chip size="small" color={r.overdue ? 'error' : 'success'} label={`${r.overdue ? '⚠ ' : ''}${r.daysSince == null ? 'Never' : `${r.daysSince}d`}`} title={r.overdue ? 'Overdue — no contact for over 30 days' : 'Contacted within 30 days'} variant={r.overdue ? 'filled' : 'outlined'} />

@@ -7,7 +7,7 @@ import {
 import { CellNumber, Empty, Grid, Section, num } from '../reportBlocks';
 import SearchField, { NoMatchRow } from '../SearchField';
 import TablePager from '../TablePager';
-import StaffName from '../StaffName';
+import StaffName, { StaffNames } from '../StaffName';
 import { usePagination } from '../../hooks/usePagination';
 import { usePageState } from '../../hooks/usePageState';
 import { formatDate } from '../../utils/format';
@@ -192,7 +192,7 @@ export function HoldingsSection() {
       </ToggleButtonGroup>
       {!sorted.some((b) => b.value > 0) ? <Empty>Nothing is on hold or reserved for these filters.</Empty> : (
         <Split cols="1fr 1fr">
-          <Columns horizontal stacked label={`Holds and reservations ${HOLD_BY[by].toLowerCase()}`} rows={sorted.slice(0, 12)} series={series} empty="Nothing on hold or reserved." />
+          <Columns horizontal stacked people={by === 'seller'} label={`Holds and reservations ${HOLD_BY[by].toLowerCase()}`} rows={sorted.slice(0, 12)} series={series} empty="Nothing on hold or reserved." />
           <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
             <Table size="small" aria-label={`Holds and reservations ${HOLD_BY[by].toLowerCase()}`}>
               <TableHead>
@@ -204,7 +204,8 @@ export function HoldingsSection() {
               <TableBody>
                 {sorted.map((b) => (
                   <TableRow key={b.key} hover>
-                    <TableCell sx={{ fontWeight: 600 }}>{by === 'agency' ? <Link component={RouterLink} to={`/agencies/${b.key}`} underline="hover">{b.label}</Link> : b.label}</TableCell>
+                    <TableCell sx={{ fontWeight: 600 }}>{by === 'agency' ? <Link component={RouterLink} to={`/agencies/${b.key}`} underline="hover">{b.label}</Link>
+                      : by === 'seller' ? <StaffName name={b.label} employeeId={b.key} size={22} bold /> : b.label}</TableCell>
                     {split && <TableCell align="right"><CellNumber n={reserved(b)} label={`reservations of ${b.label}`} onClick={() => pickReserved(b)} /></TableCell>}
                     <TableCell align="right"><CellNumber n={held(b)} label={`holdings of ${b.label}`} onClick={() => pickHeld(b)} /></TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(amountOf(b))}</TableCell>
@@ -261,7 +262,7 @@ export function SalesSection() {
               onPick={(b) => open(drillOf('sales', `Units sold · ${b.label}`, null, narrowBy.agency(b)))} />
           </Panel>
           <Panel title="By salesperson">
-            <RankBars rows={data.sales.bySeller} what="units sold" sub={sub} color="#7C3AED" empty="No salesperson sold a unit."
+            <RankBars people rows={data.sales.bySeller} what="units sold" sub={sub} color="#7C3AED" empty="No salesperson sold a unit."
               onPick={(b) => open(drillOf('sales', `Units sold · ${b.label}`, null, narrowBy.seller(b)))} />
           </Panel>
         </Box>
@@ -339,7 +340,7 @@ export function AgenciesSection() {
                     {r.code && <Typography variant="caption" color="text.secondary" component="div">{r.code}</Typography>}
                   </TableCell>
                   <TableCell sx={{ maxWidth: 180 }}>
-                    {r.sellers.length ? <Typography variant="body2">{r.sellers.join(', ')}</Typography> : <Typography variant="caption" color="text.disabled">No salesperson</Typography>}
+                    {r.sellers.length ? <StaffNames people={r.sellers.map((name) => ({ name }))} size={22} /> : <Typography variant="caption" color="text.disabled">No salesperson</Typography>}
                   </TableCell>
                   <TableCell align="right" sx={{ minWidth: 76 }}>
                     <CellNumber n={r.score} label={`the scorecard of ${r.name}`} onClick={go('agencies', 'Scorecard', r)} />
@@ -407,7 +408,7 @@ export function SellersSection() {
       <Section title="Salespeople compared" hint="What each did, and what came of it, for these filters. Press a bar for its records.">
         <Split cols="1fr 1fr">
           <Panel title="Activity" hint="Calls, messages, visits to agencies and agencies' visits to us.">
-            <Columns label="Salesperson activity" rows={activity} tick={(b) => firstName(b.label)} height={280} empty="No activity for these filters."
+            <Columns people label="Salesperson activity" rows={activity} tick={(b) => firstName(b.label)} height={280} empty="No activity for these filters."
               series={[
                 { id: 'calls', label: 'Calls', color: SERIES[0], get: (b) => extraOf(b, 'calls'), onPick: pick('calls', 'Calls') },
                 { id: 'texts', label: 'Messages', color: SERIES[1], get: (b) => extraOf(b, 'texts'), onPick: pick('texts', 'Messages') },
@@ -416,7 +417,7 @@ export function SellersSection() {
               ]} />
           </Panel>
           <Panel title="Business results" hint="Customers, reservations, holdings and units sold (deal board).">
-            <Columns label="Salesperson results" rows={results} tick={(b) => firstName(b.label)} height={280} empty="No result for these filters."
+            <Columns people label="Salesperson results" rows={results} tick={(b) => firstName(b.label)} height={280} empty="No result for these filters."
               series={[
                 { id: 'customers', label: 'Customers', color: SERIES[0], get: (b) => extraOf(b, 'customers'), onPick: pick('customers', 'Customers') },
                 { id: 'reservations', label: 'Reserved', color: SERIES[1], get: (b) => extraOf(b, 'reservations'), onPick: pick('reservations', 'Reservations') },

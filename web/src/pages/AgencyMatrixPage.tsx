@@ -632,6 +632,7 @@ export default function AgencyMatrixPage() {
       {historyOpen && data && (
         <MatrixHistoryDialog
           employeeId={isManager ? data.employee.id : undefined}
+          staffId={data.employee.id}
           employeeName={data.employee.name}
           initialQuery={query}
           onClose={() => setHistoryOpen(false)}
@@ -1531,8 +1532,12 @@ interface HistoryResp {
  * cells, and decides whose history may be read the way it decides whose grid. A row opens that day on
  * the grid; the clock icon opens the agency's own history (its timeline).
  */
-function MatrixHistoryDialog({ employeeId, employeeName, initialQuery, onClose, onOpenDay }: {
-  employeeId?: string; employeeName: string; initialQuery: string;
+function MatrixHistoryDialog({ employeeId, staffId, employeeName, initialQuery, onClose, onOpenDay }: {
+  /** The search filter: only a manager narrows by a person. */
+  employeeId?: string;
+  /** Whose grid this is, for their face in the title (everyone sees whose history it is). */
+  staffId?: string;
+  employeeName: string; initialQuery: string;
   onClose: () => void; onOpenDay: (day: string) => void;
 }) {
   const [q, setQ] = useState(initialQuery);
@@ -1565,7 +1570,7 @@ function MatrixHistoryDialog({ employeeId, employeeName, initialQuery, onClose, 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="lg">
       <DialogTitle>
-        History — <span className="notranslate" translate="no">{employeeName}</span>
+        History — <span className="notranslate" translate="no"><StaffName inline name={employeeName} employeeId={staffId} size={28} variant="inherit" /></span>
       </DialogTitle>
       <DialogContent dividers>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} flexWrap="wrap" useFlexGap mb={1.5}

@@ -15,6 +15,7 @@ import GalleryArrivalDialog from './GalleryArrivalDialog';
 import { useAuth } from '../auth/AuthContext';
 import { formatDate, formatDateTime } from '../utils/format';
 import LoadError from './LoadError';
+import StaffName, { StaffNames } from './StaffName';
 import ReasonDialog from './ReasonDialog';
 import GalleryAppointmentDialog from './GalleryAppointmentDialog';
 import { toast } from './toast';
@@ -172,10 +173,13 @@ export default function GalleryAppointmentDetail({
                 {(a.contactPerson || a.contactPhone) && (
                   <Row label="Contact"><Typography variant="body2">{[a.contactPerson, a.contactPhone].filter(Boolean).join(' · ')}</Typography></Row>
                 )}
-                <Row label="Salesperson"><Typography variant="body2">{a.sale?.name ?? '—'}</Typography></Row>
-                {a.closer && <Row label="Closer"><Typography variant="body2">{a.closer.name}</Typography></Row>}
-                {a.coSales.length > 0 && <Row label="Co-sales"><Typography variant="body2">{a.coSales.map((c) => c.name).join(', ')}</Typography></Row>}
-                <Row label="Booked by"><Typography variant="body2">{a.createdBy.name} · {formatDateTime(a.createdAt)}</Typography></Row>
+                {/* every person here is a login (sale, closer, co-sales, booked by): their faces by user id */}
+                <Row label="Salesperson"><StaffName name={a.sale?.name} userId={a.sale?.id} /></Row>
+                {a.closer && <Row label="Closer"><StaffName name={a.closer.name} userId={a.closer.id} /></Row>}
+                {a.coSales.length > 0 && <Row label="Co-sales"><StaffNames people={a.coSales.map((c) => ({ name: c.name, userId: c.id }))} /></Row>}
+                <Row label="Booked by">
+                  <Typography variant="body2" component="div"><StaffName inline name={a.createdBy.name} userId={a.createdBy.id} /> · {formatDateTime(a.createdAt)}</Typography>
+                </Row>
                 {a.notes && <Row label="Note"><Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{a.notes}</Typography></Row>}
               </Stack>
 

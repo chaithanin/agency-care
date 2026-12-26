@@ -24,6 +24,7 @@ import { formatDate } from '../utils/format';
 import { ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import { ddmmyy } from '../utils/exportName';
 import { usePageState } from '../hooks/usePageState';
 
@@ -322,6 +323,7 @@ export default function SalePlanView() {
                     sx={{ display: 'grid', gridTemplateColumns: gridCols, bgcolor: 'action.hover', borderBottom: '1px solid', borderColor: 'divider', cursor: 'pointer', '&:hover': { bgcolor: 'action.selected' } }}>
                     <Stack direction="row" spacing={0.5} alignItems="center" sx={{ p: 1, minWidth: 0, ...stickyLeftHeader }}>
                       {isOpen ? <ExpandMoreIcon fontSize="small" /> : <ExpandLessIcon fontSize="small" />}
+                      <StaffName dense name={s.name} employeeId={s.id} size={26} />
                       <Box sx={{ minWidth: 0 }}>
                         <Typography variant="body2" fontWeight={700} noWrap>{s.name}</Typography>
                         <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: 10 }}>{s.position ?? ''} · {(s.agencies ?? []).length} agencies · {total} activities</Typography>
@@ -454,7 +456,9 @@ function PendingPlansDialog({ cell, onClose, onMoved }: { cell: { empId: string;
     <Dialog open onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle sx={{ pb: 0.5 }}>
         Pull pending work into this day
-        <Typography variant="body2" color="text.secondary">{cell.empName} · Cell {cell.agencyName} · {dLabel}</Typography>
+        <Typography variant="body2" color="text.secondary">
+          <StaffName inline name={cell.empName} employeeId={cell.empId} size={20} color="text.secondary" /> · Cell {cell.agencyName} · {dLabel}
+        </Typography>
       </DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}

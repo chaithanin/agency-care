@@ -29,6 +29,7 @@ import { useAuth } from '../auth/AuthContext';
 import { statusColor } from '../utils/status';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { usePageState } from '../hooks/usePageState';
 
@@ -312,7 +313,10 @@ export default function SchedulingPage() {
               {office.warning ? ` — ${office.warning}` : ` — ${t('sch.allRulesOk')}`}
               {office.inOffice.sales.length + office.inOffice.closer.length > 0 && (
                 <Typography variant="caption" display="block">
-                  {t('sch.inOffice')}: {[...office.inOffice.sales, ...office.inOffice.closer].join(', ') || '-'}
+                  {t('sch.inOffice')}:{' '}
+                  {[...office.inOffice.sales, ...office.inOffice.closer].map((n, i) => (
+                    <span key={`${n}-${i}`}>{i ? ', ' : ''}<StaffName inline variant="caption" size={16} name={n} /></span>
+                  ))}
                 </Typography>
               )}
             </Alert>

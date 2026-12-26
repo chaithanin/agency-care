@@ -673,7 +673,8 @@ function RankingTab({ ctx }: { ctx: Ctx }) {
           <TextField select size="small" label="Rank by" value={by} onChange={(e) => setBy(e.target.value as Measure)} sx={{ minWidth: 170 }}>
             {RANKING_BY.map((m) => <MenuItem key={m} value={m}>{m === 'visits' ? 'Most visited' : MEASURE_LABELS[m]}</MenuItem>)}
           </TextField>
-          {seller && <Chip label={`Seller: ${seller.name}`} onDelete={() => setSeller(null)} color="primary" variant="outlined" />}
+          {seller && <Chip label={<>Seller: <StaffName inline variant="inherit" size={20} name={seller.name} employeeId={seller.employeeId} /></>}
+            onDelete={() => setSeller(null)} color="primary" variant="outlined" />}
         </Toolbar>
         <TableContainer>
           <Table id="agency-ranking-table" size="small" sx={{ '& td': { verticalAlign: 'top' } }}>

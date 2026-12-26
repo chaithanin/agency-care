@@ -842,7 +842,7 @@ export default function TasksPage() {
                     <Chip size="small" label={fu.status} color={statusColor(fu.status)} variant="outlined" />
                     <Typography variant="caption" color="text.secondary">📅 {formatDate(fu.dueDate)}</Typography>
                     {fu.agencyName && <Typography variant="caption" color="text.secondary">🏢 {fu.agencyName}</Typography>}
-                    {fu.assigneeName && <Typography variant="caption" color="text.secondary">👤 {fu.assigneeName}</Typography>}
+                    {fu.assigneeName && <StaffName inline name={fu.assigneeName} variant="caption" size={18} color="text.secondary" />}
                   </Stack>
                 </Paper>
               ))}
@@ -880,7 +880,7 @@ export default function TasksPage() {
                       {fu.detail && <Typography variant="caption" color="text.secondary">{fu.detail}</Typography>}
                     </TableCell>
                     <TableCell>{fu.agencyName ?? '—'}</TableCell>
-                    <TableCell>{fu.assigneeName ?? '—'}</TableCell>
+                    <TableCell><StaffName name={fu.assigneeName} /></TableCell>
                     <TableCell>
                       <Chip size="small" label={fu.status} color={statusColor(fu.status)} variant="outlined" />
                     </TableCell>

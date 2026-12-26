@@ -7,6 +7,7 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import AddTaskIcon from '@mui/icons-material/AddTask';
 import { api, errMsg } from '../api/client';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import CreateWorkflowDialog from './CreateWorkflowDialog';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
@@ -41,6 +42,7 @@ export default function SellerCard({ employeeId, onClose }: { employeeId: string
   const [taskOpen, setTaskOpen] = useState(false);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const photos = useStaffPhotos();
 
   const load = useCallback(() => {
     if (!employeeId) return;
@@ -67,7 +69,8 @@ export default function SellerCard({ employeeId, onClose }: { employeeId: string
         <DialogTitle sx={{ pb: 1 }}>
           <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
             <Stack direction="row" spacing={1.5} alignItems="center">
-              <Avatar src={emp?.user?.photoUrl || undefined} sx={{ width: 44, height: 44 }}>
+              {/* the login's photo, else the staff record's, as every other face (useStaffPhotos) */}
+              <Avatar src={emp?.user?.photoUrl || photos.byEmployee[employeeId] || undefined} sx={{ width: 44, height: 44 }}>
                 {initials(emp?.name)}
               </Avatar>
               <Box>

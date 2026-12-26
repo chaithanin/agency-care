@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, Link, Menu, MenuItem,
+  Alert, Avatar, Box, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, Link, Menu, MenuItem,
   Paper, Stack, Tab, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
@@ -20,6 +20,8 @@ import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import StaffName from '../components/StaffName';
+import { initialsOf } from '../components/PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { confirmAction } from '../components/confirm';
@@ -112,6 +114,7 @@ export default function CallCampaignsPage() {
 
   // ── filters (sent to the server) ──
   const [employeeId, setEmployeeId] = usePageState('callTasks.seller', '', { url: 'seller' });
+  const photos = useStaffPhotos();
   const [from, setFrom] = usePageState('callTasks.from', '');
   const [to, setTo] = usePageState('callTasks.to', '');
   const [callStatus, setCallStatus] = usePageState('callTasks.status', '', { url: 'status' });
@@ -392,7 +395,8 @@ export default function CallCampaignsPage() {
                     </TextField>
                   )}
                   {employeeId && (
-                    <Chip label={`Salesperson: ${personName}`} onDelete={() => setEmployeeId('')} />
+                    <Chip label={`Salesperson: ${personName}`} onDelete={() => setEmployeeId('')}
+                      avatar={<Avatar src={staffPhotoFor(photos, { employeeId })} alt="">{initialsOf(personName)}</Avatar>} />
                   )}
                 </Stack>
               )}

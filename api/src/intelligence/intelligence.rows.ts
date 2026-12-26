@@ -164,63 +164,63 @@ const c = (key: string, label: string, kind: IntelColumn['kind'] = 'text', sum?:
 
 export const COLUMNS = {
   communication: [
-    c('date', 'Date', 'date'), c('time', 'Time'), c('agency', 'Agency'), c('seller', 'Salesperson'), c('channel', 'Channel', 'status'),
+    c('date', 'Date', 'date'), c('time', 'Time'), c('agency', 'Agency'), c('seller', 'Salesperson', 'person'), c('channel', 'Channel', 'status'),
     c('what', 'What'), c('contact', 'Contact person'), c('result', 'Result'), c('followUpNote', 'Follow-up'), c('followUpDue', 'Follow-up date', 'date'),
     c('followUpStatus', 'Follow-up status', 'status'), c('report', 'Report', 'status'),
   ],
   visit: [
-    c('date', 'Date', 'date'), c('time', 'Time'), c('agency', 'Agency'), c('seller', 'Salesperson'), c('purpose', 'Purpose'),
+    c('date', 'Date', 'date'), c('time', 'Time'), c('agency', 'Agency'), c('seller', 'Salesperson', 'person'), c('purpose', 'Purpose'),
     c('contact', 'Met'), c('result', 'Result'), c('followUpNote', 'Follow-up'), c('followUpDue', 'Follow-up date', 'date'),
     c('followUpStatus', 'Follow-up status', 'status'), c('report', 'Report', 'status'),
   ],
   visitedUs: [
-    c('date', 'Date', 'date'), c('time', 'Time'), c('agency', 'Agency'), c('contact', 'Contact person'), c('receivedBy', 'Received by'),
+    c('date', 'Date', 'date'), c('time', 'Time'), c('agency', 'Agency'), c('contact', 'Contact person'), c('receivedBy', 'Received by', 'person'),
     c('projects', 'Projects discussed'), c('unit', 'Unit shown'), c('customer', 'Customer'), c('what', 'What'), c('result', 'Result'),
     c('followUpNote', 'Follow-up'), c('followUpDue', 'Follow-up date', 'date'),
   ],
   agencyContacted: [
-    c('agency', 'Agency'), c('code', 'Code'), c('sellers', 'Salespeople'), c('communications', 'Calls and messages', 'number'),
+    c('agency', 'Agency'), c('code', 'Code'), c('sellers', 'Salespeople', 'person'), c('communications', 'Calls and messages', 'number'),
     c('calls', 'Calls', 'number'), c('texts', 'Messages', 'number'), c('visits', 'Our visits', 'number'), c('visitedUs', 'Visits to us', 'number'),
     c('lastContact', 'Last contact', 'date'),
   ],
   followUp: [
-    c('due', 'Due', 'date'), c('status', 'Status', 'status'), c('seller', 'Salesperson'), c('agency', 'Agency'), c('action', 'Next step'),
+    c('due', 'Due', 'date'), c('status', 'Status', 'status'), c('seller', 'Salesperson', 'person'), c('agency', 'Agency'), c('action', 'Next step'),
     c('from', 'Asked for by'), c('channel', 'Channel', 'status'), c('closed', 'Closed', 'date'),
   ],
   customer: [
-    c('registered', 'Registered', 'date'), c('customer', 'Customer'), c('phone', 'Phone'), c('agency', 'Agency'), c('seller', 'Salesperson'),
+    c('registered', 'Registered', 'date'), c('customer', 'Customer'), c('phone', 'Phone'), c('agency', 'Agency'), c('seller', 'Salesperson', 'person'),
     c('projects', 'Project of interest'), c('unitsViewed', 'Units viewed'), c('status', 'Status', 'status'), c('bought', 'Bought'),
     c('step', 'Furthest step'), c('lastContact', 'Last contact', 'date'), c('nextFollowUp', 'Next follow-up', 'date'),
   ],
   hold: [
     c('project', 'Project'), c('building', 'Building'), c('floor', 'Floor'), c('unit', 'Unit'), c('type', 'Type'), c('size', 'Size'),
-    c('price', 'Price', 'money'), c('units', 'Units', 'number'), c('agency', 'Agency'), c('seller', 'Salesperson'), c('closer', 'Closer'),
+    c('price', 'Price', 'money'), c('units', 'Units', 'number'), c('agency', 'Agency'), c('seller', 'Salesperson', 'person'), c('closer', 'Closer', 'person'),
     c('customer', 'Customer'), c('reservationDate', 'Reservation date', 'date'), c('holdingDate', 'Holding date', 'date'),
     c('status', 'Status', 'status'), c('expiry', 'Hold until', 'date'), c('daysLeft', 'Days left', 'number', false),
   ],
   sale: [
     c('date', 'Sale date', 'date'), c('dateBasis', 'Dated by'), c('project', 'Project'), c('building', 'Building'), c('unit', 'Unit'),
     c('type', 'Type'), c('size', 'Size'), c('units', 'Units', 'number'), c('value', 'Sales value', 'money'), c('rentalValue', 'Rental value', 'money'),
-    c('agency', 'Agency'), c('seller', 'Salesperson'), c('closer', 'Closer'), c('customer', 'Customer'), c('stage', 'Stage'),
+    c('agency', 'Agency'), c('seller', 'Salesperson', 'person'), c('closer', 'Closer', 'person'), c('customer', 'Customer'), c('stage', 'Stage'),
   ],
   mango: [
     c('date', 'Book date', 'date'), c('project', 'Project'), c('room', 'Room'), c('type', 'Type'), c('size', 'Size (sq.m.)', 'number', false),
-    c('value', 'Net price', 'money'), c('units', 'Rooms', 'number'), c('seller', 'Salesperson'), c('agency', 'Agency'), c('customer', 'Customer'), c('number', 'Contract / book no.'),
+    c('value', 'Net price', 'money'), c('units', 'Rooms', 'number'), c('seller', 'Salesperson', 'person'), c('agency', 'Agency'), c('customer', 'Customer'), c('number', 'Contract / book no.'),
   ],
   task: [
-    c('due', 'Due', 'date'), c('time', 'Time'), c('title', 'Task'), c('state', 'Status', 'status'), c('assignee', 'Assigned to'),
+    c('due', 'Due', 'date'), c('time', 'Time'), c('title', 'Task'), c('state', 'Status', 'status'), c('assignee', 'Assigned to', 'person'),
     c('agency', 'Agency'), c('customer', 'Customer'), c('project', 'Project'), c('unit', 'Unit'), c('daysOverdue', 'Days overdue', 'number', false),
     c('done', 'Completed', 'date'), c('tag', 'Type'),
   ],
   agency: [
-    c('rank', 'Rank', 'number', false), c('agency', 'Agency'), c('code', 'Code'), c('sellers', 'Salespeople'), c('score', 'Score', 'number', false),
+    c('rank', 'Rank', 'number', false), c('agency', 'Agency'), c('code', 'Code'), c('sellers', 'Salespeople', 'person'), c('score', 'Score', 'number', false),
     c('communications', 'Calls and messages', 'number'), c('meetings', 'Meetings', 'number'), c('customers', 'Customers introduced', 'number'),
     c('customersVisited', 'Customers who visited', 'number'), c('reservations', 'Reservations', 'number'), c('holdings', 'Holdings', 'number'),
     c('sales', 'Units sold', 'number'), c('salesValue', 'Sales value', 'money'), c('avgValue', 'Average price', 'money', false),
     c('conversion', 'Conversion', 'percent'), c('lastActivity', 'Last contact', 'date'), c('classes', 'Classes'),
   ],
   seller: [
-    c('seller', 'Salesperson'), c('team', 'Team'), c('agenciesAssigned', 'Agencies assigned', 'number'), c('agenciesContacted', 'Agencies contacted', 'number'),
+    c('seller', 'Salesperson', 'person'), c('team', 'Team'), c('agenciesAssigned', 'Agencies assigned', 'number'), c('agenciesContacted', 'Agencies contacted', 'number'),
     c('calls', 'Calls', 'number'), c('texts', 'Messages', 'number'), c('visits', 'Visits', 'number'), c('visitedUs', 'Showroom visits received', 'number'),
     c('customers', 'Customers', 'number'), c('followUps', 'Follow-ups', 'number'), c('reservations', 'Reservations', 'number'), c('holdings', 'Holdings', 'number'),
     c('sales', 'Units sold', 'number'), c('salesValue', 'Sales value', 'money'), c('tasksCompleted', 'Tasks completed', 'number'),

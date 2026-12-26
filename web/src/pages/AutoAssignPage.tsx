@@ -21,6 +21,7 @@ import {
   MenuItem,
   FormControl,
   InputLabel,
+  Avatar,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import { confirmAction } from '../components/confirm';
@@ -32,6 +33,9 @@ import { usePagination } from '../hooks/usePagination';
 import { formatDate } from '../utils/format';
 import { PdfExportButton } from '../utils/pdf';
 import { useT } from '../i18n';
+import StaffName from '../components/StaffName';
+import { initialsOf } from '../components/PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 
 interface AssignmentHistory {
   id: string;
@@ -65,6 +69,7 @@ const MAX_PER_SALES_KEY = 'autoAssign.maxPerSales';
 
 export default function AutoAssignPage() {
   const { t } = useT();
+  const photos = useStaffPhotos();
   const [activeTab, setActiveTab] = useState(0);
   const [proposal, setProposal] = useState<ProposalRow[] | null>(null);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
@@ -256,6 +261,7 @@ export default function AutoAssignPage() {
                 {summary.map((s) => (
                   <Chip
                     key={s.employeeId}
+                    avatar={<Avatar src={staffPhotoFor(photos, { employeeId: s.employeeId })} alt="">{initialsOf(s.name)}</Avatar>}
                     label={`${s.name}: ${s.count}`}
                     color={filterEmp === s.employeeId ? 'primary' : 'default'}
                     variant={filterEmp === s.employeeId ? 'filled' : 'outlined'}
@@ -367,7 +373,7 @@ export default function AutoAssignPage() {
                           {p.agencyCode} — {p.agencyName}
                         </TableCell>
                         <TableCell>{p.zone || '-'}</TableCell>
-                        <TableCell>{p.employeeName}</TableCell>
+                        <TableCell><StaffName name={p.employeeName} employeeId={p.employeeId} /></TableCell>
                         <TableCell>
                           {p.matchedZone ? (
                             <Chip size="small" color="success" label={t('aa.zoneMatchLabel')} />
@@ -427,7 +433,8 @@ export default function AutoAssignPage() {
                       <TableCell>{h.agency.zone || '-'}</TableCell>
                       <TableCell>{h.agency.province || '-'}</TableCell>
                       <TableCell>
-                        <Chip size="small" label={`${h.employee.code} ${h.employee.name}`} />
+                        <Chip size="small" label={`${h.employee.code} ${h.employee.name}`}
+                          avatar={<Avatar src={staffPhotoFor(photos, { employeeId: h.employee.id })} alt="">{initialsOf(h.employee.name)}</Avatar>} />
                       </TableCell>
                     </TableRow>
                   ))}

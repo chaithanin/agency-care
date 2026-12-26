@@ -7,6 +7,7 @@ import ApartmentRoundedIcon from '@mui/icons-material/ApartmentRounded';
 import { api, errMsg } from '../../api/client';
 import LoadError from '../LoadError';
 import BookingQuotationsPanel from '../BookingQuotationsPanel';
+import StaffName from '../StaffName';
 import { formatDate, formatMoney } from '../../utils/format';
 import { usePageState } from '../../hooks/usePageState';
 import { businessDaysAgo, businessToday } from '../../utils/today';
@@ -108,7 +109,8 @@ export default function AgencyBookingTab({ agencyId }: { agencyId: string }) {
                         <TableCell sx={{ fontFamily: 'ui-monospace,Menlo,monospace' }}>{u.roomCode}</TableCell>
                         <TableCell>{u.quota || '—'}</TableCell>
                         <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{u.price ? formatMoney(u.price) : '—'}</TableCell>
-                        <TableCell>{u.saleName || '—'}</TableCell>
+                        {/* Booking sends the seller's name only: the face is found by that name */}
+                        <TableCell><StaffName name={u.saleName} /></TableCell>
                         <TableCell>{u.bookingRef || '—'}</TableCell>
                       </TableRow>
                     ))}

@@ -13,6 +13,7 @@ import { api, errMsg } from '../api/client';
 import { toast } from '../components/toast';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import TablePager from '../components/TablePager';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
@@ -101,7 +102,8 @@ export default function ConversationsPage() {
                   <TableCell>{r.sources.map((s) => <Chip key={s} size="small" label={s} sx={{ mr: 0.5, height: 18, fontSize: 10 }} />)}</TableCell>
                   <TableCell><Typography variant="caption">{r.lifecycle || '—'}</Typography></TableCell>
                   <TableCell><Chip size="small" label={r.status || '—'} color={r.status === 'open' ? 'success' : 'default'} variant="outlined" sx={{ height: 18, fontSize: 10 }} /></TableCell>
-                  <TableCell><Typography variant="caption">{r.assignee || '—'}</Typography></TableCell>
+                  {/* respond.io's agent, matched to our staff by name: a face only when one person has that name */}
+                  <TableCell><StaffName name={r.assignee} variant="caption" size={20} /></TableCell>
                   <TableCell>{r.matched
                     ? <Chip size="small" color="primary" label={`Matched (${r.matchedBy})`} sx={{ height: 18, fontSize: 10 }} />
                     : <Chip size="small" variant="outlined" label="Unmatched" sx={{ height: 18, fontSize: 10 }} />}</TableCell>

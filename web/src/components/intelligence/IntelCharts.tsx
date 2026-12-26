@@ -7,6 +7,8 @@ import { AreaGradient, CROSSHAIR, activeDot, motionProps } from '../ui/chartMoti
 import { Empty, num } from '../reportBlocks';
 import { formatMoney, formatMoneyShort } from '../../utils/format';
 import { JOURNEY_LABEL, type Bar, type JourneyStep } from '../../api/intelligence';
+import FaceTick, { FACE_ROOM } from '../FaceTick';
+import { staffPhotoFor, useStaffPhotos } from '../../hooks/useStaffPhotos';
 import { ChartKeys } from './IntelBlocks';
 import { pct, share } from './intelModel';
 
@@ -33,7 +35,7 @@ const short = (s: string, n = 22) => (s.length > n ? `${s.slice(0, n - 1)}…` :
  * Columns over time (vertical), a comparison by name (horizontal), stacked or side by side, or an
  * area for a day-by-day count. One axis only: series of one chart are always the same kind of count.
  */
-export function Columns({ rows, series, label, horizontal = false, stacked = false, area = false, height, tick, empty }: {
+export function Columns({ rows, series, label, horizontal = false, stacked = false, area = false, height, tick, people = false, empty }: {
   rows: Bar[];
   series: Series[];
   /** What the chart shows, for the keyboard list and the screen reader. */
@@ -45,9 +47,12 @@ export function Columns({ rows, series, label, horizontal = false, stacked = fal
   height?: number;
   /** A bar's label on the axis; defaults to Bar.label. */
   tick?: (b: Bar) => string;
+  /** The bars are our staff, keyed by employee id: each label carries the person's face. */
+  people?: boolean;
   empty: string;
 }) {
   const theme = useTheme();
+  const photos = useStaffPhotos();
   const data = useMemo(() => rows.map((b) => {
     const row: Record<string, string | number> = { name: tick ? tick(b) : b.label };
     for (const s of series) row[s.id] = s.get(b);
@@ -71,6 +76,10 @@ export function Columns({ rows, series, label, horizontal = false, stacked = fal
   };
   const grid = theme.palette.divider;
   const axis = { fontSize: 11, fill: theme.palette.text.secondary };
+  const face = (side: 'left' | 'bottom', text?: (v: string) => string) => (p: object) => (
+    <FaceTick {...p} side={side} text={text} fill={axis.fill} ring={theme.palette.action.selected}
+      photoOf={(i) => (rows[i] ? staffPhotoFor(photos, { employeeId: rows[i].key }) : undefined)} nameOf={(i) => rows[i]?.label ?? ''} />
+  );
 
   return (
     <Box sx={{ position: 'relative' }}>
@@ -93,9 +102,9 @@ export function Columns({ rows, series, label, horizontal = false, stacked = fal
               <CartesianGrid stroke={grid} strokeDasharray="3 3" horizontal={!horizontal} vertical={horizontal} />
               {horizontal
                 ? <XAxis type="number" allowDecimals={false} tick={axis} tickFormatter={(v) => tickFmt(Number(v))} />
-                : <XAxis dataKey="name" tick={axis} interval="preserveStartEnd" minTickGap={8} />}
+                : <XAxis dataKey="name" tick={people ? face('bottom') : axis} interval={people ? 0 : 'preserveStartEnd'} minTickGap={8} height={people ? 30 + FACE_ROOM : undefined} />}
               {horizontal
-                ? <YAxis type="category" dataKey="name" width={150} tick={axis} tickFormatter={(v) => short(String(v))} interval={0} />
+                ? <YAxis type="category" dataKey="name" width={people ? 150 + FACE_ROOM : 150} tick={people ? face('left', (v) => short(v)) : axis} tickFormatter={(v) => short(String(v))} interval={0} />
                 : <YAxis allowDecimals={false} tick={axis} tickFormatter={(v) => tickFmt(Number(v))} />}
               <ReTip formatter={tip} cursor={{ fill: theme.palette.action.hover }} />
               {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} iconType="circle" iconSize={9} />}
