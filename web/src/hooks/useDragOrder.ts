@@ -8,14 +8,19 @@ import { moveOnto } from '../utils/boxOrder';
  * carries `touch-action: none`, and the page scrolls by itself while the box is held near the top or
  * the bottom of the screen.
  *
- * Each box carries `data-drag-key="<its key>"`. The held box follows the pointer; the others make
- * room as it passes them. While a box is held, `order` is the order on screen and `dragging` its key;
+ * Each box carries `data-drag-key="<its key>"` (or the attribute `attr` names, so a list of boxes can
+ * hold another list - the parts of Agency Report & Score hold the chart boxes - and a box of one is
+ * never taken for a box of the other). The held box follows the pointer; the others make room as it
+ * passes them. While a box is held, `order` is the order on screen and `dragging` its key;
  * when it is let go `onDone` gets the new order (only when it changed).
  *
  * A box takes another's place once the pointer is past that box's middle, the way it is moving, so
  * boxes of different heights do not swap back and forth under a still pointer.
  */
-export function useDragOrder<K extends string>({ order, onDone }: { order: readonly K[]; onDone: (order: K[]) => void }) {
+export function useDragOrder<K extends string>({ order, onDone, attr = 'data-drag-key' }: {
+  order: readonly K[]; onDone: (order: K[]) => void; attr?: string;
+}) {
+  const selector = `[${attr}]`;
   const [live, setLive] = useState<K[] | null>(null);
   const [dragging, setDragging] = useState<K | null>(null);
   const stop = useRef<(() => void) | null>(null);
@@ -29,7 +34,7 @@ export function useDragOrder<K extends string>({ order, onDone }: { order: reado
   const start = useCallback((key: K, e: ReactPointerEvent<HTMLElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (stop.current) return;
-    const held = e.currentTarget.closest<HTMLElement>('[data-drag-key]');
+    const held = e.currentTarget.closest<HTMLElement>(selector);
     if (!held) return;
     e.preventDefault();
     const scroller = scrollerOf(held);
@@ -60,8 +65,8 @@ export function useDragOrder<K extends string>({ order, onDone }: { order: reado
     };
     /** The box under the pointer (not the held one) takes its turn once the pointer is past its middle. */
     const place = () => {
-      const over = document.elementsFromPoint(x, y).map((n) => n.closest<HTMLElement>('[data-drag-key]')).find((n) => n && n !== held);
-      const target = over?.dataset.dragKey as K | undefined;
+      const over = document.elementsFromPoint(x, y).map((n) => n.closest<HTMLElement>(selector)).find((n) => n && n !== held);
+      const target = (over?.getAttribute(attr) ?? undefined) as K | undefined;
       if (over && target && current.includes(target)) {
         const later = current.indexOf(target) > current.indexOf(key);
         if (isPast(over, home(), later, x, y)) {
@@ -104,7 +109,7 @@ export function useDragOrder<K extends string>({ order, onDone }: { order: reado
     stop.current = () => end(false);
     follow.current = carry;
     frame = requestAnimationFrame(step);
-  }, [order, onDone]);
+  }, [order, onDone, selector, attr]);
 
   return { order: (live ?? order) as readonly K[], dragging, start };
 }

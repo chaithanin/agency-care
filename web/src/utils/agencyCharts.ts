@@ -7,8 +7,10 @@
  * of at most MAX_RANGE_DAYS (api/src/intelligence/intelligence.rules.ts). So a period the charts
  * cannot count says so instead of showing other dates.
  */
-import type { AgencyChartKey } from '../api/intelligence';
+import type { AgencyChart, AgencyChartBar, AgencyChartKey, OverviewAnswer } from '../api/intelligence';
+import type { DateRange } from '../components/dateRangePresets';
 import type { PeriodChoice } from './agencyScores';
+import { formatDate } from './format';
 
 /** The longest From–To the charts count: MAX_RANGE_DAYS of api/src/intelligence/intelligence.rules.ts. */
 export const CHART_MAX_DAYS = 400;
@@ -82,3 +84,66 @@ export const CHART_INFO: Record<AgencyChartKey, ChartInfo> = {
     measure: 'Deals on hold', extra: [['holding', 'Holding'], ['reservation', 'Reservation']], money: 'Price',
   },
 };
+
+// ─── the dates of every box, or of one (owner, 2026-12-26) ─────────────────────────────────────────
+//
+// "search ... from this date to this date for all the categories individually ... And 1 total for all
+// or for single category": one From–To for every chart (the page's period until another is picked),
+// and any box can count its own.
+
+export const NO_DAYS = 'Choose a From day and a To day.';
+export const BACKWARDS = 'Choose a From day on or before the To day.';
+
+/** A From–To picked for the charts or for one box, checked as the page's is: up to today, at most CHART_MAX_DAYS. */
+export function datesRangeOf(r: DateRange, today: string): ChartRange {
+  if (!r.from || !r.to) return refused(NO_DAYS);
+  if (r.from > r.to) return refused(BACKWARDS);
+  return chartRangeOf({ kind: 'range', from: r.from, to: r.to }, today);
+}
+
+export const sameDates = (a: DateRange | null | undefined, b: DateRange | null | undefined) => !!a && !!b && a.from === b.from && a.to === b.to;
+
+/** "1 Dec 2026 – 26 Dec 2026". */
+export const datesText = (r: DateRange) => `${formatDate(r.from)} – ${formatDate(r.to)}`;
+
+/** The charts the dates do not change: the deals on hold are the deal board now. */
+export const UNDATED_CHARTS: readonly AgencyChartKey[] = ['holdings', 'holdings_by_project'];
+
+// ─── Find: one agency or project, marked in every chart of its kind ────────────────────────────────
+
+export interface FindOption { key: string; by: 'agency' | 'project'; label: string }
+
+/** What Find offers: the answer's agencies (with their code), then its projects. */
+export function findOptions(choices: Pick<OverviewAnswer['choices'], 'agencies' | 'projects'> | null | undefined): FindOption[] {
+  if (!choices) return [];
+  return [
+    ...choices.agencies.map((a) => ({ key: `agency:${a.id}`, by: 'agency' as const, label: a.code ? `${a.name} (${a.code})` : a.name })),
+    ...choices.projects.map((p) => ({ key: `project:${p}`, by: 'project' as const, label: p })),
+  ];
+}
+
+/** The kind of bar a find looks for; null for no find. */
+export function findKind(find: string): 'agency' | 'project' | null {
+  if (find.startsWith('agency:')) return 'agency';
+  if (find.startsWith('project:')) return 'project';
+  return null;
+}
+
+/** A row the box draws: a bar with its place among every bar of the chart. */
+export type DrawnBar = AgencyChartBar & { rank: number };
+
+/**
+ * The bars a box draws: the ten largest, and after them the bar looked for when it ranks lower, so it
+ * is seen with its place ("#23") instead of not at all.
+ */
+export function barsToDraw(chart: Pick<AgencyChart, 'bars' | 'found'>): DrawnBar[] {
+  const rows: DrawnBar[] = chart.bars.filter((b) => b.value > 0).map((b, i) => ({ ...b, rank: i + 1 }));
+  const f = chart.found;
+  if (f && f.bar.value > 0 && !rows.some((b) => b.key === f.bar.key)) rows.push({ ...f.bar, rank: f.rank });
+  return rows;
+}
+
+/** The first box, in the reader's order, where the bar looked for is: the one to bring them to. */
+export function firstFound<K extends string>(order: readonly K[], charts: ReadonlyMap<K, Pick<AgencyChart, 'found'> | null | undefined>): K | null {
+  return order.find((k) => !!charts.get(k)?.found) ?? null;
+}
