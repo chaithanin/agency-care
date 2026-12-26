@@ -77,6 +77,7 @@ import { ASSIGNEE_POSITIONS, assigneeChoices, managesAssignments, mayAssignAgenc
 import { useRealtime } from '../realtime/realtime';
 import { businessToday } from '../utils/today';
 import { eventHref, planUpdateOf, withUpcoming } from '../utils/timelineEvents';
+import { ActivityFacts, ActivityFrom, factsNotShown, type ActivityFact } from '../components/ActivityFacts';
 import {
   LAST_ACTIVITY_FILTERS, LAST_KIND_COLOR, LAST_KIND_LABEL, matchesLastActivity, noteByline, sinceLabel,
   type LastActivity, type LatestNote,
@@ -394,6 +395,9 @@ const gradeColor = (g?: string): 'success' | 'info' | 'warning' | 'error' | 'def
 interface TimelineEvent {
   type: string; date: string; actor?: string; icon?: string;
   description: string;
+  /** Where it came in and what was keyed in (owner, 2026-12-26; api agency/timeline-facts.rules.ts). */
+  from?: string | null;
+  facts?: ActivityFact[];
   metadata?: {
     status?: string; visitType?: string; purposes?: string[];
     summary?: string; interestLevel?: string | null; newLeads?: number;
@@ -620,6 +624,16 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
               {ev.actor && (
                 <Typography variant="caption" color="text.secondary">{t('ag.by')} {ev.actor}</Typography>
               )}
+              {/* Where it came in and what was keyed in (owner, 2026-12-26: "in every activities
+                  everywhere ... from which page"), less what the row already says: its line, the
+                  chips below and the summary. */}
+              <ActivityFrom from={ev.from} />
+              <ActivityFacts size="caption" sx={{ mt: 0.25 }} facts={factsNotShown(ev.facts, [
+                ev.description, ev.metadata?.summary, ev.metadata?.interestLevel,
+                ev.metadata?.newLeads ? `Lead: ${ev.metadata.newLeads}` : null,
+                ev.metadata?.duration != null ? `${ev.metadata.duration} min` : null,
+                ev.type === 'updated' ? (ev.metadata?.changes ?? []).join(', ') : null,
+              ])} />
               {update && (
                 <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 0.75 }}>
                   {/* above the row's link, so pressing it opens the step and not just the page */}

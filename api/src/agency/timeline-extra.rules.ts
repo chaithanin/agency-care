@@ -41,6 +41,9 @@ export interface ExtraEvent {
   metadata?: Record<string, unknown>;
   /** Not happened yet: listed under Upcoming, apart from the history (timeline-activity.rules). */
   upcoming?: boolean;
+  /** Where it came in and what was keyed in (timeline-facts.rules), filled in by the service. */
+  from?: string | null;
+  facts?: { label: string; value: string }[];
 }
 
 export interface VenioDealRow {

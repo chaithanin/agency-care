@@ -247,8 +247,12 @@ describe('on screen', () => {
   it('a card shows where it came from under its title, and its facts under the customer', () => {
     expect(home).toContain('<FeedFrom from={p.from} />');
     expect(home).toContain('<FeedFacts facts={p.facts} />');
-    expect(home).toMatch(/From \{from\}/);
-    expect(home).toContain("display: 'flex', flexWrap: 'wrap', columnGap: 1.75");
+    // the pieces are shared with an agency's History and a customer's notes (components/ActivityFacts)
+    expect(home).toContain('const FeedFacts = ActivityFacts;');
+    expect(home).toContain('const FeedFrom = ActivityFrom;');
+    const shared = read('web', 'src', 'components', 'ActivityFacts.tsx');
+    expect(shared).toMatch(/From \{from\}/);
+    expect(shared).toContain("display: 'flex', flexWrap: 'wrap', columnGap: 1.75");
     expect(home.indexOf('<FeedFrom from={p.from} />')).toBeLessThan(home.indexOf('<FeedFacts facts={p.facts} />'));
   });
 
@@ -266,7 +270,7 @@ describe('on screen', () => {
     expect(dialog).toContain('from?: string | null;');
     expect(dialog).toContain('From {data.from}');
     const svc = read('api', 'src', 'home', 'home.service.ts');
-    for (const k of ["from: from({ kind: 'record', recordKind: r.kind }", "from: from({ kind: 'task', sourceType: t.sourceType, type: t.type })",
+    for (const k of ["from: from({ kind: 'record', recordKind: r.kind, marks: { followUpReport: d.followUpReport, imported: d.imported } }", "from: from({ kind: 'task', sourceType: t.sourceType, type: t.type })",
       "from: from({ kind: 'booking', dataSource: b.dataSource }", "from: from({ kind: 'audit', entity: a.entity }"]) expect(svc).toContain(k);
   });
 

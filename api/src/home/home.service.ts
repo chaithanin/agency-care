@@ -242,7 +242,7 @@ export class HomeService {
           customerName: leadMap.get(r.customerLeadId) ?? '',
           description: text,
           status: r.status ?? undefined,
-          from: from({ kind: 'record', recordKind: r.kind }, { actor: writer?.name, text: d.description || d.note }),
+          from: from({ kind: 'record', recordKind: r.kind, marks: { followUpReport: d.followUpReport, imported: d.imported } }, { actor: writer?.name, text: d.description || d.note }),
           facts: recordFacts(r.kind, d),
         });
       }
@@ -1230,7 +1230,7 @@ export class HomeService {
         return {
           kind: r.kind,
           title: d.subject || d.dealName || d.conversationType || d.contractName || d.eventName || customerRecordLabel(r.kind),
-          from: from({ kind: 'record', recordKind: r.kind }, { actor: writer?.name, text: d.description || d.note }),
+          from: from({ kind: 'record', recordKind: r.kind, marks: { followUpReport: d.followUpReport, imported: d.imported } }, { actor: writer?.name, text: d.description || d.note }),
           actor: writer?.name ?? 'System',
           actorPhoto: writer?.photoUrl ?? null,
           occurredAt: r.createdAt,

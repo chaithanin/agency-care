@@ -5,6 +5,8 @@ import { followUpTitle } from '../deals/deal-activity.rules';
 import { noteText } from '../deals/seller-report';
 import { APPOINTMENT_MARK_NOTE } from '../agency-matrix/matrix-letters.rules';
 import type { ExtraEvent } from './timeline-extra.rules';
+import { noteFacts, withoutEmptyFields } from '../home/feed-facts.rules';
+import { REPORT_KEY } from '../deals/online-follow-up.rules';
 
 /**
  * The seller's activities on the agency's own history, and the plans still ahead kept apart (manager,
@@ -125,7 +127,8 @@ export function customerReportEvents(
   for (const r of rows) {
     if (seen.has(r.id)) continue;
     seen.add(r.id);
-    const text = noteText(r.data);
+    // "Buyer type: null." from an outside writer says only that nothing was known (feed-facts.rules)
+    const text = withoutEmptyFields(noteText(r.data));
     if (!text) continue;
     const deal = ctx.dealOfLead.get(r.customerLeadId);
     const leadName = ctx.leadNames.get(r.customerLeadId) || clean(deal?.customerName);
@@ -139,8 +142,12 @@ export function customerReportEvents(
       actor,
       icon: 'customer_report',
       description: `Note on the customer · ${customer}: ${text}`,
+      // the note form's own fields (date, outcome, next step ...), what the History line does not say
+      facts: noteFacts(data),
       metadata: {
         recordId: r.id, recordKind: r.kind, leadId: r.customerLeadId, leadName: customer, customer, text,
+        // written somewhere other than the customer page: a deal's follow-up report, an import
+        recordOrigin: data[REPORT_KEY] ? 'follow_up_report' : data.imported === true ? 'import' : null,
         via: ctx.agencyLeadIds.has(r.customerLeadId) ? 'lead' : 'deal',
         dealId: deal?.id ?? null, project: clean(deal?.projectName) || null, unit: clean(deal?.unit) || null,
         authorUserId: r.createdById ?? null,

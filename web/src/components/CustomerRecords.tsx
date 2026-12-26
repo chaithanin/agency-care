@@ -17,6 +17,7 @@ import { toast } from './toast';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { ChannelChip, ChannelPicker } from './ActivityChannel';
 import { channelOfRecord } from '../utils/activityChannel';
+import { ActivityFacts, ActivityFrom, factsNotShown, type ActivityFact } from './ActivityFacts';
 
 export type Field =
   | { key: string; label: string; type: 'text' | 'number' | 'date' | 'datetime' | 'textarea' | 'bool' }
@@ -152,6 +153,12 @@ export const SCHEMAS: Record<string, { title: string; fields: Field[]; primary: 
 interface Rec {
   id: string; kind: string; data: any; status?: string; dueDate?: string; createdAt: string;
   createdByName?: string | null; editedByName?: string | null; editedAt?: string | null;
+  /**
+   * Where it came from when it was not keyed in on this page (respond.io, a deal's follow-up report,
+   * an import), a General Note's words and its other fields (owner, 2026-12-26; api
+   * customer-lead/record-details.rules.ts).
+   */
+  from?: string | null; text?: string; facts?: ActivityFact[];
 }
 
 /** `canAdd={false}`: records that are kept but no longer added to (the customer's old task list). */
@@ -207,6 +214,10 @@ export default function CustomerRecords({ customerId, kind, canAdd = true }: { c
 
   // ── General Note (plain team notes) — single free-text box for Add & Edit ──
   const noteText_ = (r: Rec) => String(r.data?.note ?? '');
+  /** Typed in the note box here; a note sent with its own fields (Details, outcome, dates) is not. */
+  const typed = (r: Rec) => noteText_(r).trim().length > 0;
+  /** What the note says: what was typed, else the Details it was sent with (the server's `text`). */
+  const shownText = (r: Rec) => (typed(r) ? noteText_(r) : String(r.text ?? '').trim());
   const openNoteNew = () => { setNoteEditId(null); setNoteText(''); setNoteChannel(''); setErr(''); setNoteOpen(true); };
   const openNoteEdit = (r: Rec) => { setNoteEditId(r.id); setNoteText(noteText_(r)); setNoteChannel(channelOfRecord(r.data) ?? ''); setErr(''); setNoteOpen(true); };
   const saveNote = async () => {
@@ -227,12 +238,13 @@ export default function CustomerRecords({ customerId, kind, canAdd = true }: { c
   };
 
   if (isNote) {
-    // Show ONLY plain team notes (records with a free-text `note`). Structured conversation logs
-    // (e.g. from the Visit Wizard) are excluded here — they remain in the Activity view.
-    const notes = rows.filter((r) => {
-      const n = r.data?.note;
-      return typeof n === 'string' && n.trim().length > 0;
-    });
+    /**
+     * Every note with something written on it (owner, 2026-12-26: "in every place"). Only typed notes
+     * were listed, so a note sent with Details, an outcome and dates - respond.io's AI Agent writes
+     * those - was counted under Activity and shown nowhere. Such a note is read here, with its
+     * fields; it is not opened in the one-box editor, which would keep only its words.
+     */
+    const notes = rows.filter((r) => shownText(r).length > 0);
     return (
       <Box>
         <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
@@ -244,15 +256,22 @@ export default function CustomerRecords({ customerId, kind, canAdd = true }: { c
           : notes.length === 0 ? <EmptyState title="No notes yet" message="Add a note to share context about this lead with the team." onCreate={openNoteNew} createLabel="Add note" />
           : (
             <Stack spacing={1}>
-              {notes.map((r) => (
-                <Paper key={r.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer', '&:hover': { borderColor: 'primary.main' } }} onClick={() => openNoteEdit(r)}>
+              {notes.map((r) => {
+                const editable = typed(r);
+                const text = shownText(r);
+                return (
+                <Paper key={r.id} variant="outlined"
+                  sx={editable ? { p: 1.5, cursor: 'pointer', '&:hover': { borderColor: 'primary.main' } } : { p: 1.5 }}
+                  onClick={editable ? () => openNoteEdit(r) : undefined}>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', flex: 1 }}>{noteText_(r)}</Typography>
+                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', flex: 1, overflowWrap: 'anywhere' }}>{text}</Typography>
                     <Stack direction="row">
-                      <Tooltip title="Edit note"><IconButton size="small" aria-label="Edit note" onClick={(e) => { e.stopPropagation(); openNoteEdit(r); }}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                      {editable && <Tooltip title="Edit note"><IconButton size="small" aria-label="Edit note" onClick={(e) => { e.stopPropagation(); openNoteEdit(r); }}><EditIcon fontSize="small" /></IconButton></Tooltip>}
                       <Tooltip title="Delete note"><IconButton size="small" aria-label="Delete note" color="error" onClick={(e) => { e.stopPropagation(); del(r.id); }}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                     </Stack>
                   </Stack>
+                  <ActivityFrom from={r.from} />
+                  <ActivityFacts size="caption" sx={{ mt: 0.5 }} facts={factsNotShown(r.facts, [text])} />
                   <Box sx={{ mt: 0.75 }}><ChannelChip channel={channelOfRecord(r.data)} showNone /></Box>
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
                     {formatDateTime(r.createdAt)}
@@ -260,7 +279,8 @@ export default function CustomerRecords({ customerId, kind, canAdd = true }: { c
                     {r.editedByName && r.editedAt ? ` · ✎ edited by ${r.editedByName}, ${formatDateTime(r.editedAt)}` : ''}
                   </Typography>
                 </Paper>
-              ))}
+                );
+              })}
             </Stack>
           )}
 
@@ -302,6 +322,7 @@ export default function CustomerRecords({ customerId, kind, canAdd = true }: { c
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                   <Box sx={{ minWidth: 0 }}>
                     <Typography variant="body2" fontWeight={600}>{r.data?.[schema.primary] || '(no title)'}</Typography>
+                    <ActivityFrom from={r.from} />
                     {schema.secondary && r.data?.[schema.secondary] && <Chip size="small" label={String(r.data[schema.secondary]).slice(0, 24)} sx={{ mt: 0.5, mr: 0.5 }} />}
                     {schema.fields.filter((f) => f.key !== schema.primary && f.key !== schema.secondary && r.data?.[f.key]).slice(0, 4).map((f) => (
                       <Typography key={f.key} variant="caption" color="text.secondary" sx={{ display: 'block' }}>{f.label}: {String(r.data[f.key])}</Typography>

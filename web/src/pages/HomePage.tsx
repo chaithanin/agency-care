@@ -31,13 +31,13 @@ import PlaceIcon from '@mui/icons-material/PlaceRounded';
 import StorefrontIcon from '@mui/icons-material/StorefrontRounded';
 import GroupsIcon from '@mui/icons-material/GroupsRounded';
 import BusinessIcon from '@mui/icons-material/BusinessRounded';
-import InputIcon from '@mui/icons-material/InputRounded';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
 import { alpha } from '@mui/material/styles';
 import { api, errMsg } from '../api/client';
 import FeedDetailDialog from '../components/FeedDetailDialog';
+import { ActivityFacts, ActivityFrom, type ActivityFact } from '../components/ActivityFacts';
 import PhotoStrip from '../components/PhotoStrip';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -133,33 +133,11 @@ const KIND_STYLE: Record<string, { color: string; icon: typeof EventIcon; label?
 /**
  * What was keyed in, as label and value, and the page it came in on (api home/feed-facts.rules.ts;
  * owner, 2026-12-26: "show what is the activities data information key in ... from which page").
+ * The same pieces show them on an agency's History and a customer's notes (components/ActivityFacts).
  */
-interface FeedFact { label: string; value: string }
-
-function FeedFacts({ facts }: { facts?: FeedFact[] }) {
-  if (!Array.isArray(facts) || !facts.length) return null;
-  return (
-    // a run of "Label: value" that wraps as the card is wide: the middle column is narrow on a laptop
-    <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', columnGap: 1.75, rowGap: 0.25 }}>
-      {facts.map((f) => (
-        <Typography key={f.label} variant="body2" sx={{ lineHeight: 1.45, overflowWrap: 'anywhere', maxWidth: '100%' }}>
-          <Box component="span" sx={{ color: 'text.secondary' }}>{f.label}: </Box>
-          <Box component="span" sx={{ fontWeight: 600 }}>{f.value}</Box>
-        </Typography>
-      ))}
-    </Box>
-  );
-}
-
-function FeedFrom({ from }: { from?: string | null }) {
-  if (!from) return null;
-  return (
-    <Stack direction="row" spacing={0.5} alignItems="flex-start" sx={{ mt: 0.25, color: 'text.secondary', minWidth: 0 }}>
-      <InputIcon sx={{ fontSize: 15, mt: '2px' }} aria-hidden />
-      <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>From {from}</Typography>
-    </Stack>
-  );
-}
+const FeedFacts = ActivityFacts;
+const FeedFrom = ActivityFrom;
+type FeedFact = ActivityFact;
 
 /** Who handed out a task or an activity (api home/feed-assigned.rules.ts); absent when nobody can say. */
 interface AssignedBy { how: 'person' | 'self' | 'auto' | 'ai'; label: string; name: string | null; photo: string | null }

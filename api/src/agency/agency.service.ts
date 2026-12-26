@@ -24,6 +24,8 @@ import { changedFields } from '../audit/audit-changes';
 import { auditChanges as safeChanges } from '../audit/audit-record';
 import { VENIO_TIMELINE_BASIS, leadIsFromVenio, leadPhotoEvents, officeVisitPhotos, venioDealEvent } from './timeline-extra.rules';
 import { appointmentInSight, maskedMetadata, officeVisitInSight } from './timeline-sight.rules';
+import { withTimelineDetails } from './timeline-facts.rules';
+import { respondIoHidden } from '../common/feature-flags';
 import { agencyNamesEverUsed } from './agency-names.rules';
 import {
   describePeriod, locationView, soldUnitsSummary,
@@ -2114,6 +2116,9 @@ export class AgencyService {
       icon?: string; description: string; metadata?: any;
       /** Not happened yet: answered under `upcoming`, apart from the history. */
       upcoming?: boolean;
+      /** Where it came in and what was keyed in (timeline-facts.rules, owner 2026-12-26). */
+      from?: string | null;
+      facts?: { label: string; value: string }[];
     };
     // Each plan once, however the two reads meet.
     const visits = uniqueById(pastVisits, aheadVisits);
@@ -2285,7 +2290,13 @@ export class AgencyService {
       events.push({
         type: 'booking', date: b.createdAt.toISOString(), icon: 'booking',
         description: `📄 Booking [${b.status}]${b.projectName ? ' · ' + b.projectName : ''}${b.unit ? ' · Unit ' + b.unit : ''}${b.customerName ? ' · Customer ' + b.customerName : ''}`,
-        metadata: { status: b.status, project: b.projectName, unit: b.unit, customer: b.customerName },
+        metadata: {
+          status: b.status, project: b.projectName, unit: b.unit, customer: b.customerName,
+          // what was keyed in on the deal, for its facts (timeline-facts.rules); its phone stays on the deal
+          dataSource: b.dataSource ?? null, dealType: b.dealType ?? null, dealName: b.dealName ?? null, note: b.note ?? null,
+          sellingPrice: b.sellingPrice ?? null, rentMonthly: b.rentMonthly ?? null, rentMonths: b.rentMonths ?? null,
+          viewingDate: b.viewingDate ? b.viewingDate.toISOString().slice(0, 10) : null,
+        },
       });
     }
 
@@ -2365,6 +2376,8 @@ export class AgencyService {
         where: { agencyId },
         select: {
           id: true, name: true, primaryType: true, leadType: true, phone: true, createdAt: true, dealStages: true, dataScope: true, venioDealNo: true,
+          // where they came in and what they were registered with (timeline-facts.rules)
+          dataSource: true, onlineChannel: true, source: true, interestedIn: true, qualProject: true, nationality: true,
           // whose customer it is, for the viewer's sight (timeline-sight.rules)
           ownerIds: true, closerIds: true, teamId: true, agencyId: true,
         },
@@ -2402,7 +2415,7 @@ export class AgencyService {
       events.push({
         type: 'task', date: (t.doneAt ?? t.createdAt).toISOString(), actor: t.assignedTo?.name, icon: 'task',
         description: `🗒️ Task [${t.status}] · ${t.title}`,
-        metadata: { status: t.status, title: t.title, dueDate: t.dueDate, tag: t.tag },
+        metadata: { status: t.status, title: t.title, dueDate: t.dueDate, tag: t.tag, priority: t.priority ?? null, sourceType: t.sourceType ?? null, taskType: t.type ?? null },
       });
     }
     for (const c of convLogs as any[]) {
@@ -2413,7 +2426,11 @@ export class AgencyService {
       });
     }
     for (const l of leads as any[]) {
-      const metadata = { leadId: l.id, name: l.name, primaryType: l.primaryType, leadType: l.leadType, phone: l.phone, dealStages: l.dealStages, fromVenio: leadIsFromVenio(l), venioDealNo: l.venioDealNo ?? null };
+      const metadata = {
+        leadId: l.id, name: l.name, primaryType: l.primaryType, leadType: l.leadType, phone: l.phone, dealStages: l.dealStages, fromVenio: leadIsFromVenio(l), venioDealNo: l.venioDealNo ?? null,
+        dataSource: l.dataSource ?? null, onlineChannel: l.onlineChannel ?? null, source: l.source ?? null,
+        interestedIn: l.interestedIn ?? null, qualProject: l.qualProject ?? null, nationality: l.nationality ?? null,
+      };
       events.push({
         type: 'lead', date: l.createdAt.toISOString(), icon: 'lead',
         description: `🎯 Lead · ${l.name}${l.leadType ? ` (${l.leadType})` : ''} [${l.primaryType}]${l.dealStages?.length ? ' · ' + l.dealStages.join(', ') : ''}${leadIsFromVenio(l) ? ' · from Venio' : ''}`,
@@ -2569,6 +2586,15 @@ export class AgencyService {
       const noteId = events[i].type === 'updated' ? events[i].metadata?.noteId : null;
       if (noteId && notesShown.has(String(noteId))) events.splice(i, 1);
     }
+
+    /**
+     * Where each entry came in and what was keyed in (owner, 2026-12-26: "in every activities
+     * everywhere ... from which page"; timeline-facts.rules). Read from the metadata as it stands,
+     * so another seller's customer, masked above, gives nothing back. respond.io is named unless it
+     * is hidden.
+     */
+    const respondIo = !respondIoHidden();
+    for (let i = 0; i < events.length; i++) events[i] = withTimelineDetails(events[i], respondIo);
 
     // ── Filters (date range / type / responsible) ──
     // Upcoming and the history go through the same filters; only the history is newest first.
