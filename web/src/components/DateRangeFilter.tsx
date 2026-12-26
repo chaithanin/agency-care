@@ -23,7 +23,8 @@ export default function DateRangeFilter({ value, onChange }: { value: DateRange;
       <Chip label="Custom" size="small" onClick={() => setCustom(true)}
         color={custom ? 'primary' : 'default'} variant={custom ? 'filled' : 'outlined'} sx={{ fontWeight: 600 }} />
       {custom && (
-        <Box component="span" sx={{ display: 'inline-flex', gap: 0.7, alignItems: 'center', ml: 0.5 }}>
+        // the two days wrap when the row has no room for both (a phone, inside a card inside a card)
+        <Box component="span" sx={{ display: 'inline-flex', flexWrap: 'wrap', gap: 0.7, alignItems: 'center', ml: 0.5 }}>
           {/*
             `max` on From and `min` on To are tied to the other bound, so the picker cannot express
             a backwards range. The server refuses one now (dayRangeFilter), but a refused request is

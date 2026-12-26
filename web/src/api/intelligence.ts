@@ -331,13 +331,24 @@ export interface AgencyChart {
   total: number;
   amount: number | null;
   reportsMissing: number | null;
+  /**
+   * The agency or project asked for with `find` (owner, 2026-12-26: "when we search it can find and
+   * bring us to where we was searching"), wherever it ranks - past the ten bars too - with its place
+   * among every bar; null when nothing was asked for this kind of bar, or it has nothing here.
+   */
+  found: { bar: AgencyChartBar; rank: number } | null;
 }
+
+/** `find`: one agency (`agency:<id>`) or project (`project:<name>`), marked in the charts of its kind. */
+export const CHART_FIND_KINDS = ['agency', 'project'] as const;
 
 export interface AgencyChartsAnswer {
   range: { from: string; to: string; today: string };
   sees: 'company' | 'team' | 'self';
   notes: string[];
   charts: AgencyChart[];
+  /** The agencies, projects, sellers and teams to find or filter by: the dashboard's lists. */
+  choices: OverviewAnswer['choices'];
 }
 
 // ─── the web side: the calls the Management Dashboard makes ───────────────────────────────────────
@@ -363,9 +374,17 @@ export function getOverview(filters: IntelFilters, signal?: AbortSignal): Promis
   return api.get<OverviewAnswer>('/intelligence/overview', { params: filterParams(filters), signal }).then((r) => r.data);
 }
 
-/** GET /intelligence/agency-charts - the charts under Top performers on Agency Report & Score. */
-export function getAgencyCharts(filters: IntelFilters, signal?: AbortSignal): Promise<AgencyChartsAnswer> {
-  return api.get<AgencyChartsAnswer>('/intelligence/agency-charts', { params: filterParams(filters), signal }).then((r) => r.data);
+/**
+ * GET /intelligence/agency-charts - the charts under Top performers on Agency Report & Score; `find`
+ * (agency:<id> or project:<name>) marks one bar wherever it ranks, `only` answers one chart.
+ */
+export function getAgencyCharts(
+  filters: IntelFilters, signal?: AbortSignal, opt: { find?: string; only?: AgencyChartKey } = {},
+): Promise<AgencyChartsAnswer> {
+  const params: Record<string, string> = filterParams(filters);
+  if (opt.find) params.find = opt.find;
+  if (opt.only) params.only = opt.only;
+  return api.get<AgencyChartsAnswer>('/intelligence/agency-charts', { params, signal }).then((r) => r.data);
 }
 
 /** GET /intelligence/records - the records behind one figure, a page of RECORDS_PAGE at a time. */

@@ -40,6 +40,7 @@ import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters'
 import { AgenciesDialog, RecordsDialog, type RecordsOf } from '../components/AgencyScoreRecords';
 import { ChartKeys } from '../components/intelligence/IntelBlocks';
 import AgencyActivityCharts from '../components/agency/AgencyActivityCharts';
+import MovableBlocks from '../components/MovableBlocks';
 import {
   CATEGORIES, NO_FILTER, categoryChoices, isFiltered, placesOf, quickCounts, readingOf, reportRows, totalsOf, type Category, type ReportFilter,
 } from '../utils/agencyReportSearch';
@@ -86,6 +87,9 @@ interface Ctx {
   openRecords: (row: ScoreRow, kind: RecordKind) => void;
   openSheet: (row: ScoreRow) => void;
   toggleFocus: (row: ScoreRow) => void;
+  /** The period box and the totals, drawn by the tab: the Agency Report lets the reader move them. */
+  periodBox: (handle?: ReactNode) => ReactNode;
+  totalsBox: (handle?: ReactNode) => ReactNode;
 }
 
 const money = (n: number) => (n ? formatMoney(n) : '—');
@@ -138,18 +142,59 @@ export default function AgencyScorePage() {
   };
 
   const periodText = data?.period?.label ?? (period.kind === 'all' ? 'All years' : '');
-  const ctx: Ctx | null = data ? {
-    data, rows, period, periodText: periodText || 'All years',
-    openRecords: (row, kind) => setRecords({ row, kind }),
-    openSheet: setSheetFor,
-    toggleFocus,
-  } : null;
 
   const years = useMemo(() => {
     const offered = data?.years?.length ? data.years : [thisYear];
     const picked = period.kind === 'years' ? period.years : [];
     return [...new Set([...offered, ...picked])].sort((a, b) => a - b);
   }, [data, period, thisYear]);
+
+  /**
+   * The period box, with what it says about the period (owner, 2026-12-26: "Make this also movable":
+   * on the Agency Report it is one of the parts the reader moves, so `handle` is its grip and menu).
+   */
+  const periodBox = (handle?: ReactNode) => (
+    <>
+      <Paper variant="outlined" sx={{ p: 1.5, mb: 2, borderRadius: 2 }}>
+        <Stack direction="row" alignItems="flex-start" gap={0.5}>
+          {handle}
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <PeriodPicker value={period} years={years} onChange={setPeriod} />
+            {data && (
+              <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
+                Counted over <b>{periodText || 'All years'}</b>, as of {formatDate(data.asOf)}.{' '}
+                {data.previousPeriod ? `Growth is compared with ${data.previousPeriod.label}.` : 'Growth is not measured for All years: there is no period before it.'}{' '}
+                Targets for {fmtNum(data.periodMonths, 2)} month{data.periodMonths === 1 ? '' : 's'}: {data.periodTargets.visits} visits, {data.periodTargets.calls} calls or texts,
+                {' '}{data.periodTargets.customers} customers, {data.periodTargets.units} unit{data.periodTargets.units === 1 ? '' : 's'}.
+              </Typography>
+            )}
+          </Box>
+        </Stack>
+      </Paper>
+
+      {!valid && <Alert severity="warning" sx={{ mb: 2 }}>Choose a From day on or before the To day.</Alert>}
+      {error && <LoadError what="the agency scores" error={error} onRetry={() => load()} />}
+      {!!data?.undatedWonLeftOut && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          {num(data.undatedWonLeftOut)} won deal{data.undatedWonLeftOut === 1 ? ' has' : 's have'} no sale date, so {data.undatedWonLeftOut === 1 ? 'it is' : 'they are'} counted under All years only.
+        </Alert>
+      )}
+      {loading && data && <LinearProgress sx={{ mb: 1 }} />}
+    </>
+  );
+  const totalsBox = (handle?: ReactNode) => data && (
+    <Totals data={data} rows={rows} handle={handle} periodText={periodText || 'All years'}
+      onRecords={(kind, label) => setRecords({ row: null, kind, label })} onAgencies={(title, list) => setAgenciesOf({ title, rows: list })} />
+  );
+
+  const ctx: Ctx | null = data ? {
+    data, rows, period, periodText: periodText || 'All years',
+    openRecords: (row, kind) => setRecords({ row, kind }),
+    openSheet: setSheetFor,
+    toggleFocus,
+    periodBox,
+    totalsBox,
+  } : null;
 
   return (
     <Box p={{ xs: 1.5, md: 3 }}>
@@ -169,43 +214,30 @@ export default function AgencyScorePage() {
         </Tooltip>
       </Stack>
 
-      <Paper variant="outlined" sx={{ p: 1.5, mb: 2, borderRadius: 2 }}>
-        <PeriodPicker value={period} years={years} onChange={setPeriod} />
-        {data && (
-          <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
-            Counted over <b>{periodText || 'All years'}</b>, as of {formatDate(data.asOf)}.{' '}
-            {data.previousPeriod ? `Growth is compared with ${data.previousPeriod.label}.` : 'Growth is not measured for All years: there is no period before it.'}{' '}
-            Targets for {fmtNum(data.periodMonths, 2)} month{data.periodMonths === 1 ? '' : 's'}: {data.periodTargets.visits} visits, {data.periodTargets.calls} calls or texts,
-            {' '}{data.periodTargets.customers} customers, {data.periodTargets.units} unit{data.periodTargets.units === 1 ? '' : 's'}.
-          </Typography>
-        )}
-      </Paper>
-
-      {!valid && <Alert severity="warning" sx={{ mb: 2 }}>Choose a From day on or before the To day.</Alert>}
-      {error && <LoadError what="the agency scores" error={error} onRetry={() => load()} />}
-      {!!data?.undatedWonLeftOut && (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          {num(data.undatedWonLeftOut)} won deal{data.undatedWonLeftOut === 1 ? ' has' : 's have'} no sale date, so {data.undatedWonLeftOut === 1 ? 'it is' : 'they are'} counted under All years only.
-        </Alert>
-      )}
-      {loading && data && <LinearProgress sx={{ mb: 1 }} />}
-
-      {loading && !data ? <CardSkeleton count={4} height={90} /> : ctx && (
+      {/*
+        The tabs come first, then each tab draws the period box and the totals: the Agency Report lets
+        the reader move them among its parts (owner, 2026-12-26), the other two keep them on top.
+      */}
+      {!ctx ? (
         <>
-          <Totals data={ctx.data} rows={rows} onRecords={(kind, label) => setRecords({ row: null, kind, label })} onAgencies={(title, list) => setAgenciesOf({ title, rows: list })} />
-          {ctx.data.agencies.length === 0 ? (
-            <EmptyState title="No agencies to score" message="The report fills in as agencies are added and visits, calls, customers and sales are recorded with them." />
-          ) : (
-            <HubTabs
-              param="scoreView"
-              tabs={[
-                { key: 'report', label: 'Agency Report', render: () => <ReportTab ctx={ctx} /> },
-                { key: 'ranking', label: 'Score Ranking', render: () => <RankingTab ctx={ctx} /> },
-                { key: 'list', label: 'Score List', render: () => <ListTab ctx={ctx} /> },
-              ]}
-            />
-          )}
+          {periodBox()}
+          {loading && <CardSkeleton count={4} height={90} />}
         </>
+      ) : ctx.data.agencies.length === 0 ? (
+        <>
+          {periodBox()}
+          {totalsBox()}
+          <EmptyState title="No agencies to score" message="The report fills in as agencies are added and visits, calls, customers and sales are recorded with them." />
+        </>
+      ) : (
+        <HubTabs
+          param="scoreView"
+          tabs={[
+            { key: 'report', label: 'Agency Report', render: () => <ReportTab ctx={ctx} /> },
+            { key: 'ranking', label: 'Score Ranking', render: () => <>{periodBox()}{totalsBox()}<RankingTab ctx={ctx} /></> },
+            { key: 'list', label: 'Score List', render: () => <>{periodBox()}{totalsBox()}<ListTab ctx={ctx} /></> },
+          ]}
+        />
       )}
 
       {data && (
@@ -260,13 +292,22 @@ function PeriodPicker({ value, years, onChange }: { value: PeriodChoice; years: 
 // ── Totals ──────────────────────────────────────────────────────────────────
 
 /** Each total opens what it counted: the records of every agency, or the agencies themselves. */
-function Totals({ data, rows, onRecords, onAgencies }: {
+function Totals({ data, rows, onRecords, onAgencies, handle, periodText }: {
   data: Overview; rows: ScoreRow[]; onRecords: (kind: RecordKind, label?: string) => void; onAgencies: (title: string, rows: ScoreRow[]) => void;
+  /** Its grip and Move menu, on the Agency Report. */
+  handle?: ReactNode;
+  periodText: string;
 }) {
   const t = data.totals;
   const sales = formatMoneyShort(t.salesValue);
   return (
     <Box sx={{ mb: 2 }}>
+      {handle && (
+        <Stack direction="row" alignItems="center" gap={0.5} sx={{ mb: 0.5 }}>
+          {handle}
+          <Typography variant="body2" fontWeight={700} color="text.secondary">Totals for {periodText}</Typography>
+        </Stack>
+      )}
       <Grid min={140}>
         <Fig label="Agencies" value={t.agencies} onClick={() => onAgencies('Agencies', rows)} />
         <Fig label="Did something" value={t.withActivity} onClick={() => onAgencies('Agencies that did something', rows.filter(hasActivity))} />
@@ -351,11 +392,14 @@ function NothingRow({ cols, query, onClear }: { cols: number; query: string; onC
   );
 }
 
-function Toolbar({ children, count, total, exportId, exportName, title }: {
+function Toolbar({ children, count, total, exportId, exportName, title, handle }: {
   children: ReactNode; count: number; total: number; exportId: string; exportName: string; title: string;
+  /** The table's grip and Move menu, on the Agency Report. */
+  handle?: ReactNode;
 }) {
   return (
     <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+      {handle}
       {children}
       <Box sx={{ flex: 1 }} />
       <Typography variant="body2" color="text.secondary" role="status">{count === total ? `${num(total)} agencies` : `${num(count)} of ${num(total)} agencies`}</Typography>
@@ -410,9 +454,8 @@ function ReportTab({ ctx }: { ctx: Ctx }) {
   }, [list, title]);
 
   const COLS = 14;
-  return (
-    <>
-      <Section title="Top performers" hint={`The ten highest by ${MEASURE_LABELS[topBy].toLowerCase()} in ${ctx.periodText}, and how the grades fall${filtered ? ', among the agencies found below' : ''}.`}>
+  const top = (handle: ReactNode) => (
+      <Section handle={handle} title="Top performers" hint={`The ten highest by ${MEASURE_LABELS[topBy].toLowerCase()} in ${ctx.periodText}, and how the grades fall${filtered ? ', among the agencies found below' : ''}.`}>
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' } }}>
           {/* a bar opens that agency's records of what the chart ranks by, as its numbers in the table do; the score opens its sheet */}
           <TopChart rows={list} measure={topBy}
@@ -420,12 +463,15 @@ function ReportTab({ ctx }: { ctx: Ctx }) {
           <GradeChart grades={totals.grades} />
         </Box>
       </Section>
+  );
 
-      {/* owner, 2026-12-25: more charts in this style - calls, visits, customers, projects, sales and holds, by seller */}
-      <AgencyActivityCharts period={ctx.period} periodText={ctx.periodText} />
+  // owner, 2026-12-25: more charts in this style - calls, visits, customers, projects, sales and holds, by seller
+  const charts = (handle: ReactNode) => <AgencyActivityCharts period={ctx.period} periodText={ctx.periodText} handle={handle} />;
 
+  const table = (handle: ReactNode) => (
+    <Box sx={{ mb: 2.5 }}>
       <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
-        <Toolbar count={list.length} total={rows.length} exportId="agency-report-table" exportName="agency-report" title={title}>
+        <Toolbar handle={handle} count={list.length} total={rows.length} exportId="agency-report-table" exportName="agency-report" title={title}>
           <ReportSearchBox query={filter.query} choices={choices} picks={filter.picks} onQuery={(query) => set({ query })}
             onPick={({ category, value }, query) => setFilter((f) => ({ ...f, query, picks: { ...f.picks, [category]: [...(f.picks[category] ?? []), value] } }))} />
           <TextField select size="small" label="Top by" value={topBy} onChange={(e) => setTopBy(e.target.value as Measure)} sx={{ minWidth: 170 }}>
@@ -524,7 +570,18 @@ function ReportTab({ ctx }: { ctx: Ctx }) {
         when you search or filter; a tie goes to the higher sales value, then customers, then score. Units sold sets the focus: the star puts an agency on the Focus List,
         the list sellers contact first.
       </Typography>
-    </>
+    </Box>
+  );
+
+  // every part of the report in the reader's own order (owner, 2026-12-26: "Make this also movable")
+  return (
+    <MovableBlocks pref="scoreReport.partsOrder" blocks={[
+      { key: 'period', title: 'Period', render: (h) => ctx.periodBox(h) },
+      { key: 'totals', title: 'Totals', render: (h) => ctx.totalsBox(h) },
+      { key: 'top', title: 'Top performers', render: top },
+      { key: 'charts', title: 'Activity and sales by agency', render: charts },
+      { key: 'table', title: 'The agency table', render: table },
+    ]} />
   );
 }
 

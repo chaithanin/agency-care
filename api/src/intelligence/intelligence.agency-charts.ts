@@ -10,9 +10,10 @@
  * narrowed by the reader's sight and every filter, and a bar opens the records of exactly what it
  * counts. Pure.
  */
+import { BadRequestException } from '@nestjs/common';
 import { round2 } from '../common/money';
 import {
-  AGENCY_CHARTS, AGENCY_CHART_BARS, AGENCY_CHART_PARTS,
+  AGENCY_CHARTS, AGENCY_CHART_BARS, AGENCY_CHART_PARTS, CHART_FIND_KINDS,
   type AgencyChart, type AgencyChartBar, type AgencyChartKey, type AgencyChartsAnswer, type ChartParts, type Figure,
 } from './intelligence.contract';
 import { creditedTo, type Dataset } from './intelligence.figures';
@@ -53,8 +54,45 @@ function partsOf(m: Map<string, Tally>, labelOf: (id: string) => string, money: 
   return { parts, more: rest.length ? { count: rest.length, value: round2(rest.reduce((n, p) => n + p.value, 0)) } : null };
 }
 
+/**
+ * What the reader looks for in the charts (owner, 2026-12-26: "when we search it can find and bring
+ * us to where we was searching"): one agency by its id, or one project by its name.
+ */
+export interface ChartFind { by: 'agency' | 'project'; key: string }
+
+/**
+ * `find=agency:<id>` or `find=project:<name>`; nothing (or blank) is no find. Anything else is a 400
+ * naming the two forms - never a find quietly dropped, which would mark nothing and say nothing.
+ */
+export function chartFindOf(raw: unknown): ChartFind | null {
+  if (raw == null || (typeof raw === 'string' && !raw.trim())) return null;
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  const at = text.indexOf(':');
+  const by = text.slice(0, at) as ChartFind['by'];
+  const key = text.slice(at + 1).trim();
+  if (at < 1 || !(CHART_FIND_KINDS as readonly string[]).includes(by) || !key || key.length > 200) {
+    throw new BadRequestException('find is agency:<agency id> or project:<project name>.');
+  }
+  return { by, key };
+}
+
+/** `only=<chart>`: one chart, for a box counted on its own dates; nothing is every chart. */
+export function chartOnlyOf(raw: unknown): AgencyChartKey | null {
+  if (raw == null || raw === '') return null;
+  if (typeof raw === 'string' && (AGENCY_CHARTS as readonly string[]).includes(raw)) return raw as AgencyChartKey;
+  throw new BadRequestException(`only is one of: ${AGENCY_CHARTS.join(', ')}.`);
+}
+
+/** Whether a bar is the one looked for: an agency by its id, a project by its name in any case. */
+const isFound = (by: 'agency' | 'project', find: ChartFind | null) => {
+  if (!find || find.by !== by) return null;
+  const want = by === 'project' ? find.key.toLowerCase() : find.key;
+  return (bar: AgencyChartBar) => (by === 'project' ? bar.key.toLowerCase() : bar.key) === want;
+};
+
 function chartOf<T extends { people: readonly string[] }>(
   ds: Dataset, key: AgencyChartKey, plan: Plan<T>, names: { person: (id: string) => string; agency: (id: string) => string },
+  find: ChartFind | null = null,
 ): AgencyChart {
   const money = !!plan.amount;
   const valueOf = plan.value ?? (() => 1);
@@ -104,6 +142,9 @@ function chartOf<T extends { people: readonly string[] }>(
     agencies: plan.by === 'project' ? partsOf(b.agencies, names.agency, money) : null,
   }));
   all.sort((x, y) => y.value - x.value || (y.amount ?? 0) - (x.amount ?? 0) || x.label.localeCompare(y.label));
+  // the bar looked for, with its place among them all: past the ten shown it is still found
+  const match = isFound(plan.by, find);
+  const at = match ? all.findIndex(match) : -1;
   return {
     key, by: plan.by, figure: plan.figure, figureKey: plan.figureKey,
     bars: all.slice(0, AGENCY_CHART_BARS),
@@ -111,6 +152,7 @@ function chartOf<T extends { people: readonly string[] }>(
     total: round2(total),
     amount: money ? round2(amount) : null,
     reportsMissing: plan.missing ? missing : null,
+    found: at < 0 ? null : { bar: all[at], rank: at + 1 },
   };
 }
 
@@ -128,8 +170,12 @@ export function chartNotes(notes: readonly string[]): string[] {
   return notes.filter((n) => !isAgencyTableNote(n) && n !== LEGACY_BASIS && n !== FILTER_NOTE.q);
 }
 
-/** Every chart of AGENCY_CHARTS, in that order. */
-export function agencyChartsOf(ds: Dataset): AgencyChartsAnswer {
+/**
+ * Every chart of AGENCY_CHARTS, in that order - or only `only`, for a box counted on its own dates -
+ * with `find` marked in the charts of its kind, and the lists to find and filter by.
+ */
+export function agencyChartsOf(ds: Dataset, opt: { find?: ChartFind | null; only?: AgencyChartKey | null } = {}): AgencyChartsAnswer {
+  const find = opt.find ?? null;
   const people = new Map(ds.people.map((p) => [p.id, p.name]));
   const agencies = new Map(ds.agencies.map((a) => [a.id, a.name]));
   const names = { person: (id: string) => people.get(id) ?? 'Unknown', agency: (id: string) => agencies.get(id) ?? 'Agency' };
@@ -147,31 +193,32 @@ export function agencyChartsOf(ds: Dataset): AgencyChartsAnswer {
     communications: () => chartOf<ActivityFact>(ds, 'communications', {
       by: 'agency', figure: 'communications', figureKey: null, items: acts('comm'), keysOf: byAgency, agencyOf, missing: missingReport,
       extra: { calls: (f) => (f.call ? 1 : 0), texts: (f) => (f.text ? 1 : 0) },
-    }, names),
+    }, names, find),
     visits: () => chartOf<ActivityFact>(ds, 'visits', {
       by: 'agency', figure: 'visits', figureKey: null, items: acts('visit'), keysOf: byAgency, agencyOf, missing: missingReport,
-    }, names),
+    }, names, find),
     visited_us: () => chartOf<ActivityFact>(ds, 'visited_us', {
       by: 'agency', figure: 'visited_us', figureKey: null, items: acts('visitedUs'), keysOf: byAgency, agencyOf,
-    }, names),
+    }, names, find),
     customers: () => chartOf<CustomerFact>(ds, 'customers', {
       by: 'agency', figure: 'customers', figureKey: null, items: introduced, keysOf: byAgency, agencyOf,
-    }, names),
+    }, names, find),
     customers_by_project: () => chartOf<CustomerFact>(ds, 'customers_by_project', {
       by: 'project', figure: 'customers', figureKey: null, items: introduced, keysOf: (c) => c.projects, agencyOf,
-    }, names),
+    }, names, find),
     sales: () => chartOf<SaleFact>(ds, 'sales', {
       by: 'agency', figure: 'sales', figureKey: null, items: ds.sales, keysOf: byAgency, agencyOf, value: units, amount: saleValue, extra: saleExtra,
-    }, names),
+    }, names, find),
     sales_by_project: () => chartOf<SaleFact>(ds, 'sales_by_project', {
       by: 'project', figure: 'sales', figureKey: null, items: ds.sales, keysOf: (s) => [s.project], agencyOf, value: units, amount: saleValue, extra: saleExtra,
-    }, names),
+    }, names, find),
     holdings: () => chartOf<HoldFact>(ds, 'holdings', {
       by: 'agency', figure: 'holdings', figureKey: 'all', items: ds.holds, keysOf: byAgency, agencyOf, amount: holdValue, extra: holdExtra,
-    }, names),
+    }, names, find),
     holdings_by_project: () => chartOf<HoldFact>(ds, 'holdings_by_project', {
       by: 'project', figure: 'holdings', figureKey: 'all', items: ds.holds, keysOf: (h) => [h.project], agencyOf, amount: holdValue, extra: holdExtra,
-    }, names),
+    }, names, find),
   };
-  return { range: ds.range, sees: ds.sees, notes: chartNotes(ds.notes), charts: AGENCY_CHARTS.map((k) => plans[k]()) };
+  const keys = opt.only ? [opt.only] : AGENCY_CHARTS;
+  return { range: ds.range, sees: ds.sees, notes: chartNotes(ds.notes), charts: keys.map((k) => plans[k]()), choices: ds.choices };
 }

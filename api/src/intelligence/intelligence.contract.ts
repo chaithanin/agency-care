@@ -331,11 +331,22 @@ export interface AgencyChart {
   total: number;
   amount: number | null;
   reportsMissing: number | null;
+  /**
+   * The agency or project asked for with `find` (owner, 2026-12-26: "when we search it can find and
+   * bring us to where we was searching"), wherever it ranks - past the ten bars too - with its place
+   * among every bar; null when nothing was asked for this kind of bar, or it has nothing here.
+   */
+  found: { bar: AgencyChartBar; rank: number } | null;
 }
+
+/** `find`: one agency (`agency:<id>`) or project (`project:<name>`), marked in the charts of its kind. */
+export const CHART_FIND_KINDS = ['agency', 'project'] as const;
 
 export interface AgencyChartsAnswer {
   range: { from: string; to: string; today: string };
   sees: 'company' | 'team' | 'self';
   notes: string[];
   charts: AgencyChart[];
+  /** The agencies, projects, sellers and teams to find or filter by: the dashboard's lists. */
+  choices: OverviewAnswer['choices'];
 }

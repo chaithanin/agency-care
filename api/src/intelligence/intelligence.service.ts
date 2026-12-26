@@ -40,7 +40,7 @@ import {
 } from './intelligence.rows';
 import { OVERVIEW_AGENCY_ROWS, overviewOf, type AgencyInfo, type Dataset, type PersonInfo } from './intelligence.figures';
 import { recordsOf } from './intelligence.records';
-import { agencyChartsOf } from './intelligence.agency-charts';
+import { agencyChartsOf, chartFindOf, chartOnlyOf } from './intelligence.agency-charts';
 import { summaryWorkbook } from './intelligence.export';
 
 /** A guard on the reads summed in memory, not a working limit; the answer says when one was reached. */
@@ -139,10 +139,16 @@ export class IntelligenceService {
     return overviewOf(ds);
   }
 
-  /** The charts under Top performers on Agency Report & Score (intelligence.agency-charts.ts). */
-  async agencyCharts(user: RequestUser, raw: Partial<Record<keyof IntelFilters, unknown>>): Promise<AgencyChartsAnswer> {
-    const ds = await this.collect(user, raw, { recent: false, texts: false });
-    return agencyChartsOf(ds);
+  /**
+   * The charts under Top performers on Agency Report & Score (intelligence.agency-charts.ts), with the
+   * dashboard's filters; `find` marks one agency or project, `only` answers one chart (a box counted on
+   * its own dates). Both are read before anything is loaded, so a wrong one costs nothing.
+   */
+  async agencyCharts(user: RequestUser, raw: Partial<Record<keyof IntelFilters | 'find' | 'only', unknown>>): Promise<AgencyChartsAnswer> {
+    const { find, only, ...filters } = raw;
+    const opt = { find: chartFindOf(find), only: chartOnlyOf(only) };
+    const ds = await this.collect(user, filters, { recent: false, texts: false });
+    return agencyChartsOf(ds, opt);
   }
 
   async records(user: RequestUser, raw: Record<string, unknown>): Promise<RecordsAnswer> {
