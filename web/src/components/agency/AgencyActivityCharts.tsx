@@ -1,13 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Chip, LinearProgress, Paper, Stack, Typography, useMediaQuery, useTheme } from '@mui/material';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import {
+  Alert, Box, Button, Chip, IconButton, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Stack, Tooltip, Typography,
+  useMediaQuery, useTheme,
+} from '@mui/material';
 import AssignmentLateRoundedIcon from '@mui/icons-material/AssignmentLateRounded';
+import DragIndicatorRoundedIcon from '@mui/icons-material/DragIndicatorRounded';
+import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded';
+import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
+import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
+import VerticalAlignTopRoundedIcon from '@mui/icons-material/VerticalAlignTopRounded';
+import VerticalAlignBottomRoundedIcon from '@mui/icons-material/VerticalAlignBottomRounded';
+import RestartAltRoundedIcon from '@mui/icons-material/RestartAltRounded';
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip as ReTip, XAxis, YAxis } from 'recharts';
 import { errMsg } from '../../api/client';
 import {
-  getAgencyCharts, type AgencyChart, type AgencyChartBar, type AgencyChartsAnswer, type ChartParts, type IntelFilters,
+  getAgencyCharts, type AgencyChart, type AgencyChartBar, type AgencyChartKey, type AgencyChartsAnswer, type ChartParts, type IntelFilters,
 } from '../../api/intelligence';
 import { useDebounced } from '../../hooks/useDebounced';
+import { useDragOrder } from '../../hooks/useDragOrder';
 import { usePageState } from '../../hooks/usePageState';
+import { usePref } from '../../hooks/usePref';
+import { isMoved, moveTo, savedOrder } from '../../utils/boxOrder';
 import { formatMoney, formatMoneyShort } from '../../utils/format';
 import { CHART_INFO, chartRangeOf } from '../../utils/agencyCharts';
 import type { PeriodChoice } from '../../utils/agencyScores';
@@ -35,6 +48,14 @@ import type { Drill } from '../intelligence/intelModel';
  * of exactly what it counts (GET /intelligence/records), where each record shows whether its report
  * is written, and its row actions give the chat on the activity, a task or reminder for the seller, a
  * call, a visit or a note.
+ *
+ * Owner, 2026-12-26 (a screenshot of four of the boxes): "we can move the boxes of graph here up and
+ * down, we can drag them from their location to rearrange the graph according to what we want to
+ * see". Each box has a grip to drag it by (mouse, pen or finger) and a Move menu (up, down, top,
+ * bottom); the order is the reader's own, kept in this browser like a table's columns, and Reset
+ * order puts the boxes back. The same day the owner said activity was missing: a keyword left in the
+ * search box narrows every chart without it showing, so the page now says which keyword is counted,
+ * with a button to clear it.
  */
 export default function AgencyActivityCharts({ period, periodText }: { period: PeriodChoice; periodText: string }) {
   const range = useMemo(() => chartRangeOf(period, businessToday()), [period]);
@@ -49,7 +70,16 @@ export default function AgencyActivityCharts({ period, periodText }: { period: P
   const [drillPages, setDrillPages] = usePageState('scoreReport.chartsDrillPages', 1);
   const [narrowing, setNarrowing] = usePageState('scoreReport.chartsNarrowing', '');
 
-  const base: IntelFilters | null = range.from === null ? null : { from: range.from, to: range.to, q: q.trim() };
+  const keyword = q.trim();
+  const base: IntelFilters | null = range.from === null ? null : { from: range.from, to: range.to, q: keyword };
+
+  // the reader's order of the boxes, kept in this browser
+  const [saved, setSaved] = usePref<string[]>('scoreReport.chartsOrder', []);
+  const keys = useMemo(() => (data?.charts ?? []).map((c) => c.key), [data]);
+  const order = useMemo(() => savedOrder<AgencyChartKey>(keys, saved), [keys, saved]);
+  const drag = useDragOrder<AgencyChartKey>({ order, onDone: setSaved });
+  const byKey = useMemo(() => new Map((data?.charts ?? []).map((c) => [c.key, c])), [data]);
+  const moveBox = (key: AgencyChartKey, to: number) => setSaved(moveTo(order, key, to));
   const ask = JSON.stringify(base);
 
   useEffect(() => {
@@ -68,11 +98,11 @@ export default function AgencyActivityCharts({ period, periodText }: { period: P
   const open = (d: Drill, words: string) => { setDrillQ(''); setDrillPages(1); setNarrowing(words); setDrill(d); };
   const openBar = (c: AgencyChart, b: AgencyChartBar) => open(
     drillOf(c.figure, `${CHART_INFO[c.key].title}: ${b.label}`, c.figureKey, c.by === 'agency' ? { agencyId: b.key } : { project: b.key }),
-    `${c.by === 'agency' ? 'Agency' : 'Project'}: ${b.label} · ${periodText}${q.trim() ? ` · "${q.trim()}"` : ''}`,
+    `${c.by === 'agency' ? 'Agency' : 'Project'}: ${b.label} · ${periodText}${keyword ? ` · "${keyword}"` : ''}`,
   );
   const openMissing = (c: AgencyChart) => open(
     drillOf(c.figure, `${CHART_INFO[c.key].title}: report not written`, 'no_report'),
-    `${periodText}${q.trim() ? ` · "${q.trim()}"` : ''}`,
+    `${periodText}${keyword ? ` · "${keyword}"` : ''}`,
   );
 
   return (
@@ -86,15 +116,39 @@ export default function AgencyActivityCharts({ period, periodText }: { period: P
       ) : (
         <>
           {error && <LoadError what="the charts" error={error} onRetry={() => setAgain((n) => n + 1)} />}
+          {keyword && (
+            // a keyword narrows every chart: said where it cannot be missed, with the way back to everything
+            <Alert severity="info" variant="outlined" sx={{ mb: 1.25, borderRadius: 2 }}
+              action={<Button color="inherit" size="small" onClick={() => setSearch('')}>Clear</Button>}>
+              Only the records that mention &ldquo;{keyword}&rdquo; are counted in these charts. Clear the search to count everything in {periodText}.
+            </Alert>
+          )}
           {data && <NotesBox notes={data.notes} />}
           {loading && data && <LinearProgress sx={{ mb: 1 }} />}
           {!data && loading ? <CardSkeleton count={4} height={220} /> : data && (
-            <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
-              {data.charts.map((c) => <ChartCard key={c.key} chart={c} onBar={(b) => openBar(c, b)} onMissing={() => openMissing(c)} />)}
-            </Box>
+            <>
+              <Stack direction="row" alignItems="center" flexWrap="wrap" columnGap={1} sx={{ mb: 1 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ '& svg': { fontSize: 16, verticalAlign: 'text-bottom' } }}>
+                  Move a box up or down by dragging its <DragIndicatorRoundedIcon aria-hidden />, or with its <MoreVertRoundedIcon aria-hidden /> menu. The order is kept in this browser.
+                </Typography>
+                {isMoved(keys, order) && (
+                  <Button size="small" startIcon={<RestartAltRoundedIcon />} onClick={() => setSaved([])}>Reset order</Button>
+                )}
+              </Stack>
+              <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
+                {drag.order.map((k, i) => {
+                  const c = byKey.get(k);
+                  return c ? (
+                    <ChartCard key={c.key} chart={c} keyword={keyword} onBar={(b) => openBar(c, b)} onMissing={() => openMissing(c)}
+                      place={i} count={drag.order.length} dragging={drag.dragging === c.key}
+                      onGrab={(e) => drag.start(c.key, e)} onMove={(to) => moveBox(c.key, to)} />
+                  ) : null;
+                })}
+              </Box>
+            </>
           )}
           <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1.25 }}>
-            Counted like the Management Dashboard, so they can differ a little from the table below, which also counts records kept from the old system.
+            Counted like the Management Dashboard, so they can read lower than Top performers and the table below: those also count the records imported from the old system (Venio and Excel), and more kinds of worked plan as visits we made.
             A call or visit is credited to every seller on it, and a sale to its seller and its closer, so the sellers of a bar can add up to more than the bar.
             The ten largest bars of each chart are shown; the search narrows every chart.
           </Typography>
@@ -109,8 +163,23 @@ export default function AgencyActivityCharts({ period, periodText }: { period: P
   );
 }
 
-function ChartCard({ chart, onBar, onMissing }: { chart: AgencyChart; onBar: (b: AgencyChartBar) => void; onMissing: () => void }) {
+interface CardProps {
+  chart: AgencyChart;
+  keyword: string;
+  onBar: (b: AgencyChartBar) => void;
+  onMissing: () => void;
+  /** Where the box stands among `count`, and how to move it there. */
+  place: number;
+  count: number;
+  dragging: boolean;
+  onGrab: (e: PointerEvent<HTMLElement>) => void;
+  onMove: (to: number) => void;
+}
+
+function ChartCard({ chart, keyword, onBar, onMissing, place, count, dragging, onGrab, onMove }: CardProps) {
   const theme = useTheme();
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const grip = useRef<HTMLButtonElement>(null);
   // on a phone the names get less room, so the bars still have some
   const phone = useMediaQuery(theme.breakpoints.down('sm'));
   const info = CHART_INFO[chart.key];
@@ -119,10 +188,37 @@ function ChartCard({ chart, onBar, onMissing }: { chart: AgencyChart; onBar: (b:
   // `tag` is the label at the end of the bar: the count, and the money where the chart counts money
   const rows = chart.bars.filter((b) => b.value > 0).map((b) => ({ ...b, name: b.label, tag: fmt(b) }));
   const things = chart.by === 'agency' ? 'agencies' : 'projects';
+  const last = count - 1;
+  // the grip moves the box with the arrow keys too, for a keyboard
+  const onKey = (e: KeyboardEvent<HTMLElement>) => {
+    const to = { ArrowUp: place - 1, ArrowLeft: place - 1, ArrowDown: place + 1, ArrowRight: place + 1, Home: 0, End: last }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    if (to < 0 || to > last || to === place) return;
+    onMove(to);
+    // the box was moved on the page: the grip keeps the keyboard, so the next arrow moves it again
+    setTimeout(() => grip.current?.focus(), 0);
+  };
+  const go = (to: number) => { setMenu(null); onMove(to); };
   return (
-    <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, minWidth: 0 }}>
+    <Paper variant="outlined" data-drag-key={chart.key}
+      sx={{
+        p: 1.5, borderRadius: 2, minWidth: 0, transition: 'box-shadow .15s, outline-color .15s',
+        // the held box is solid, so what it passes over does not show through it
+        ...(dragging ? {
+          outline: `2px solid ${theme.palette.primary.main}`, boxShadow: theme.shadows[8], position: 'relative', zIndex: 2,
+          bgcolor: 'background.paper', backdropFilter: 'none',
+        } : {}),
+      }}>
       <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1} sx={{ mb: 0.75 }}>
-        <Box sx={{ minWidth: 0 }}>
+        <Tooltip title="Drag to move this box (or press the arrow keys)">
+          <IconButton ref={grip} size="small" aria-label={`Move ${info.title}: drag it, or press the arrow keys`}
+            onPointerDown={onGrab} onKeyDown={onKey}
+            sx={{ cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none', ml: -0.75, mt: -0.25, color: 'text.secondary' }}>
+            <DragIndicatorRoundedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography component="h3" sx={{ fontSize: 17, fontWeight: 800, lineHeight: 1.25 }}>{info.title}</Typography>
           <Typography variant="caption" color="text.secondary" component="p">{info.hint}</Typography>
         </Box>
@@ -130,12 +226,30 @@ function ChartCard({ chart, onBar, onMissing }: { chart: AgencyChart; onBar: (b:
           <Typography sx={{ fontSize: 20, fontWeight: 800, lineHeight: 1.1 }}>{num(chart.total)}</Typography>
           {money && chart.amount != null && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{formatMoney(chart.amount)}</Typography>}
         </Box>
+        <IconButton size="small" aria-label={`Move ${info.title}`} aria-haspopup="menu" onClick={(e) => setMenu(e.currentTarget)}
+          sx={{ mr: -0.75, mt: -0.25, color: 'text.secondary' }}>
+          <MoreVertRoundedIcon fontSize="small" />
+        </IconButton>
+        <Menu anchorEl={menu} open={!!menu} onClose={() => setMenu(null)}>
+          <MenuItem disabled={place === 0} onClick={() => go(place - 1)}>
+            <ListItemIcon><ArrowUpwardRoundedIcon fontSize="small" /></ListItemIcon><ListItemText>Move up</ListItemText>
+          </MenuItem>
+          <MenuItem disabled={place === last} onClick={() => go(place + 1)}>
+            <ListItemIcon><ArrowDownwardRoundedIcon fontSize="small" /></ListItemIcon><ListItemText>Move down</ListItemText>
+          </MenuItem>
+          <MenuItem disabled={place === 0} onClick={() => go(0)}>
+            <ListItemIcon><VerticalAlignTopRoundedIcon fontSize="small" /></ListItemIcon><ListItemText>Move to the top</ListItemText>
+          </MenuItem>
+          <MenuItem disabled={place === last} onClick={() => go(last)}>
+            <ListItemIcon><VerticalAlignBottomRoundedIcon fontSize="small" /></ListItemIcon><ListItemText>Move to the bottom</ListItemText>
+          </MenuItem>
+        </Menu>
       </Stack>
       {!!chart.reportsMissing && (
         <Chip size="small" color="warning" variant="outlined" icon={<AssignmentLateRoundedIcon />} clickable onClick={onMissing} sx={{ mb: 1, fontWeight: 600 }}
           label={`${num(chart.reportsMissing)} report${chart.reportsMissing === 1 ? '' : 's'} not written yet`} />
       )}
-      {!rows.length ? <Empty>Nothing in this period{chart.by === 'project' ? ' with a project' : ''}.</Empty> : (
+      {!rows.length ? <Empty>Nothing in this period{chart.by === 'project' ? ' with a project' : ''}{keyword ? ` that mentions “${keyword}”` : ''}.</Empty> : (
         <>
           <Box sx={{ height: Math.max(140, rows.length * 30 + 30) }}>
             <ResponsiveContainer width="100%" height="100%">

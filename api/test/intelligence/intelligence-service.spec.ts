@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { IntelligenceService } from '../../src/intelligence/intelligence.service';
+import { chartNotes } from '../../src/intelligence/intelligence.agency-charts';
+import { FILTER_NOTE, LEGACY_BASIS, agencyTableNote, isAgencyTableNote } from '../../src/intelligence/intelligence.rules';
 import { WorkLedgerService } from '../../src/work-ledger/work-ledger.service';
 import { BLANK, type WorkItem } from '../../src/work-ledger/work-ledger.rules';
 import { MERGED_STAGE } from '../../src/common/report-status-stage';
@@ -307,6 +309,18 @@ describe('Management Dashboard export', () => {
   });
 });
 
+describe('the notes the charts leave out', () => {
+  it('the dashboard\'s agency table note, whatever its numbers, and nothing else of it', () => {
+    const table = agencyTableNote(200, 307);
+    expect(table).toBe('The agency table here shows the first 200 by rank; open it to see all 307.');
+    expect(isAgencyTableNote(table)).toBe(true);
+    const kept = ['Mango is not connected: the Mango sales figure is 0.', 'Holdings and reservations are what is on the deal board now: the dates do not hide them.'];
+    expect(chartNotes([kept[0], table, LEGACY_BASIS, FILTER_NOTE.q, kept[1]])).toEqual(kept);
+    // NEGATIVE - another filter's note is kept: it narrows the charts too
+    expect(chartNotes([FILTER_NOTE.agencyId])).toEqual([FILTER_NOTE.agencyId]);
+  });
+});
+
 describe('Agency Report & Score: the charts under Top performers (owner, 2026-12-25)', () => {
   const chart = (a: Awaited<ReturnType<IntelligenceService['agencyCharts']>>, key: string) => a.charts.find((c) => c.key === key)!;
   const bar = (a: Awaited<ReturnType<IntelligenceService['agencyCharts']>>, key: string, barKey: string) => chart(a, key).bars.find((b) => b.key === barKey)!;
@@ -370,6 +384,24 @@ describe('Agency Report & Score: the charts under Top performers (owner, 2026-12
         expect([c.key, b.key, counted]).toEqual([c.key, b.key, b.value]);
       }
     }
+  });
+
+  it('keeps only the notes that fit Agency Report & Score (owner, 2026-12-26): not the dashboard\'s own', async () => {
+    const { svc } = setup();
+    const overview = await svc.overview(manager, { ...PERIOD, q: 'siam' });
+    expect(overview.notes).toContain(LEGACY_BASIS);
+    expect(overview.notes).toContain(FILTER_NOTE.q);
+    const a = await svc.agencyCharts(manager, { ...PERIOD, q: 'siam' });
+    // the legacy note names this very page, and the page says the keyword itself
+    expect(a.notes).not.toContain(LEGACY_BASIS);
+    expect(a.notes).not.toContain(FILTER_NOTE.q);
+    // every other note of the dashboard is still said
+    expect(a.notes).toEqual(chartNotes(overview.notes));
+    expect(a.notes.length).toBe(overview.notes.length - 2);
+    // the keyword still narrows every chart: only Siam Homes' records mention "siam"
+    const agencies = a.charts.filter((c) => c.by === 'agency').flatMap((c) => c.bars.map((b) => b.label));
+    expect(agencies.length).toBeGreaterThan(0);
+    expect(new Set(agencies)).toEqual(new Set(['Siam Homes']));
   });
 
   it('a salesperson sees only their own work in the charts', async () => {

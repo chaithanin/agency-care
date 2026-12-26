@@ -16,6 +16,7 @@ import {
   type AgencyChart, type AgencyChartBar, type AgencyChartKey, type AgencyChartsAnswer, type ChartParts, type Figure,
 } from './intelligence.contract';
 import { creditedTo, type Dataset } from './intelligence.figures';
+import { FILTER_NOTE, LEGACY_BASIS, isAgencyTableNote } from './intelligence.rules';
 import type { ActivityFact, CustomerFact, HoldFact, SaleFact } from './intelligence.rows';
 
 /** How one chart reads its facts. */
@@ -115,6 +116,18 @@ function chartOf<T extends { people: readonly string[] }>(
 
 const missingReport = (f: ActivityFact) => f.reportState === 'missing';
 
+/**
+ * The dataset's notes that fit the charts on Agency Report & Score. The dashboard writes three for
+ * its own page that read wrongly there (owner, 2026-12-26, a screenshot of the notes):
+ *   - its agency table of the first 200 - the charts have no such table;
+ *   - the legacy note, "Agency Report & Score counts them ... higher there" - said on that page; the
+ *     charts' own caption says the old-system records are left out;
+ *   - the keyword note - the page says which keyword narrows the charts, with a way to clear it.
+ */
+export function chartNotes(notes: readonly string[]): string[] {
+  return notes.filter((n) => !isAgencyTableNote(n) && n !== LEGACY_BASIS && n !== FILTER_NOTE.q);
+}
+
 /** Every chart of AGENCY_CHARTS, in that order. */
 export function agencyChartsOf(ds: Dataset): AgencyChartsAnswer {
   const people = new Map(ds.people.map((p) => [p.id, p.name]));
@@ -160,5 +173,5 @@ export function agencyChartsOf(ds: Dataset): AgencyChartsAnswer {
       by: 'project', figure: 'holdings', figureKey: 'all', items: ds.holds, keysOf: (h) => [h.project], agencyOf, amount: holdValue, extra: holdExtra,
     }, names),
   };
-  return { range: ds.range, sees: ds.sees, notes: ds.notes, charts: AGENCY_CHARTS.map((k) => plans[k]()) };
+  return { range: ds.range, sees: ds.sees, notes: chartNotes(ds.notes), charts: AGENCY_CHARTS.map((k) => plans[k]()) };
 }

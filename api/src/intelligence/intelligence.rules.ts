@@ -579,6 +579,14 @@ export const LEGACY_BASIS =
   + 'customer list and the deal board leave them out. Agency Report & Score counts them, so a period with imported deals can read '
   + 'higher there.';
 
+/**
+ * The dashboard's note on its agency table. Only the Management Dashboard has that table, so the
+ * charts on Agency Report & Score leave the note out (owner, 2026-12-26: the notes there did not fit
+ * the page).
+ */
+export const agencyTableNote = (shown: number, all: number) => `The agency table here shows the first ${shown} by rank; open it to see all ${all}.`;
+export const isAgencyTableNote = (note: string) => note.startsWith('The agency table here shows the first ');
+
 export const SALES_BASIS =
   'Sales are won deals on the deal board (a stage marked won), deleted deals left out, dated by the day they were sold: the day '
   + '"Create Sold Deal" was done, else the contract date, else the booking date, else the day the deal was marked won. A deal '
