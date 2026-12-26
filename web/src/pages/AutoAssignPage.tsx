@@ -36,6 +36,7 @@ import { useT } from '../i18n';
 import StaffName from '../components/StaffName';
 import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
+import { usePageState } from '../hooks/usePageState';
 
 interface AssignmentHistory {
   id: string;
@@ -70,7 +71,8 @@ const MAX_PER_SALES_KEY = 'autoAssign.maxPerSales';
 export default function AutoAssignPage() {
   const { t } = useT();
   const photos = useStaffPhotos();
-  const [activeTab, setActiveTab] = useState(0);
+  // The tab is kept with the entry: Back from a page opened on it comes back to it (usePageState)
+  const [activeTab, setActiveTab] = usePageState('autoAssign.tab', 0);
   const [proposal, setProposal] = useState<ProposalRow[] | null>(null);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
   const [loading, setLoading] = useState(false);

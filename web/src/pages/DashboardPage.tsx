@@ -13,7 +13,6 @@ import { api, errMsg } from '../api/client';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
-import { toast } from '../components/toast';
 import DashboardAppointments from '../components/DashboardAppointments';
 import DrillDown from '../components/DrillDown';
 import ActivityPlanTable, { type ActivityPlanRow } from '../components/ActivityPlanTable';
@@ -93,9 +92,37 @@ interface SellerAgencyRow {
   assignmentId: string; assignedAt: string; agencyId: string | null; code: string; name: string;
   level: string | null; zone: string | null; province: string | null; status: string | null; lastVisitAt: string | null;
 }
+/** What a Seller Performance drill shows - kept with the history, so only the seller's id and name. */
+type SellerOpen =
+  | { kind: 'plans'; seller: { id: string; name: string }; bucket: SplitBucket; label: string; figure: string }
+  | { kind: 'agencies'; seller: { id: string; name: string }; label: string; figure: string };
 type SellerDrill =
-  | { kind: 'plans'; seller: OvSeller; bucket: SplitBucket; label: string; figure: string; rows: ActivityPlanRow[] | null; error: string }
-  | { kind: 'agencies'; seller: OvSeller; label: string; figure: string; rows: SellerAgencyRow[] | null; error: string };
+  | (Extract<SellerOpen, { kind: 'plans' }> & { rows: ActivityPlanRow[] | null; error: string })
+  | (Extract<SellerOpen, { kind: 'agencies' }> & { rows: SellerAgencyRow[] | null; error: string });
+
+type HoldData = { rows: HoldingRow[]; loading: boolean; error?: string };
+const HOLD_LOADING: HoldData = { rows: [], loading: true };
+
+/**
+ * What a box opened on the page shows, read when it is shown - when it opens, and again when Back or
+ * Forward brings it back - and again on Retry. `null` = nothing open. The box itself keeps only what
+ * names the list (usePageState, `step: true`), never the rows.
+ */
+function useOpened<T>(url: string | null): { data: T | null; error: string; retry: () => void } {
+  const [got, setGot] = useState<{ url: string; data: T | null; error: string } | null>(null);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (!url) return;
+    let alive = true;
+    setGot({ url, data: null, error: '' });
+    api.get<T>(url)
+      .then((r) => { if (alive) setGot({ url, data: r.data, error: '' }); })
+      .catch((e) => { if (alive) setGot({ url, data: null, error: errMsg(e) }); }); // not an empty list: "None" would be a wrong answer
+    return () => { alive = false; };
+  }, [url, tries]);
+  const mine = got && got.url === url ? got : null;
+  return { data: mine?.data ?? null, error: mine?.error ?? '', retry: () => setTries((n) => n + 1) };
+}
 
 /**
  * A figure in the Seller Performance table that opens what it counts, through the app's one
@@ -205,23 +232,27 @@ export default function DashboardPage() {
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
-  // drill state
-  const [compDrill, setCompDrill] = useState<{ title: string; rows: ComplianceRow[]; showMet: boolean } | null>(null);
-  const [planDrill, setPlanDrill] = useState<{ bucket: string; title: string; rows: ActivityPlanRow[] | null; error: string } | null>(null);
-  const [planDrillMadeOnly, setPlanDrillMadeOnly] = useState(false);
+  // drill state. Each list or report opened on the page is a step of the history (`step: true`):
+  // Back from an agency, activity or deal opened in it comes back to it as it was, and Back with it
+  // open closes it (owner, 2026-12-26: "if we click click and than want to go back send us to the
+  // back page we been"). Only what names the list is kept; its rows are read again (useOpened).
+  const [compOpen, setCompOpen] = usePageState<{ kind: string; title: string } | null>('dashboard.compDrill', null, { step: true });
+  const [planOpen, setPlanOpen] = usePageState<{ bucket: string; title: string } | null>('dashboard.planDrill', null, { step: true });
+  const [planDrillMadeOnly, setPlanDrillMadeOnly] = usePageState('dashboard.planDrillMadeOnly', false);
   /** The agencies behind the two agency figures of Plan vs Actual. */
-  const [agencyDrill, setAgencyDrill] = useState<{ kind: 'assigned' | 'active'; title: string; rows: AgencyListRow[] | null; error: string } | null>(null);
-  const [report, setReport] = useState<PlanReport | null>(null);
-  const [nlOpen, setNlOpen] = useState(false);
+  const [agencyOpen, setAgencyOpen] = usePageState<{ kind: 'assigned' | 'active'; title: string } | null>('dashboard.agencyDrill', null, { step: true });
+  const [reportId, setReportId] = usePageState<string | null>('dashboard.report', null, { step: true });
+  const [nlOpen, setNlOpen] = usePageState('dashboard.newCustomers', false, { step: true });
   // Holding drill (list + inline detail)
-  const [holdDrill, setHoldDrill] = useState<{ rows: HoldingRow[]; loading: boolean; error?: string } | null>(null);
-  const [holdInfo, setHoldInfo] = useState<HoldingRow | null>(null);
+  const [holdOpen, setHoldOpen] = usePageState('dashboard.holdDrill', false, { step: true });
+  const [holdData, setHoldData] = useState<HoldData | null>(null);
+  const [holdInfoId, setHoldInfoId] = usePageState<string | null>('dashboard.holdInfo', null, { step: true });
   const [holdFollow, setHoldFollow] = useState<HoldDealInfo | null>(null);
   // Activity breakdown drill
-  const [actDrill, setActDrill] = useState(false);
+  const [actDrill, setActDrill] = usePageState('dashboard.actDrill', false, { step: true });
   // Seller Performance drill (2026-12-03) - the plans behind a cell, or the agencies behind a row
-  const [sellerDrill, setSellerDrill] = useState<SellerDrill | null>(null);
-  const [sellerDrillDoneOnly, setSellerDrillDoneOnly] = useState(false);
+  const [sellerOpen, setSellerOpen] = usePageState<SellerOpen | null>('dashboard.sellerDrill', null, { step: true });
+  const [sellerDrillDoneOnly, setSellerDrillDoneOnly] = usePageState('dashboard.sellerDrillDoneOnly', false);
 
   const q = () => { const p = new URLSearchParams(); p.set('from', from); p.set('to', to); if (team) p.set('team', team); if (seller) p.set('seller', seller); return p.toString(); };
   const scopeQ = () => { const p = new URLSearchParams(); if (team) p.set('team', team); if (seller) p.set('seller', seller); return p.toString(); };
@@ -250,60 +281,57 @@ export default function DashboardPage() {
   const matchWords = (hay: string) => words.every((w) => hay.toLowerCase().includes(w));
   const sellersFiltered = useMemo(() => (ov?.sellers ?? []).filter((s) => !words.length || matchWords(`${s.name} ${s.code} ${s.position}`)), [ov, search]); // eslint-disable-line
 
-  const openPlanDrill = async (bucket: string, title: string, madeOnly = false) => {
+  const openPlanDrill = (bucket: string, title: string, madeOnly = false) => {
     setPlanDrillMadeOnly(madeOnly);
-    setPlanDrill({ bucket, title, rows: null, error: '' });
-    const answer = (rows: ActivityPlanRow[] | null, error = '') => setPlanDrill((d) => (d && d.bucket === bucket ? { ...d, rows, error } : d));
-    try { answer((await api.get<ActivityPlanRow[]>(`/dashboard/plan-list?bucket=${bucket}&${scopeQ()}`)).data ?? []); }
-    catch (e) { answer(null, errMsg(e)); } // not an empty list: "No plans" would be a wrong answer
+    setPlanOpen({ bucket, title });
   };
-  const openAgencyDrill = async (kind: 'assigned' | 'active', title: string) => {
-    setAgencyDrill({ kind, title, rows: null, error: '' });
-    const answer = (rows: AgencyListRow[] | null, error = '') => setAgencyDrill((d) => (d && d.kind === kind ? { ...d, rows, error } : d));
-    try { answer((await api.get<AgencyListRow[]>(`/dashboard/agencies?kind=${kind}&${scopeQ()}`)).data ?? []); }
-    catch (e) { answer(null, errMsg(e)); }
-  };
+  const planGot = useOpened<ActivityPlanRow[]>(planOpen ? `/dashboard/plan-list?bucket=${planOpen.bucket}&${scopeQ()}` : null);
+  const planDrill = planOpen && { ...planOpen, rows: planGot.data, error: planGot.error };
+  const openAgencyDrill = (kind: 'assigned' | 'active', title: string) => setAgencyOpen({ kind, title });
+  const agencyGot = useOpened<AgencyListRow[]>(agencyOpen ? `/dashboard/agencies?kind=${agencyOpen.kind}&${scopeQ()}` : null);
+  const agencyDrill = agencyOpen && { ...agencyOpen, rows: agencyGot.data, error: agencyGot.error };
   /** The range the table is showing, in words, for the drill-down's title. */
   const rangeWords = from === to ? (from === todayStr() ? 'today' : fmtDate(from)) : `${fmtShort(from)} – ${fmtDate(to)}`;
-  const openSellerPlans = async (s: OvSeller, bucket: SplitBucket, label: string) => {
-    const figure = pair(s.split?.[bucket]);
+  const openSellerPlans = (s: OvSeller, bucket: SplitBucket, label: string) => {
     setSellerDrillDoneOnly(false);
-    setSellerDrill({ kind: 'plans', seller: s, bucket, label, figure, rows: null, error: '' });
-    try {
-      const p = new URLSearchParams({ employeeId: s.id, bucket, from, to });
-      const r = await api.get<ActivityPlanRow[]>(`/dashboard/seller-plans?${p.toString()}`);
-      setSellerDrill((d) => (d && d.kind === 'plans' && d.seller.id === s.id && d.bucket === bucket ? { ...d, rows: r.data ?? [] } : d));
-    } catch (e) {
-      setSellerDrill((d) => (d && d.kind === 'plans' && d.seller.id === s.id && d.bucket === bucket ? { ...d, rows: [], error: errMsg(e) } : d));
-    }
+    setSellerOpen({ kind: 'plans', seller: { id: s.id, name: s.name }, bucket, label, figure: pair(s.split?.[bucket]) });
   };
-  const openSellerAgencies = async (s: OvSeller) => {
-    setSellerDrill({ kind: 'agencies', seller: s, label: 'Agencies assigned', figure: String(s.agencies), rows: null, error: '' });
-    try {
-      const r = await api.get<SellerAgencyRow[]>(`/dashboard/seller-agencies?${new URLSearchParams({ employeeId: s.id }).toString()}`);
-      setSellerDrill((d) => (d && d.kind === 'agencies' && d.seller.id === s.id ? { ...d, rows: r.data ?? [] } : d));
-    } catch (e) {
-      setSellerDrill((d) => (d && d.kind === 'agencies' && d.seller.id === s.id ? { ...d, rows: [], error: errMsg(e) } : d));
-    }
-  };
-  const openReport = async (planId: string) => {
-    try { const r = await api.get<PlanReport>(`/dashboard/plan/${planId}/report`); setReport(r.data); } catch (e) { toast.error(errMsg(e)); }
-  };
+  const openSellerAgencies = (s: OvSeller) =>
+    setSellerOpen({ kind: 'agencies', seller: { id: s.id, name: s.name }, label: 'Agencies assigned', figure: String(s.agencies) });
+  const sellerPlansGot = useOpened<ActivityPlanRow[]>(sellerOpen?.kind === 'plans'
+    ? `/dashboard/seller-plans?${new URLSearchParams({ employeeId: sellerOpen.seller.id, bucket: sellerOpen.bucket, from, to }).toString()}` : null);
+  const sellerAgenciesGot = useOpened<SellerAgencyRow[]>(sellerOpen?.kind === 'agencies'
+    ? `/dashboard/seller-agencies?${new URLSearchParams({ employeeId: sellerOpen.seller.id }).toString()}` : null);
+  const sellerDrill: SellerDrill | null = !sellerOpen ? null : sellerOpen.kind === 'plans'
+    ? { ...sellerOpen, rows: sellerPlansGot.data, error: sellerPlansGot.error }
+    : { ...sellerOpen, rows: sellerAgenciesGot.data, error: sellerAgenciesGot.error };
+  const openReport = (planId: string) => setReportId(planId);
+  const reportGot = useOpened<PlanReport>(reportId ? `/dashboard/plan/${reportId}/report` : null);
+  const report = reportId ? reportGot.data : null;
+  // The holding list is read when it opens (or comes back), and again after a follow-up is saved.
   const loadHolding = async () => {
-    setHoldDrill((d) => ({ rows: d?.rows ?? [], loading: true }));
-    try { const r = await api.get<HoldingRow[]>(`/dashboard/holding?${scopeQ()}`); setHoldDrill({ rows: r.data ?? [], loading: false }); }
-    catch (e) { setHoldDrill((d) => ({ rows: d?.rows ?? [], loading: false, error: errMsg(e) })); }
+    setHoldData((d) => ({ rows: d?.rows ?? [], loading: true }));
+    try { const r = await api.get<HoldingRow[]>(`/dashboard/holding?${scopeQ()}`); setHoldData({ rows: r.data ?? [], loading: false }); }
+    catch (e) { setHoldData((d) => ({ rows: d?.rows ?? [], loading: false, error: errMsg(e) })); }
   };
-  const openHolding = () => { setHoldDrill(null); holdFilter.setQuery(''); void loadHolding(); };
+  useEffect(() => { if (holdOpen) void loadHolding(); }, [holdOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const holdDrill = holdOpen ? (holdData ?? HOLD_LOADING) : null;
+  const holdInfo = holdInfoId ? holdData?.rows.find((r) => r.id === holdInfoId) ?? null : null;
+  const openHolding = () => { setHoldData(null); holdFilter.setQuery(''); setHoldOpen(true); };
   // The hold's own dialog: its finish date, why it is still on hold, the follow-ups. Same one as Holding / Reservation.
   const openFollowUp = (r: HoldingRow) => setHoldFollow({ id: r.id, bookingNo: r.bookingNo, customer: r.customer, project: r.project || '—', room: r.unit || '—', agency: r.agency || '—' });
 
   /** The tile says what the list that was just read holds (a call can arrive while the page is open). */
   const onActivityCounted = useCallback((activity: ActivityNumbers) => setOv((o) => (o ? { ...o, activity } : o)), []);
 
-  const holdFilter = useTextFilter<HoldingRow>(holdingText);
+  const holdFilter = useTextFilter<HoldingRow>(holdingText, '', 'dashboard.holdQ');
   const holdShown = holdFilter.filter(holdDrill?.rows ?? []);
-  const compFilter = useTextFilter<ComplianceRow>(complianceText);
+  const compFilter = useTextFilter<ComplianceRow>(complianceText, '', 'dashboard.compQ');
+  const compDrill = compOpen && {
+    title: compOpen.title,
+    showMet: compOpen.kind === 'total',
+    rows: !dpc ? [] : compOpen.kind === 'meeting' ? dpc.rows.filter((r) => r.met) : compOpen.kind === 'below' ? dpc.rows.filter((r) => !r.met) : dpc.rows,
+  };
   const compShown = compFilter.filter(compDrill?.rows ?? []);
 
   const holdCount = useMemo(() => {
@@ -445,9 +473,8 @@ export default function DashboardPage() {
                   <Grid item xs={4} key={label}>
                     <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, cursor: 'pointer', '&:hover': { boxShadow: 3 } }}
                       onClick={() => {
-                        const rows = kind === 'meeting' ? dpc.rows.filter((r) => r.met) : kind === 'below' ? dpc.rows.filter((r) => !r.met) : dpc.rows;
                         compFilter.setQuery('');
-                        setCompDrill({ title: label, rows, showMet: kind === 'total' });
+                        setCompOpen({ kind, title: label });
                       }}>
                       <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
                         <Typography variant="h5" fontWeight={800} sx={{ color }}>
@@ -623,7 +650,7 @@ export default function DashboardPage() {
       )}
 
       {/* ── Compliance drill dialog ── */}
-      <ListDialog open={!!compDrill} onClose={() => setCompDrill(null)} maxWidth="sm" title={compDrill?.title} count={compDrill?.rows.length} what="this list">
+      <ListDialog open={!!compDrill} onClose={() => setCompOpen(null)} maxWidth="sm" title={compDrill?.title} count={compDrill?.rows.length} what="this list">
         <Stack direction="row" gap={1} mb={1.5} alignItems="center" flexWrap="wrap">
           <SearchField value={compFilter.query} onChange={compFilter.setQuery} width="min(300px, 100%)" placeholder="Search name or position" />
           {compFilter.active && <Typography variant="body2" color="text.secondary" role="status">{compShown.length} of {compDrill?.rows.length ?? 0}</Typography>}
@@ -645,11 +672,11 @@ export default function DashboardPage() {
       </ListDialog>
 
       {/* ── Plan vs Actual drill dialog ── */}
-      <ListDialog open={!!planDrill} onClose={() => setPlanDrill(null)} title={planDrill?.title} what="these plans"
+      <ListDialog open={!!planDrill} onClose={() => setPlanOpen(null)} title={planDrill?.title} what="these plans"
         count={planDrill?.rows && (planDrillMadeOnly ? `${planDrill.rows.filter((r) => r.worked).length} of ${planDrill.rows.length} made` : planDrill.rows.length)}
         note="This week, Sunday to today · click a row to read the whole report, or the agency to open it"
         loading={!!planDrill && !planDrill.rows && !planDrill.error} error={planDrill?.error}
-        onRetry={() => planDrill && openPlanDrill(planDrill.bucket, planDrill.title, planDrillMadeOnly)}>
+        onRetry={planGot.retry}>
         {planDrill?.rows && (
           <ActivityPlanTable rows={planDrillMadeOnly ? planDrill.rows.filter((r) => r.worked) : planDrill.rows} showSeller onOpen={(r) => openReport(r.id)}
             empty={planDrillMadeOnly ? 'None of these was made yet' : 'No plans'}
@@ -660,24 +687,22 @@ export default function DashboardPage() {
       </ListDialog>
 
       {/* ── The agencies behind Total Assigned / Total Active ── */}
-      <ListDialog open={!!agencyDrill} onClose={() => setAgencyDrill(null)} title={agencyDrill?.title} count={agencyDrill?.rows?.length} what="these agencies"
+      <ListDialog open={!!agencyDrill} onClose={() => setAgencyOpen(null)} title={agencyDrill?.title} count={agencyDrill?.rows?.length} what="these agencies"
         note={agencyDrill?.kind === 'active' ? 'Every active agency of the company, with or without a seller' : 'Agencies a seller looks after now'}
         loading={!!agencyDrill && !agencyDrill.rows && !agencyDrill.error} error={agencyDrill?.error}
-        onRetry={() => agencyDrill && openAgencyDrill(agencyDrill.kind, agencyDrill.title)}>
+        onRetry={agencyGot.retry}>
         {agencyDrill?.rows && <AgencyTable rows={agencyDrill.rows} empty="No agencies" />}
       </ListDialog>
 
       {/* ── Seller Performance drill (2026-12-03) ──
           Rendered BEFORE the report modal: a report opened from a row here must sit on top of it. */}
-      <ListDialog open={!!sellerDrill} onClose={() => setSellerDrill(null)} what="this list"
+      <ListDialog open={!!sellerDrill} onClose={() => setSellerOpen(null)} what="this list"
         title={`${sellerDrill?.seller.name ?? ''} · ${sellerDrill?.label ?? ''}`} count={sellerDrill?.figure}
         note={sellerDrill?.kind === 'plans'
           ? `Done / planned, done = made · ${rangeWords} · cancelled, rescheduled and postponed plans are not counted`
           : 'Agencies this salesperson looks after now (active assignments)'}
-        loading={!!sellerDrill && sellerDrill.rows === null} error={sellerDrill?.error}
-        onRetry={() => sellerDrill && (sellerDrill.kind === 'plans'
-          ? openSellerPlans(sellerDrill.seller, sellerDrill.bucket, sellerDrill.label)
-          : openSellerAgencies(sellerDrill.seller))}>
+        loading={!!sellerDrill && sellerDrill.rows === null && !sellerDrill.error} error={sellerDrill?.error}
+        onRetry={sellerDrill?.kind === 'plans' ? sellerPlansGot.retry : sellerAgenciesGot.retry}>
         {sellerDrill?.kind === 'plans' && sellerDrill.rows && (
           <ActivityPlanTable rows={sellerDrillDoneOnly ? sellerDrill.rows.filter((r) => r.done) : sellerDrill.rows} onOpen={(r) => openReport(r.id)}
             empty={sellerDrillDoneOnly ? 'None of these was made yet' : 'No plans'}
@@ -695,7 +720,8 @@ export default function DashboardPage() {
       )}
 
       {/* ── Report summary modal: after the lists, because a report opened from one sits on top of it ── */}
-      <ListDialog open={!!report} onClose={() => setReport(null)} maxWidth="sm" title={report?.type ?? 'Activity report'} what="this report"
+      <ListDialog open={!!reportId} onClose={() => setReportId(null)} maxWidth="sm" title={report?.type ?? 'Activity report'} what="this report"
+        loading={!!reportId && !report && !reportGot.error} error={reportGot.error} onRetry={reportGot.retry}
         note={report ? [fmtDate(report.planDate), report.planTime, report.employee?.name].filter(Boolean).join(' · ') : ''}>
         {report && (
           <Stack spacing={1.5}>
@@ -721,7 +747,7 @@ export default function DashboardPage() {
       <NewCustomersDialog open={nlOpen} query={q()} range={from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`} onClose={() => setNlOpen(false)} />
 
       {/* ── Holding drill: list ── */}
-      <ListDialog open={!!holdDrill} onClose={() => setHoldDrill(null)} title={<>Holding Deals <LivePill /></>} what="the holding deals"
+      <ListDialog open={!!holdDrill} onClose={() => setHoldOpen(false)} title={<>Holding Deals <LivePill /></>} what="the holding deals"
         count={holdDrill && !holdDrill.loading && !holdDrill.error ? holdDrill.rows.length : undefined}
         note="Holding date = the day the deal went on hold. Holding finish = the deal's expiry date. Click a deal to see its details."
         loading={holdDrill?.loading} error={holdDrill?.error} onRetry={() => void loadHolding()}>
@@ -744,7 +770,7 @@ export default function DashboardPage() {
           </TableHead>
           <TableBody>
             {holdShown.map((r) => (
-              <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setHoldInfo(r)}>
+              <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setHoldInfoId(r.id)}>
                 <TableCell sx={{ fontWeight: 600 }}>{r.customer}</TableCell>
                 <TableCell>{r.agencyId && r.agency ? <Link component={RouterLink} to={`/agencies/${r.agencyId}`} underline="hover" onClick={(e) => e.stopPropagation()}>{r.agency}</Link> : (r.agency || '—')}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
@@ -774,8 +800,8 @@ export default function DashboardPage() {
       </ListDialog>
 
       {/* ── Holding inline info modal ── */}
-      <Dialog open={!!holdInfo} onClose={() => setHoldInfo(null)} maxWidth="xs" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deal</Typography><Tooltip title="Close"><IconButton onClick={() => setHoldInfo(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
+      <Dialog open={!!holdInfoId} onClose={() => setHoldInfoId(null)} maxWidth="xs" fullWidth>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deal</Typography><Tooltip title="Close"><IconButton onClick={() => setHoldInfoId(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
         <DialogContent dividers>
           {holdInfo && (
             <Stack spacing={1.25}>
@@ -795,7 +821,7 @@ export default function DashboardPage() {
                 <Box key={lab}><Typography variant="caption" color="text.secondary" fontWeight={700} display="block">{lab}</Typography><Typography variant="body2">{v}</Typography></Box>
               ))}
               <Stack direction="row" gap={1} flexWrap="wrap" mt={0.5}>
-                <Button variant="contained" size="small" onClick={() => { const r = holdInfo; setHoldInfo(null); openFollowUp(r); }}>{holdInfo.holdTo ? 'Follow up' : 'Set finish date'}</Button>
+                <Button variant="contained" size="small" onClick={() => { const r = holdInfo; setHoldInfoId(null); openFollowUp(r); }}>{holdInfo.holdTo ? 'Follow up' : 'Set finish date'}</Button>
                 <Button component={RouterLink} to={`/deals?q=${encodeURIComponent(holdInfo.bookingNo)}`} variant="outlined" size="small">→ Open the deal</Button>
               </Stack>
             </Stack>

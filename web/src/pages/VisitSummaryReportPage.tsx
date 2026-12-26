@@ -58,11 +58,13 @@ export default function VisitSummaryReportPage() {
   const [kpi, setKpi] = useState<Kpi | null>(null);
   const navigate = useNavigate();
   // The rows behind "Pending Reports" — same function the figure is counted from.
-  const [pendingOpen, setPendingOpen] = useState(false);
-  const [noPlanOpen, setNoPlanOpen] = useState(false);
-  const [noReportOpen, setNoReportOpen] = useState(false);
-  const [todayPlanOpen, setTodayPlanOpen] = useState(false);
-  const [completedOpen, setCompletedOpen] = useState(false);
+  // Each list is a step of the history: a row opens its activity with the list left open on its step,
+  // so Back from the activity comes back to the list, and Back with it open closes it.
+  const [pendingOpen, setPendingOpen] = usePageState('visitSummary.pending', false, { step: true });
+  const [noPlanOpen, setNoPlanOpen] = usePageState('visitSummary.noPlan', false, { step: true });
+  const [noReportOpen, setNoReportOpen] = usePageState('visitSummary.noReport', false, { step: true });
+  const [todayPlanOpen, setTodayPlanOpen] = usePageState('visitSummary.todayPlan', false, { step: true });
+  const [completedOpen, setCompletedOpen] = usePageState('visitSummary.completed', false, { step: true });
   const [emps, setEmps] = useState<EmpOpt[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -214,7 +216,7 @@ export default function VisitSummaryReportPage() {
         cols={4}
         row={(r) => (
           <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
-            onClick={() => { setPendingOpen(false); navigate(`/visits/${r.planId}`); }}>
+            onClick={() => navigate(`/visits/${r.planId}`)}>
             <TableCell>{formatDate(r.planDate)}</TableCell>
             <TableCell><StaffName name={r.employeeName} employeeId={r.employeeId} /></TableCell>
             <TableCell>{r.agency}</TableCell>
@@ -250,7 +252,7 @@ export default function VisitSummaryReportPage() {
         cols={3}
         row={(r) => (
           <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
-            onClick={() => { setTodayPlanOpen(false); navigate(`/visits/${r.planId}`); }}>
+            onClick={() => navigate(`/visits/${r.planId}`)}>
             <TableCell><StaffName name={r.employeeName} /></TableCell>
             <TableCell>{r.agency}</TableCell>
             <TableCell>{r.checkedIn ? 'Checked in' : 'Not yet'}</TableCell>
@@ -269,7 +271,7 @@ export default function VisitSummaryReportPage() {
         cols={2}
         row={(r) => (
           <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
-            onClick={() => { setCompletedOpen(false); navigate(`/visits/${r.planId}`); }}>
+            onClick={() => navigate(`/visits/${r.planId}`)}>
             <TableCell><StaffName name={r.employeeName} /></TableCell>
             <TableCell>{r.agency}</TableCell>
           </TableRow>
@@ -287,7 +289,7 @@ export default function VisitSummaryReportPage() {
         cols={3}
         row={(r) => (
           <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
-            onClick={() => { setNoReportOpen(false); navigate(`/visits/${r.planId}`); }}>
+            onClick={() => navigate(`/visits/${r.planId}`)}>
             <TableCell><StaffName name={r.employeeName} /></TableCell>
             <TableCell>{r.agency}</TableCell>
             <TableCell>{r.missing.join(', ')}</TableCell>

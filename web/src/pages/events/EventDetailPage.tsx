@@ -90,7 +90,8 @@ function DrillDialog({ eventId, title, kind, owner, onClose }: { eventId: string
 
 function Overview({ id }: { id: string }) {
   const [m, setM] = useState<any>(null); const [d, setD] = useState<any>(null);
-  const [drill, setDrill] = useState<{ title: string; kind: string; owner?: string | null } | null>(null);
+  // The people behind a figure: a step of the history, so Back from a page opened in it comes back to it
+  const [drill, setDrill] = usePageState<{ title: string; kind: string; owner?: string | null } | null>('eventDetail.drill', null, { step: true });
   useEffect(() => {
     const run = () => { ev.metrics(id).then(setM, () => undefined); ev.dashboard(id).then(setD, () => undefined); };
     run(); const t = setInterval(run, 10000); return () => clearInterval(t);

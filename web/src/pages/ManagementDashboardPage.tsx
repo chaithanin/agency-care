@@ -66,7 +66,7 @@ const BODY: Record<SectionKey, () => JSX.Element> = {
 export default function ManagementDashboardPage() {
   const { filters, set, clear, defaultRange } = useIntelFilters();
   const [section, setSection] = usePageState<SectionKey>('mgmt.section', 'overview', { url: 'section' });
-  const [drill, setDrill] = usePageState<Drill | null>('mgmt.drill', null);
+  const [drill, setDrill] = usePageState<Drill | null>('mgmt.drill', null, { step: true });
   const [drillQ, setDrillQ] = usePageState('mgmt.drillQ', '');
   const [drillPages, setDrillPages] = usePageState('mgmt.drillPages', 1);
 

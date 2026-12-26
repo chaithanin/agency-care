@@ -120,6 +120,6 @@ describe('the page uses them', () => {
     expect(page).toContain("onOpen('Activity', ['office_visit', 'appointment'])");
     expect(page).toContain("onOpen('Tasks')");
     // the Activity tab is remounted with the kinds pre-selected
-    expect(page).toContain('initialTypes={timelineTypes}');
+    expect(page).toContain('initialTypes={timelineTypes ?? undefined}');
   });
 });

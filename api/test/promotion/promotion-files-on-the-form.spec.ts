@@ -78,7 +78,8 @@ describe('the form says where the files are', () => {
   it('and saving a new one really does land on the page that has them', () => {
     // The hint is only true while this is: if the form ever navigates somewhere else after a
     // create, the sentence above becomes a lie.
-    expect(FORM).toContain('navigate(`/agency-care/promotions/${data.id}`);');
+    // in place of the form, so Back from the promotion does not reopen the empty form (2026-12-26)
+    expect(FORM).toContain('navigate(`/agency-care/promotions/${data.id}`, { replace: true });');
     const detail = WEB('pages', 'AgencyPromotionDetailPage.tsx');
     expect(detail).toContain('<Attachments entity="agency_promotion" id={promo.id}');
   });

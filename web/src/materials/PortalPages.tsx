@@ -14,7 +14,7 @@ import { useM } from './text';
 export function PortalNewPage() {
   const nav = useNavigate();
   const { m } = useM();
-  return (<><Typography variant="h5" sx={{ mb: 2 }}>{m('portal.catalogue')}</Typography><RequestForm onSaved={(id) => nav(`/agency-portal/requests/${id}`)} /></>);
+  return (<><Typography variant="h5" sx={{ mb: 2 }}>{m('portal.catalogue')}</Typography><RequestForm onSaved={(id) => nav(`/agency-portal/requests/${id}`, { replace: true })} /></>);
 }
 
 export function PortalEditPage() {
@@ -25,7 +25,7 @@ export function PortalEditPage() {
   useEffect(() => { portal.get(id).then(setReq).catch((e) => setErr(errMsg(e))); }, [id]);
   if (err) return <Alert severity="error">{err}</Alert>;
   if (!req) return <CircularProgress />;
-  return <RequestForm existing={req} onSaved={(rid) => nav(`/agency-portal/requests/${rid}`)} />;
+  return <RequestForm existing={req} onSaved={(rid) => nav(`/agency-portal/requests/${rid}`, { replace: true })} />;
 }
 
 export function PortalListPage() {

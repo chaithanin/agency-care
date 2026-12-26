@@ -22,6 +22,7 @@ import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import AddTaskDialog from '../AddTaskDialog';
 import { api, errMsg } from '../../api/client';
+import { usePageState } from '../../hooks/usePageState';
 import { toast } from '../toast';
 import { statusColor, statusLabel } from '../../utils/status';
 import { formatDate as fmtDate, formatDateTime as fmtDateTime, formatMoney } from '../../utils/format';
@@ -46,7 +47,7 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
   const { hash } = useLocation();
   // 0 = phases, 1 = audit log, 2 = mandatory items, 3 = chat (a notification's link ends in #chat),
   // 4 = the agency: its info and activities (2026-12-15)
-  const [tab, setTab] = useState(hash === '#chat' ? 3 : 0);
+  const [tab, setTab] = usePageState('onboardingDetail.tab', hash === '#chat' ? 3 : 0); // kept for Back and Forward (owner, 2026-12-26)
   const { user } = useAuth();
   const [planOpen, setPlanOpen] = useState(false);
   const [sellerOpen, setSellerOpen] = useState(false);

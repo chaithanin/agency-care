@@ -145,7 +145,8 @@ export default function AgencySalesPage() {
   const [preview, setPreview] = useState<{ file: File; data: Preview } | null>(null);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<ImportRow[] | null>(null);
-  const [customer, setCustomer] = useState<string | null>(null);
+  // the Mango customer opened from a sale: a step of the history (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been")
+  const [customer, setCustomer] = usePageState<string | null>('agencySales.customer', null, { step: true });
   const [linking, setLinking] = useState<{ agentCode: string; name: string } | null>(null);
   const [regPlan, setRegPlan] = useState<RegisterPreview | null>(null);
   const [custPlan, setCustPlan] = useState<CustomersPreview | null>(null);

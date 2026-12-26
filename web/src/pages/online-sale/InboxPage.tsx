@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { usePageState } from '../../hooks/usePageState';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Box, Button, Skeleton, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
@@ -42,7 +43,8 @@ export default function InboxPage({ space = 'online' }: { space?: InboxSpace }) 
   const view = (VIEWS.some((v) => v.key === sp.get('view')) ? sp.get('view') : 'list') as View;
   const [setup, setSetup] = useState<Setup | null>(null);
   const [error, setError] = useState('');
-  const [history, setHistory] = useState(false);
+  // Activity History is a step of the history: Back from a chat opened in it comes back to it
+  const [history, setHistory] = usePageState('inbox.history', false, { step: true });
 
   const loadSetup = useCallback(() => {
     setError('');

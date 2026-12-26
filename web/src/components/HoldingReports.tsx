@@ -5,6 +5,7 @@ import {
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import { errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import { REPORT_NAMES, ReportName, holdings } from '../api/holdings';
 import LoadError from './LoadError';
 import { exportCsv } from '../utils/csvExport';
@@ -93,7 +94,7 @@ export default function HoldingReports({ open, onClose, project }: {
   onClose: () => void;
   project?: string;
 }) {
-  const [tab, setTab] = useState<ReportName>('overview');
+  const [tab, setTab] = usePageState<ReportName>('holdingReports.tab', 'overview'); // kept for Back and Forward (owner, 2026-12-26)
   const [groupBy, setGroupBy] = useState('project');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');

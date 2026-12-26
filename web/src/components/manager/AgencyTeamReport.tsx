@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { usePageState } from '../../hooks/usePageState';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
   Alert, Box, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, Link, Stack, Table, TableBody, TableCell, TableHead, TableRow,
@@ -206,7 +207,8 @@ export default function AgencyTeamReport({ from, to, employeeId, reload, onPerso
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [again, setAgain] = useState(0);
-  const [workList, setWorkList] = useState<WorkListOpen | null>(null);
+  // the list behind a number is a step of the history (owner, 2026-12-26): Back closes it, Back from a record opened out of it reopens it
+  const [workList, setWorkList] = usePageState<WorkListOpen | null>('teamReport.list', null, { step: true });
   const [ask, setAsk] = useState<Ask | null>(null);
 
   useEffect(() => {

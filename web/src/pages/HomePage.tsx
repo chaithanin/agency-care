@@ -212,11 +212,14 @@ export default function HomePage() {
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
   const [pending, setPending] = useState<any[]>([]);
   const [news, setNews] = useState<any[]>([]);
-  const [feedDetailId, setFeedDetailId] = useState<string | null>(null);
-  // A "comment on your activity" notification links here with ?feed=<item>: open that item.
+  // The card opened from the feed is a step of the history (owner, 2026-12-26: "if we click click and
+  // then want to go back send us to the back page we been"): Back closes it, and Back from a page opened
+  // out of it finds it open again.
+  const [feedDetailId, setFeedDetailId, setFeedDetailHere] = usePageState<string | null>('home.feedOpen', null, { step: true });
+  // A "comment on your activity" notification links here with ?feed=<item>: open that item, where it is.
   const [params, setParams] = useSearchParams();
   const feedParam = params.get('feed');
-  useEffect(() => { if (feedParam) setFeedDetailId(feedParam); }, [feedParam]);
+  useEffect(() => { if (feedParam) setFeedDetailHere(feedParam); }, [feedParam, setFeedDetailHere]);
   const closeFeedDetail = () => {
     setFeedDetailId(null);
     if (feedParam) { const next = new URLSearchParams(params); next.delete('feed'); setParams(next, { replace: true }); }

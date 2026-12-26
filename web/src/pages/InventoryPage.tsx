@@ -107,7 +107,8 @@ function StockTab() {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = usePageState('invStock.q', '');
   const [locationId, setLocationId] = usePageState('invStock.location', '');
-  const [detail, setDetail] = useState<OverviewItem | null>(null);
+  // The item's stock box is a step of the history (Back closes it, Forward opens it again); only its id and name are kept
+  const [detail, setDetail] = usePageState<Pick<OverviewItem, 'id' | 'name'> | null>('invStock.detail', null, { step: true });
   const [txnFor, setTxnFor] = useState<OverviewItem | null>(null);
   const [xferFor, setXferFor] = useState<OverviewItem | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -147,7 +148,7 @@ function StockTab() {
               {!loading && pg.pageRows.map((it) => (
                 <TableRow key={it.id} hover>
                   <TableCell>
-                    <Typography variant="body2" fontWeight={600} sx={{ cursor: 'pointer' }} onClick={() => setDetail(it)}>{it.name}</Typography>
+                    <Typography variant="body2" fontWeight={600} sx={{ cursor: 'pointer' }} onClick={() => setDetail({ id: it.id, name: it.name })}>{it.name}</Typography>
                     <Typography variant="caption" color="text.secondary">{it.code}{it.low && <Chip size="small" color="warning" label="Low" sx={{ ml: 1, height: 16, fontSize: 9 }} />}</Typography>
                   </TableCell>
                   <TableCell align="right"><Typography fontWeight={700}>{locationId ? it.atLocation ?? 0 : it.total}</Typography></TableCell>

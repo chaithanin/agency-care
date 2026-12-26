@@ -157,7 +157,8 @@ export default function SellerPerformancePage() {
   const setAgency = (pick: AgencyOption | null) => setAgencyPick({ pick });
   const [agencyQ, setAgencyQ] = usePageState('sellerPerf.agencyQ', '');
   const [agencyOptions, setAgencyOptions] = useState<AgencyOption[]>([]);
-  const [records, setRecords] = useState<SellerRecordsOpen | null>(null);
+  // the records behind a figure: a step of the history (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been")
+  const [records, setRecords] = usePageState<SellerRecordsOpen | null>('sellerPerf.records', null, { step: true });
 
   const [insight, setInsight] = useState<SellerInsight | null>(null);
   const [error, setError] = useState('');

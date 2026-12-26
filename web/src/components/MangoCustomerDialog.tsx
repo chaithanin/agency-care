@@ -31,7 +31,16 @@ interface Customer {
 const money = (v: number | null | undefined) => (v == null ? '' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const day = (ymd: string | null) => (ymd ? ymd.split('-').reverse().join('/') : '');
 
-export default function MangoCustomerDialog({ name, onClose }: { name: string | null; onClose: () => void }) {
+export default function MangoCustomerDialog({ name, onClose, onLeave }: {
+  name: string | null;
+  onClose: () => void;
+  /**
+   * Closes it where it is, for a link that leaves the page: a box opened as a step of the history
+   * (usePageState's `step`) would otherwise step Back in the same click and undo the link. The
+   * caller passes its third setter, e.g. `onLeave={() => setOpenedHere(null)}`.
+   */
+  onLeave?: () => void;
+}) {
   const [data, setData] = useState<Customer | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,7 +64,7 @@ export default function MangoCustomerDialog({ name, onClose }: { name: string | 
               <Chip variant="outlined" label={`Paid ${money(data.totals.paid)}`} />
               <Box flex={1} />
               {data.record ? (
-                <Button size="small" variant="contained" component={RouterLink} to={`/customers/${data.record.id}`} onClick={onClose}>
+                <Button size="small" variant="contained" component={RouterLink} to={`/customers/${data.record.id}`} onClick={onLeave ?? onClose}>
                   Open customer page
                 </Button>
               ) : (

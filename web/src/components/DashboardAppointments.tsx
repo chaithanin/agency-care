@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { Add, EventNote, Insights } from '@mui/icons-material';
 import { errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import {
   DISPLAY_STATUS, DisplayStatus, GalleryAppointment, GalleryStats, GalleryToday, MEETING_MODES,
   Rate, apptKindColor, apptKindLabel, arrivalLabel, bkkDate, bkkTime, canArriveNow, galleryApi,
@@ -130,7 +131,8 @@ export default function DashboardAppointments({ search = '' }: { search?: string
   const [period, setPeriod] = useState('30');
   const [stats, setStats] = useState<GalleryStats | null>(null);
   const [statsErr, setStatsErr] = useState<string | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // the appointment opened is a step of the history: Back closes it (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been")
+  const [openId, setOpenId] = usePageState<string | null>('dashAppointments.open', null, { step: true });
   const [arriving, setArriving] = useState<GalleryAppointment | null>(null);
   const [booking, setBooking] = useState(false);
   /**

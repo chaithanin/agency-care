@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   Box, Button, Chip, LinearProgress, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel, TextField, Typography,
@@ -51,7 +51,8 @@ export default function AgencyWorkReport() {
   const report = useWorkReport<Report>('/work-ledger/agencies');
   const { data, loading, error, load, filter } = report;
   const phone = useMediaQuery(useTheme().breakpoints.down('sm'));
-  const [open, setOpen] = useState<WorkListOpen | null>(null);
+  // the list behind a number is a step of the history (owner, 2026-12-26): Back closes it, Back from a record opened out of it reopens it
+  const [open, setOpen] = usePageState<WorkListOpen | null>('workReport.list', null, { step: true });
   const [show, setShow] = usePageState('agencyWork.show', '');
   const [sort, setSort] = usePageState<Sort>('agencyWork.sort', { key: 'total', desc: true });
   const fields = useCallback((r: AgencyRow) => [r.name, r.code, r.zone, r.level, ...r.assigned, ...r.workedBy, r.active ? null : 'inactive', r.lastDate && formatDate(r.lastDate)], []);

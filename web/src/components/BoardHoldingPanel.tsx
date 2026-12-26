@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import PauseCircleOutlineRoundedIcon from '@mui/icons-material/PauseCircleOutlineRounded';
 import { api, errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import LoadError from './LoadError';
 import { RowNoCell, RowNoHead } from './RowNo';
 import RecordActions from './RecordActions';
@@ -50,9 +51,10 @@ export default function BoardHoldingPanel() {
   const [side, setSide] = useState<HoldRow['side'] | ''>('');
   // the follow-up side of each row (owner, 2026-12-05): faces, deadline, why, follow-ups
   const [follow, setFollow] = useState<Map<string, HoldSummary>>(new Map());
-  const [opened, setOpened] = useState<HoldDealInfo | null>(null);
+  // the hold opened is a step of the history: Back closes it (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been")
+  const [opened, setOpened] = usePageState<HoldDealInfo | null>('boardHold.opened', null, { step: true });
   const [released, setReleased] = useState<Released | null>(null);
-  const [showReleased, setShowReleased] = useState(false);
+  const [showReleased, setShowReleased] = usePageState('boardHold.showReleased', false);
 
   useEffect(() => {
     let alive = true;

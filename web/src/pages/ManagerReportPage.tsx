@@ -312,7 +312,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const [logList, setLogList] = usePageState<LogList>('managerReport.log', 'all');
   const [channel, setChannel] = usePageState<string | null>('managerReport.channel', null);
   const [sellerList, setSellerList] = useState<SellerList | null>(null);
-  const [workList, setWorkList] = useState<WorkListOpen | null>(null);
+  // The records behind a work figure: a step of the history, so Back from a record opened in it comes back to it
+  const [workList, setWorkList] = usePageState<WorkListOpen | null>('managerReport.work', null, { step: true });
   // the seller cards of the Calls section narrowed to one category, one seller, or both (2026-12-15, #9)
   const [callCategory, setCallCategory] = usePageState<SellerCallsCategory | ''>('managerReport.callCategory', '');
   const [callSeller, setCallSeller] = usePageState('managerReport.callSeller', '');

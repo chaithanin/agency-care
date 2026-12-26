@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { usePageState } from '../../hooks/usePageState';
 import { useNavigate } from 'react-router-dom';
 import { Box, Dialog, DialogContent, DialogTitle, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Tooltip, Divider } from '@mui/material';
 import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded';
@@ -46,7 +47,11 @@ const OPEN_WORD: Record<IntelRow['entity'], string> = {
 export default function RowActions({ row, onDone }: { row: IntelRow; onDone: () => void }) {
   const nav = useNavigate();
   const [menu, setMenu] = useState<HTMLElement | null>(null);
-  const [open, setOpen] = useState<Open>(null);
+  // The box opened from a row is a step of the history (owner, 2026-12-26), so Back from a page opened
+  // out of it finds it open. One box at a time on the page, so one value names the row it belongs to.
+  const [opened, setOpened] = usePageState<{ id: string; what: Exclude<Open, null> } | null>('rowActions.open', null, { step: true });
+  const open: Open = opened && opened.id === row.id ? opened.what : null;
+  const setOpen = (o: Open) => setOpened(o ? { id: row.id, what: o } : null);
   const agency = row.agencyId ? { id: row.agencyId, name: row.agencyName || 'the agency' } : null;
   const customer = typeof row.cells.customer === 'string' ? row.cells.customer : typeof row.cells.name === 'string' && row.entity === 'customer' ? row.cells.name : null;
   // the most particular record the follow-up can hang on: the deal, else the customer, else the agency

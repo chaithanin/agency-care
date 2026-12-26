@@ -6,6 +6,7 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
 import { useDebounced } from '../hooks/useDebounced';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate, formatMoney } from '../utils/format';
 import { phoneCards } from '../utils/phoneCards';
 import IncompleteNotice from './IncompleteNotice';
@@ -80,9 +81,17 @@ interface Answer { total: number; all: number; soldValue: number; incomplete: bo
  */
 export default function WorkList({ filter, path = '/work-ledger/items' }: { filter: WorkFilter; path?: string }) {
   const nav = useNavigate();
-  const [query, setQuery] = useState('');
-  const search = useDebounced(query.trim());
   const key = JSON.stringify(filter);
+  // Kept for Back from a record opened out of the list (owner, 2026-12-26: "if we click click and then
+  // want to go back send us to the back page we been"); the list of other records starts unsearched.
+  const [query, setQuery] = usePageState('workList.q', '');
+  const [forKey, setForKey] = usePageState('workList.for', '');
+  useEffect(() => {
+    if (forKey === key) return;
+    setQuery(''); setForKey(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const search = useDebounced(query.trim());
   const [data, setData] = useState<Answer | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

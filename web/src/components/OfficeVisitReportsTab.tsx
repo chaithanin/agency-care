@@ -16,6 +16,7 @@ import PersonChip from './PersonChip';
 import StaffName from './StaffName';
 import SearchField, { useTextFilter } from './SearchField';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
+import { usePageState } from '../hooks/usePageState';
 
 function StatusChip({ v }: { v: string }) {
   // office-visit reports are either completed or still pending
@@ -68,7 +69,10 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
   const { query, setQuery, filter, active } = useTextFilter<OfficeVisit>(reportFields, '', 'officeVisitReports.q');
   const [rows, setRows] = useState<OfficeVisit[]>([]);
   const [loading, setLoading] = useState(true);
-  const [sel, setSel] = useState<OfficeVisit | null>(null);
+  // the visit opened is a step of the history: Back closes it (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been"). Only its id is kept.
+  const [selId, setSelId] = usePageState<string | null>('officeVisitReports.open', null, { step: true });
+  const sel = selId ? rows.find((r) => r.id === selId) ?? null : null;
+  const setSel = (r: OfficeVisit | null) => setSelId(r?.id ?? null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   // Above the early returns below — this component returns before its JSX on load, error and empty.

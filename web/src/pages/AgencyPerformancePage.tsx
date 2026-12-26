@@ -141,8 +141,11 @@ export default function AgencyPerformancePage() {
   /** `?project=` (owner, 2026-11-26: "search by project, see per project how many units they sold"). */
   const [project, setProject] = usePageState<string | null>('perf.project', null);
   const [allProjects, setAllProjects] = useState<string[]>([]);
-  /** The row whose customers are open in the dialog. */
-  const [opened, setOpened] = useState<Agency | null>(null);
+  /**
+   * The row whose customers are open in the dialog: a step of the history (owner, 2026-12-26: "if we click click and then want to go back send us to the back page we been"), so Back
+   * closes it and Back from a customer or agency opened out of it finds it open. The row is small.
+   */
+  const [opened, setOpened] = usePageState<Agency | null>('perf.opened', null, { step: true });
   /** The row a task is being raised on (owner, 2026-11-30: "assign a task ... to contact this agency"). */
   const [taskFor, setTaskFor] = useState<Agency | null>(null);
   /**

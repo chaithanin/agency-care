@@ -104,9 +104,13 @@ export default function AgencyScorePage() {
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [records, setRecords] = useState<RecordsOf | null>(null);
-  const [agenciesOf, setAgenciesOf] = useState<{ title: string; rows: ScoreRow[] } | null>(null);
-  const [sheetFor, setSheetFor] = useState<ScoreRow | null>(null);
+  // The boxes opened on the page are steps of the history (owner, 2026-12-26: "if we click click and
+  // then want to go back send us to the back page we been"): Back closes the top one, and Back from an
+  // agency opened out of one finds it open again. The agencies' list and the score sheet keep only ids,
+  // read against today's rows.
+  const [records, setRecords] = usePageState<RecordsOf | null>('score.records', null, { step: true });
+  const [agenciesOf, setAgenciesOf] = usePageState<{ title: string; ids: string[] } | null>('score.agencies', null, { step: true });
+  const [sheetId, setSheetId, setSheetHere] = usePageState<string | null>('score.sheet', null, { step: true });
   /** Focus stars set on this page since the last load. */
   const [focus, setFocus] = useState<Record<string, boolean>>({});
 
@@ -124,7 +128,7 @@ export default function AgencyScorePage() {
 
   // A period is a filter: it replaces the address rather than adding a step to Back.
   const setPeriod = (p: PeriodChoice) => {
-    setSheetFor(null);
+    setSheetHere(null);
     setSp(periodSearch(p, sp), { replace: true });
   };
 
@@ -132,6 +136,10 @@ export default function AgencyScorePage() {
     () => (data?.agencies ?? []).map((r) => (r.id in focus ? { ...r, isFocus: focus[r.id] } : r)),
     [data, focus],
   );
+
+  const byId = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+  const sheetFor = sheetId ? byId.get(sheetId) ?? null : null;
+  const agenciesShown = agenciesOf ? { title: agenciesOf.title, rows: agenciesOf.ids.map((id) => byId.get(id)).filter((r): r is ScoreRow => !!r) } : null;
 
   const toggleFocus = (r: ScoreRow) => {
     const next = !r.isFocus;
@@ -184,13 +192,13 @@ export default function AgencyScorePage() {
   );
   const totalsBox = (handle?: ReactNode) => data && (
     <Totals data={data} rows={rows} handle={handle} periodText={periodText || 'All years'}
-      onRecords={(kind, label) => setRecords({ row: null, kind, label })} onAgencies={(title, list) => setAgenciesOf({ title, rows: list })} />
+      onRecords={(kind, label) => setRecords({ row: null, kind, label })} onAgencies={(title, list) => setAgenciesOf({ title, ids: list.map((r) => r.id) })} />
   );
 
   const ctx: Ctx | null = data ? {
     data, rows, period, periodText: periodText || 'All years',
     openRecords: (row, kind) => setRecords({ row, kind }),
-    openSheet: setSheetFor,
+    openSheet: (row) => setSheetId(row.id),
     toggleFocus,
     periodBox,
     totalsBox,
@@ -241,12 +249,12 @@ export default function AgencyScorePage() {
       )}
 
       {data && (
-        <AgenciesDialog open={agenciesOf} tagLabels={data.tagLabels} periodText={periodText || 'All years'} onClose={() => setAgenciesOf(null)}
+        <AgenciesDialog open={agenciesShown} tagLabels={data.tagLabels} periodText={periodText || 'All years'} onClose={() => setAgenciesOf(null)}
           onRecords={(row, kind) => setRecords({ row, kind })} />
       )}
       <RecordsDialog open={records} params={periodParams(period)} periodText={periodText || 'All years'} onClose={() => setRecords(null)} />
       {data && sheetFor && (
-        <ScoreSheetDialog row={sheetFor} data={data} periodText={periodText || 'All years'} onClose={() => setSheetFor(null)}
+        <ScoreSheetDialog row={sheetFor} data={data} periodText={periodText || 'All years'} onClose={() => setSheetId(null)}
           onRecords={(kind) => { setRecords({ row: sheetFor, kind }); }} />
       )}
     </Box>

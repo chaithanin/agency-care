@@ -141,9 +141,15 @@ export function RequestActivitySection({ kind, id, refreshKey }: { kind: Unified
  * on. The actions stay there - approve and send back on the approvals tab, the stage buttons on the
  * request's own dialog - so this never offers a button that page would not.
  */
-export function RequestActivityDrawer({ target, onClose, actions }: {
+export function RequestActivityDrawer({ target, onClose, onLeave, actions }: {
   target: Pick<UnifiedRequest, 'kind' | 'id'> | null;
   onClose: () => void;
+  /**
+   * Closes it where it is, for a link that leaves the page: a box opened as a step of the history
+   * (usePageState's `step`) would otherwise step Back in the same click and undo the link. The
+   * caller passes its third setter, e.g. `onLeave={() => setOpenedHere(null)}`.
+   */
+  onLeave?: () => void;
   /** Extra buttons for this kind, e.g. Approve / Send back on an agency waiting for approval. */
   actions?: (r: UnifiedRequest) => ReactNode;
 }) {
@@ -178,7 +184,7 @@ export function RequestActivityDrawer({ target, onClose, actions }: {
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
               {actions?.(r)}
               {r.canOpen ? (
-                <Button size="small" variant="outlined" endIcon={<OpenInNewRoundedIcon />} component={RouterLink} to={workPathFor(r)} onClick={onClose}>
+                <Button size="small" variant="outlined" endIcon={<OpenInNewRoundedIcon />} component={RouterLink} to={workPathFor(r)} onClick={onLeave ?? onClose}>
                   {r.kind === 'approval' ? 'Open the agency approvals' : r.kind === 'team' ? 'Open on Team Requests' : 'Open the request'}
                 </Button>
               ) : (
@@ -187,7 +193,7 @@ export function RequestActivityDrawer({ target, onClose, actions }: {
                 </Typography>
               )}
               {r.kind === 'approval' && r.canOpen && (
-                <Button size="small" component={RouterLink} to={r.path} onClick={onClose}>Agency profile</Button>
+                <Button size="small" component={RouterLink} to={r.path} onClick={onLeave ?? onClose}>Agency profile</Button>
               )}
             </Stack>
             <Divider textAlign="left"><Typography variant="caption" color="text.secondary">Activity · oldest first · times in Bangkok</Typography></Divider>

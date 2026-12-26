@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useLocation, useNavigate, useNavigationType, type Location } from 'react-router-dom';
 import { fitValue, fromParam, sameValue, toParam } from '../utils/pageState';
-import { navStore, queueParam } from '../utils/navMemory';
+import { closeStep, historyKey, navStore, openStep, queueParam, stepTarget } from '../utils/navMemory';
 
 /**
  * `useState` for a choice somebody makes on a page — its search, a filter, the sort, the page of a
@@ -31,12 +31,24 @@ import { navStore, queueParam } from '../utils/navMemory';
  *
  * `remember: false` makes it a plain `useState`, for a shared hook (useTextFilter) whose caller may
  * be a dialog.
+ *
+ * `step: true` is for a box opened on the page - a list of records, a history, an activity, a feed
+ * card - whose value is what it shows and whose default is "closed" (owner, 2026-12-26: "if we click
+ * click and then want to go back send us to the back page we been"). Opening it is a step of the
+ * history: Back closes it, Forward opens it again, and Back from a page opened out of it finds it
+ * open, as it was. Closing it on the page (its X, a click outside) steps back over that step. A
+ * value changed while the box is open (another figure, a search inside it) stays on its step.
+ *
+ *   const [drill, setDrill] = usePageState<Drill | null>('mgmt.drill', null, { step: true });
+ *
+ * The third value sets it on the step on screen, adding or removing none: for a box a link opened
+ * (`?feed=<id>` from a notification), which is closed where it is.
  */
 export function usePageState<T>(
   name: string,
   initial: T | (() => T),
-  options: { url?: string | boolean; remember?: boolean } = {},
-): [T, Dispatch<SetStateAction<T>>] {
+  options: { url?: string | boolean; remember?: boolean; step?: boolean } = {},
+): [T, Dispatch<SetStateAction<T>>, Dispatch<SetStateAction<T>>] {
   const location = useLocation();
   const navigationType = useNavigationType();
   const navigate = useNavigate();
@@ -53,6 +65,24 @@ export function usePageState<T>(
   latest.current = value;
   /** The value on screen was put there from memory, not chosen: nothing to write back. */
   const recalled = useRef(true);
+  const stepped = on && !!options.step;
+  const nav = useRef(navigate);
+  nav.current = navigate;
+
+  // A box's value (`step: true`): opening it adds its step, closing it steps back over that step.
+  const setStepped = useCallback<Dispatch<SetStateAction<T>>>((next) => {
+    const v = typeof next === 'function' ? (next as (prev: T) => T)(latest.current) : next;
+    const wasOpen = !sameValue(latest.current, base);
+    const opens = !sameValue(v, base);
+    if (opens && !wasOpen) {
+      openStep(nav.current, name);
+      // the new step holds it from the start, whatever renders first
+      navStore.set(historyKey(), window.location.pathname, name, v);
+    } else if (!opens && wasOpen && closeStep(nav.current, name, () => setValue(v))) {
+      return; // the step behind is this page with the box closed: Back brings it
+    }
+    setValue(v);
+  }, [base, name]);
 
   // A value that came from the address or from the list's last visit belongs to this entry too, so
   // that Back to it later finds it in the entry's own record; one returned to by "Back to …" goes
@@ -86,6 +116,17 @@ export function usePageState<T>(
       }
       return;
     }
+    // A box's step was just added for this name (openStep). Several copies may share the name - one
+    // per row, holding which row's box is open - and only the one clicked knows the value: the others
+    // take it, so none writes its own "closed" over it and Forward finds the box open.
+    if (stepped && navigationType === 'PUSH' && was.path === location.pathname) {
+      const own = navStore.get(location.key, location.pathname, name);
+      const v = own.found ? fitValue(own.value, base) : undefined;
+      if (v !== undefined) {
+        if (!sameValue(v, latest.current)) { recalled.current = true; setValue(v); }
+        return;
+      }
+    }
     const raw = param ? new URLSearchParams(location.search).get(param) : null;
     const named = navigationType === 'PUSH' && param && raw !== null && raw !== new URLSearchParams(was.search).get(param);
     const linked = named ? fromParam(raw, base) : undefined;
@@ -105,13 +146,14 @@ export function usePageState<T>(
   useEffect(() => {
     if (recalled.current) { recalled.current = false; return; }
     if (!on) return;
-    const { key, path } = where.current;
+    const { path } = where.current;
+    const key = stepTarget(where.current.key);
     navStore.set(key, path, name, value);
     if (param) queueParam(navigate, key, path, param, toParam(value, base));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
-  return [value, setValue];
+  return [value, stepped ? setStepped : setValue, setValue];
 }
 
 type Recalled<T> = { value: T; source: 'url' | 'own' | 'from' };
