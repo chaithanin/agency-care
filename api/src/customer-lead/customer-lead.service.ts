@@ -29,6 +29,7 @@ import { WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
 import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight, leadSightWhere, type Sight } from '../common/customer-sight';
 import { READS_EVERYTHING, readAssigned, readLeadBriefs, type LeadAssigned, type LeadBrief, type LeadReader } from '../common/lead-brief';
 import { respondIoHidden } from '../common/feature-flags';
+import { recordDetails } from './record-details.rules';
 import { readLastContacts } from '../online-sale/last-contact';
 import { seenBy } from '../task/task-private.rules';
 import { readLeadGaps } from './lead-details.reader';
@@ -1341,11 +1342,17 @@ export class CustomerLeadService {
       ? await this.prisma.user.findMany({ where: { id: { in: uids } }, select: { id: true, name: true } })
       : [];
     const nm = new Map(users.map((u) => [u.id, u.name]));
-    return rows.map((r) => ({
-      ...r,
-      createdByName: r.createdById ? nm.get(r.createdById) ?? null : null,
-      editedByName: r.editedById ? nm.get(r.editedById) ?? null : null,
-    }));
+    const respondIo = !respondIoHidden();
+    return rows.map((r) => {
+      const createdByName = r.createdById ? nm.get(r.createdById) ?? null : null;
+      return {
+        ...r,
+        createdByName,
+        editedByName: r.editedById ? nm.get(r.editedById) ?? null : null,
+        // where it came from and what was keyed in (owner, 2026-12-26; home/feed-facts.rules)
+        ...recordDetails(r.kind, r.data, createdByName, respondIo),
+      };
+    });
   }
 
   // หา lead แม่ของ record เพื่อเช็คสิทธิ์ (record มีแต่ recordId)

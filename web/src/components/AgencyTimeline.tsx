@@ -21,6 +21,7 @@ import {
 import AuthImg from './AuthImg';
 import SearchField from './SearchField';
 import { initialsOf } from './PersonChip';
+import { ActivityFacts, ActivityFrom, factsNotShown } from './ActivityFacts';
 import { staffPhotoFor, useStaffPhotos, type StaffPhotos } from '../hooks/useStaffPhotos';
 
 /** The face and name of who did it (2026-12-12), initials when there is no photo. */
@@ -190,6 +191,8 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                         <Typography variant="body2" fontWeight={600}>{title}</Typography>
                       )}
                       {detail && <Typography variant="caption" color="text.secondary" display="block">{detail}</Typography>}
+                      <ActivityFrom from={e.from} />
+                      <ActivityFacts size="caption" sx={{ mt: 0.25 }} facts={factsNotShown(e.facts, [title, detail])} />
                     </Box>
                     <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
                       <Typography variant="caption" color="text.secondary" display="block">{formatDate(e.date)}</Typography>
@@ -247,6 +250,12 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                */
               const attachedNames = (e.metadata?.attachmentNames ?? []) as string[];
               const attachedCount = Number(e.metadata?.attachmentCount ?? 0);
+              /**
+               * Where it came in and what was keyed in (owner, 2026-12-26: "in every activities
+               * everywhere ... from which page"; api agency/timeline-facts.rules.ts), less what this
+               * entry already says in its line and the lines below it.
+               */
+              const facts = factsNotShown(e.facts, [title, detail, planned.join(', '), actual.join(', '), participants.join(', ')]);
               return (
                 <Box key={i} sx={{ position: 'relative', pl: 2 }}>
                   <Box sx={{ position: 'absolute', left: -1.5, top: 4, width: 11, height: 11, borderRadius: '50%', bgcolor: color, border: '2px solid', borderColor: 'background.paper' }} />
@@ -268,6 +277,8 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                           <Typography variant="body2" fontWeight={700}>{title}</Typography>
                         )}
                         {detail && <Typography variant="caption" color="text.secondary">{detail}</Typography>}
+                        <ActivityFrom from={e.from} />
+                        <ActivityFacts size="caption" sx={{ mt: 0.25 }} facts={facts} />
                         {/* Another seller's customer (owner, 2026-12-10): the entry stays, its phone,
                             note, photos and link do not - as on the agency's Customers brought tab. */}
                         {e.metadata?.masked && (

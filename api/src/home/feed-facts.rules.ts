@@ -15,8 +15,9 @@
  *   from    where the activity came into the system: the page it was keyed in on, or respond.io
  *   facts   what was keyed in: the main fields as label and value, the empty ones left out
  *
- * The owner chose (2026-12-26) to keep chats as counts: no words of a chat are added here, and the
- * other activity lists (an agency's History, a customer's timeline) follow in a change of their own.
+ * The owner chose (2026-12-26) to keep chats as counts: no words of a chat are added here. The other
+ * activity lists use the same rules: an agency's History (agency/timeline-facts.rules.ts) and the
+ * records on a customer's page (`recordOrigin`, customer-lead listRecords).
  *
  * This module imports nothing from the database so a test can load it directly.
  */
@@ -131,8 +132,46 @@ export function isRespondIo(actor?: string | null, text?: string | null, dataSou
   return /^\s*from respond\.?\s*io\b/i.test(text ?? '');
 }
 
+/**
+ * Where a customer came in from when it was not keyed in here (customer_leads.data_source; the same
+ * names as the customer page's "Came from", web utils/origin.ts). Null: made in Agency Care.
+ */
+export function importOrigin(dataSource?: string | null, onlineChannel?: string | null): string | null {
+  const insta = onlineChannel === 'instagram';
+  switch (dataSource) {
+    case 'zoho_import': return 'Import from Zoho';
+    case 'venio_import': return 'Import from Venio';
+    case 'excel_import': return 'Import from Excel';
+    case 'mango_sales_report': return 'Mango sales report';
+    case 'meta_lead_ads': return insta ? 'Instagram Lead Ads' : 'Facebook Lead Ads';
+    case 'meta_whatsapp': return 'WhatsApp';
+    case 'meta_message': return insta ? 'Instagram message' : 'Facebook message';
+    default: return null;
+  }
+}
+
+/** What a customer record's own data says about where it was written. */
+export interface RecordMarks { followUpReport?: unknown; imported?: unknown }
+
+/**
+ * Where a record on a customer's page came from when it was NOT keyed in on that page: respond.io,
+ * a deal's follow-up report on the Leads board (deals/online-follow-up.rules REPORT_KEY), an import.
+ * Null when it was written there - the page itself says where.
+ */
+export function recordOrigin(
+  marks: RecordMarks | null | undefined,
+  who: { actor?: string | null; text?: string | null; respondIo?: boolean } = {},
+): string | null {
+  if (who.respondIo !== false && isRespondIo(who.actor, who.text)) {
+    return /\bAI Agent\b/i.test(who.text ?? '') ? 'respond.io AI Agent' : 'respond.io';
+  }
+  if (marks?.followUpReport) return 'Leads › Follow-up report';
+  if (marks?.imported === true) return 'Import';
+  return null;
+}
+
 export type FeedFromSource =
-  | { kind: 'record'; recordKind: string }
+  | { kind: 'record'; recordKind: string; marks?: RecordMarks | null }
   | { kind: 'task'; sourceType?: string | null; type?: string | null }
   | { kind: 'report' }
   | { kind: 'checkin' }
@@ -148,16 +187,19 @@ export type FeedFromSource =
  */
 export function feedFrom(
   src: FeedFromSource,
-  who: { actor?: string | null; text?: string | null; dataSource?: string | null; respondIo?: boolean } = {},
+  who: { actor?: string | null; text?: string | null; dataSource?: string | null; onlineChannel?: string | null; respondIo?: boolean } = {},
 ): string {
   // while respond.io is hidden (common/feature-flags.ts) its records say the page they landed on
   if (who.respondIo !== false && isRespondIo(who.actor, who.text, who.dataSource)) {
     return /\bAI Agent\b/i.test(who.text ?? '') ? 'respond.io AI Agent' : 'respond.io';
   }
   const ds = who.dataSource ?? (src.kind === 'booking' ? src.dataSource : null);
-  if (ds === 'excel_import' || ds === 'venio_import') return ds === 'venio_import' ? 'Import from Venio' : 'Import from Excel';
+  const imported = importOrigin(ds, who.onlineChannel);
+  if (imported) return imported;
   switch (src.kind) {
     case 'record': {
+      const elsewhere = recordOrigin(src.marks, { ...who, respondIo: false });
+      if (elsewhere) return elsewhere;
       const tab = RECORD_TAB[src.recordKind] ?? src.recordKind.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
       return `${PAGE.customer} › ${tab}`;
     }
@@ -239,8 +281,11 @@ export interface BookingFactsSource {
   customerName?: string | null; customerPhone?: string | null; viewingDate?: Date | string | null; dealName?: string | null; note?: string | null;
 }
 
-/** `omit`: what the card already shows elsewhere - the project in its title, the customer as its name line. */
-export function bookingFacts(b: BookingFactsSource, omit: ReadonlyArray<'project' | 'customer'> = []): FeedFact[] {
+/**
+ * `omit`: what the card already shows elsewhere - the project in its title, the customer as its name
+ * line - or should not show: an agency's History leaves the customer's phone to the deal itself.
+ */
+export function bookingFacts(b: BookingFactsSource, omit: ReadonlyArray<'project' | 'customer' | 'phone'> = []): FeedFact[] {
   const rental = b.dealType === 'rental';
   const units = (b.unitCount ?? 1) > 1 ? `${b.unitCount} units` : null;
   return factsOf([
@@ -249,7 +294,7 @@ export function bookingFacts(b: BookingFactsSource, omit: ReadonlyArray<'project
     rental
       ? ['Rent', b.rentMonthly ? `${thb(b.rentMonthly)} a month${b.rentMonths ? ` × ${b.rentMonths}` : ''}` : null]
       : ['Price', thb(b.sellingPrice)],
-    ['Customer', omit.includes('customer') ? null : b.customerName], ['Phone', b.customerPhone],
+    ['Customer', omit.includes('customer') ? null : b.customerName], ['Phone', omit.includes('phone') ? null : b.customerPhone],
     ['Viewing day', b.viewingDate], ['Deal', b.dealName], ['Note', b.note],
   ]);
 }

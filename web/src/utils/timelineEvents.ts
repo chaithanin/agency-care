@@ -5,6 +5,13 @@ export interface TimelineEvent {
   type: string; date: string; actor?: string; description?: string; metadata?: any;
   /** Not happened yet - the server answers these under `upcoming`, apart from the history. */
   upcoming?: boolean;
+  /**
+   * Where it came into the system and what was keyed in (owner, 2026-12-26; api
+   * agency/timeline-facts.rules.ts). Shown by components/ActivityFacts; a fact the entry's line
+   * already says is left out there (`factsNotShown`).
+   */
+  from?: string | null;
+  facts?: { label: string; value: string }[];
 }
 
 const VISIT_STATUS_EN: Record<string, string> = {
@@ -272,7 +279,8 @@ const NOT_SEARCHED = /^(id|url|photos|privatePhotos)$|Id$|Url$/;
 export function timelineSearchFields(e: TimelineEvent): SearchValue[] {
   const { title, detail } = eventLabel(e);
   const kind = TIMELINE_TYPES.find((t) => t.key === e.type)?.label;
-  const out: SearchValue[] = [title, detail, kind, e.description, e.actor];
+  const out: SearchValue[] = [title, detail, kind, e.description, e.actor, e.from];
+  for (const f of e.facts ?? []) out.push(`${f.label} ${f.value}`);
   const m = (e.metadata ?? {}) as Record<string, unknown>;
   for (const [k, v] of Object.entries(m)) {
     if (NOT_SEARCHED.test(k)) continue;
