@@ -16,6 +16,7 @@ import { openDealSummaryReport } from '../utils/saleReports';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
@@ -224,7 +225,8 @@ export default function VenioDealPage() {
                     Agency: <Typography component="span" variant="caption" color="text.primary">{r.customerName || '—'}</Typography>
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
-                    Seller: <Typography component="span" variant="caption" color="text.primary">{r.seller || '—'}</Typography>
+                    {/* Venio's seller name, matched to our staff by name: a face only when one person has it */}
+                    Seller: {r.seller ? <StaffName inline name={r.seller} variant="caption" size={16} color="text.primary" /> : <Typography component="span" variant="caption" color="text.primary">—</Typography>}
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
                     Value: <Typography component="span" variant="caption" color="text.primary" fontWeight={700}>{money(r.value)}</Typography>
@@ -263,7 +265,7 @@ export default function VenioDealPage() {
                     <TableCell sx={{ color: 'primary.main', fontWeight: 600, whiteSpace: 'nowrap' }}>{r.no || '—'}</TableCell>
                     <TableCell>{r.name || '—'}</TableCell>
                     <TableCell>{r.customerName || '—'}</TableCell>
-                    <TableCell>{r.seller || '—'}</TableCell>
+                    <TableCell><StaffName name={r.seller} /></TableCell>
                     <TableCell>{r.stage ? <Chip size="small" label={r.stage} variant="outlined" /> : '—'}</TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700 }}>{money(r.value)}</TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(r.expectedCloseDate)}</TableCell>

@@ -9,6 +9,7 @@ import { api, errMsg } from '../../api/client';
 import DateRangeFilter from '../DateRangeFilter';
 import { presetRange, type DateRange } from '../dateRangePresets';
 import LoadError from '../LoadError';
+import StaffName from '../StaffName';
 import { BigTile, Empty, Fig, Grid, RowsTable, Section, num } from '../reportBlocks';
 import { CROSSHAIR, motionProps, usePrefersReducedMotion } from '../ui/chartMotion';
 import { formatDate, formatDateTime, formatMoney, formatMoneyShort } from '../../utils/format';
@@ -59,6 +60,21 @@ const monthLabel = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateStri
 const share = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
 
 interface Drill { title: string; rooms: SoldRoom[] }
+
+/** What the server writes when Mango names nobody (api/src/deals/sold-report.rules.ts NO_SELLER). */
+const NO_SELLER = 'No seller on the record';
+
+/**
+ * A Mango seller with their face. The key is `user:<login id>` when the name is linked to one of ours
+ * (sellerBucketKey), so that face is certain; an unlinked Mango name is looked up by name, which finds
+ * a face only when one person has it. "No seller on the record" stays words.
+ */
+function SellerOf({ r }: { r: { key?: string; sellerKey?: string; seller?: string; label?: string } }) {
+  const key = r.sellerKey ?? r.key ?? '';
+  const name = r.seller ?? r.label ?? '';
+  if (!name || name === NO_SELLER) return <>{name || '—'}</>;
+  return <StaffName name={name} userId={key.startsWith('user:') ? key.slice(5) : undefined} />;
+}
 
 export default function SoldReport() {
   const nav = useNavigate();
@@ -206,7 +222,7 @@ export default function SoldReport() {
                 { label: 'Project', render: (r) => r.project },
                 { label: 'Room', render: (r) => (r.number ? <>{r.room}<Typography variant="caption" color="text.secondary" display="block">{r.number}</Typography></> : r.room) },
                 { label: 'Customer', render: (r) => r.customer || '—' },
-                { label: 'Seller', render: (r) => r.seller },
+                { label: 'Seller', render: (r) => <SellerOf r={r} /> },
                 { label: 'Agency', render: (r) => r.agency },
                 { label: 'Nationality', render: (r) => r.nationality },
                 { label: 'Payment', render: (r) => r.paymentLabel },
@@ -248,7 +264,7 @@ function Breakdown({ dim, buckets, total, hint, reduced, onOpen }: {
       <Stack sx={{ mt: 1 }}>
         <RowsTable rows={buckets.map((b) => ({ ...b, id: b.key }))} empty="None in this period." max={8} onRow={(b) => onOpen(dim, b)}
           cols={[
-            { label: title, render: (b) => b.label },
+            { label: title, render: (b) => (dim === 'sellers' ? <SellerOf r={b} /> : b.label) },
             { label: 'Units', align: 'right', render: (b) => num(b.units) },
             { label: 'Net value', align: 'right', render: (b) => formatMoney(b.value) },
             { label: 'Share', align: 'right', render: (b) => share(b.value, total) },

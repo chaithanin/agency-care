@@ -6,6 +6,7 @@ import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import { api, errMsg } from '../../../api/client';
 import EmptyState from '../../../components/EmptyState';
 import LoadError from '../../../components/LoadError';
+import StaffName from '../../../components/StaffName';
 import { businessMonth, businessToday } from '../../../utils/today';
 import { dayLabel, monthWeeks, shiftMonth, spaceParams, type Channel, type InboxSpace } from '../../../utils/inbox';
 import { ChannelIcon } from './ChannelAvatar';
@@ -108,7 +109,9 @@ function DueRow({ item: i, onOpen }: { item: Due; onOpen: (id: string) => void }
       <ChannelIcon channel={i.channel} size={20} />
       <Box sx={{ minWidth: 0, flex: 1 }}>
         <Typography noWrap fontWeight={700}>{i.name}</Typography>
-        <Typography variant="body2" color="text.secondary" noWrap>{i.assignee ?? 'Nobody assigned'}{i.lastText ? `: ${i.lastText}` : ''}</Typography>
+        <Typography variant="body2" color="text.secondary" noWrap>
+          {i.assignee ? <StaffName inline name={i.assignee} size={18} color="text.secondary" /> : 'Nobody assigned'}{i.lastText ? `: ${i.lastText}` : ''}
+        </Typography>
       </Box>
       {i.overdue && <Typography variant="body2" color="error" fontWeight={700}>Overdue</Typography>}
     </ButtonBase>

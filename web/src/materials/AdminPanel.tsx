@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Checkbox, FormControlLabel, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { api, errMsg } from '../api/client';
+import StaffName from '../components/StaffName';
 import { admin, type AdminItem, type AdminWarehouse, type Assignment } from './api';
 import { useM } from './text';
 
@@ -57,7 +58,7 @@ export default function AdminPanel() {
           <TableBody>
             {rows.map((a) => (
               <TableRow key={a.id}>
-                <TableCell>{roleLabel(a.roleKey)}</TableCell><TableCell>{a.userName}</TableCell><TableCell>{a.agencyName ?? '—'}</TableCell><TableCell>{a.projectName ?? '—'}</TableCell>
+                <TableCell>{roleLabel(a.roleKey)}</TableCell><TableCell><StaffName name={a.userName} userId={a.userId} /></TableCell><TableCell>{a.agencyName ?? '—'}</TableCell><TableCell>{a.projectName ?? '—'}</TableCell>
                 <TableCell><Button size="small" color="error" onClick={() => save(() => admin.closeAssignment(a.id))}>{m('admin.closeIt')}</Button></TableCell>
               </TableRow>
             ))}

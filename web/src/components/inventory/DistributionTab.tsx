@@ -13,6 +13,7 @@ import { inventory, StockLocation, OverviewItem } from '../../api/inventory';
 import { formatDate } from '../../utils/format';
 import EmptyState from '../EmptyState';
 import LoadError from '../LoadError';
+import StaffName from '../StaffName';
 import { TableSkeleton } from '../Skeletons';
 import { usePagination } from '../../hooks/usePagination';
 import TablePager from '../TablePager';
@@ -70,7 +71,8 @@ export default function DistributionTab() {
                       ))}
                     </Stack>
                   </TableCell>
-                  <TableCell>{r.by || '—'}</TableCell>
+                  {/* who keyed it in: our staff, by name ("Received by" is the agency's person, no face) */}
+                  <TableCell><StaffName name={r.by} /></TableCell>
                 </TableRow>
               ))}
               {!loading && rows.length === 0 && (

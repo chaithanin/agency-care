@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import { CardSkeleton } from '../components/Skeletons';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatMoneyShort } from '../utils/format';
@@ -351,7 +352,7 @@ export default function Crm360Page() {
                     {ov.todayAppointments.slice(0, 12).map((a) => (
                       <TableRow key={a.id} hover>
                         <TableCell>{a.time}</TableCell>
-                        <TableCell>{a.seller}</TableCell>
+                        <TableCell><StaffName name={a.seller} /></TableCell>
                         <TableCell>{a.agency}</TableCell>
                         <TableCell>{a.contact}</TableCell>
                         <TableCell>{a.type}</TableCell>

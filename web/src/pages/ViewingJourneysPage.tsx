@@ -10,6 +10,7 @@ import { api, errMsg } from '../api/client';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import StaffName from '../components/StaffName';
 import { TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { usePageState } from '../hooks/usePageState';
@@ -140,7 +141,7 @@ function JourneysTab() {
                           {j.status === 'ended' && <Chip size="small" label={`Ended: ${j.outcomeLabel}`} sx={{ mt: 0.5 }} />}
                         </TableCell>
                         <TableCell sx={{ whiteSpace: 'nowrap' }}>{dayText(j.viewedDate)}, {j.viewedTime}</TableCell>
-                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{j.sellerName ?? <Typography variant="caption" color="error">Nobody</Typography>}</TableCell>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{j.sellerName ? <StaffName name={j.sellerName} userId={j.sellerId} /> : <Typography variant="caption" color="error">Nobody</Typography>}</TableCell>
                         <TableCell>
                           <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                             {j.steps.map((s) => {
@@ -283,7 +284,7 @@ function SellersTab() {
                   <TableBody>
                     {data.rows.map((r) => (
                       <TableRow key={r.sellerId ?? '-'} hover>
-                        <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{r.name}</TableCell>
+                        <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{r.sellerId ? <StaffName bold name={r.name} userId={r.sellerId} /> : r.name}</TableCell>
                         {COLS.map(([k]) => (
                           <TableCell key={k} align="right" sx={k === 'overdueNow' && r.overdueNow ? { color: 'error.main', fontWeight: 700 } : undefined}>{r[k]}</TableCell>
                         ))}

@@ -21,7 +21,8 @@ import { TableSkeleton } from '../Skeletons';
 import { toast } from '../toast';
 import { num } from '../reportBlocks';
 import { phoneCards } from '../../utils/phoneCards';
-import { cellText, drillFilters, isSummed, type Drill } from './intelModel';
+import { StaffNames } from '../StaffName';
+import { cellText, drillFilters, isSummed, peopleOf, type Drill } from './intelModel';
 import { THAI_PDF_NOTE, exportRecordsPdf, printRecords } from './intelExports';
 import RowActions from './RowActions';
 
@@ -188,6 +189,8 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
 
 function Cell({ v, c }: { v: string | number | null | undefined; c: IntelColumn }) {
   if (c.kind === 'status' && v != null && v !== '') return <Chip size="small" label={String(v)} variant="outlined" sx={{ fontWeight: 600 }} />;
+  // our staff with their faces, so the reader knows who it was at a glance (owner, 2026-12-26)
+  if (c.kind === 'person' && peopleOf(v).length) return <StaffNames people={peopleOf(v)} size={22} />;
   const text = cellText(v, c.kind);
   if (text === '—') return <Typography component="span" color="text.disabled">—</Typography>;
   return <>{text}</>;

@@ -29,6 +29,7 @@ import DateRangeFilter from '../DateRangeFilter';
 import { presetRange, type DateRange } from '../dateRangePresets';
 import LoadError from '../LoadError';
 import { MoveGrip, MoveMenu } from '../MoveHandle';
+import StaffName from '../StaffName';
 import { CardSkeleton } from '../Skeletons';
 import { Empty, Section, num } from '../reportBlocks';
 import { motionProps } from '../ui/chartMotion';
@@ -511,21 +512,24 @@ function BarTip({ chart, active, payload }: { chart: AgencyChart; active?: boole
           {b.reportsMissing ? `Report not written: ${num(b.reportsMissing)}` : 'Every report written'}
         </Typography>
       )}
-      <PartList title="Sellers" parts={b.sellers} money={!!info.money} />
+      <PartList title="Sellers" parts={b.sellers} money={!!info.money} people />
       {b.agencies && <PartList title="Agencies" parts={b.agencies} money={!!info.money} />}
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.5 }}>Press the bar for the records.</Typography>
     </Paper>
   );
 }
 
-function PartList({ title, parts, money }: { title: string; parts: ChartParts; money: boolean }) {
+/** The sellers (each with their face, keyed by employee id) or the agencies inside one bar. */
+function PartList({ title, parts, money, people = false }: { title: string; parts: ChartParts; money: boolean; people?: boolean }) {
   if (!parts.parts.length) return null;
   return (
     <Box sx={{ mt: 0.75 }}>
       <Typography variant="caption" fontWeight={700} color="text.secondary">{title}</Typography>
       {parts.parts.map((p) => (
-        <Stack key={p.id} direction="row" justifyContent="space-between" gap={2}>
-          <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>{p.label}</Typography>
+        <Stack key={p.id} direction="row" justifyContent="space-between" alignItems="center" gap={2} sx={people ? { py: 0.15 } : undefined}>
+          {people
+            ? <StaffName name={p.label} employeeId={p.id} size={18} variant="caption" />
+            : <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>{p.label}</Typography>}
           <Typography variant="caption" fontWeight={700} sx={{ whiteSpace: 'nowrap' }}>
             {num(p.value)}{money && p.amount ? ` · ${formatMoneyShort(p.amount)}` : ''}
           </Typography>

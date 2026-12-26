@@ -27,6 +27,7 @@ import { formatDate, formatDateTime } from '../utils/format';
 import Attachments from '../components/Attachments';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import StaffName from '../components/StaffName';
 import { effectiveRole } from '../auth/roleAccess';
 
 const LONG_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
@@ -225,7 +226,7 @@ export default function AgencyPromotionDetailPage() {
                   </Typography>
                   <Box>
                     <Typography variant="body2">
-                      <b>{l.userName ?? 'System'}</b> — {ACTION_LABEL[l.action] ?? l.action}
+                      {l.userName ? <StaffName inline bold size={20} name={l.userName} /> : <b>System</b>} — {ACTION_LABEL[l.action] ?? l.action}
                       {l.fieldName ? `: ${l.fieldName}` : ''}
                     </Typography>
                     {(l.oldValue || l.newValue) && (

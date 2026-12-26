@@ -10,6 +10,7 @@ import { api, errMsg } from '../../api/client';
 import { toast } from '../../components/toast';
 import { confirmAction } from '../../components/confirm';
 import LoadError from '../../components/LoadError';
+import StaffName from '../../components/StaffName';
 import { usePageState } from '../../hooks/usePageState';
 import { BIG } from './mgmt';
 
@@ -234,7 +235,7 @@ export function MeetingBriefing({ meetingId }: { meetingId: string }) {
               sx={{ p: 0.75, borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }}>
               <Typography sx={{ width: 90 }} color="text.secondary">{b.day ? dayShort(b.day) : ''}</Typography>
               <Typography sx={{ flex: 1 }} fontWeight={600}>{b.customerName ?? 'Customer'}{b.projectName ? ` · ${b.projectName}` : ''}</Typography>
-              <Typography color="text.secondary">{b.seller ?? ''}</Typography>
+              {b.seller ? <StaffName name={b.seller} variant="body1" color="text.secondary" size={26} /> : null}
               <Typography fontWeight={700}>{b.price ? baht(b.price) : ''}</Typography>
             </Stack>
           ))}
@@ -243,8 +244,8 @@ export function MeetingBriefing({ meetingId }: { meetingId: string }) {
       <Collapse in={open === 'last'} unmountOnExit>
         <Stack spacing={0.5} sx={{ mb: 1.5 }}>
           {lw.plans.bySeller.map((s) => (
-            <Stack key={s.employeeId} direction="row" spacing={1}>
-              <Typography sx={{ flex: 1 }}>{s.name}</Typography>
+            <Stack key={s.employeeId} direction="row" spacing={1} alignItems="center">
+              <Box sx={{ flex: 1, minWidth: 0 }}><StaffName name={s.name} employeeId={s.employeeId} variant="body1" size={28} /></Box>
               <Typography fontWeight={700}>{s.done}/{s.planned}</Typography>
             </Stack>
           ))}

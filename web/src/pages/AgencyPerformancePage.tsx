@@ -24,6 +24,7 @@ import { useRowSelection } from '../hooks/useRowSelection';
 import { useAuth } from '../auth/AuthContext';
 import { usePageState } from '../hooks/usePageState';
 import PerformanceBySeller from '../components/agency/PerformanceBySeller';
+import StaffName, { StaffNames, type StaffRef } from '../components/StaffName';
 
 /**
  * Agency Performance — the customers each agency brought, per year.
@@ -53,6 +54,11 @@ interface Agency {
   sellers?: string[];
   /** The same sellers with their EMPLOYEE ids, for the task dialog's assignee (owner, 2026-11-30). */
   sellerEmployees?: { id: string; name: string }[];
+}
+
+/** An agency's sellers with their faces: by employee id when the row has them, else by name. */
+function agencySellers(a: Pick<Agency, 'sellers' | 'sellerEmployees'>): StaffRef[] {
+  return a.sellerEmployees?.length ? a.sellerEmployees.map((e) => ({ name: e.name, employeeId: e.id })) : (a.sellers ?? []).map((name) => ({ name }));
 }
 
 type Source = 'lead' | 'office_visit' | 'appointment' | 'deal';
@@ -524,12 +530,16 @@ export default function AgencyPerformancePage() {
                       the agency's own assigned seller follows, smaller, when it is someone else. */}
                   {sellerShown ? (
                     <>
-                      {sellerShown.name}
+                      <StaffName inline name={sellerShown.name} employeeId={sellerShown.employeeId} />
                       {a.sellers?.length && !a.sellers.includes(sellerShown.name) ? (
-                        <Typography component="span" variant="caption" color="text.secondary"> · agency: {a.sellers.join(', ')}</Typography>
+                        <Typography component="span" variant="caption" color="text.secondary"> · agency:{' '}
+                          {agencySellers(a).map((p, i) => (
+                            <span key={`${p.employeeId ?? p.name}-${i}`}>{i ? ', ' : ''}<StaffName inline variant="caption" size={16} name={p.name} employeeId={p.employeeId} /></span>
+                          ))}
+                        </Typography>
                       ) : null}
                     </>
-                  ) : a.sellers?.length ? a.sellers.join(', ') : a.agencyId ? 'Unassigned' : ''}
+                  ) : a.sellers?.length ? <StaffNames people={agencySellers(a)} /> : a.agencyId ? 'Unassigned' : ''}
                 </TableCell>
                 {data.years.map((y) => (
                   <TableCell key={y} align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -624,7 +634,13 @@ function PerformanceCustomersDialog({ agency, years, project, q, sellerId, selle
           : agency.name}
         <Typography variant="caption" color="text.secondary" display="block">
           {[years.length ? years.join(', ') : 'All years', project ?? 'All projects', q ? `Matching “${q}”` : ''].filter(Boolean).join(' · ')}
-          {agency.sellers?.length ? ` · Seller: ${agency.sellers.join(', ')}` : ''}
+          {agency.sellers?.length ? (
+            <> · Seller:{' '}
+              {agencySellers(agency).map((p, i) => (
+                <span key={`${p.employeeId ?? p.name}-${i}`}>{i ? ', ' : ''}<StaffName inline variant="caption" size={16} name={p.name} employeeId={p.employeeId} /></span>
+              ))}
+            </>
+          ) : ''}
         </Typography>
       </DialogTitle>
       <DialogContent dividers>
@@ -691,7 +707,7 @@ function PerformanceCustomersDialog({ agency, years, project, q, sellerId, selle
                           <TableCell align="right" sx={{ fontWeight: c.sold.units ? 700 : 400, color: c.sold.units ? 'success.main' : 'text.secondary' }}>
                             {c.sold.units || ''}
                           </TableCell>
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>{c.sellers.length ? c.sellers.join(', ') : '—'}</TableCell>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}><StaffNames people={c.sellers.map((name) => ({ name }))} /></TableCell>
                           <TableCell>
                             <RecordActions r={{
                               link: c.leadId ? `/customers/${c.leadId}` : null, openLabel: 'Open customer', leadId: c.leadId,

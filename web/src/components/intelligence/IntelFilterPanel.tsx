@@ -6,6 +6,7 @@ import FilterAltOffRoundedIcon from '@mui/icons-material/FilterAltOffRounded';
 import DateRangeFilter from '../DateRangeFilter';
 import ResponsiveFilters, { countActive } from '../ResponsiveFilters';
 import SearchField from '../SearchField';
+import StaffName from '../StaffName';
 import { formatDate } from '../../utils/format';
 import {
   CHANNELS, CHANNEL_LABEL, CUSTOMER_STATUSES, CUSTOMER_STATUS_LABEL, FILTER_KEYS, RESERVATION_STATUSES, RESERVATION_STATUS_LABEL,
@@ -51,7 +52,11 @@ export default function IntelFilterPanel({ filters, set, clear, defaultRange, ch
       <Autocomplete size="small" options={sellers} value={seller} loading={!choices}
         getOptionLabel={(s) => s.name} isOptionEqualToValue={(a, b) => a.id === b.id}
         onChange={(_, s) => set({ sellerId: s?.id ?? '' })}
-        renderInput={(p) => <TextField {...p} label="Salesperson" />} />
+        // each seller with their face, in the list and once chosen (owner, 2026-12-26)
+        renderOption={({ key, ...li }, s) => <li key={key} {...li}><StaffName name={s.name} employeeId={s.id} size={22} /></li>}
+        renderInput={(p) => <TextField {...p} label="Salesperson" InputProps={{ ...p.InputProps, startAdornment: seller
+          ? <><Box component="span" sx={{ display: 'inline-flex', ml: 0.5 }}><StaffName name={seller.name} employeeId={seller.id} size={20} dense /></Box>{p.InputProps.startAdornment}</>
+          : p.InputProps.startAdornment }} />} />
       {(choices?.teams.length ?? 0) > 1 && (
         <TextField select size="small" label="Team" value={filters.teamId ?? ''} onChange={(e) => set({ teamId: e.target.value })}>
           <MenuItem value="">Every team</MenuItem>

@@ -13,6 +13,7 @@ import EmptyState from '../EmptyState';
 import LoadError from '../LoadError';
 import { toast } from '../toast';
 import { initialsOf } from '../PersonChip';
+import StaffName from '../StaffName';
 import { DealAdded, DealLastActivity } from '../deal/DealCardFacts';
 import { staffPhotoFor, useStaffPhotos } from '../../hooks/useStaffPhotos';
 import { usePageState } from '../../hooks/usePageState';
@@ -346,7 +347,7 @@ function PipelineTable({ columns, onOpen }: { columns: PipeColumn[]; onOpen: (c:
                 ) : '—'}
               </TableCell>
               <TableCell sx={{ maxWidth: 260 }}><Typography variant="body2" noWrap title={c.kind === 'onboarding' ? c.nextAction : ''}>{c.kind === 'onboarding' ? c.nextAction : 'Start the onboarding'}</Typography></TableCell>
-              <TableCell>{c.employeeName || <Typography variant="caption" color="text.secondary">No seller</Typography>}</TableCell>
+              <TableCell>{c.employeeName ? <StaffName name={c.employeeName} employeeId={c.employeeId} /> : <Typography variant="caption" color="text.secondary">No seller</Typography>}</TableCell>
               <TableCell>{c.addedAt ? formatDate(c.addedAt) : '—'}</TableCell>
               <TableCell>{c.kind === 'onboarding' && c.lastActivityAt ? formatDateTime(c.lastActivityAt) : '—'}</TableCell>
             </TableRow>
