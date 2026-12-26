@@ -412,7 +412,7 @@ export default function App() {
             <Route path="/ai-risk" element={<Navigate to="/ai-center?section=risk" replace />} />
             <Route path="/ai-forecast" element={<Navigate to="/ai-center?section=forecast" replace />} />
             <Route path="/ai-health" element={<Navigate to="/ai-center?section=health" replace />} />
-            <Route path="/agency-acquisition" element={<Navigate to="/agencies?section=acquisition" replace />} />
+            <Route path="/agency-acquisition" element={<Navigate to="/agencies?section=acquisition&part=recruiting" replace />} />
             <Route path="/deposits" element={<DepositTrackingPage />} />
             <Route path="/onboarding" element={<OnboardingPage />} />
             <Route path="/projects" element={<ProjectsPage />} />
