@@ -272,7 +272,8 @@ export function linkOf(entity: string, id: string | null | undefined, pipeline?:
     case 'agency_promotion': return `/agency-care/promotions/${e}`;
     case 'agency_discount_request': return '/agency-care/discount-requests?status=all';
     // Agency side, field work and marketing (owner, 2026-12-01): the module's list page.
-    case 'agency_lead': return '/agencies?section=acquisition';
+    // a recruiting lead lives behind New Acquisition's second switch since 2026-12-26 (the board is first)
+    case 'agency_lead': return '/agencies?section=acquisition&part=recruiting';
     case 'agency_score': return '/agencies?section=scores';
     case 'agency_sale_import': return '/agencies?section=sales';
     case 'mango_commission_import': return '/agencies?section=commission';

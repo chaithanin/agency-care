@@ -577,7 +577,7 @@ describe('The pages open on what is now written', () => {
   });
 
   it('entries link to the page where the record lives', () => {
-    expect(linkOf('agency_lead', 'l1')).toBe('/agencies?section=acquisition');
+    expect(linkOf('agency_lead', 'l1')).toBe('/agencies?section=acquisition&part=recruiting');
     expect(linkOf('agency_score', 's1')).toBe('/agencies?section=scores');
     expect(linkOf('assignment_plan', 'p1')).toBe('/assignments');
     expect(linkOf('promotion_message', 'm1')).toBe('/promotion-messages');
