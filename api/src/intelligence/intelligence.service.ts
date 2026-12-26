@@ -31,7 +31,7 @@ import {
   type AgencyChartsAnswer, type Figure, type IntelFilters, type OverviewAnswer, type RecordsAnswer,
 } from './intelligence.contract';
 import {
-  DIMS_OF, LEGACY_BASIS, LOST_STATUSES, NO_FACT, activityTypeOf, assertRangeLength, channelOf, customerStatusOf, customersOnce,
+  DIMS_OF, LEGACY_BASIS, LOST_STATUSES, NO_FACT, activityTypeOf, agencyTableNote, assertRangeLength, channelOf, customerStatusOf, customersOnce,
   daysBetween, filterNotes, followUpStateOf, holdStatuses, isCall, isExpiringSoon, isText, journeyOf, monthStartOf, parseFilters,
   passes, saleStatusOf, taskDaysLate, taskStateOf, weekStartOf, type ParsedFilters,
 } from './intelligence.rules';
@@ -497,7 +497,7 @@ export class IntelligenceService {
     notes.push('Holdings and reservations are what is on the deal board now: the dates do not hide them.');
     notes.push(LEGACY_BASIS);
     notes.push(...filterNotes(F));
-    if (agencies.length > OVERVIEW_AGENCY_ROWS) notes.push(`The agency table here shows the first ${OVERVIEW_AGENCY_ROWS} by rank; open it to see all ${agencies.length}.`);
+    if (agencies.length > OVERVIEW_AGENCY_ROWS) notes.push(agencyTableNote(OVERVIEW_AGENCY_ROWS, agencies.length));
 
     // ── the pickers ──
     const peopleInfo: PersonInfo[] = ledger.people
