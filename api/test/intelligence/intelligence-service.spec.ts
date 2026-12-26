@@ -404,6 +404,28 @@ describe('Agency Report & Score: the charts under Top performers (owner, 2026-12
     expect(new Set(agencies)).toEqual(new Set(['Siam Homes']));
   });
 
+  it('finds an agency or project in the charts of its kind, and answers one chart for a box on its own dates (owner, 2026-12-26)', async () => {
+    const { svc } = setup();
+    const a = await svc.agencyCharts(manager, { ...PERIOD, find: 'agency:a1' });
+    expect(chart(a, 'communications').found).toMatchObject({ rank: 1, bar: { key: 'a1', label: 'Siam Homes' } });
+    expect(chart(a, 'customers_by_project').found).toBeNull();
+    // the lists to find and filter by come with the charts
+    expect(a.choices.agencies.map((x) => x.id)).toEqual(expect.arrayContaining(['a1', 'a2']));
+    const p = await svc.agencyCharts(manager, { ...PERIOD, find: 'project:unio' });
+    expect(chart(p, 'customers_by_project').found?.bar.key).toBe('Unio');
+    // one box on its own dates: that chart alone, counted as in the whole answer
+    const one = await svc.agencyCharts(manager, { ...PERIOD, find: 'agency:a1', only: 'communications' });
+    expect(one.charts.map((c) => c.key)).toEqual(['communications']);
+    expect(one.charts[0]).toEqual(chart(a, 'communications'));
+  });
+
+  it('NEGATIVE - a wrong find or only is refused before anything is read', async () => {
+    const { svc, load } = setup();
+    await expect(svc.agencyCharts(manager, { ...PERIOD, find: 'seller:anna' })).rejects.toThrow(BadRequestException);
+    await expect(svc.agencyCharts(manager, { ...PERIOD, only: 'calls' })).rejects.toThrow(BadRequestException);
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it('a salesperson sees only their own work in the charts', async () => {
     const { svc } = setup('self');
     const a = await svc.agencyCharts(seller, PERIOD);

@@ -15,14 +15,20 @@ import { textMatches, type SearchValue } from '../utils/textMatch';
 
 export const num = (n: number | null | undefined) => (n ?? 0).toLocaleString('en-US');
 
-export function Section({ id, title, hint, right, children }: { id?: string; title: string; hint?: string; right?: ReactNode; children: ReactNode }) {
+/** `handle`: the grip and Move menu of a section the reader can move (components/MovableBlocks.tsx), before its title. */
+export function Section({ id, title, hint, right, handle, children }: {
+  id?: string; title: string; hint?: string; right?: ReactNode; handle?: ReactNode; children: ReactNode;
+}) {
+  const heading = (
+    <Box>
+      <Typography component="h2" sx={{ fontSize: { xs: 20, md: 24 }, fontWeight: 800, lineHeight: 1.2 }}>{title}</Typography>
+      {hint && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{hint}</Typography>}
+    </Box>
+  );
   return (
     <Paper id={id} variant="outlined" sx={{ p: { xs: 2, md: 2.5 }, mb: 2.5, borderRadius: 2, scrollMarginTop: 80 }}>
       <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-start' }} gap={1} sx={{ mb: 1.5 }}>
-        <Box>
-          <Typography component="h2" sx={{ fontSize: { xs: 20, md: 24 }, fontWeight: 800, lineHeight: 1.2 }}>{title}</Typography>
-          {hint && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{hint}</Typography>}
-        </Box>
+        {handle ? <Stack direction="row" alignItems="flex-start" gap={0.5} sx={{ minWidth: 0 }}>{handle}{heading}</Stack> : heading}
         {right && <Box sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{right}</Box>}
       </Stack>
       {children}
