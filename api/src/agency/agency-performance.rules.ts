@@ -1,5 +1,14 @@
 /**
- * Agency Performance — deals introduced by each agency, by year.
+ * Agency Performance — the table each agency's figures are laid out in, by year.
+ *
+ * ── Since 2026-12-26 a cell counts CUSTOMERS, not deals ─────────────────────
+ *
+ * The owner found the numbers per year wrong: a cell counted every deal, cancelled ones too, in a
+ * list called "brought customers". A cell is now the customers the agency brought, each once, in the
+ * year it first brought them, and sold means a deal at Booking or later - the rules and the dates are
+ * in `performance-customers.rules.ts`, which feeds this table (`PerformanceRow.deals` carries that
+ * count). Decisions 1 and 2 below are replaced by it; 3 still holds, and so does the discipline of
+ * counting out loud what has no year.
  *
  * Asked for on 2026-11-09 against a spreadsheet the owner already keeps: agency down the side,
  * 2023-2026 across the top, a Grand Total column and a Grand Total row.
@@ -30,7 +39,7 @@
  * them. Same discipline as the row caps `TruncatedNotice` announces on the list screens.
  */
 
-/** One row of the aggregate, as the database returns it. */
+/** One row of the aggregate: an agency, a year and its count (customers since 2026-12-26). */
 export interface PerformanceRow {
   agencyId: string | null;
   agencyName: string | null;
@@ -89,9 +98,10 @@ export interface PerformanceTable {
 
 /** Said on the page, because a figure nobody can define is a figure nobody can check. */
 export const AGENCY_PERFORMANCE_DEFINITION =
-  'Every deal introduced by this agency, counted in the year of its booking date — '
-  + 'whatever stage it reached, including deals imported from Venio. '
-  + 'This is not the sold-unit figure, which counts only deals that were won.';
+  'Customers each agency brought us, each customer once, in the year the agency first brought them - counted as the '
+  + 'agency\'s Customers Brought tab counts them: customers registered to the agency, office visits where it brought a '
+  + 'customer, attended appointments, and deals, joined by lead and phone number. Imports from Venio and Excel included. '
+  + 'Sold units: units on those customers\' deals at Booking or a later stage (Booking, Deposit, Contract, Transfer, Completed).';
 
 /** The label for deals whose agency field is empty. Never dropped — see the note above. */
 export const NO_AGENCY_LABEL = 'No agency recorded';

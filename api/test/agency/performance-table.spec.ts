@@ -217,9 +217,10 @@ describe('Agency Performance table', () => {
   });
 
   describe('the definition travels with the figure', () => {
-    it('says it counts every deal, and says it is NOT the sold-unit figure', () => {
-      expect(AGENCY_PERFORMANCE_DEFINITION).toMatch(/every deal/i);
-      expect(AGENCY_PERFORMANCE_DEFINITION).toMatch(/not the sold-unit/i);
+    it('says it counts customers, each once, and what sold means', () => {
+      // customers since 2026-12-26 (performance-customers.spec.ts); sold is Booking and later
+      expect(AGENCY_PERFORMANCE_DEFINITION).toMatch(/customers each agency brought us, each customer once/i);
+      expect(AGENCY_PERFORMANCE_DEFINITION).toMatch(/Booking or a later stage/);
       expect(buildPerformanceTable([]).definition).toBe(AGENCY_PERFORMANCE_DEFINITION);
     });
 

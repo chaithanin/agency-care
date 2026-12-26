@@ -209,7 +209,7 @@ export class AgencyController {
   }
 
   /**
-   * Agency Performance — deals introduced per agency, per year.
+   * Agency Performance — the customers each agency brought, per year (customers since 2026-12-26).
    *
    * MUST stay above `@Get(':id')`, like `options` and `picker` above it, or Nest matches
    * 'performance' as an agency id and the report answers 404 for a name that plainly exists.
@@ -229,10 +229,10 @@ export class AgencyController {
     @Query('sellerRole') sellerRole?: string,
   ) {
     // `?years=2024,2025` picks the columns. Absent or empty means every year in the data.
-    // `?q=` searches agency, seller, customer, unit and booking number (owner, 2026-11-30).
-    // `?sold=none` lists only agencies that introduced deals and won none of them (2026-12-03).
-    // `?sellerId=` (or a search that is one salesperson's name) counts only the deals they sold;
-    // `?sellerRole=closer|both` the deals they closed, or either (2026-12-15, #41).
+    // `?q=` searches agency, customer, unit, booking number and project (owner, 2026-11-30).
+    // `?sold=none` lists only agencies whose customers in the selection have no deal at Booking or later (2026-12-03, 12-26).
+    // `?sellerId=` (or a search that is one salesperson's name) counts only the customers they sell to;
+    // `?sellerRole=closer|both` the customers they close for, or either (2026-12-15, #41).
     return this.service.performance(years, project, q, sold, sellerId, sellerRole);
   }
 
@@ -247,10 +247,10 @@ export class AgencyController {
     return this.service.performanceBySeller(years, project);
   }
 
-  /** The deals behind one row of the performance report. Declared above `:id` for the same reason. */
+  /** The customers behind one row of the performance report. Declared above `:id` for the same reason. */
   @Roles('manager', 'super_admin', 'admin')
-  @Get('performance/deals')
-  performanceDeals(
+  @Get('performance/customers')
+  performanceCustomers(
     @Query('agencyId') agencyId?: string,
     @Query('years') years?: string,
     @Query('project') project?: string,
@@ -258,8 +258,8 @@ export class AgencyController {
     @Query('sellerId') sellerId?: string,
     @Query('sellerRole') sellerRole?: string,
   ) {
-    // `agencyId` empty = the "no agency" row of the report.
-    return this.service.performanceDeals(agencyId || null, years, project, q, sellerId, sellerRole);
+    // every row is an agency: a customer is always one agency's
+    return this.service.performanceCustomers(agencyId || null, years, project, q, sellerId, sellerRole);
   }
 
   /**

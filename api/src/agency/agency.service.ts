@@ -31,8 +31,10 @@ import {
   describePeriod, locationView, soldUnitsSummary,
 } from './sold-units.rules';
 import { totalsByAgency, totalsFor } from './commission-totals';
-import { agenciesWithoutSales, buildPerformanceTable, performanceSearchWords, performanceSoldFilter } from './agency-performance.rules';
-import { ESC, escapeLike } from '../legacy/legacy.service';
+import { performanceSearchWords, performanceSoldFilter } from './agency-performance.rules';
+import {
+  performanceCustomers, performanceView, soldDealsOf, type PerfCustomer, type PerformanceFilter,
+} from './performance-customers.rules';
 // Bangkok's today, not the database's. Postgres `CURRENT_DATE` is UTC here and would move the
 // cut-off by seven hours — the boundary class this project keeps hitting.
 import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
@@ -101,76 +103,22 @@ export function calcAgencyScore(totalUnits: number): string {
   return 'D';
 }
 
-/**
- * `?project=` on the performance report (owner, 2026-11-26: "search by project"). A deal's project
- * is its linked project's name, or the typed name for an "Other" project — the same name the
- * project picker lists, matched exactly so a picked project never also matches a longer name.
- */
-function performanceProjectSql(project?: string) {
-  const proj = (project ?? '').trim();
-  return proj ? Prisma.sql`AND COALESCE(p.name, b.project_name) = ${proj}` : Prisma.empty;
-}
-
-/**
- * `?q=` on the performance report (owner, 2026-11-30: "search by agency name or key words name or
- * unit number").
- *
- * A DEAL is counted when every word of the search is found in something about it: the agency's
- * name or code, a seller who looks after the agency (its active assignments, the Seller column),
- * the deal's own sale or closer, the customer's name, the unit, the booking number, the deal name
- * or the project. So a search for an agency name keeps that agency's whole row, and a search for a
- * unit number keeps the one deal on that unit, under its agency.
- *
- * Filtered HERE, in the query, not in the browser: the report is aggregated in the database, and
- * the Grand Total row has to be the total of what is on screen. The same fragment goes into every
- * query of the report (the table, the undated/proxy/future notes and the sold units) and into the
- * drill-down, so none of them can disagree with another.
- *
- * Every query it goes into must join `agencies a` and `projects p`. Exported so a test can read
- * the SQL it builds rather than trusting how it reads.
- */
-export function performanceSearchSql(q?: string | null) {
-  const words = performanceSearchWords(q);
-  if (!words.length) return Prisma.empty;
-  const esc = Prisma.raw(ESC);
-  return Prisma.join(words.map((w) => {
-    const like = `%${escapeLike(w)}%`;
-    return Prisma.sql`AND (
-           a.name ILIKE ${like} ${esc}
-        OR a.code ILIKE ${like} ${esc}
-        OR b.customer_name ILIKE ${like} ${esc}
-        OR b.unit ILIKE ${like} ${esc}
-        OR b.booking_no ILIKE ${like} ${esc}
-        OR b.deal_name ILIKE ${like} ${esc}
-        OR COALESCE(p.name, b.project_name) ILIKE ${like} ${esc}
-      )`;
-  }), '\n');
-}
-
 /** The salesperson a performance view is narrowed to, as both of their ids. */
 export interface PerformanceSeller { employeeId: string; userId: string | null; name: string }
 
 /**
- * Only the deals this person SOLD (owner, 2026-12-05: "when we search by seller the report figure
- * shows wrong data"). The free-text search used to keep a deal when the name appeared anywhere -
- * the agency's assigned seller, the deal's closer, a customer called Harry - and the Seller column
- * then showed the agency's seller, not the person counted. Matched by id now, never by text:
+ * Whose customers a picked person's figures are (owner, 2026-12-05: "when we search by seller the
+ * report figure shows wrong data"; customers since 2026-12-26). Matched by id, never by text - the
+ * rule is `customerPasses` in performance-customers.rules.ts:
  *
- *   - `bookings.sale_id` is the seller (a USER id)
- *   - a co-seller is on the linked lead's `owner_ids` (EMPLOYEE ids; a few rows hold user ids)
- *   - a deal imported before the seller's name resolved keeps it in `imported_seller_name`
- *
- * Being the Closer is not selling - the same rule as `deals.service.salespersonOr`.
- *
- * Unless the reader asks for it (owner, 2026-12-15, #41: a seller who closes for others showed "No
- * deals" for 2026). `role` is the Seller / Closer / Both switch on the page:
- *
- *   seller   the deals above, and nothing else - the default, what the page always counted
- *   closer   the deals they closed: `bookings.closer_id` (a USER id), or a co-closer on the linked
- *            lead's `closer_ids` (EMPLOYEE ids; a few rows hold user ids) - `deals.service.closerOr`.
- *            An import keeps no closer's name, so a closer is found by id only
- *   both     either. It is ONE condition on each deal, not two lists added up, so a deal where the
- *            same person is both the seller and the closer is still one deal
+ *   seller   the customers they sell to: an owner of the lead (EMPLOYEE ids; a few rows hold user
+ *            ids), the sale on one of the customer's deals, visits or appointments (USER ids), or the
+ *            seller's name an import kept when it never resolved to a person - the default, what the
+ *            page always counted. Being the Closer is not selling
+ *   closer   the customers they close for (owner, 2026-12-15, #41): a closer on the lead, or on one of
+ *            the customer's deals, visits or appointments
+ *   both     either - one condition on each customer, so a customer the person both sells to and
+ *            closes for is still one customer
  */
 export const PERFORMANCE_SELLER_ROLES = ['seller', 'closer', 'both'] as const;
 export type PerformanceSellerRole = (typeof PERFORMANCE_SELLER_ROLES)[number];
@@ -180,30 +128,28 @@ export function performanceSellerRole(raw?: string | null): PerformanceSellerRol
   const v = (raw ?? '').trim().toLowerCase();
   if (!v) return 'seller';
   if ((PERFORMANCE_SELLER_ROLES as readonly string[]).includes(v)) return v as PerformanceSellerRole;
-  throw new BadRequestException('Count the deals of a person as the seller, the closer or both.');
+  throw new BadRequestException('Count the customers of a person as the seller, the closer or both.');
 }
 
-/** `countAs`: the deals the person sold, closed, or either (the name is not `role`: no user role is tested here). */
-export function performanceSellerSql(seller: PerformanceSeller | null, countAs: PerformanceSellerRole = 'seller') {
-  if (!seller) return Prisma.empty;
-  const uid = seller.userId ?? '__no_login__';
-  const sold = Prisma.sql`(
-         b.sale_id = ${uid}
-      OR EXISTS (SELECT 1 FROM customer_leads cl
-                  WHERE cl.id = b.lead_id AND (${seller.employeeId} = ANY(cl.owner_ids) OR ${uid} = ANY(cl.owner_ids)))
-      OR (b.sale_id IS NULL AND lower(trim(b.imported_seller_name)) = lower(trim(${seller.name})))
-    )`;
-  if (countAs === 'seller') return Prisma.sql`AND ${sold}`;
-  const closed = Prisma.sql`(
-         b.closer_id = ${uid}
-      OR EXISTS (SELECT 1 FROM customer_leads cc
-                  WHERE cc.id = b.lead_id AND (${seller.employeeId} = ANY(cc.closer_ids) OR ${uid} = ANY(cc.closer_ids)))
-    )`;
-  return countAs === 'closer' ? Prisma.sql`AND ${closed}` : Prisma.sql`AND (${sold} OR ${closed})`;
+/** `?years=2024,2025` as the report reads it: absent or empty is every year. */
+export function performanceYears(years?: string | null): number[] {
+  return (years ?? '')
+    .split(',')
+    .map((y) => Number.parseInt(y.trim(), 10))
+    .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2999);
 }
 
-/** Sellers whose performance is asked at the same time: each is several queries on one small pool. */
-const PERFORMANCE_SELLERS_AT_ONCE = 3;
+/** What the performance report reads of a lead: the Customers Brought tab's columns, and the import's. */
+const PERFORMANCE_LEAD_SELECT = {
+  id: true, name: true, phone: true, mobile: true, agencyId: true, ownerIds: true, closerIds: true, ownerName: true,
+  interestedProjects: true, createdAt: true, originalCreatedAt: true, importedAt: true, dataSource: true,
+} as const;
+
+/** Ids asked for in one `IN (...)`: well under Postgres' limit on the parameters of one query. */
+const PERFORMANCE_IDS_AT_ONCE = 5000;
+
+/** Customers listed behind one row; more than any agency has brought so far. */
+export const PERFORMANCE_CUSTOMERS_LISTED = 2000;
 
 @Injectable()
 export class AgencyService {
@@ -3044,149 +2990,35 @@ export class AgencyService {
   }
 
   /**
-   * Agency Performance — deals introduced per agency, per year.
+   * Agency Performance — the customers each agency brought, per year (owner, 2026-12-26).
    *
-   * The three decisions behind the numbers live in `agency-performance.rules.ts`; this method is
-   * only the query that feeds them.
+   * Every number comes from `performance-customers.rules.ts`: the Customers Brought tab's customers,
+   * each once per agency, in the year the agency first brought them; sold is a deal at Booking or a
+   * later stage. This method loads the records once and hands them over, and the table, the notes,
+   * the sold figures and the "not sold" list are all worked out from those same customers, so none of
+   * them can disagree with another.
    *
-   * Aggregated in the DATABASE, not in Node. Fetching one row per deal and counting here would
-   * work today and quietly stop working as the history grows — and this report exists precisely to
-   * read years of history. One grouped scan returns at most (agencies x years) rows.
+   * Years are filtered in the RULES, on purpose: the picker has to keep offering a year the current
+   * view has hidden, and only something that has seen every customer knows which years exist.
    *
-   * No `dataScope` filter, deliberately: legacy Venio deals are most of 2023 and 2024.
-   * `deleted_at IS NULL` is NOT optional — a deleted deal must not count for anybody.
+   * Nothing dated after today in Bangkok becomes a column: a performance report covers what has
+   * happened (the owner saw a 2027 column on 2026-11-09). Counted as `future` and said on the page.
    */
   async performance(years?: string, project?: string, q?: string, sold?: string, sellerId?: string, sellerRole?: string) {
-    /**
-     * Years are filtered in the RULES, not in this query, on purpose.
-     *
-     * The picker has to keep offering a year the current view has hidden, and it can only know
-     * which years exist if something has seen them all. The full aggregate is at most
-     * (agencies x years) rows — a few thousand — so one unfiltered scan is cheaper than the
-     * second query it would take to list the years separately, and the two can never disagree.
-     */
-    const selected = (years ?? '')
-      .split(',')
-      .map((y) => Number.parseInt(y.trim(), 10))
-      .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2999);
-
-    /**
-     * `booking_date`, falling back to the Venio mirror's expected close date.
-     *
-     * The owner asked on 2026-11-09 why the earlier years were empty. The reason is in the import,
-     * not in this report: the Venio branch of `deals.service.importFromVenio` writes a booking with
-     * the stage, the value and the seller and **no `booking_date` at all**, while the excel import
-     * sets it from the sheet's "Deal Date". So Venio-imported history has no deal date anywhere in
-     * this database and nothing could place it in a year.
-     *
-     * `venio_deals.expected_close_date` is the only date left for those rows. It is a PROXY — the
-     * day the deal was expected to close, not the day it was made — so the rows that rely on it
-     * are counted separately and the page says so. A proxy presented as a fact is the failure this
-     * whole report was written to avoid.
-     *
-     * The real fix is to re-import with a deal date; this makes the history visible meanwhile.
-     *
-     * ── Nothing dated in the future becomes a column ────────────────────────
-     *
-     * The owner saw a **2027** column holding one deal on 2026-11-09. A performance report covers
-     * work that has happened; a future year is either a typo in a booking date or, more often, the
-     * expected close date of a deal that is still OPEN — which says when somebody hopes it will
-     * close and nothing at all about when it was introduced. Either way it invents a year.
-     *
-     * Cut off at today in Bangkok rather than the database's own idea of today, which is UTC and
-     * would move the boundary by seven hours. Counted as `future` and reported, not dropped.
-     */
-    const today = bangkokToday();
-    const projectSql = performanceProjectSql(project);
+    const selected = performanceYears(years);
     const role = performanceSellerRole(sellerRole);
+    const soldFilter = performanceSoldFilter(sold);
     const { seller, rest } = await this.performanceSeller(sellerId, q);
-    q = rest;
-    // every query below takes the seller with the search, so all the figures count the same deals
-    const searchSql = Prisma.sql`${performanceSearchSql(q)} ${performanceSellerSql(seller, role)}`;
-    const [rows, counts] = await Promise.all([
-      this.prisma.$queryRaw<Array<{ agencyId: string | null; agencyName: string | null; year: number; deals: bigint }>>`
-        SELECT b.agency_id                                                            AS "agencyId",
-               a.name                                                                 AS "agencyName",
-               EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))::int AS "year",
-               COUNT(*)                                                               AS "deals"
-          FROM bookings b
-          LEFT JOIN agencies a ON a.id = b.agency_id
-          LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
-          LEFT JOIN projects p ON p.id = b.project_id
-         WHERE b.deleted_at IS NULL
-           AND COALESCE(b.booking_date, vd.expected_close_date) IS NOT NULL
-           AND COALESCE(b.booking_date, vd.expected_close_date)::date <= ${today}::date
-           ${projectSql}
-           ${searchSql}
-      GROUP BY b.agency_id, a.name, EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))
-      `,
-      // All three in one pass over the same rows, so they cannot disagree with the table above.
-      // `byProxy` and `future` deliberately overlap: an open deal counts in both, because both
-      // facts are true of it and each note answers a different question.
-      this.prisma.$queryRaw<Array<{ undated: bigint; byProxy: bigint; future: bigint }>>`
-        SELECT COUNT(*) FILTER (
-                 WHERE b.booking_date IS NULL AND vd.expected_close_date IS NULL
-               ) AS "undated",
-               COUNT(*) FILTER (
-                 WHERE b.booking_date IS NULL
-                   AND vd.expected_close_date IS NOT NULL
-                   AND vd.expected_close_date::date <= ${today}::date
-               ) AS "byProxy",
-               COUNT(*) FILTER (
-                 WHERE COALESCE(b.booking_date, vd.expected_close_date)::date > ${today}::date
-               ) AS "future"
-          FROM bookings b
-          LEFT JOIN agencies a ON a.id = b.agency_id
-          LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
-          LEFT JOIN projects p ON p.id = b.project_id
-         WHERE b.deleted_at IS NULL
-           ${projectSql}
-           ${searchSql}
-      `,
-    ]);
-    const table = buildPerformanceTable(
-      rows.map((r) => ({ ...r, deals: Number(r.deals) })),
-      Number(counts[0]?.undated ?? 0),
-      selected,
-      Number(counts[0]?.byProxy ?? 0),
-      Number(counts[0]?.future ?? 0),
-    );
-
-    /**
-     * Beside the deals introduced (owner, 2026-11-26): how many UNITS each agency SOLD — a deal in a
-     * won stage — in the years shown, and the sellers who look after the agency. Same rows, same
-     * date rule, same project filter as the table, so "sold" is always a part of "introduced".
-     */
-    const shown = table.years;
-    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
-    const [won, assignments, projects] = await Promise.all([
-      wonKeys.length && shown.length
-        ? this.prisma.$queryRaw<Array<{ agencyId: string | null; deals: bigint; units: bigint }>>`
-            SELECT b.agency_id AS "agencyId", COUNT(*) AS "deals", COALESCE(SUM(GREATEST(b.unit_count, 1)), 0) AS "units"
-              FROM bookings b
-              LEFT JOIN agencies a ON a.id = b.agency_id
-              LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
-              LEFT JOIN projects p ON p.id = b.project_id
-             WHERE b.deleted_at IS NULL
-               AND b.status IN (${Prisma.join(wonKeys)})
-               AND EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))::int IN (${Prisma.join(shown)})
-               AND COALESCE(b.booking_date, vd.expected_close_date)::date <= ${today}::date
-               ${projectSql}
-               ${searchSql}
-          GROUP BY b.agency_id`
-        : Promise.resolve([] as Array<{ agencyId: string | null; deals: bigint; units: bigint }>),
+    const [all, assignments] = await Promise.all([
+      this.performanceCustomersAll(),
       this.prisma.agencyAssignment.findMany({
         where: { isActive: true },
         select: { agencyId: true, employee: { select: { id: true, name: true } } },
       }),
-      this.prisma.$queryRaw<Array<{ name: string }>>`
-        SELECT DISTINCT COALESCE(p.name, b.project_name) AS name
-          FROM bookings b
-          LEFT JOIN projects p ON p.id = b.project_id
-         WHERE b.deleted_at IS NULL AND COALESCE(p.name, b.project_name) IS NOT NULL AND COALESCE(p.name, b.project_name) <> ''
-      ORDER BY 1`,
     ]);
-    const wonBy = new Map(won.map((w) => [w.agencyId ?? '', { deals: Number(w.deals), units: Number(w.units) }]));
+    const filter: PerformanceFilter = { project, words: performanceSearchWords(rest), seller, role };
+    const view = performanceView(all.customers, all.agencies, filter, selected, bangkokToday(), soldFilter);
+
     const sellersBy = new Map<string, string[]>();
     /**
      * The same sellers with their EMPLOYEE ids (owner, 2026-11-30: "assign a task to the seller or
@@ -3205,66 +3037,26 @@ export class AgencyService {
       sellerEmployeesBy.set(a.agencyId, emps);
     }
 
-    /**
-     * `?sold=none` (2026-12-03): only the agencies that introduced deals in this selection and won
-     * none of them. What that means, and why an agency with an undated won deal is left out rather
-     * than listed, is in agency-performance.rules.ts (`agenciesWithoutSales`).
-     *
-     * Applied here, to the server's own table, so the Grand Total row is the total of the rows that
-     * are listed. The extra query runs only when the filter is on: the won deals the table could NOT
-     * count - no date at all, or a date after today - by agency, under the same project and search.
-     */
-    const soldFilter = performanceSoldFilter(sold);
-    let view = table;
-    let soldUncountedLeftOut = 0;
-    if (soldFilter === 'none') {
-      const uncounted = wonKeys.length
-        ? await this.prisma.$queryRaw<Array<{ agencyId: string }>>`
-            SELECT DISTINCT b.agency_id AS "agencyId"
-              FROM bookings b
-              LEFT JOIN agencies a ON a.id = b.agency_id
-              LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
-              LEFT JOIN projects p ON p.id = b.project_id
-             WHERE b.deleted_at IS NULL
-               AND b.agency_id IS NOT NULL
-               AND b.status IN (${Prisma.join(wonKeys)})
-               AND (COALESCE(b.booking_date, vd.expected_close_date) IS NULL
-                    OR COALESCE(b.booking_date, vd.expected_close_date)::date > ${today}::date)
-               ${projectSql}
-               ${searchSql}`
-        : [];
-      const filtered = agenciesWithoutSales(
-        table,
-        new Set(won.filter((w) => w.agencyId && Number(w.deals) > 0).map((w) => w.agencyId as string)),
-        new Set(uncounted.map((u) => u.agencyId)),
-      );
-      view = filtered.table;
-      soldUncountedLeftOut = filtered.leftOut;
-    }
-
     return {
-      ...view,
+      ...view.table,
       project: (project ?? '').trim() || null,
       /** The search as applied - the words, so the page can say what it is showing. */
-      q: performanceSearchWords(q).join(' ') || null,
+      q: filter.words!.join(' ') || null,
       /** The salesperson the figures are narrowed to (picked, or the name typed in the search). */
       seller: seller ? { employeeId: seller.employeeId, name: seller.name } : null,
-      /** Their deals as the seller, the closer or both (2026-12-15, #41); 'seller' when nobody is picked. */
+      /** Their customers as the seller, the closer or both (2026-12-15, #41); 'seller' when nobody is picked. */
       sellerRole: role,
-      /** The sold filter as applied, and how many agencies it left out for an uncountable won deal. */
+      /** The sold filter as applied, and how many agencies it left out for a sold customer with no year. */
       soldFilter,
-      soldUncountedLeftOut,
-      /** How many agencies are listed - the row for deals with no agency is not one (2026-12-03). */
-      agencyCount: view.agencies.filter((a) => a.agencyId).length,
-      // Summed from the full grouped aggregate, never from rows a page might cap. Under `sold=none`
-      // every row listed has sold nothing, so the total of the rows listed is nothing.
-      soldTotal: soldFilter === 'none'
-        ? { deals: 0, units: 0 }
-        : won.reduce((t, w) => ({ deals: t.deals + Number(w.deals), units: t.units + Number(w.units) }), { deals: 0, units: 0 }),
-      projects: projects.map((x) => x.name),
-      agencies: view.agencies.map((a) => ({
+      soldUncountedLeftOut: view.leftOut,
+      /** How many agencies are listed (a customer always has one: there is no "no agency" row). */
+      agencyCount: view.table.agencies.length,
+      /** Sold customers, their deals at Booking or later and the units on them - of the customers counted. */
+      soldTotal: view.soldTotal,
+      projects: all.projects,
+      agencies: view.table.agencies.map((a) => ({
         ...a,
-        sold: wonBy.get(a.agencyId ?? '') ?? { deals: 0, units: 0 },
+        sold: view.soldBy.get(a.agencyId ?? '') ?? { customers: 0, deals: 0, units: 0 },
         sellers: a.agencyId ? sellersBy.get(a.agencyId) ?? [] : [],
         sellerEmployees: a.agencyId ? sellerEmployeesBy.get(a.agencyId) ?? [] : [],
       })),
@@ -3273,43 +3065,133 @@ export class AgencyService {
 
   /**
    * Agency performance per seller (owner, 2026-12-15, #30). Each active seller's row is the report
-   * itself narrowed to them - `performance()` with their `sellerId`, the same queries and the same
-   * rule of who sold a deal (`performanceSellerSql`) - so a row here and the report filtered to that
-   * seller can never show two numbers. Asked a few sellers at a time; the year columns are the whole
-   * report's, so every row has the same ones.
+   * narrowed to them as the seller - the same customers and the same rule of whose customer one is
+   * (`customerPasses`) - so a row here and the report filtered to that seller can never show two
+   * numbers. The records are loaded ONCE and each seller is a filter over them. The year columns are
+   * the whole report's, so every row has the same ones.
    *
-   * A deal two people sold is in both rows, and a deal with nobody's name is in none: the rows do not
-   * add up to the report's Grand Total, and the page says so.
+   * A customer two people sell to is in both rows, and a customer with nobody's name is in none: the
+   * rows do not add up to the report's Grand Total, and the page says so.
    */
   async performanceBySeller(years?: string, project?: string) {
-    const whole = await this.performance(years, project);
-    const columns = whole.years.length ? whole.years.join(',') : years;
-    const sellers = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
-      select: { id: true, name: true, code: true, position: true, team: { select: { name: true } } },
-      orderBy: { name: 'asc' },
+    const selected = performanceYears(years);
+    const today = bangkokToday();
+    const [all, sellers] = await Promise.all([
+      this.performanceCustomersAll(),
+      this.prisma.employee.findMany({
+        where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
+        select: { id: true, userId: true, name: true, code: true, position: true, team: { select: { name: true } } },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+    const whole = performanceView(all.customers, all.agencies, { project }, selected, today);
+    const columns = whole.table.years.length ? whole.table.years : selected;
+    const rows = sellers.map((e) => {
+      const p = performanceView(all.customers, all.agencies, {
+        project, seller: { employeeId: e.id, userId: e.userId, name: e.name }, role: 'seller',
+      }, columns, today);
+      return {
+        employeeId: e.id, name: e.name, code: e.code, position: String(e.position), team: e.team?.name ?? null,
+        agencies: p.table.agencies.length, byYear: p.table.grandTotal.byYear, total: p.table.grandTotal.total, sold: p.soldTotal,
+      };
     });
-    const rows: Array<{
-      employeeId: string; name: string; code: string; position: string; team: string | null;
-      agencies: number; byYear: Record<number, number>; total: number; sold: { deals: number; units: number };
-    }> = [];
-    for (let i = 0; i < sellers.length; i += PERFORMANCE_SELLERS_AT_ONCE) {
-      const batch = sellers.slice(i, i + PERFORMANCE_SELLERS_AT_ONCE);
-      rows.push(...await Promise.all(batch.map(async (e) => {
-        const p = await this.performance(columns, project, undefined, undefined, e.id);
-        return {
-          employeeId: e.id, name: e.name, code: e.code, position: String(e.position), team: e.team?.name ?? null,
-          agencies: p.agencyCount, byYear: p.grandTotal.byYear, total: p.grandTotal.total, sold: p.soldTotal,
-        };
-      })));
-    }
     const shown = rows.filter((r) => r.total > 0 || r.sold.deals > 0)
       .sort((a, b) => b.total - a.total || b.sold.units - a.sold.units || a.name.localeCompare(b.name));
     return {
-      years: whole.years, availableYears: whole.availableYears, projects: whole.projects,
-      project: whole.project, grandTotal: whole.grandTotal, soldTotal: whole.soldTotal,
+      years: whole.table.years, availableYears: whole.table.availableYears, projects: all.projects,
+      project: (project ?? '').trim() || null, grandTotal: whole.table.grandTotal, soldTotal: whole.soldTotal,
       sellers: shown, sellersWithNone: rows.length - shown.length,
     };
+  }
+
+  /**
+   * Every customer of every agency, for the performance report: the four sources the Customers
+   * Brought tab reads (`customers-brought.service.forAgency`), for all agencies at once.
+   *
+   * Loaded as rows and counted in Node, not in one grouped query as the deal count was: a customer is
+   * a merge of several records by lead and phone number, which SQL cannot do. The rows are the
+   * agencies' leads, brought office visits, attended appointments and live deals - thousands, not
+   * millions - and only the columns the rules read.
+   */
+  private async performanceCustomersAll() {
+    const [agencies, staff, stages, projectRows, leads, visits, attended, arrivalVisits, deals] = await Promise.all([
+      this.prisma.agency.findMany({ select: { id: true, name: true, code: true, phone: true, whatsapp: true } }),
+      this.prisma.agencyStaff.findMany({ select: { agencyId: true, phone: true } }),
+      this.prisma.dealStage.findMany({ select: { key: true, label: true, sortOrder: true, isWon: true, isLost: true } }),
+      this.prisma.project.findMany({ select: { id: true, name: true } }),
+      this.prisma.customerLead.findMany({ where: { agencyId: { not: null } }, select: PERFORMANCE_LEAD_SELECT }),
+      this.prisma.officeVisit.findMany({
+        where: { deletedAt: null, agencyId: { not: null }, broughtCustomer: 'yes' },
+        select: {
+          id: true, agencyId: true, broughtCustomer: true, visitAt: true, customerName: true, customerPhone: true,
+          leadId: true, appointmentId: true, saleId: true, saleIds: true, closerId: true,
+          interestedProjects: true, visitProjectIds: true, projectId: true,
+        },
+      }),
+      this.prisma.appointment.findMany({
+        where: { deletedAt: null, agencyId: { not: null }, status: { in: [...ATTENDED_APPOINTMENT_STATUSES] } },
+        select: {
+          id: true, agencyId: true, status: true, bringsCustomer: true, startTime: true, apptDate: true, customerName: true,
+          leadId: true, saleId: true, closerId: true, coSaleIds: true, projectId: true, projectName: true,
+        },
+      }),
+      // every live arrival of an appointment, whatever its answer: the door's answer decides
+      this.prisma.officeVisit.findMany({
+        where: { deletedAt: null, appointmentId: { not: null } },
+        select: { appointmentId: true, agencyId: true, broughtCustomer: true },
+      }),
+      this.prisma.booking.findMany({
+        where: { deletedAt: null, agencyId: { not: null } },
+        select: {
+          id: true, agencyId: true, status: true, leadId: true, customerName: true, customerPhone: true, agentPhone: true,
+          unitCount: true, createdAt: true, originalCreatedAt: true, importedAt: true, dataSource: true, source: true,
+          venioDealNo: true, stageChangedAt: true, soldAt: true, bookingDate: true, projectId: true, projectName: true,
+          unit: true, bookingNo: true, dealName: true, saleId: true, closerId: true, importedSellerName: true,
+        },
+      }),
+    ]);
+    const projectNames = new Map(projectRows.map((p) => [p.id, p.name]));
+
+    // Leads the visits, appointments and deals name that are registered to no agency or another one
+    const known = new Set(leads.map((l) => l.id));
+    const named = [...new Set([...visits, ...attended, ...deals].map((r) => r.leadId).filter((x): x is string => !!x && !known.has(x)))];
+    const otherLeads = [];
+    for (let i = 0; i < named.length; i += PERFORMANCE_IDS_AT_ONCE) {
+      otherLeads.push(...await this.prisma.customerLead.findMany({
+        where: { id: { in: named.slice(i, i + PERFORMANCE_IDS_AT_ONCE) } }, select: PERFORMANCE_LEAD_SELECT,
+      }));
+    }
+
+    // The Venio mirror's expected close date, only for the imported deals that recorded no date at all
+    const undatedVenio = [...new Set(deals.filter((d) => d.venioDealNo && !d.originalCreatedAt && !d.bookingDate).map((d) => d.venioDealNo as string))];
+    const expectedBy = new Map<string, Date | null>();
+    for (let i = 0; i < undatedVenio.length; i += PERFORMANCE_IDS_AT_ONCE) {
+      const rows = await this.prisma.venioDeal.findMany({
+        where: { dealNo: { in: undatedVenio.slice(i, i + PERFORMANCE_IDS_AT_ONCE) } }, select: { dealNo: true, expectedCloseDate: true },
+      });
+      for (const r of rows) expectedBy.set(r.dealNo, r.expectedCloseDate);
+    }
+
+    const staffPhones = new Map<string, (string | null)[]>();
+    for (const s of staff) staffPhones.set(s.agencyId, [...(staffPhones.get(s.agencyId) ?? []), s.phone]);
+
+    const customers = performanceCustomers({
+      agencies,
+      staffPhones,
+      leads: [...leads, ...otherLeads],
+      visits,
+      appointments: attended,
+      arrivalVisits,
+      deals: deals.map((d) => ({
+        ...d,
+        project: (d.projectId ? projectNames.get(d.projectId) : null) ?? d.projectName,
+        expectedCloseDate: d.venioDealNo ? expectedBy.get(d.venioDealNo) ?? null : null,
+      })),
+      stages,
+      projectNames,
+    });
+    const projects = [...new Set(customers.flatMap((c) => c.projects))].sort((a, b) => a.localeCompare(b));
+    return { customers, agencies: new Map(agencies.map((a) => [a.id, a])), projects, stages };
   }
 
   /**
@@ -3341,78 +3223,65 @@ export class AgencyService {
   }
 
   /**
-   * The deals behind one row of the performance report (owner, 2026-11-26: "when we click we can
-   * see the units they sold for us, and the data we have"). Same date rule, years and project as the
-   * row, so the list adds up to the number that was clicked. Won deals first.
+   * The customers behind one row of the performance report (owner, 2026-11-26: "when we click we can
+   * see the units they sold for us, and the data we have"; customers since 2026-12-26). The row's own
+   * years, project, search and seller, so the list adds up to the number that was clicked. Sold
+   * customers first, then the latest brought.
+   *
+   * Names and phone numbers: the report is for managers only (the route's roles), who see every
+   * customer on the Customers Brought tab as well.
    */
-  async performanceDeals(agencyId: string | null, years?: string, project?: string, q?: string, sellerId?: string, sellerRole?: string) {
-    const selected = (years ?? '')
-      .split(',')
-      .map((y) => Number.parseInt(y.trim(), 10))
-      .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2999);
-    const today = bangkokToday();
-    const projectSql = performanceProjectSql(project);
-    // The row's own search and seller too, so the list adds up to the number that was clicked.
+  async performanceCustomers(agencyId: string | null, years?: string, project?: string, q?: string, sellerId?: string, sellerRole?: string) {
+    if (!agencyId) throw new BadRequestException('Pick an agency');
+    const selected = performanceYears(years);
     const role = performanceSellerRole(sellerRole);
     const { seller, rest } = await this.performanceSeller(sellerId, q);
-    const searchSql = Prisma.sql`${performanceSearchSql(rest)} ${performanceSellerSql(seller, role)}`;
-    const agencySql = agencyId ? Prisma.sql`AND b.agency_id = ${agencyId}` : Prisma.sql`AND b.agency_id IS NULL`;
-    const yearSql = selected.length
-      ? Prisma.sql`AND EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))::int IN (${Prisma.join(selected)})`
-      : Prisma.empty;
-    const rows = await this.prisma.$queryRaw<Array<{
-      id: string; bookingNo: string; dealName: string | null; status: string; customerName: string | null;
-      projectName: string | null; unit: string | null; roomType: string | null; units: number;
-      value: number | null; date: Date | null; saleId: string | null; closerId: string | null; byProxy: boolean;
-    }>>`
-      SELECT b.id, b.booking_no AS "bookingNo", b.deal_name AS "dealName", b.status,
-             b.customer_name AS "customerName", COALESCE(p.name, b.project_name) AS "projectName",
-             b.unit, b.room_type AS "roomType", GREATEST(b.unit_count, 1)::int AS "units",
-             (COALESCE(b.selling_price, 0) - COALESCE(b.discount, 0))::float AS "value",
-             COALESCE(b.booking_date, vd.expected_close_date) AS "date",
-             (b.booking_date IS NULL) AS "byProxy",
-             b.sale_id AS "saleId", b.closer_id AS "closerId"
-        FROM bookings b
-        LEFT JOIN agencies a ON a.id = b.agency_id
-        LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
-        LEFT JOIN projects p ON p.id = b.project_id
-       WHERE b.deleted_at IS NULL
-         AND COALESCE(b.booking_date, vd.expected_close_date) IS NOT NULL
-         AND COALESCE(b.booking_date, vd.expected_close_date)::date <= ${today}::date
-         ${agencySql} ${yearSql} ${projectSql} ${searchSql}
-    ORDER BY COALESCE(b.booking_date, vd.expected_close_date) DESC
-       LIMIT 1000`;
-    const userIds = [...new Set(rows.flatMap((r) => [r.saleId, r.closerId]).filter((x): x is string => !!x))];
-    const [stages, users] = await Promise.all([
-      this.prisma.dealStage.findMany({ select: { key: true, label: true, isWon: true, isLost: true } }),
+    const all = await this.performanceCustomersAll();
+    const filter: PerformanceFilter = { project, words: performanceSearchWords(rest), seller, role };
+    const view = performanceView(all.customers.filter((c) => c.agencyId === agencyId), all.agencies, filter, selected, bangkokToday());
+
+    const rows = view.counted
+      .map((c) => ({ c, sold: soldDealsOf(c, filter) }))
+      .sort((a, b) => Number(b.sold.length > 0) - Number(a.sold.length > 0) || (b.c.firstAt ?? 0) - (a.c.firstAt ?? 0) || a.c.name.localeCompare(b.c.name));
+    const shown = rows.slice(0, PERFORMANCE_CUSTOMERS_LISTED);
+    const employeeIds = [...new Set(shown.flatMap(({ c }) => (c.sellerRef && 'employeeIds' in c.sellerRef ? c.sellerRef.employeeIds : [])))];
+    const userIds = [...new Set(shown.flatMap(({ c }) => (c.sellerRef && 'userId' in c.sellerRef ? [c.sellerRef.userId] : [])))];
+    const [employees, users] = await Promise.all([
+      employeeIds.length ? this.prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, name: true } }) : Promise.resolve([]),
       userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : Promise.resolve([]),
     ]);
-    const stageBy = new Map(stages.map((x) => [x.key, x]));
-    const nameBy = new Map(users.map((u) => [u.id, u.name]));
-    const deals = rows.map((r) => ({
-      id: r.id,
-      bookingNo: r.bookingNo,
-      dealName: r.dealName,
-      customerName: r.customerName,
-      projectName: r.projectName,
-      unit: r.unit,
-      roomType: r.roomType,
-      units: Number(r.units),
-      value: Number(r.value ?? 0),
-      date: r.date,
-      byProxy: r.byProxy,
-      stage: stageBy.get(r.status)?.label ?? r.status,
-      won: !!stageBy.get(r.status)?.isWon,
-      lost: !!stageBy.get(r.status)?.isLost,
-      sale: r.saleId ? nameBy.get(r.saleId) ?? null : null,
-      closer: r.closerId ? nameBy.get(r.closerId) ?? null : null,
-    }));
-    deals.sort((a, b) => Number(b.won) - Number(a.won));
-    const sold = deals.filter((d) => d.won);
+    const employeeName = new Map(employees.map((e) => [e.id, e.name]));
+    const userName = new Map(users.map((u) => [u.id, u.name]));
+    const sellersOf = (ref: PerfCustomer['sellerRef']): string[] => {
+      if (!ref) return [];
+      if ('employeeIds' in ref) return ref.employeeIds.map((id) => employeeName.get(id) ?? 'Unknown seller');
+      if ('name' in ref) return [ref.name];
+      return [userName.get(ref.userId) ?? 'Unknown seller'];
+    };
+
     return {
-      deals,
-      capped: rows.length >= 1000,
-      sold: { deals: sold.length, units: sold.reduce((n, d) => n + d.units, 0) },
+      customers: shown.map(({ c, sold }, i) => ({
+        key: `c${i + 1}`,
+        name: c.name,
+        phone: c.phone,
+        leadId: c.leadId,
+        firstBroughtAt: c.firstAt != null ? new Date(c.firstAt).toISOString() : null,
+        byProxy: c.byProxy,
+        sources: c.sources,
+        officeVisits: c.officeVisits,
+        appointments: c.appointments,
+        deals: c.deals,
+        furthestStage: c.furthestStage,
+        sold: { deals: sold.length, units: sold.reduce((n, d) => n + d.units, 0) },
+        sellers: sellersOf(c.sellerRef),
+        projects: c.projects,
+      })),
+      capped: rows.length > shown.length,
+      /** The row's sold customers, their deals at Booking or later and the units on them. */
+      sold: view.soldTotal,
+      /** This agency's customers in the selection that no year column can hold. */
+      undated: view.table.undated,
+      future: view.table.future,
     };
   }
 }

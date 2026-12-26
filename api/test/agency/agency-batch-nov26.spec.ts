@@ -25,60 +25,43 @@ function method(name: string): string {
 }
 
 describe('Agency Performance — project, sold units, sellers', () => {
+  // Since 2026-12-26 the report counts customers in Node from the records (performance-customers.rules.ts);
+  // the figures themselves are proved in performance-customers.spec.ts and the service specs beside it.
   const perf = method('performance');
-  const deals = method('performanceDeals');
+  const rows = method('performanceCustomers');
+  const load = code.slice(code.indexOf('private async performanceCustomersAll('), code.indexOf('async performanceCustomers('));
 
-  it('CONTROL — both methods were extracted', () => {
-    expect(perf).toContain('FROM bookings b');
-    expect(deals).toContain('FROM bookings b');
-    expect(deals.length).toBeGreaterThan(400);
+  it('CONTROL — the methods were extracted', () => {
+    expect(perf).toContain('performanceView(');
+    expect(rows).toContain('performanceView(');
+    expect(load.length).toBeGreaterThan(1000);
   });
 
-  it('every table and mapped column the new SQL names exists in the schema', () => {
-    for (const t of ['bookings', 'projects', 'venio_deals']) expect(schema).toContain(`@@map("${t}")`);
-    for (const col of ['project_id', 'project_name', 'unit_count', 'selling_price', 'room_type', 'customer_name',
-      'booking_no', 'deal_name', 'sale_id', 'closer_id']) {
-      expect(perf + deals).toContain(col);
-      expect(schema).toContain(`@map("${col}")`);
+  it('no SQL of its own: the records are read through Prisma, with the deleted ones left out', () => {
+    expect(perf + rows + load).not.toMatch(/\$queryRaw/);
+    expect(load).toMatch(/booking\.findMany\(\{\s*where: \{ deletedAt: null, agencyId: \{ not: null \} \}/);
+    expect(load).toMatch(/officeVisit\.findMany\(\{\s*where: \{ deletedAt: null, agencyId: \{ not: null \}, broughtCustomer: 'yes' \}/);
+    expect(load).toMatch(/appointment\.findMany\(\{\s*where: \{ deletedAt: null, agencyId: \{ not: null \}, status: \{ in: \[\.\.\.ATTENDED_APPOINTMENT_STATUSES\] \} \}/);
+  });
+
+  it('every field the loader reads exists in the schema', () => {
+    for (const f of ['venioDealNo', 'importedSellerName', 'originalCreatedAt', 'importedAt', 'visitProjectIds', 'coSaleIds', 'expectedCloseDate', 'interestedProjects']) {
+      expect(load).toContain(f);
+      expect(schema).toMatch(new RegExp(`\\n\\s+${f}\\s`));
     }
   });
 
-  it('CONTROL — the column check is not vacuous', () => {
-    expect(schema).not.toContain('@map("project_title")');
-  });
-
-  it('the project filter applies to the table, the counts and the sold units alike', () => {
-    // If only the table were filtered, "sold" could exceed "introduced" for a project.
-    expect(code).toMatch(/function performanceProjectSql[\s\S]{0,300}COALESCE\(p\.name, b\.project_name\) = \$\{proj\}/);
-    // Four since 2026-12-03: the "not sold" filter's query for won deals no year column can hold
-    // carries the same project (agency-performance-not-sold.spec.ts).
-    expect((perf.match(/\$\{projectSql\}/g) ?? []).length).toBe(4);
-    expect((perf.match(/LEFT JOIN projects p ON p\.id = b\.project_id/g) ?? []).length).toBeGreaterThanOrEqual(4);
-    expect(deals).toContain('${projectSql}');
-  });
-
-  it('sold = deals in a WON stage, in the years shown, never dated in the future', () => {
-    expect(perf).toMatch(/dealStage\.findMany\(\{ where: \{ isWon: true \}/);
-    expect(perf).toMatch(/b\.status IN \(\$\{Prisma\.join\(wonKeys\)\}\)/);
-    expect(perf).toMatch(/IN \(\$\{Prisma\.join\(shown\)\}\)[\s\S]{0,120}<= \$\{today\}::date/);
+  it('CONTROL — the field check is not vacuous', () => {
+    expect(schema).not.toMatch(/\n\s+projectTitle\s/);
   });
 
   it('sellers come from the active agency assignments', () => {
     expect(perf).toMatch(/agencyAssignment\.findMany\(\{\s*where: \{ isActive: true \}/);
   });
 
-  it('the sold grand total is summed on the server from the full aggregate', () => {
-    // Under `?sold=none` (2026-12-03) every row listed sold nothing, so the total is zero there;
-    // otherwise it is still the sum of the full aggregate.
-    expect(perf).toMatch(/soldTotal: soldFilter === 'none'\s*\? \{ deals: 0, units: 0 \}\s*: won\.reduce/);
-  });
-
-  it('the drill-down uses the row\'s own date rule, and the "no agency" row is reachable', () => {
-    expect(deals).toMatch(/COALESCE\(b\.booking_date, vd\.expected_close_date\)::date <= \$\{today\}::date/);
-    expect(deals).toMatch(/Prisma\.sql`AND b\.agency_id IS NULL`/);
-    // `q` added 2026-11-30 (the search box): the drill-down takes the row's search as well.
-    // `sellerRole` joined it on 2026-12-15 (agency-performance-seller-role.spec.ts)
-    expect(controller).toMatch(/performanceDeals\(agencyId \|\| null, years, project, q, sellerId, sellerRole\)/);
+  it('the drill-down takes the row\'s own filters, and every row is an agency', () => {
+    expect(controller).toMatch(/performanceCustomers\(agencyId \|\| null, years, project, q, sellerId, sellerRole\)/);
+    expect(rows).toMatch(/if \(!agencyId\) throw new BadRequestException/);
   });
 
   it('both routes are declared above `:id`, or Nest would read "performance" as an agency id', () => {
@@ -86,17 +69,18 @@ describe('Agency Performance — project, sold units, sellers', () => {
     const id = controller.search(/\n  @Get\(':id'\)\n/);
     expect(id).toBeGreaterThan(-1);
     expect(controller.indexOf("@Get('performance')")).toBeLessThan(id);
-    expect(controller.indexOf("@Get('performance/deals')")).toBeGreaterThan(-1);
-    expect(controller.indexOf("@Get('performance/deals')")).toBeLessThan(id);
+    expect(controller.indexOf("@Get('performance/customers')")).toBeGreaterThan(-1);
+    expect(controller.indexOf("@Get('performance/customers')")).toBeLessThan(id);
+    expect(controller).not.toContain("@Get('performance/deals')");
   });
 
-  it('the page has the project picker, Seller and Sold columns, and a row click that opens the deals', () => {
+  it('the page has the project picker, Seller and Sold columns, and a row click that opens the customers', () => {
     const page = web('pages', 'AgencyPerformancePage.tsx');
     expect(page).toMatch(/if \(proj\) params\.project = proj;/);
     expect(page).toContain('<TableCell>Seller</TableCell>');
     expect(page).toContain('<TableCell align="right">Sold units</TableCell>');
     expect(page).toMatch(/onClick=\{\(\) => setOpened\(a\)\}/);
-    expect(page).toContain("'/agencies/performance/deals'");
+    expect(page).toContain("'/agencies/performance/customers'");
     // no counting in the browser: the grand total comes from the server
     expect(page).toContain('data.soldTotal?.units');
   });
