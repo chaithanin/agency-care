@@ -22,6 +22,7 @@ import {
 } from './onboarding-catalogue';
 import { activeTopics, type ChecklistTopicRow } from './onboarding-checklist.rules';
 import { agencyChatLinks } from './onboarding-agency.rules';
+import { NOT_STARTED_CAP, PIPELINE_MONTHS, buildPipeline, validDay, windowStart } from './onboarding-pipeline.rules';
 import { visible } from '../inbox/inbox.rules';
 import {
   OnboardingActor, assertCan, can, capabilities, resolveOnboardingRole,
@@ -66,6 +67,8 @@ const SUMMARY_AGENCY = {
   officeType: true, province: true, zone: true, address: true, latitude: true, longitude: true,
   photos: true, numSalesAgents: true, existingRelationship: true,
   facebook: true, instagram: true, tiktok: true, linkedin: true, otherSocial: true,
+  // when the agency was added: New Acquisition's board places agencies by it (2026-12-26)
+  createdAt: true,
 } as const;
 
 /** A read that is extra to a page: a failure, or a test double without it, gives the fallback, not an error. */
@@ -517,6 +520,9 @@ export class AgencyOnboardingService {
         nextAction: summary.outstanding[0]?.label ?? 'All mandatory items complete',
         lastActivityAt: lastMap.get(r.agencyId) ?? null,
         completedAt: r.completedAt,
+        // New Acquisition's board (2026-12-26): where the agency is, and when it was added
+        province: agency.province ?? null,
+        addedAt: agency.createdAt ?? null,
         // the card's faces, its last event and the questions waiting for the seller (owner, 2026-12-10)
         ...(people.get(r.agencyId) ?? { sellerUserId: null, assignedBy: null, lastEvent: null, openQuestions: 0 }),
       }];
@@ -569,6 +575,80 @@ export class AgencyOnboardingService {
     }
 
     return { stats, items, can: capabilities(actor) };
+  }
+
+  /**
+   * Agencies → New Acquisition: the onboardings as a board, by phase, with the agencies added in the
+   * window that have no onboarding yet in front (owner, 2026-12-26; onboarding-pipeline.rules.ts).
+   *
+   * The onboardings are `list()`'s rows, so the board and the Onboarding page cannot disagree: the
+   * same sight, the same phase, status and progress, the same search and seller filter.
+   */
+  async pipeline(
+    actor: OnboardingActor,
+    opts: { since?: string; q?: string; sellerId?: string } = {},
+    viewer?: OnboardingViewer,
+  ) {
+    const today = bangkokToday();
+    const since = validDay(opts.since) ?? windowStart(today);
+    const q = opts.q?.trim() || undefined;
+    const sellerId = opts.sellerId?.trim() || undefined;
+    const { items, can } = await this.list(actor, { q, sellerId }, viewer);
+
+    // The agencies added since the window opened, in the caller's sight - then those with no onboarding.
+    // Read in that order, not "no onboarding" first: the IN list stays the size of two months of agencies.
+    const scoped = viewer ? agencySightWhere(await this.sight.sightFor(viewer)) : null;
+    const added = await this.prisma.agency.findMany({
+      where: {
+        createdAt: { gte: businessDayStart(parseDayUTC(since)!) },
+        ...(scoped ? { AND: [scoped] } : {}),
+        ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' as const } }, { code: { contains: q, mode: 'insensitive' as const } }] } : {}),
+      },
+      select: {
+        id: true, code: true, name: true, province: true, createdAt: true, approvalStatus: true, status: true,
+        assignments: {
+          where: { isActive: true },
+          select: { employeeId: true, role: true, isActive: true, assignedAt: true, employee: { select: { name: true, position: true } } },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: NOT_STARTED_CAP + 1,
+    });
+    const truncated = added.length > NOT_STARTED_CAP;
+    const window = added.slice(0, NOT_STARTED_CAP);
+    const started = new Set((await this.prisma.agencyOnboardingPhase.findMany({
+      where: { agencyId: { in: window.map((a) => a.id) } }, select: { agencyId: true },
+    })).map((r) => r.agencyId));
+    const notStarted = window
+      .filter((a) => !started.has(a.id))
+      .filter((a) => !sellerId || a.assignments.some((s) => s.employeeId === sellerId))
+      .map((a) => {
+        const main = mainSellerId(a.assignments);
+        const seller = a.assignments.find((s) => s.employeeId === main) ?? null;
+        return {
+          agencyId: a.id,
+          agencyName: a.name,
+          agencyCode: a.code,
+          province: a.province ?? null,
+          addedAt: a.createdAt,
+          approvalStatus: a.approvalStatus,
+          agencyStatus: a.status,
+          employeeId: seller?.employeeId ?? null,
+          employeeName: seller?.employee?.name ?? '',
+        };
+      });
+
+    const columns = buildPipeline(ONBOARDING_PHASES, items, notStarted, since);
+    return {
+      since,
+      today,
+      months: PIPELINE_MONTHS,
+      columns,
+      total: columns.reduce((n, c) => n + c.count, 0),
+      /** More agencies were added in the window than one board reads; the oldest of them are not shown. */
+      truncated,
+      can: { start: !!can.reassign },
+    };
   }
 
   /** agency ที่ยังไม่มี onboarding — ใช้ในกล่อง Start Onboarding. The caller's own agencies (2026-12-10). */

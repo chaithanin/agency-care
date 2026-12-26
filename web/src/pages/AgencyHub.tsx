@@ -1,6 +1,6 @@
 import HubTabs from '../components/HubTabs';
 import AgenciesPage from './AgenciesPage';
-import AgencyAcquisitionPage from './AgencyAcquisitionPage';
+import NewAcquisitionPage from './NewAcquisitionPage';
 import AgencyScorePage from './AgencyScorePage';
 import AgencyPerformancePage from './AgencyPerformancePage';
 import FocusListPage from './FocusListPage';
@@ -45,7 +45,8 @@ export default function AgencyHub() {
           ? { key: 'all', label: 'All Agencies', render: () => <AgenciesPage /> }
           : { key: 'mine', label: 'My Agencies', render: () => <SalesAgencyListPage /> },
         { key: 'focus', label: 'Focus List', render: () => <FocusListPage /> },
-        { key: 'acquisition', label: 'New Acquisition', render: () => <AgencyAcquisitionPage /> },
+        // the new agencies being onboarded, as a board like Leads; the recruiting workflow one click away (owner, 2026-12-26)
+        { key: 'acquisition', label: 'New Acquisition', render: () => <NewAcquisitionPage /> },
         ...(can(user, SCORES_ROLES) ? [{ key: 'scores', label: 'Scores', render: () => <AgencyScorePage /> }] : []),
         { key: 'performance', label: 'Performance', render: () => <AgencyPerformancePage /> },
         ...(can(user, AGENCY_SALES_ROLES) ? [{ key: 'sales', label: 'Agency Sales', render: () => <AgencySalesPage /> }] : []),

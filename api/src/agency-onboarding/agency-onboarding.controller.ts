@@ -46,6 +46,22 @@ export class AgencyOnboardingController {
     return this.svc.list(await this.svc.actorOf(user), { status, sellerId, phase, q, from, to }, user);
   }
 
+  /**
+   * Agencies → New Acquisition's board (owner, 2026-12-26): the onboardings by phase, with the
+   * agencies added since `since` (default two months back) that have none yet. The same sight and
+   * filters as the list above, which it is built from. Declared before `:agencyId`, which would
+   * otherwise take 'pipeline' for an agency id.
+   */
+  @Get('pipeline')
+  async pipeline(
+    @CurrentUser() user: RequestUser,
+    @Query('since') since?: string,
+    @Query('q') q?: string,
+    @Query('sellerId') sellerId?: string,
+  ) {
+    return this.svc.pipeline(await this.svc.actorOf(user), { since, q, sellerId }, user);
+  }
+
   /** agency ที่ยังไม่มี onboarding — สำหรับกล่อง Start Onboarding. The caller's own agencies. */
   @Get('startable')
   startable(@CurrentUser() user: RequestUser, @Query('q') q?: string) {
