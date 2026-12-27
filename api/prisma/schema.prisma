@@ -4575,6 +4575,21 @@ model InboxMessage {
 /// LINE_CHANNEL_ACCESS_TOKEN is not a row here. These accounts only bring chats to the Inbox: no bot
 /// commands, no account binding, no rich menu, no automatic answer.
 /// The secret and the token are encrypted with INTEGRATION_TOKEN_KEY and never leave the server.
+/// The department of one of our own inbox accounts (owner, 2026-12-27: "By account, set once"): a WhatsApp
+/// number, a Facebook Page, an Instagram account or a respond.io channel (`channel` + `accountId` as
+/// InboxConversation has them). Its chats count in it unless a manager put one in another department.
+/// Our own LINE accounts keep their `section`. Made at start-up by inbox-departments.migrations.ts.
+model InboxAccountDepartment {
+  channel     String
+  accountId   String   @map("account_id")
+  department  String // a department of inbox.rules.ts DEPARTMENTS
+  updatedById String?  @map("updated_by_id") // User
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@id([channel, accountId])
+  @@map("inbox_account_departments")
+}
+
 model LineAccount {
   id               String    @id @default(cuid())
   name             String

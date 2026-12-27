@@ -36,7 +36,8 @@ export const withoutTab = (channels: ChannelInfo[], counts: Record<string, numbe
 
 /** The sections of the LINE accounts (2026-12-10), as api/src/line-account/line-account.rules.ts has them. */
 export const LINE_SECTIONS: [string, string][] = [
-  ['sales', 'Sales'], ['rental', 'Rental'], ['juristic', 'Juristic'], ['accounting', 'Accounting'], ['it', 'IT'], ['hr', 'HR'], ['online', 'Online'], ['other', 'Other'],
+  ['sales', 'Sales'], ['after_sales', 'After-sales support'], ['rental', 'Rental'], ['juristic', 'Juristic'], ['accounting', 'Accounting'], ['it', 'IT'],
+  ['purchasing', 'Purchasing'], ['hr', 'HR'], ['online', 'Online'], ['other', 'Other'],
 ];
 export const sectionLabel = (key: string | null | undefined) => LINE_SECTIONS.find(([k]) => k === key)?.[1] ?? null;
 /** Sections mean something once LINE has a tab for each of our accounts, that is once a second one is connected. */
@@ -78,8 +79,28 @@ export interface ChatItem {
 }
 export interface ChatPage {
   page: number; pageSize: number; total: number; items: ChatItem[]; respondIo: { readAt: string; unread: number } | null;
-  counts: { channels: Record<string, number>; states: Record<InboxState, number>; followUps: Record<FollowUp, number> };
+  /** `departments`: the Agency Inbox's buttons (2026-12-27), `all` being the inbox's own chats */
+  counts: { channels: Record<string, number>; states: Record<InboxState, number>; followUps: Record<FollowUp, number>; departments?: Record<string, number> };
 }
+
+/**
+ * The Agency Inbox's department buttons (owner, 2026-12-27: "sales agency, After sales support, rental,
+ * Company communication (it, purchasing, hr, all company groups), Juristic, online ... This will be the
+ * center of our customers service"). A button shows every chat of it the person may see, customers' and
+ * agencies' alike (api/src/inbox/inbox.rules.ts, inboxViewWhere); All is the Agency Inbox as before.
+ * Company communication opens its own row: its departments, and every staff group chat.
+ */
+export const DEPARTMENT_BUTTONS: { key: string; label: string }[] = [
+  { key: 'sales', label: 'Sales agency' }, { key: 'after_sales', label: 'After-sales support' }, { key: 'rental', label: 'Rental' },
+  { key: 'company', label: 'Company communication' }, { key: 'juristic', label: 'Juristic' }, { key: 'online', label: 'Online' },
+];
+export const COMPANY_BUTTONS: { key: string; label: string }[] = [
+  { key: 'company', label: 'All of Company communication' }, { key: 'it', label: 'IT' }, { key: 'purchasing', label: 'Purchasing' }, { key: 'hr', label: 'HR' },
+  { key: 'accounting', label: 'Accounting' }, { key: 'other', label: 'Other' }, { key: 'staff_groups', label: 'All company groups' },
+];
+export const inCompany = (key: string | null | undefined) => COMPANY_BUTTONS.some((b) => b.key === key);
+/** One of our accounts and its department, as Account departments shows it (managers). */
+export interface InboxAccount { channel: Channel; accountId: string; label: string; chats: number; department: string | null }
 export interface ChatMessage {
   id: string; direction: 'in' | 'out' | 'note'; type: string; text: string | null; sentAt: string; status: string | null; by: string | null;
   file: { kind: 'image' | 'audio' | 'video' | 'file'; name: string } | null; task: MessageTask | null;

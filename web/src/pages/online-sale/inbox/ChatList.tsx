@@ -32,7 +32,9 @@ export default function ChatList({ space, setup, data, error, onRetry, params, o
 }) {
   const get = (k: string) => params.get(k) ?? '';
   const [search, setSearch] = useState(get('search'));
-  const active = PANEL_KEYS.filter((k) => get(k)).length;
+  // the Agency Inbox shows its department on the buttons above (2026-12-27), so the panel leaves it out there
+  const buttons = space === 'agency';
+  const active = PANEL_KEYS.filter((k) => get(k) && !(buttons && (k === 'department' || k === 'section'))).length;
   const [panel, setPanel] = useState(active > 0);
   const [labelsOf, setLabelsOf] = useState<{ chat: ChatItem; anchor: HTMLElement } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -86,15 +88,15 @@ export default function ChatList({ space, setup, data, error, onRetry, params, o
             <MenuItem value="">Every stage</MenuItem>
             {STAGES.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
           </TextField>
-          <TextField {...field} select label="Label" value={setup.labels.includes(get('label')) ? get('label') : ''} onChange={(e) => onFilter({ label: e.target.value })}>
+          <TextField {...field} select label="Label" value={setup.labels.includes(get('label')) ? get('label') : ''} onChange={(e) => onFilter({ label: e.target.value })} sx={{ gridColumn: buttons ? '1 / -1' : undefined }}>
             <MenuItem value="">Every label</MenuItem>
             {setup.labels.map((l) => <MenuItem key={l} value={l}>{l}</MenuItem>)}
           </TextField>
-          <TextField {...field} select label="Department" value={departmentLabel(department) ? department : ''} onChange={(e) => onFilter({ department: e.target.value, section: '' })}
+          {!buttons && <TextField {...field} select label="Department" value={departmentLabel(department) ? department : ''} onChange={(e) => onFilter({ department: e.target.value, section: '' })}
             helperText={department ? 'Put in it by a manager, or on a LINE account of that section' : undefined} sx={{ gridColumn: space === 'online' ? '1 / -1' : undefined }}>
             <MenuItem value="">Every department</MenuItem>
             {DEPARTMENTS.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
-          </TextField>
+          </TextField>}
           <DayField size="small" fullWidth label="Messages from" value={get('from')} inputProps={{ max: get('to') || undefined }} onDay={(from) => onFilter({ from })} />
           <DayField size="small" fullWidth label="Messages to" value={get('to')} inputProps={{ min: get('from') || undefined }} onDay={(to) => onFilter({ to })} />
         </Box>
