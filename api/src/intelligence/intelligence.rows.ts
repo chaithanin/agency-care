@@ -12,6 +12,7 @@ import {
   type RecordChatRef, type RowEntity, type SellerScoreRow, type TaskState, type CustomerStatus,
 } from './intelligence.contract';
 import { furthestStep, type Fact } from './intelligence.rules';
+import { AGENCY_FROM_LABEL, SOLD_SOURCE_LABEL, type AgencyFrom, type SoldSource } from './intelligence.sold';
 
 // ─── the facts ─────────────────────────────────────────────────────────────────────────────────
 
@@ -106,10 +107,18 @@ export interface HoldFact extends Fact {
   sellerId: string | null;
 }
 
+/**
+ * One unit sold (intelligence.sold.ts): a room Mango sold, or a won deal Mango does not have. `dealId`
+ * is our deal - the won deal itself, or the deal on Mango's room when there is one.
+ */
 export interface SaleFact extends Fact {
   id: string;
+  source: SoldSource;
   date: string;
   basis: string;
+  dealId: string | null;
+  /** Mango's contract or book number. */
+  number: string | null;
   bookingNo: string | null;
   project: string | null;
   roomType: string | null;
@@ -119,6 +128,9 @@ export interface SaleFact extends Fact {
   rentalValue: number;
   rental: boolean;
   agencyName: string | null;
+  /** The agency's own salesperson, when a record names them. */
+  agentName: string | null;
+  agencyFrom: AgencyFrom | null;
   sellerName: string | null;
   closerName: string | null;
   customerName: string | null;
@@ -136,6 +148,8 @@ export interface MangoFact extends Fact {
   value: number;
   sellerName: string | null;
   agencyName: string | null;
+  agentName: string | null;
+  agencyFrom: AgencyFrom | null;
   number: string | null;
   bookingId: string | null;
 }
@@ -199,13 +213,15 @@ export const COLUMNS = {
     c('status', 'Status', 'status'), c('expiry', 'Hold until', 'date'), c('daysLeft', 'Days left', 'number', false),
   ],
   sale: [
-    c('date', 'Sale date', 'date'), c('dateBasis', 'Dated by'), c('project', 'Project'), c('building', 'Building'), c('unit', 'Unit'),
-    c('type', 'Type'), c('size', 'Size'), c('units', 'Units', 'number'), c('value', 'Sales value', 'money'), c('rentalValue', 'Rental value', 'money'),
-    c('agency', 'Agency'), c('seller', 'Salesperson', 'person'), c('closer', 'Closer', 'person'), c('customer', 'Customer'), c('stage', 'Stage'),
+    c('date', 'Sale date', 'date'), c('dateBasis', 'Dated by'), c('source', 'Recorded in', 'status'), c('project', 'Project'), c('building', 'Building'),
+    c('unit', 'Unit'), c('type', 'Type'), c('size', 'Size'), c('units', 'Units', 'number'), c('value', 'Sales value', 'money'),
+    c('rentalValue', 'Rental value', 'money'), c('agency', 'Agency'), c('agent', 'Agent'), c('agencyFrom', 'Agency from'), c('seller', 'Salesperson', 'person'),
+    c('closer', 'Closer', 'person'), c('customer', 'Customer'), c('number', 'Contract / book no.'), c('stage', 'Stage'),
   ],
   mango: [
     c('date', 'Book date', 'date'), c('project', 'Project'), c('room', 'Room'), c('type', 'Type'), c('size', 'Size (sq.m.)', 'number', false),
-    c('value', 'Net price', 'money'), c('units', 'Rooms', 'number'), c('seller', 'Salesperson', 'person'), c('agency', 'Agency'), c('customer', 'Customer'), c('number', 'Contract / book no.'),
+    c('value', 'Net price', 'money'), c('units', 'Rooms', 'number'), c('seller', 'Salesperson', 'person'), c('agency', 'Agency'), c('agent', 'Agent'),
+    c('agencyFrom', 'Agency from'), c('customer', 'Customer'), c('number', 'Contract / book no.'),
   ],
   task: [
     c('due', 'Due', 'date'), c('time', 'Time'), c('title', 'Task'), c('state', 'Status', 'status'), c('assignee', 'Assigned to', 'person'),
@@ -345,21 +361,24 @@ export function holdRow(f: HoldFact): IntelRow {
   }, dealLink(f.id), { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.sellerId, leadId: f.leadId, dealId: f.id });
 }
 
-const BASIS_WORDS: Record<string, string> = { sold: 'Sold Deal done', contract: 'Contract date', booking: 'Booking date', won: 'Marked won' };
+const BASIS_WORDS: Record<string, string> = { sold: 'Sold Deal done', contract: 'Contract date', booking: 'Booking date', won: 'Marked won', book: 'Mango book date' };
+/** The Sold tab, where a Mango room without a deal here is listed. */
+const SOLD_ROOMS = '/bookings/sold';
+const fromWords = (f: AgencyFrom | null) => (f ? AGENCY_FROM_LABEL[f] : null);
 
 export function saleRow(f: SaleFact): IntelRow {
-  return row(f.id, 'deal', {
-    date: f.date, dateBasis: BASIS_WORDS[f.basis] ?? f.basis, project: f.project, building: f.building, unit: f.unit, type: f.roomType, size: f.size,
-    units: f.units, value: f.value, rentalValue: f.rentalValue, agency: f.agencyName, seller: f.sellerName, closer: f.closerName,
-    customer: f.customerName, stage: f.stage,
-  }, dealLink(f.id), { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.sellerId, leadId: f.leadId, dealId: f.id });
+  return row(f.id, f.dealId ? 'deal' : 'mango', {
+    date: f.date, dateBasis: BASIS_WORDS[f.basis] ?? f.basis, source: SOLD_SOURCE_LABEL[f.source], project: f.project, building: f.building, unit: f.unit,
+    type: f.roomType, size: f.size, units: f.units, value: f.value, rentalValue: f.rentalValue, agency: f.agencyName, agent: f.agentName,
+    agencyFrom: fromWords(f.agencyFrom), seller: f.sellerName, closer: f.closerName, customer: f.customerName, number: f.number, stage: f.stage,
+  }, f.dealId ? dealLink(f.dealId) : SOLD_ROOMS, { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.sellerId, leadId: f.leadId, dealId: f.dealId });
 }
 
 export function mangoRow(f: MangoFact): IntelRow {
   return row(f.id, 'mango', {
     date: f.date, project: f.project, room: f.unit, type: f.roomType, size: f.size, value: f.value, units: 1, seller: f.sellerName,
-    agency: f.agencyName, customer: f.customer, number: f.number,
-  }, f.bookingId ? dealLink(f.bookingId) : '/bookings/sold', { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.people[0] ?? null, dealId: f.bookingId });
+    agency: f.agencyName, agent: f.agentName, agencyFrom: fromWords(f.agencyFrom), customer: f.customer, number: f.number,
+  }, f.bookingId ? dealLink(f.bookingId) : SOLD_ROOMS, { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.people[0] ?? null, dealId: f.bookingId });
 }
 
 export function taskRow(f: TaskFact): IntelRow {

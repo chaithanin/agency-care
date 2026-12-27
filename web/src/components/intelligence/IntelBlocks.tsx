@@ -9,11 +9,12 @@ import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import DrillDown from '../DrillDown';
 import StaffName from '../StaffName';
-import { Empty, num } from '../reportBlocks';
+import { CellNumber, Empty, num } from '../reportBlocks';
 import { usePrefersReducedMotion, CHART_MS } from '../ui/chartMotion';
 import { formatMoney, formatMoneyShort } from '../../utils/format';
 import type { AttentionItem, Bar, Figure, IntelFilters, OverviewAnswer, Stat } from '../../api/intelligence';
 import { SEES_LABEL, type Drill } from './intelModel';
+import { Peek } from './IntelPeek';
 
 /**
  * The pieces every section of the Management Dashboard is made of. Each number here opens the
@@ -47,19 +48,31 @@ export const moneyShort = (n: number | null | undefined) => (n ? formatMoneyShor
 export const money = (n: number | null | undefined) => (n ? formatMoney(n) : '—');
 
 /**
+ * What a number opens: `drill`, the records it counts - pressed it opens them, and under the mouse it
+ * shows the first few in a small box (IntelPeek.tsx) - or `onClick` for something else.
+ */
+function useOpener(count: number, drill?: Drill, onClick?: () => void) {
+  const { open, filters } = useIntel();
+  const go = count > 0 ? onClick ?? (drill ? () => open(drill) : undefined) : undefined;
+  return { go, peek: count > 0 && drill ? drill : null, filters };
+}
+
+/**
  * A headline: the value large and bold, its label under it (the owner's screenshot of the Top
  * performers card), with a coloured edge. Opens the records it counts; a zero does not open.
  */
-export function HeadTile({ label, value, count, sub, color, onClick, active }: {
+export function HeadTile({ label, value, count, sub, color, onClick, drill, active }: {
   label: string; value: ReactNode;
   /** The number behind the value, to decide whether there is anything to open. */
   count: number;
-  sub?: ReactNode; color: string; onClick: () => void;
+  sub?: ReactNode; color: string; onClick?: () => void; drill?: Drill;
   /** Its records are the list shown under the tiles. */
   active?: boolean;
 }) {
+  const { go, peek, filters } = useOpener(count, drill, onClick);
   return (
-    <DrillDown onClick={count > 0 ? onClick : undefined} active={active} label={`Open ${label}: ${typeof value === 'string' || typeof value === 'number' ? value : num(count)}`}>
+    <Peek drill={peek} base={filters}>
+    <DrillDown onClick={go} active={active} label={`Open ${label}: ${typeof value === 'string' || typeof value === 'number' ? value : num(count)}`}>
       <Paper variant="outlined" sx={{
         p: { xs: 1.5, md: 2 }, height: '100%', borderRadius: 2, position: 'relative', overflow: 'hidden',
         '&::before': { content: '""', position: 'absolute', inset: '0 0 auto 0', height: 4, bgcolor: color },
@@ -69,6 +82,7 @@ export function HeadTile({ label, value, count, sub, color, onClick, active }: {
         {sub && <Typography sx={{ fontSize: 13, color: 'text.secondary', mt: 0.5 }}>{sub}</Typography>}
       </Paper>
     </DrillDown>
+    </Peek>
   );
 }
 
@@ -78,17 +92,30 @@ export function HeadRow({ min = 170, children }: { min?: number; children: React
 }
 
 /** A smaller figure inside a section: the same rule, opens what it counts. */
-export function Measure({ label, value, count, tone, sub, onClick }: {
-  label: string; value?: ReactNode; count: number; tone?: string; sub?: ReactNode; onClick: () => void;
+export function Measure({ label, value, count, tone, sub, onClick, drill }: {
+  label: string; value?: ReactNode; count: number; tone?: string; sub?: ReactNode; onClick?: () => void; drill?: Drill;
 }) {
+  const { go, peek, filters } = useOpener(count, drill, onClick);
   return (
-    <DrillDown onClick={count > 0 ? onClick : undefined} label={`Open ${label}: ${num(count)}`}>
+    <Peek drill={peek} base={filters}>
+    <DrillDown onClick={go} label={`Open ${label}: ${num(count)}`}>
       <Box sx={{ p: 1.5, height: '100%', borderRadius: 1.5, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider' }}>
         <Typography sx={{ fontSize: 26, fontWeight: 800, lineHeight: 1.1, color: tone ?? 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{value ?? num(count)}</Typography>
         <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'text.secondary', mt: 0.25 }}>{label}</Typography>
         {sub && <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{sub}</Typography>}
       </Box>
     </DrillDown>
+    </Peek>
+  );
+}
+
+/** A number in a table: opens its records, and shows the first few under the mouse. */
+export function DrillCell({ n, label, drill, children }: { n: number; label: string; drill: Drill; children?: ReactNode }) {
+  const { go, peek, filters } = useOpener(n, drill);
+  return (
+    <Peek drill={peek} base={filters} inline>
+      <CellNumber n={n} label={label} onClick={go ?? (() => undefined)}>{children}</CellNumber>
+    </Peek>
   );
 }
 
@@ -117,9 +144,11 @@ export function Split({ cols = '1fr 1fr', children }: { cols?: string; children:
  * A ranking as horizontal bars: name, bar, value. Each row is a button - keyboard, screen reader and
  * finger all open it - in the Top performers' blue and radius; a zero row does not open.
  */
-export function RankBars({ rows, onPick, canPick, what, format, sub, color, max = 10, people = false, empty }: {
+export function RankBars({ rows, onPick, drill, canPick, what, format, sub, color, max = 10, people = false, empty }: {
   rows: Bar[];
-  onPick: (b: Bar) => void;
+  onPick?: (b: Bar) => void;
+  /** The records of a row: pressed they open, and under the mouse the first few show in a small box. */
+  drill?: (b: Bar) => Drill;
   /** A row the records cannot be narrowed to (a purpose not stated) is shown, not opened. */
   canPick?: (b: Bar) => boolean;
   /** What a row's number is, for the screen reader: "units sold". */
@@ -134,6 +163,8 @@ export function RankBars({ rows, onPick, canPick, what, format, sub, color, max 
   empty: string;
 }) {
   const theme = useTheme();
+  const { open, filters } = useIntel();
+  const pick = (b: Bar) => (onPick ? onPick(b) : drill ? open(drill(b)) : undefined);
   const reduced = usePrefersReducedMotion();
   const [all, setAll] = useState(false);
   const [drawn, setDrawn] = useState(reduced);
@@ -155,7 +186,8 @@ export function RankBars({ rows, onPick, canPick, what, format, sub, color, max 
           const s = sub?.(b);
           const can = !canPick || canPick(b);
           return (
-            <ButtonBase key={b.key || i} role="listitem" disabled={!can} onClick={() => onPick(b)}
+            <Peek key={b.key || i} drill={can && drill ? drill(b) : null} base={filters}>
+            <ButtonBase role="listitem" disabled={!can} onClick={() => pick(b)}
               aria-label={can ? `Open ${what} of ${b.label}: ${fmt(b)}` : `${what} of ${b.label}: ${fmt(b)}`}
               sx={{
                 display: 'grid', gridTemplateColumns: 'minmax(84px, 36%) minmax(40px, 1fr) auto', gap: 1.25, alignItems: 'center',
@@ -176,6 +208,7 @@ export function RankBars({ rows, onPick, canPick, what, format, sub, color, max 
                 {s && <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontVariantNumeric: 'tabular-nums', lineHeight: 1.2 }}>{s}</Typography>}
               </Box>
             </ButtonBase>
+            </Peek>
           );
         })}
       </Stack>

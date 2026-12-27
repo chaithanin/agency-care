@@ -8,8 +8,9 @@
  * api/test/intelligence/contract-in-step.spec.ts keeps the two the same.
  *
  * Owner's choices (2026-12-24):
- *   - sales: won deals on the deal board throughout, and the Mango contract total beside them,
- *     labelled - the two do not agree and the page says so;
+ *   - sales: (2026-12-27, replacing "the two side by side, never added") ONE count of units sold -
+ *     every room Mango sold plus every won deal Mango does not have, each unit once, the agency of a
+ *     Mango room found in our records in a stated order (intelligence.sold.ts);
  *   - a won deal with no sale date is dated by the day it was marked won (stageChangedAt), here and
  *     on Agency Report & Score;
  *   - who sees what: management the whole company, a team leader their team, a salesperson their own
@@ -114,7 +115,7 @@ export const FIGURES = [
   'enquiries',          // customers registered in the period (each once), agency or not
   'reservations',       // on the board now, reservation side (key = ReservationStatus to narrow)
   'holdings',           // on the board now, holding side (key = ReservationStatus to narrow)
-  'sales',              // won deals on the deal board, by sale date
+  'sales',              // every unit sold: Mango's rooms and the won deals Mango does not have (intelligence.sold.ts)
   'mango_sales',        // rooms sold in Mango, by book date, without the cancelled ones
   'tasks',              // key = TaskState
   'journey',            // key = JourneyStep
@@ -249,7 +250,8 @@ export interface OverviewAnswer {
     callsThisWeek: Stat; callsThisMonth: Stat;
     visits: Stat; visitedUs: Stat; customers: Stat; enquiries: Stat;
     reservations: Stat & { amount: number }; holdings: Stat & { amount: number };
-    sales: Stat & { deals: number; amount: number; avgPrice: number | null };
+    /** Every unit sold (intelligence.sold.ts): `mangoUnits` + `dealUnits` = value; `noAgency` of them have no agency found. */
+    sales: Stat & { deals: number; amount: number; avgPrice: number | null; mangoUnits: number; dealUnits: number; noAgency: number };
     mango: Stat & { amount: number; connected: boolean };
     /** Customers registered in the period who bought, of all registered: 0-1, null when none. */
     conversion: { rate: number | null; customers: number; bought: number };
@@ -289,7 +291,7 @@ export const AGENCY_CHARTS = [
   'visited_us',           // the agency at our office or showroom
   'customers',            // customers the agency brought
   'customers_by_project', // the same customers, a bar per project they asked about
-  'sales',                // units sold (won deals), a bar per agency
+  'sales',                // units sold (intelligence.sold.ts), a bar per agency
   'sales_by_project',     // units sold, a bar per project
   'holdings',             // holding and reservation on the board now, a bar per agency
   'holdings_by_project',  // the same, a bar per project

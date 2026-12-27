@@ -67,8 +67,8 @@ export function overviewParts(d: OverviewAnswer): Part[] {
       ['Enquiries (customers registered)', n(h.enquiries.value), 'With or without an agency'],
       ['Reservations on the board', n(h.reservations.value), m(h.reservations.amount)],
       ['Holdings on the board', n(h.holdings.value), m(h.holdings.amount)],
-      ['Units sold - Deal board (won deals)', n(h.sales.value), `${n(h.sales.deals)} deals, ${m(h.sales.amount)}${h.sales.avgPrice ? `, average ${m(h.sales.avgPrice)}` : ''}`],
-      ['Units sold - Mango contracts (official, no agency)', h.mango.connected ? n(h.mango.value) : 'Not connected', h.mango.connected ? m(h.mango.amount) : ''],
+      ['Units sold', n(h.sales.value), `${m(h.sales.amount)}${h.sales.avgPrice ? `, average ${m(h.sales.avgPrice)}` : ''}; `
+        + (h.mango.connected ? `${n(h.sales.mangoUnits)} in Mango, ${n(h.sales.dealUnits)} won deals Mango does not have` : 'won deals only: Mango is not connected')],
       ['Conversion', pct(h.conversion.rate), `${n(h.conversion.bought)} of ${n(h.conversion.customers)} customers registered bought`],
       ...TASK_STATES.map((s) => [`Tasks: ${TASK_STATE_LABEL[s]}`, n(h.tasks[s].value), '']),
     ],
@@ -103,9 +103,9 @@ export function overviewParts(d: OverviewAnswer): Part[] {
   if (d.sales.byMonth.length) {
     parts.push({
       title: 'Sales by month',
-      note: 'Deal board (won deals) and Mango contracts (official, no agency) are two different records of a sale and will not agree.',
-      head: ['Month', 'Deal board units', 'Deal board value', 'Mango units', 'Mango value'],
-      body: d.sales.byMonth.map((b) => [monthLabel(b.key), n(b.value), m(amountOf(b)), n(extraOf(b, 'mango')), m(extraOf(b, 'mangoValue'))]),
+      note: 'Every unit sold: the rooms Mango sold and the won deals Mango does not have, each once.',
+      head: ['Month', 'Units sold', 'Sales value', 'In Mango', 'Deal board only'],
+      body: d.sales.byMonth.map((b) => [monthLabel(b.key), n(b.value), m(amountOf(b)), n(extraOf(b, 'mango')), n(extraOf(b, 'deal'))]),
     });
   }
   if (d.journey.steps.length) {

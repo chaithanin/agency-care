@@ -81,16 +81,17 @@ describe('the contract is the API\'s, copied - never declared a second time', ()
 describe('every figure opens the records behind it', () => {
   it('every headline tile and every measure opens its records; a zero does not', () => {
     const blocks = intel('IntelBlocks.tsx');
-    expect(blocks).toMatch(/<DrillDown onClick=\{count > 0 \? onClick : undefined\}/);
+    expect(blocks).toMatch(/const go = count > 0 \? onClick \?\? \(drill \? \(\) => open\(drill\) : undefined\) : undefined;/);
+    expect(blocks.match(/<DrillDown onClick=\{go\}/g)?.length).toBe(2);
     for (const src of SECTIONS) {
-      for (const el of [...elements(src, 'HeadTile'), ...elements(src, 'Measure')]) expect(el).toMatch(/onClick=\{/);
+      for (const el of [...elements(src, 'HeadTile'), ...elements(src, 'Measure')]) expect(el).toMatch(/(drill|onClick)=\{/);
     }
     expect(SECTIONS.join('').match(/<HeadTile\b/g)?.length).toBeGreaterThanOrEqual(15);
   });
 
   it('every ranking, donut and funnel opens the records of the bar pressed', () => {
     for (const src of SECTIONS) {
-      for (const el of elements(src, 'RankBars')) expect(el).toMatch(/onPick=\{/);
+      for (const el of elements(src, 'RankBars')) expect(el).toMatch(/(drill|onPick)=\{/);
       for (const el of elements(src, 'ShareDonut')) expect(el).toMatch(/onPick=\{/);
       for (const el of elements(src, 'JourneyFunnel')) expect(el).toMatch(/onPick=\{/);
     }
@@ -117,9 +118,11 @@ describe('every figure opens the records behind it', () => {
   });
 
   it('every number in a table opens its records', () => {
-    const cells = SECTIONS.flatMap((src) => elements(src, 'CellNumber'));
+    const cells = SECTIONS.flatMap((src) => elements(src, 'DrillCell'));
     expect(cells.length).toBeGreaterThanOrEqual(30);
-    for (const el of cells) expect(el).toMatch(/onClick=\{/);
+    for (const el of cells) expect(el).toMatch(/drill=\{/);
+    // the scorecards' numbers are all of this kind: none opens by hand
+    for (const src of SECTIONS) expect(src).not.toMatch(/<CellNumber\b/);
   });
 
   it('a bar narrows by what it is: salesperson, agency, project, day or month', () => {
@@ -266,14 +269,57 @@ describe('acting on a record from the report', () => {
   });
 });
 
-describe('the sales are counted two ways, and said so', () => {
-  it('the deal board and Mango side by side, each named, with the warning that they will not agree', () => {
+describe('units sold: one count, Mango and the won deals Mango does not have (owner, 2026-12-27)', () => {
+  it('the Sales tab says what it counts and splits it: in Mango, deal board only, no agency found', () => {
     const business = intel('sectionsBusiness.tsx');
-    expect(business).toContain('Deal board (won deals)');
-    expect(business).toContain('Mango contracts (official, no agency)');
-    expect(business).toMatch(/will not agree/);
-    expect(business).toMatch(/drillOf\('mango_sales'/);
+    expect(business).toContain('the rooms Mango sold and the won deals Mango does not have, each once');
+    expect(business).toContain('"Agency from" on each row says which');
+    expect(business).toMatch(/drillOf\('sales', 'Units sold in Mango', 'mango'\)/);
+    expect(business).toMatch(/'deal'\)/);
+    expect(business).toMatch(/drillOf\('sales', 'Units sold with no agency found', 'no_agency'\)/);
+    // no longer two counts side by side
+    expect(business).not.toMatch(/will not agree/);
   });
+
+  it('Holdings & Reservations has a Sold box, and Bought on Customers is the units sold', () => {
+    expect(intel('sectionsBusiness.tsx')).toMatch(/<HeadTile label="Sold" value=\{num\(h\.sales\.value\)\}/);
+    const activity = intel('sectionsActivity.tsx');
+    expect(activity).toMatch(/b\.key === 'customer'[\s\S]{0,200}count=\{h\.sales\.value\}/);
+    expect(activity).toMatch(/<HeadTile label="Units sold" value=\{num\(h\.sales\.value\)\}/);
+  });
+
+  it('sales by month is one stacked bar a month: in Mango and deal board only', () => {
+    const business = intel('sectionsBusiness.tsx');
+    expect(business).toMatch(/<Columns stacked label=\{`Sales by month/);
+    expect(business).toMatch(/extraOf\(b, 'mango'\)/);
+    expect(business).toMatch(/extraOf\(b, 'deal'\)/);
+  });
+});
+
+describe('a number under the mouse opens a small box of its records (owner, 2026-12-27)', () => {
+  const peek = intel('IntelPeek.tsx');
+  it('reads the first few records with peek=1, after the mouse rests, only where there is a mouse', () => {
+    expect(read('web', 'src', 'api', 'intelligence.ts')).toMatch(/peek: 1/);
+    expect(peek).toMatch(/getPeek\(drill\.figure, drill\.key, filters\)/);
+    expect(peek).toMatch(/const REST_MS = \d+;/);
+    expect(peek).toMatch(/\(hover: hover\) and \(pointer: fine\)/);
+    // the box never takes the pointer, and pressing the number opens the whole list instead
+    expect(peek).toMatch(/pointerEvents: 'none'/);
+    expect(peek).toMatch(/onClickCapture=\{leave\}/);
+  });
+
+  it('every tile, measure, ranking row and table number has it', () => {
+    const blocks = intel('IntelBlocks.tsx');
+    expect(blocks.match(/<Peek drill=\{peek\} base=\{filters\}/g)?.length).toBe(3);
+    expect(blocks).toMatch(/<Peek key=\{b\.key \|\| i\} drill=\{can && drill \? drill\(b\) : null\} base=\{filters\}>/);
+  });
+
+  it('what was saved is read again in the boxes too', () => {
+    expect(PAGE).toMatch(/const reload = useCallback\(\(\) => \{ forgetPeeks\(\); setNonce/);
+  });
+});
+
+describe('the page says who the reader sees', () => {
 
   it('the page says who the reader sees', () => {
     expect(intel('intelModel.ts')).toMatch(/company: 'Whole company', team: 'Your team', self: 'Your own work'/);

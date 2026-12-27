@@ -22,6 +22,7 @@ import { RecordsDialog } from '../components/intelligence/IntelRecords';
 import { useIntelFilters } from '../components/intelligence/useIntelFilters';
 import { SEES_LABEL, drillFilters, filtersLine, type Drill } from '../components/intelligence/intelModel';
 import { THAI_PDF_NOTE, exportOverviewPdf, overviewParts, printOverview } from '../components/intelligence/intelExports';
+import { forgetPeeks } from '../components/intelligence/IntelPeek';
 import {
   CommunicationSection, CustomersSection, JourneySection, OverviewSection, TasksSection, VisitsSection,
 } from '../components/intelligence/sectionsActivity';
@@ -75,7 +76,8 @@ export default function ManagementDashboardPage() {
   const [error, setError] = useState('');
   const [nonce, setNonce] = useState(0);
   const [asOf, setAsOf] = useState<Date | null>(null);
-  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  // what was saved is read again: the page, and the boxes numbers open under the mouse
+  const reload = useCallback(() => { forgetPeeks(); setNonce((n) => n + 1); }, []);
 
   // The figures are read again when the filters settle; what was on screen stays while they load.
   const ask = useDebounced(JSON.stringify(filters), 350);

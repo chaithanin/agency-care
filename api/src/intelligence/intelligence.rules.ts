@@ -5,7 +5,8 @@
  * rest of the system already has, or says in words why it is new.
  *
  *   the work         the work ledger (work-ledger.rules.ts): each call, message and visit once
- *   a sale           a won deal on the deal board, dated by agency-master.rules `saleDateOf`
+ *   a unit sold      a room Mango sold, or a won deal Mango does not have (intelligence.sold.ts);
+ *                    a won deal dated by agency-master.rules `saleDateOf`
  *   a hold           deals/holding-bucket.rules.ts, what is on the board now
  *   a customer       a customer lead, counted once by the duplicate rule of the register form
  *   a task's state   task/task-overdue.rules.ts, the one overdue rule
@@ -215,7 +216,7 @@ export function passes(f: Fact, p: ParsedFilters, dims: readonly Dim[]): boolean
 
 /** One sentence per filter in use, saying which figures it narrows. */
 export const FILTER_NOTE: Record<Exclude<keyof IntelFilters, 'from' | 'to'>, string> = {
-  agencyId: 'Agency narrows every figure that names an agency; a Mango sale names one only when our deal on the room does.',
+  agencyId: 'Agency narrows every figure that names an agency; a unit Mango sold names one when our records find it ("Agency from" on each row).',
   sellerId: 'Salesperson narrows every figure by the person on the record: the seller on an activity, the seller or closer of a customer or deal, the assignee of a task.',
   teamId: 'Team narrows every figure by the team of the person on the record.',
   project: 'Project narrows customers, enquiries, visits to us, holdings, reservations, sales, Mango sales and tasks; calls, messages, our visits and their follow-ups name no project and are not narrowed.',
@@ -588,8 +589,11 @@ export const agencyTableNote = (shown: number, all: number) => `The agency table
 export const isAgencyTableNote = (note: string) => note.startsWith('The agency table here shows the first ');
 
 export const SALES_BASIS =
-  'Sales are won deals on the deal board (a stage marked won), deleted deals left out, dated by the day they were sold: the day '
-  + '"Create Sold Deal" was done, else the contract date, else the booking date, else the day the deal was marked won. A deal '
-  + 'counts its number of units; the value is the selling price less the discount, and a rental adds no sales value. Average price '
-  + '= sales value / units of the sales (rentals left out). The Mango figure beside it is the rooms sold in Mango by book date, '
-  + 'cancelled ones left out - the official contracts, which name no agency; the two do not agree and are never added together.';
+  'Units sold are every room Mango sold in the period (by book date, cancelled ones left out) plus every won deal on the deal board '
+  + 'that Mango does not have - each unit once (owner, 2026-12-27). A won deal Mango has counts as Mango\'s room on Mango\'s book date, '
+  + 'whatever the period; one Mango has only as cancelled is not counted. A won deal is dated by the day it was sold: the day "Create Sold '
+  + 'Deal" was done, else the contract date, else the booking date, else the day it was marked won; it counts its number of units, and its '
+  + 'value is the selling price less the discount (a rental adds no sales value). A Mango room is worth its net price. Average price = '
+  + 'sales value / units (rentals left out). Mango names no agency: a room\'s agency is our deal\'s on the same room, else the room\'s in '
+  + 'Booking, else that of our customer with the same name (their record, deal or office visit), else the agent in the Mango sales report '
+  + 'uploaded on Agency Sales - "Agency from" on each row says which. The agent is the agency\'s salesperson the deal or the office visit names.';
