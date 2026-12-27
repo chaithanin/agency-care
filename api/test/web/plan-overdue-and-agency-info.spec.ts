@@ -73,11 +73,11 @@ describe('the agency popup shows what it is opened for', () => {
     expect(AGENCY).toMatch(/const visitsThisMonth = await this\.prisma\.visitPlan\.count\(/);
   });
 
-  it('counted within the current calendar month, from completed plans', () => {
+  it('counted within the current calendar month, from the visits we made (keyed as a visit, 2026-12-27)', () => {
     const at = AGENCY.indexOf('const monthStart');
     expect(at).toBeGreaterThan(-1);
     const block = AGENCY.slice(at, at + 600);
-    expect(block).toMatch(/status: 'done'/);
+    expect(block).toMatch(/\.\.\.physicalVisitWhere\(\)/);
     expect(block).toMatch(/planDate: \{ gte: monthStart, lt: nextMonth \}/);
   });
 

@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { splitValues, type DealKindFields } from '../deals/deal-kind';
 import { bangkokToday } from '../common/day-range';
-import { callTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
+import { keyedCallTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
 import { workedWhere } from '../common/activity-progress';
 import { LAST_ACTIVITY_BASIS, MARK_LAST_TYPES, lastActivityOf, type LastActivity, type LastDates } from './last-activity.rules';
 import {
@@ -187,7 +187,8 @@ export function masterWhere(agencyId: AgencyIdFilter, period: MasterPeriod | nul
       { status: 'done', activityType: { in: MARK_LAST_TYPES }, ...(planAgency as Prisma.AgencyActivityMarkWhereInput) },
       dateOnlyIn('date', period),
     ),
-    callText: within<Prisma.VisitPlanWhereInput>(callTextWhere(), planAgency, dateOnlyIn('planDate', period)),
+    // keyed as a call or a text (2026-12-27): a Call / Text plan, a Call or LINE Follow-up, a Matrix C tick's plan
+    callText: within<Prisma.VisitPlanWhereInput>(keyedCallTextWhere(), planAgency, dateOnlyIn('planDate', period)),
     phone: within<Prisma.CallHistoryWhereInput>(phoneCallsWeMadeWhere(agencyId), callMadeIn(period)),
     office: within<Prisma.OfficeVisitWhereInput>(officeVisitsOfAgencyWhere(agencyId), instantIn('visitAt', period)),
     attended: within<Prisma.AppointmentWhereInput>(

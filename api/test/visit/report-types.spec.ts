@@ -80,7 +80,11 @@ describe('a report-only type is counted as what it is', () => {
     }
     // controls: a real visit, and a plan from before templates existed
     expect(isPhysicalVisitDone(done('routine_visit') as never)).toBe(true);
-    expect(isPhysicalVisitDone(done(null) as never)).toBe(true);
+    expect(isPhysicalVisitDone(done(null, { actionType: null }) as never)).toBe(true);
+    expect(isPhysicalVisitDone(done(null, { actionType: 'visit' }) as never)).toBe(true);
+    // 2026-12-27 ("Every keyed activity, its topic"): with no template the action says what it was - a
+    // Matrix C tick's plan is a call, not a visit we made
+    expect(isPhysicalVisitDone(done(null) as never)).toBe(false);
   });
 
   it('the kind comes from the type, whatever the action says, and the label is the one filed', () => {
@@ -107,11 +111,15 @@ describe('what counted every plan before these types still counts the same plans
   const src = (p: string) => readFileSync(join(__dirname, '../../src', p), 'utf8');
   // agency-scores.controller.ts left this list on 2026-12-10: the Scores page no longer counts plans
   // itself - it reads the Master Agency figures (agency-master.rules), which count physical visits.
+  // 2026-12-27 (owner: "Every keyed activity, its topic"): these counts are VISITS, so they now count
+  // what is keyed as a visit (physicalVisitWhere / keyedAsWhere(['visit']), the Seller Report's rule),
+  // which leaves the report-only types out by itself - and a call or a Matrix C / U / B tick too.
   it.each([
     ['notification/notification.service.ts', 6], ['agency/agency.service.ts', 3], ['agency/agency-score.service.ts', 2],
     ['home/home.service.ts', 2],
-  ])('%s asks for that in each of its %i counts', (file, n) => {
-    expect(src(file).match(/notReportOnlyWhere\(\)/g)).toHaveLength(n);
+  ])('%s counts visits by the keyed topic in each of its %i counts', (file, n) => {
+    expect(src(file).match(/notReportOnlyWhere\(\)/g)).toBeNull();
+    expect((src(file).match(/physicalVisitWhere\(\)|keyedAsWhere\(\['visit'\]\)/g) ?? []).length).toBeGreaterThanOrEqual(n);
   });
 });
 

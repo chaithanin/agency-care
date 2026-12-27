@@ -4,6 +4,7 @@ import {
   CALL_TEXT_TEMPLATE, VISIT_AGENCY_TEMPLATE, NOT_PHYSICAL_TEMPLATES,
 } from '../../src/common/reporting-metrics';
 import { workedWhere } from '../../src/common/activity-progress';
+import { keyedAsWhere } from '../../src/common/activity-label';
 
 /**
  * #reporting-R2 — the shared, history-preserving reporting predicates.
@@ -113,12 +114,13 @@ describe('#reporting-R2 Prisma where fragments', () => {
   });
 
   // Moved 2026-12-08: the report-only types (Old Customer, Orientation, ...) are not visits either.
-  it('physicalVisitWhere = made AND (not Call/Text, not a report-only type, OR IS NULL) — explicit NULL branch preserves legacy', () => {
+  // Moved 2026-12-27 (owner: "Every keyed activity, its topic"): made AND keyed as a visit - the work
+  // ledger's rule; test/common/keyed-topic-one-count.spec.ts proves it row by row, NULL branches included.
+  it('physicalVisitWhere = made AND keyed as a visit (the Seller Report\'s rule) - legacy null still a visit', () => {
     const w = physicalVisitWhere();
-    // Must carry BOTH branches so workflowTemplate=NULL rows are never dropped (Prisma/SQL null safety).
-    expect(w).toEqual({ AND: [workedWhere(), { OR: [
-      { workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } },
-      { workflowTemplate: null },
-    ] }] });
+    expect(w).toEqual({ AND: [workedWhere(), keyedAsWhere(['visit'])] });
+    // the NULL branches are explicit, so a plan with no template and no action is never dropped
+    expect(JSON.stringify(w)).toContain('{"workflowTemplate":null}');
+    expect(JSON.stringify(w)).toContain('{"actionType":null}');
   });
 });

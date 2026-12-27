@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { KPI_FIGURES, KpiService } from '../../src/kpi/kpi.service';
 import { workedWhere } from '../../src/common/activity-progress';
-import { NOT_PHYSICAL_TEMPLATES } from '../../src/common/reporting-metrics';
+import { keyedAsWhere } from '../../src/common/activity-label';
 import { BLANK, WORK_KINDS, type WorkItem, type WorkKind } from '../../src/work-ledger/work-ledger.rules';
 
 /**
@@ -85,7 +85,9 @@ describe('a seller\'s KPI is the work the ledger has for them', () => {
 
 describe('visits made of visits planned, for a team and for everyone', () => {
   const PLANNED = 20, MADE = 10;
-  const NOT_A_CALL = [{ workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } }, { workflowTemplate: null }];
+  // 2026-12-27 (owner: "Every keyed activity, its topic"): both sides are the plans keyed as a visit -
+  // the Seller Report's rule (test/common/keyed-topic-one-count.spec.ts proves it row by row)
+  const KEYED_VISIT = keyedAsWhere(['visit']);
   const count = () => jest.fn(async ({ where }: any) => (where.AND ? MADE : PLANNED));
 
   it('both sides leave out calls and reports without a visit, and the cancelled ones; a legacy plan stays', async () => {
@@ -93,9 +95,9 @@ describe('visits made of visits planned, for a team and for everyone', () => {
     const org = await setup(visitPlan).kpi.getOrgKpi('2026-08');
     expect(org).toMatchObject({ totalVisits: PLANNED, completedVisits: MADE, completionRate: 50, soldUnits: 2, totalSales: 7_500_000 });
     const wheres = visitPlan.count.mock.calls.map((c: any) => c[0].where);
-    expect(wheres.find((w: any) => w.AND).AND).toEqual([workedWhere(), { OR: NOT_A_CALL }]);
+    expect(wheres.find((w: any) => w.AND).AND).toEqual([workedWhere(), KEYED_VISIT]);
     const planned = wheres.find((w: any) => !w.AND);
-    expect(planned.OR).toEqual(NOT_A_CALL);
+    expect(planned.OR).toEqual(KEYED_VISIT.OR);
     expect(planned.status).toEqual({ notIn: ['cancelled', 'rescheduled', 'postponed'] });
   });
 

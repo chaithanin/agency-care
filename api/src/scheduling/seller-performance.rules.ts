@@ -1,3 +1,5 @@
+import { physicalVisitWhere } from '../common/reporting-metrics';
+
 /**
  * Seller Performance (/seller-performance): what each figure counts, written once so a figure and the
  * records behind it ask the same question (owner, 2026-12-15, backlog #46 / #47: "clicking a user or an
@@ -35,8 +37,12 @@ export interface SellerPerfWindow { gte: Date; lt: Date; instantGte: Date; insta
 export function sellerPerfWhere(w: SellerPerfWindow, agencyId?: string | null) {
   const ag = agencyId ? { agencyId } : {};
   return {
-    /** "Visits done": visit plans marked done, planned inside the window. */
-    visitsDone: { status: 'done' as const, planDate: { gte: w.gte, lt: w.lt }, ...ag },
+    /**
+     * "Visits done": visits we made, planned inside the window - worked and keyed as a visit (2026-12-27,
+     * common/reporting-metrics `physicalVisitWhere`, the Seller Report's rule). Before, every plan marked
+     * done counted, calls and Matrix C / U / B / O ticks included.
+     */
+    visitsDone: { ...physicalVisitWhere(), planDate: { gte: w.gte, lt: w.lt }, ...ag },
     /** "Agencies": the active assignments. Not bound to the window - who looks after it today. */
     assigned: { isActive: true, ...ag },
     /** "New agencies": agencies added by the person inside the window (a timestamp: the instants). */

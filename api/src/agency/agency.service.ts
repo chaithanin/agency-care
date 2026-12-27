@@ -49,7 +49,7 @@ import { agencyRateChanges, canSetAgencyRate, readAgencyRateInput, RateChangeRow
 import { salesValueOf, splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
 import { AGENCY_AWAITING_APPROVAL, assertAwaitingDecision, withoutApprovalStatus } from './agency-approval.rules';
-import { callTextWhere, notReportOnlyWhere, physicalVisitWhere } from '../common/reporting-metrics';
+import { keyedCallTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
 import { reportOnlyType } from '../common/report-types';
 import {
   ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, phoneCallsWeMadeWhere, theyVisitedUsCount,
@@ -403,14 +403,15 @@ export class AgencyService {
           include: { employee: { select: { id: true, name: true, code: true, position: true } } },
         },
         visitPlans: {
-          where: { status: 'done', ...notReportOnlyWhere() },
+          where: physicalVisitWhere(),
           orderBy: { planDate: 'desc' },
           take: 1,
           select: { planDate: true },
         },
         _count: {
           select: {
-            visitPlans: { where: { status: 'done', ...notReportOnlyWhere() } },
+            // visits we made, keyed as a visit (2026-12-27, the Seller Report's rule)
+            visitPlans: { where: physicalVisitWhere() },
             tasks: { where: { tag: 'call', status: 'done' } },
             appointments: true,
           },
@@ -516,7 +517,7 @@ export class AgencyService {
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
     const visitsThisMonth = await this.prisma.visitPlan.count({
-      where: { agencyId: id, status: 'done', planDate: { gte: monthStart, lt: nextMonth }, ...notReportOnlyWhere() },
+      where: { agencyId: id, planDate: { gte: monthStart, lt: nextMonth }, ...physicalVisitWhere() },
     }).catch(() => 0);
     // Main seller first, then the co-seller, each with its seat (owner, 2026-12-22).
     return { ...agency, assignments: withSeats(agency.assignments), visitsThisMonth };
@@ -945,6 +946,9 @@ export class AgencyService {
    *    shared reporting definitions (common/reporting-metrics, the KPI page's): `visitsWeMade` =
    *    physical visits, `callsWeMade` = Call / Text activities + outgoing phone calls linked to the
    *    agency by number (since the phone-match rule, 2026-11-18; split in `callsWeMadeBreakdown`).
+   *    Since 2026-12-27 both are by the topic the plan was keyed in with (common/activity-label
+   *    `keyedAs`, the Seller Report's rule): a Matrix C tick's plan or a LINE follow-up is a call or a
+   *    text, not a visit; a Visit Us or Bring Customer plan is neither.
    *  - A 0 under units sold reads as missing data when the agency has deals in progress, so the
    *    open deals and their value travel with it: `openDeals`, `openValue`.
    */
@@ -956,7 +960,7 @@ export class AgencyService {
 
     const [visitsWeMade, callsWeMade, officeVisits, attendedAppointments, wonDeals, openDealRows, leadsBrought, comms, commission, agreementStart] = await Promise.all([
       this.prisma.visitPlan.count({ where: { agencyId: id, ...physicalVisitWhere() } }),
-      this.prisma.visitPlan.count({ where: { agencyId: id, ...callTextWhere() } }),
+      this.prisma.visitPlan.count({ where: { agencyId: id, ...keyedCallTextWhere() } }),
       this.prisma.officeVisit.count({ where: officeVisitsOfAgencyWhere(id) }),
       this.prisma.appointment.findMany({
         where: { agencyId: id, deletedAt: null, status: { in: [...ATTENDED_APPOINTMENT_STATUSES] } },
@@ -1044,10 +1048,10 @@ export class AgencyService {
       // open sale deals nobody has priced yet - so a ฿0 in progress is not read as "worth nothing"
       openUnpriced: unpricedOpenDeals(openDealRows),
       customersBrought: leadsBrought,
-      /** Physical visits we made: completed plans that are not Call / Text (reporting-metrics R2). */
+      /** Visits we made: worked plans keyed as a visit (reporting-metrics `physicalVisitWhere`, 2026-12-27). */
       visitsWeMade,
       /**
-       * Completed Call / Text activities against this agency (reporting-metrics R2) PLUS outgoing
+       * Worked plans keyed as a call or a text against this agency (reporting-metrics `keyedCallTextWhere`) PLUS outgoing
        * phone calls linked to it by number. The two lines travel apart in the breakdown.
        */
       callsWeMade: callsWeMade + phoneCallsWeMade,
@@ -1751,7 +1755,7 @@ export class AgencyService {
       ];
     } else if (figure === 'visits' || figure === 'calls') {
       // The plans are the agency's own (the Activity tab shows them to whoever opens the agency).
-      const where: Prisma.VisitPlanWhereInput = { agencyId: id, ...(figure === 'visits' ? physicalVisitWhere() : callTextWhere()) };
+      const where: Prisma.VisitPlanWhereInput = { agencyId: id, ...(figure === 'visits' ? physicalVisitWhere() : keyedCallTextWhere()) };
       const [count, plans] = await Promise.all([
         this.prisma.visitPlan.count({ where }),
         this.prisma.visitPlan.findMany({

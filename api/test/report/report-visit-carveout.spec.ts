@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { ReportService } from '../../src/report/report.service';
 import { workedWhere } from '../../src/common/activity-progress';
-import { NOT_PHYSICAL_TEMPLATES } from '../../src/common/reporting-metrics';
+import { keyedAsWhere } from '../../src/common/activity-label';
 
 /**
  * #reporting-R2 — report.service visit-oriented metrics carve out Call/Text while preserving legacy
@@ -103,10 +103,9 @@ describe('#reporting-R2 report.service — Daily Visit Tracker', () => {
     } as any;
 
     await makeReportService(prisma).dailyTracker(MANAGER, 2026, 8, 1);
-    expect(capturedWhere.AND).toEqual([workedWhere(), { OR: [
-      { workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } },
-      { workflowTemplate: null },
-    ] }]);
+    // 2026-12-27 (owner: "Every keyed activity, its topic"): made AND keyed as a visit - the Seller
+    // Report's rule, NULL branches included (test/common/keyed-topic-one-count.spec.ts proves it row by row)
+    expect(capturedWhere.AND).toEqual([workedWhere(), keyedAsWhere(['visit'])]);
     // A completed Call/Text can never satisfy a physical Visit target because it is filtered out here.
   });
 });
