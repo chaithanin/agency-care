@@ -32,7 +32,8 @@ import { LINE_SECTIONS, MAIN_LINE_SECTION, isMainLine, sectionOf } from '../line
 import type { InboxTaskDto } from './inbox.dto';
 import {
   CHANNEL_LABEL, CONTACT_TYPES, DEPARTMENT_LABEL, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FROM_RESPONDIO, FollowUpFilter, InboxChannel, InboxSpace, InboxState, LINE_ACCOUNT, NOT_FROM_RESPONDIO, RESPONDIO_ACCOUNT, STATES,
-  assignedWhere, attachedMime, channelWhere, chatSpace, cleanDepartment, cleanLabels, clip, cutText, departmentOf, departmentWhere, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange,
+  STAFF_GROUPS, type AccountDepartment, inboxViewWhere, isInboxChannel, takesAccountDepartment, viewCounts,
+  assignedWhere, attachedMime, channelWhere, chatSpace, cleanDepartment, cleanLabels, clip, cutText, departmentOf, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange,
   followUpWhere, hasFile, isRespondIo, isWorked,
   lifecycleWhere, likeText, phonePart, replyState, ringsAt, sellsToAgencies, spaceOf, staleWhere, stateWhere, visible, waFileKind, waitingOn,
 } from './inbox.rules';
@@ -296,15 +297,25 @@ export class InboxService {
   }
 
   async list(user: RequestUser, q: ListQuery) {
-    const { me, where: inSpace } = await this.spaces.access(user, spaceOf(q.space));
+    const access = await this.spaces.access(user, spaceOf(q.space));
+    const { me } = access;
     const now = new Date();
     await this.refresh(now);
     const channel = channelWhere(q.channel);
     const state = (STATES as readonly string[]).includes(q.state ?? '') ? (q.state as InboxState) : null;
     const followUp = (FOLLOW_UPS as readonly string[]).includes(q.followUp ?? '') ? (q.followUp as FollowUpFilter) : null;
-    // a department is a part of the inbox, so its counts follow it as they follow a channel
+    // the Agency Inbox's department buttons (owner, 2026-12-27: "the center of our customers service"): a
+    // button is one place for its chats - every chat of it this person may see, in either inbox. The
+    // Unified Inbox keeps its department filter to its own chats, as before.
+    const buttons = access.scope.space === 'agency';
+    const [lineAccounts, byAccount, everywhere] = await Promise.all([
+      this.lineAccounts?.forInbox() ?? [], this.accountDepartments(), buttons ? this.spaces.everywhere(user, access) : access.where,
+    ]);
+    // a department is a part of the inbox, so its counts follow it as they follow a channel. Company
+    // communication and All company groups are buttons too (inbox.rules.ts, inboxViewWhere).
     const asked = q.department || q.section;
-    const department = asked ? departmentWhere(asked, (await this.lineAccounts?.forInbox()) ?? []) : null;
+    const department = asked ? inboxViewWhere(asked, lineAccounts, byAccount) : null;
+    const inSpace = department ? everywhere : access.where;
     const inChannel: Where[] = [...(channel ? [channel] : []), ...(department ? [department] : [])];
     // every list and every count is of the chats of this space this person may see
     const VISIBLE: Where = { ...visible(), AND: [inSpace] };
@@ -327,13 +338,19 @@ export class InboxService {
     const where: Where = { AND: and };
     const page = Math.max(1, Math.min(1000, Math.floor(Number(q.page)) || 1));
     const count = (w: Where, base: Where = VISIBLE) => this.prisma.inboxConversation.count({ where: { AND: [base, ...inChannel, w] } });
-    const [rows, total, states, followUps, by, respondIo] = await Promise.all([
+    // the buttons' counts: what each would show, whichever is pressed
+    const EVERYWHERE: Where = { ...visible(), AND: [everywhere] };
+    const [rows, total, states, followUps, by, respondIo, byDepartment, staffGroups, all] = await Promise.all([
       this.prisma.inboxConversation.findMany({ where, include: { customer: CUSTOMER }, orderBy: [{ lastAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * PAGE, take: PAGE }),
       this.prisma.inboxConversation.count({ where }),
       Promise.all(STATES.map((s) => count(stateWhere(s), s === 'blocked' ? BLOCKED : VISIBLE))),
       Promise.all(FOLLOW_UPS.map((f) => count(followUpWhere(followUpRange(f, now))))),
       this.prisma.inboxConversation.groupBy({ by: ['channel', 'accountId'], where: VISIBLE, _count: { _all: true } }),
       this.rio.reading(),
+      buttons ? this.prisma.inboxConversation.groupBy({ by: ['channel', 'accountId', 'department'], where: EVERYWHERE, _count: { _all: true } }) : [],
+      buttons ? this.prisma.inboxConversation.count({ where: { AND: [EVERYWHERE, STAFF_GROUPS] } }) : 0,
+      // All: this inbox's own chats, whichever button is pressed
+      buttons ? this.prisma.inboxConversation.count({ where: { ...visible(), AND: [access.where] } }) : 0,
     ]);
     const channels: Record<string, number> = {};
     for (const b of by) {
@@ -343,9 +360,68 @@ export class InboxService {
       page, pageSize: PAGE, total, respondIo,
       counts: {
         channels, states: Object.fromEntries(STATES.map((s, i) => [s, states[i]])), followUps: Object.fromEntries(FOLLOW_UPS.map((f, i) => [f, followUps[i]])),
+        ...(buttons ? { departments: { all, ...viewCounts(byDepartment.map((b) => ({ channel: b.channel, accountId: b.accountId, department: b.department, n: b._count._all })), staffGroups, lineAccounts, byAccount) } } : {}),
       },
       items: await this.describe(user, rows),
     };
+  }
+
+  // ─── the departments of our accounts (owner, 2026-12-27: "By account, set once") ──────────────
+
+  /** A handful of rows, read with every list. Before the table is made, no account has a department. */
+  private async accountDepartments(): Promise<AccountDepartment[]> {
+    return this.prisma.inboxAccountDepartment.findMany({ select: { channel: true, accountId: true, department: true } }).catch(() => []);
+  }
+
+  /**
+   * Our own accounts and the department of each: every WhatsApp number, Facebook Page and Instagram account
+   * switched on, and every account that has chats, but our own LINE accounts, whose section is set on
+   * Settings, LINE accounts. Managers only, as putting a chat in a department is.
+   */
+  async accounts(user: RequestUser) {
+    if (!setsDepartment(user)) throw new ForbiddenException('Only a manager can give an account a department');
+    const [assets, used, rio, set] = await Promise.all([
+      this.prisma.metaAsset.findMany({ where: { kind: { in: ['whatsapp_number', 'page', 'instagram'] }, enabled: true }, select: { kind: true, metaId: true, name: true, label: true } }),
+      this.prisma.inboxConversation.groupBy({ by: ['channel', 'accountId'], where: visible(), _count: { _all: true } }),
+      this.rio.accounts(),
+      this.accountDepartments(),
+    ]);
+    const channelOf: Record<string, InboxChannel> = { whatsapp_number: 'whatsapp', page: 'facebook', instagram: 'instagram' };
+    const rows = new Map<string, { channel: string; accountId: string; label: string; chats: number; department: string | null }>();
+    const add = (channel: string, accountId: string, chats: number) => {
+      if (!isInboxChannel(channel) || !takesAccountDepartment({ channel, accountId })) return;
+      const key = `${channel}:${accountId}`;
+      const had = rows.get(key);
+      if (had) { had.chats += chats; return; }
+      const asset = assets.find((a) => channelOf[a.kind] === channel && a.metaId === accountId);
+      const label = isRespondIo({ accountId }) ? rio.get(respondIoChannelId(accountId))?.label ?? `${CHANNEL_LABEL[channel]} (respond.io)`
+        : `${CHANNEL_LABEL[channel]} ${asset?.label || asset?.name || accountId}`;
+      rows.set(key, { channel, accountId, label, chats, department: set.find((d) => d.channel === channel && d.accountId === accountId)?.department ?? null });
+    };
+    for (const a of assets) add(channelOf[a.kind], a.metaId, 0);
+    for (const u of used) add(u.channel, u.accountId, u._count._all);
+    return [...rows.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }
+
+  /** Give one of our accounts a department, or take it away (null). Activity History says from what to what. */
+  async setAccountDepartment(user: RequestUser, body: { channel?: unknown; accountId?: unknown; department?: unknown }) {
+    if (!setsDepartment(user)) throw new ForbiddenException('Only a manager can give an account a department');
+    const department = cleanDepartment(body?.department ?? null);
+    if (department && typeof department === 'object') throw new BadRequestException(department.error);
+    const list = await this.accounts(user);
+    const account = list.find((a) => a.channel === body?.channel && a.accountId === body?.accountId);
+    if (!account) throw new BadRequestException('Choose one of our accounts. A LINE account has its section on Settings, LINE accounts');
+    if (account.department === department) return list;
+    const { channel, accountId } = account;
+    if (department) {
+      await this.prisma.inboxAccountDepartment.upsert({
+        where: { channel_accountId: { channel, accountId } },
+        create: { channel, accountId, department, updatedById: user.id }, update: { department, updatedById: user.id },
+      });
+    } else await this.prisma.inboxAccountDepartment.deleteMany({ where: { channel, accountId } });
+    const name = (d: string | null) => (d ? DEPARTMENT_LABEL[d as keyof typeof DEPARTMENT_LABEL] ?? d : null);
+    this.log(user, 'update', 'inbox_account', `${channel}:${accountId}`, account.label, { department: [name(account.department), name(department)] });
+    return list.map((a) => (a === account ? { ...a, department } : a));
   }
 
   /** Chats as the page shows them, with the names behind their ids and their tasks. */
@@ -355,13 +431,14 @@ export class InboxService {
     const agencyIds = [...new Set(chats.map((c) => c.agencyId).filter((x): x is string => !!x))];
     const fromThere = chats.some(isRespondIo);
     const onLine = chats.some((c) => c.channel === 'line' && !isRespondIo(c));
-    const [staff, agencies, links, accounts, contacts, lineAccounts] = await Promise.all([
+    const [staff, agencies, links, accounts, contacts, lineAccounts, byAccount] = await Promise.all([
       staffIds.length ? this.prisma.employee.findMany({ where: { id: { in: staffIds } }, select: { id: true, name: true } }) : [],
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       ids.length ? this.prisma.inboxTaskLink.findMany({ where: { conversationId: { in: ids } }, select: { taskId: true, conversationId: true }, orderBy: { createdAt: 'desc' }, take: 1000 }) : [],
       fromThere ? this.rio.accounts() : null,
       this.rio.contacts(chats),
       onLine ? this.lineAccounts?.forInbox() ?? [] : [],
+      this.accountDepartments(),
     ]);
     // which LINE account a chat came to, once there is more than one (2026-12-10)
     const lineAccount = (accountId: string) => (!lineAccounts.length ? null
@@ -383,7 +460,8 @@ export class InboxService {
         // LINE: the section of the account, and a group or chat room rather than one person
         section: c.channel === 'line' && !isRespondIo(c) ? sectionOf(c.accountId, lineAccounts) : null,
         // the department it is in (2026-12-15), and whether a manager chose it or it is its LINE account's section
-        department: departmentOf(c, lineAccounts), departmentChosen: !!c.department,
+        // ... or, since 2026-12-27, the department of the account it came to
+        department: departmentOf(c, lineAccounts, byAccount), departmentChosen: !!c.department,
         group: (c.groupKind as 'group' | 'room' | null) ?? null, left: !!c.leftAt,
         customer: c.customer ? { id: c.customer.id, name: c.customer.name, stage: isWorked(c.customer) ? c.customer.primaryType : 'closed' } : null,
         agency: c.agencyId ? { id: c.agencyId, name: agencyName.get(c.agencyId) ?? null } : null,

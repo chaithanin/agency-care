@@ -101,6 +101,13 @@ export class InboxController {
     res.send(buffer);
   }
 
+  /** Our own accounts and their departments (owner, 2026-12-27: "By account, set once"); managers only. */
+  @Get('accounts')
+  accounts(@CurrentUser() user: RequestUser) { return this.inbox.accounts(user); }
+
+  @Put('accounts/department')
+  setAccountDepartment(@CurrentUser() user: RequestUser, @Body() body: Json) { return this.inbox.setAccountDepartment(user, body); }
+
   @Get('pipelines')
   pipelines(@CurrentUser() user: RequestUser, @Query('space') space: string) { return this.board.pipelines(user, space); }
 

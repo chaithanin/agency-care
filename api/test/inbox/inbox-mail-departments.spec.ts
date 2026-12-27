@@ -1,11 +1,13 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { ago, as, chat, PEOPLE, world } from './world';
+import { ago, as, chat, INSTA, NUMBER, PAGE, PEOPLE, world } from './world';
 import { mailIsChat, respondIoText } from '../../src/inbox/inbox-respondio.rules';
-import { DEPARTMENTS, DEPARTMENT_LABEL, cleanDepartment, departmentOf, departmentWhere } from '../../src/inbox/inbox.rules';
-import { CHANNEL_NAME, DEPARTMENTS as WEB_DEPARTMENTS, departmentLabel } from '../../../web/src/utils/inbox';
+import {
+  COMPANY_DEPARTMENTS, DEPARTMENTS, DEPARTMENT_LABEL, INBOX_VIEWS, STAFF_GROUPS, cleanDepartment, departmentOf, departmentWhere, inboxViewWhere, takesAccountDepartment, viewCounts,
+} from '../../src/inbox/inbox.rules';
+import { CHANNEL_NAME, COMPANY_BUTTONS, DEPARTMENT_BUTTONS, DEPARTMENTS as WEB_DEPARTMENTS, departmentLabel } from '../../../web/src/utils/inbox';
 import { LINE_SECTIONS } from '../../src/line-account/line-account.rules';
-import { INBOX_DEPARTMENT_STATEMENTS } from '../../src/inbox/inbox-departments.migrations';
+import { INBOX_ACCOUNT_DEPARTMENT_STATEMENTS, INBOX_DEPARTMENT_STATEMENTS } from '../../src/inbox/inbox-departments.migrations';
 import { MemoryDb } from './memory-db';
 
 /**
@@ -254,9 +256,138 @@ describe('departments', () => {
     await w.inbox.change(mgr, 'a1', { department: 'sales' });
     await w.inbox.change(mgr, 'a2', { department: 'sales' });
     expect(ids(await w.inbox.list(sak, { space: 'agency', department: 'sales' }))).toEqual(['a1']);
-    expect(ids(await w.inbox.list(mgr, { space: 'agency', department: 'sales' }))).toEqual(['a1', 'a2']);
+    // 2026-12-27: in the Agency Inbox a department button has every chat of it this person may see -
+    // a manager the main LINE account's customer chat (Sales) too; the seller above, still their own agency's
+    expect(ids(await w.inbox.list(mgr, { space: 'agency', department: 'sales' }))).toEqual(['a1', 'a2', 'm1']);
     await expect(w.inbox.change(sak, 'a1', { department: 'hr' })).rejects.toMatchObject({ status: 403 });
     await expect(w.inbox.change(sak, 'a2', { department: 'hr' })).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('the Agency Inbox\'s department buttons (owner, 2026-12-27)', () => {
+  const accounts = [{ id: 'oa2', section: 'juristic' }];
+  const byAccount = [
+    { channel: 'whatsapp', accountId: '1555', department: 'after_sales' }, { channel: 'facebook', accountId: 'p1', department: 'purchasing' },
+    { channel: 'line', accountId: 'respondio:9', department: 'hr' },
+    // our own LINE accounts have their section: an account department there is never read
+    { channel: 'line', accountId: 'line:oa2', department: 'rental' }, { channel: 'line', accountId: 'line', department: 'rental' },
+  ];
+
+  it('two new departments, at the end of their group; nothing stored is renamed', () => {
+    expect(DEPARTMENTS).toEqual(['sales', 'after_sales', 'rental', 'juristic', 'accounting', 'it', 'purchasing', 'hr', 'online', 'other']);
+    expect([DEPARTMENT_LABEL.after_sales, DEPARTMENT_LABEL.purchasing, DEPARTMENT_LABEL.sales]).toEqual(['After-sales support', 'Purchasing', 'Sales']);
+    expect(COMPANY_DEPARTMENTS).toEqual(['it', 'purchasing', 'hr', 'accounting', 'other']);
+    expect(INBOX_VIEWS).toEqual([...DEPARTMENTS, 'company', 'staff_groups']);
+    expect([takesAccountDepartment({ channel: 'whatsapp', accountId: '1' }), takesAccountDepartment({ channel: 'line', accountId: 'respondio:9' }),
+      takesAccountDepartment({ channel: 'line', accountId: 'line' }), takesAccountDepartment({ channel: 'line', accountId: 'line:oa2' })]).toEqual([true, true, false, false]);
+  });
+
+  it('a chat: put in a department, else its LINE account\'s section, else its account\'s department - by the where and by the rule alike', () => {
+    expect([
+      departmentOf({ department: null, channel: 'whatsapp', accountId: '1555' }, accounts, byAccount),
+      departmentOf({ department: 'juristic', channel: 'whatsapp', accountId: '1555' }, accounts, byAccount),
+      departmentOf({ department: null, channel: 'facebook', accountId: 'p1' }, accounts, byAccount),
+      departmentOf({ department: null, channel: 'facebook', accountId: 'p2' }, accounts, byAccount),
+      departmentOf({ department: null, channel: 'line', accountId: 'respondio:9' }, accounts, byAccount),
+      departmentOf({ department: null, channel: 'line', accountId: 'line:oa2' }, accounts, byAccount),
+      departmentOf({ department: null, channel: 'line', accountId: 'line' }, accounts, byAccount),
+      departmentOf({ department: null, channel: 'line', accountId: 'line' }, [], byAccount),
+    ]).toEqual(['after_sales', 'juristic', 'purchasing', null, 'hr', 'juristic', 'sales', null]);
+    const db = new MemoryDb();
+    const rows = [
+      { id: 'a', department: null, channel: 'whatsapp', accountId: '1555' }, { id: 'b', department: 'juristic', channel: 'whatsapp', accountId: '1555' },
+      { id: 'c', department: null, channel: 'facebook', accountId: 'p1' }, { id: 'd', department: null, channel: 'facebook', accountId: 'p2' },
+      { id: 'e', department: null, channel: 'line', accountId: 'respondio:9' }, { id: 'f', department: null, channel: 'line', accountId: 'line:oa2' },
+      { id: 'g', department: null, channel: 'line', accountId: 'line' }, { id: 'h', department: 'it', channel: 'email', accountId: 'respondio:3' },
+      { id: 'i', department: 'other', channel: 'facebook', accountId: 'p1' },
+    ];
+    for (const d of DEPARTMENTS) {
+      const byWhere = rows.filter((r) => db.matches('inboxConversation', r, departmentWhere(d, accounts, byAccount)!)).map((r) => r.id);
+      expect([d, rows.filter((r) => departmentOf(r, accounts, byAccount) === d).map((r) => r.id)]).toEqual([d, byWhere]);
+    }
+    // Company communication is its five departments together; the counts say what each button shows
+    const company = rows.filter((r) => db.matches('inboxConversation', r, inboxViewWhere('company', accounts, byAccount)!)).map((r) => r.id);
+    expect(company).toEqual(['c', 'e', 'h', 'i']);
+    const counts = viewCounts(rows.map((r) => ({ ...r, n: 1 })), 4, accounts, byAccount);
+    expect(counts).toMatchObject({ after_sales: 1, juristic: 2, purchasing: 1, hr: 1, sales: 1, it: 1, other: 1, company: 4, staff_groups: 4, rental: 0 });
+    for (const d of DEPARTMENTS) expect([d, counts[d]]).toEqual([d, rows.filter((r) => db.matches('inboxConversation', r, departmentWhere(d, accounts, byAccount)!)).length]);
+    expect([inboxViewWhere('nope', accounts), inboxViewWhere('staff_groups', accounts)]).toEqual([null, STAFF_GROUPS]);
+  });
+
+  it('the table is new; nothing else changes', () => {
+    expect(INBOX_ACCOUNT_DEPARTMENT_STATEMENTS).toHaveLength(1);
+    const [sql] = INBOX_ACCOUNT_DEPARTMENT_STATEMENTS;
+    expect(sql).toMatch(/^CREATE TABLE IF NOT EXISTS "inbox_account_departments" \(/);
+    expect(sql).toContain('PRIMARY KEY ("channel", "account_id")');
+    expect(sql).not.toMatch(/\b(DROP|UPDATE|DELETE|ALTER|RENAME|INSERT)\b/i);
+    const schema = readFileSync(join(__dirname, '..', '..', 'prisma', 'schema.prisma'), 'utf8');
+    expect(schema).toMatch(/model InboxAccountDepartment \{[\s\S]*?@@id\(\[channel, accountId\]\)\s*@@map\("inbox_account_departments"\)/);
+  });
+
+  const seedAll = () => world({
+    lineAccount: [{ id: 'oa2', name: 'Premiere Residence', section: 'juristic', enabled: true }],
+    user: [...PEOPLE.user], team: [], booking: [],
+    agency: [{ id: 'ag1', name: 'Siam One' }, { id: 'ag2', name: 'Siam Two' }],
+    agencyAssignment: [{ agencyId: 'ag1', employeeId: 'e-sal' }],
+    respondIoChannel: [{ id: 9, name: 'GTG After Sales', source: 'line' }],
+    inboxConversation: [
+      chat('g1', { accountId: 'line:oa2', contactId: 'G1', groupKind: 'group', name: 'Juristic team' }),
+      chat('g3', { contactId: 'G3', groupKind: 'room', contactType: 'staff', name: 'IT room' }),
+      chat('g4', { contactId: 'G4', groupKind: 'group', contactType: 'agency', agencyId: 'ag1', name: 'Agency group' }),
+      chat('w1', { channel: 'whatsapp', accountId: NUMBER, contactId: '66811112222', name: 'Customer on WhatsApp', contactType: 'customer' }),
+      chat('f1', { channel: 'facebook', accountId: PAGE, contactId: 'F1', name: 'Customer on Facebook', contactType: 'customer' }),
+      chat('r1', { accountId: 'respondio:9', contactId: '901', name: 'From respond.io' }),
+      chat('a1', { channel: 'whatsapp', accountId: NUMBER, contactId: '66833334444', contactType: 'agency', agencyId: 'ag1', name: 'Agency one' }),
+      chat('a2', { channel: 'whatsapp', accountId: NUMBER, contactId: '66855556666', contactType: 'agency', agencyId: 'ag2', name: 'Agency two' }),
+    ],
+  });
+  const ids = (r: { items: { id: string }[] }) => r.items.map((i) => i.id).sort();
+
+  it('a manager gives our accounts a department; LINE accounts keep their section; nobody else may; Activity History says it', async () => {
+    const w = seedAll();
+    const list = await w.inbox.accounts(mgr);
+    expect(list.map((a: any) => [a.channel, a.accountId, a.label, a.department])).toEqual([
+      ['facebook', PAGE, 'Facebook Test Page', null], ['instagram', INSTA, 'Instagram test.insta', null], ['line', 'respondio:9', 'LINE: GTG After Sales (respond.io)', null],
+      ['whatsapp', NUMBER, 'WhatsApp Sales line', null],
+    ].sort((a, b) => String(a[2]).localeCompare(String(b[2]))));
+    await expect(w.inbox.accounts(ont)).rejects.toMatchObject({ status: 403 });
+    await expect(w.inbox.setAccountDepartment(ont, { channel: 'whatsapp', accountId: NUMBER, department: 'after_sales' })).rejects.toMatchObject({ status: 403 });
+    await expect(w.inbox.setAccountDepartment(mgr, { channel: 'line', accountId: 'line:oa2', department: 'hr' })).rejects.toMatchObject({ status: 400 });
+    await expect(w.inbox.setAccountDepartment(mgr, { channel: 'whatsapp', accountId: 'not-ours', department: 'hr' })).rejects.toMatchObject({ status: 400 });
+    await expect(w.inbox.setAccountDepartment(mgr, { channel: 'whatsapp', accountId: NUMBER, department: 'finance' })).rejects.toMatchObject({ status: 400 });
+    const after = await w.inbox.setAccountDepartment(mgr, { channel: 'whatsapp', accountId: NUMBER, department: 'after_sales' });
+    expect(after.find((a: any) => a.channel === 'whatsapp')).toMatchObject({ department: 'after_sales', chats: 3 });
+    await w.inbox.setAccountDepartment(mgr, { channel: 'line', accountId: 'respondio:9', department: 'it' });
+    await w.inbox.setAccountDepartment(mgr, { channel: 'line', accountId: 'respondio:9', department: null });
+    await w.settle();
+    expect(w.db.rows.inboxAccountDepartment.map((r: any) => [r.channel, r.accountId, r.department, r.updatedById])).toEqual([['whatsapp', NUMBER, 'after_sales', 'u-mgr']]);
+    expect(w.db.rows.auditLog.map((a: any) => [a.entity, a.entityId, a.metadata.before, a.metadata.after])).toEqual([
+      ['inbox_account', `whatsapp:${NUMBER}`, { department: null }, { department: 'After-sales support' }],
+      ['inbox_account', 'line:respondio:9', { department: null }, { department: 'IT' }],
+      ['inbox_account', 'line:respondio:9', { department: 'IT' }, { department: null }],
+    ]);
+  });
+
+  it('a button has every chat of it this person may see, customers and agencies; the counts say the same', async () => {
+    const w = seedAll();
+    await w.inbox.setAccountDepartment(mgr, { channel: 'whatsapp', accountId: NUMBER, department: 'after_sales' });
+    await w.inbox.change(mgr, 'f1', { department: 'it' });
+    // a manager: the customers' chats and the agencies' together
+    const page = await w.inbox.list(mgr, { space: 'agency', department: 'after_sales' });
+    expect(ids(page)).toEqual(['a1', 'a2', 'w1']);
+    expect(page.items.find((i: any) => i.id === 'w1')).toMatchObject({ department: 'after_sales', departmentChosen: false });
+    expect(ids(await w.inbox.list(mgr, { space: 'agency', department: 'company' }))).toEqual(['f1']);
+    expect(ids(await w.inbox.list(mgr, { space: 'agency', department: 'staff_groups' }))).toEqual(['g1', 'g3']);
+    expect(ids(await w.inbox.list(mgr, { space: 'agency', department: 'juristic' }))).toEqual(['g1']);
+    expect(page.counts.departments).toMatchObject({ all: 3, after_sales: 3, juristic: 1, it: 1, company: 1, staff_groups: 2, sales: 2 });
+    // without a button, the Agency Inbox is the agencies' chats, as before
+    expect(ids(await w.inbox.list(mgr, { space: 'agency' }))).toEqual(['a1', 'a2', 'g4']);
+    // an agency seller: their own agency's chats only, in a button too
+    expect(ids(await w.inbox.list(sak, { space: 'agency', department: 'after_sales' }))).toEqual(['a1']);
+    expect((await w.inbox.list(sak, { space: 'agency', department: 'after_sales' })).counts.departments).toMatchObject({ after_sales: 1, staff_groups: 0, company: 0 });
+    // the Unified Inbox keeps its department filter to its own chats, and has no buttons
+    const unified = await w.inbox.list(ont, { department: 'after_sales' });
+    expect([ids(unified), unified.counts.departments]).toEqual([['w1'], undefined]);
   });
 });
 
@@ -276,6 +407,37 @@ describe('the page', () => {
     const pane = inbox('ChatPane.tsx');
     expect(pane).toMatch(/\{setup\.setsDepartment && \(\s*<TextField select size="small" label="Department"/);
     expect(pane).toContain('save({ department: e.target.value || null }');
+  });
+
+  it('the Agency Inbox has the department buttons, as the owner listed them; Company communication opens its own row (2026-12-27)', () => {
+    expect(DEPARTMENT_BUTTONS.map((b) => b.label)).toEqual(['Sales agency', 'After-sales support', 'Rental', 'Company communication', 'Juristic', 'Online']);
+    expect(COMPANY_BUTTONS.map((b) => b.key)).toEqual(['company', 'it', 'purchasing', 'hr', 'accounting', 'other', 'staff_groups']);
+    expect(COMPANY_BUTTONS.find((b) => b.key === 'staff_groups')!.label).toBe('All company groups');
+    // every button is one the server knows
+    for (const b of [...DEPARTMENT_BUTTONS, ...COMPANY_BUTTONS]) expect(INBOX_VIEWS).toContain(b.key);
+    const list = inbox('ListView.tsx');
+    expect(list).toMatch(/\{space === 'agency' && \(\s*<DepartmentBar value=\{sp\.get\('department'\) \|\| sp\.get\('section'\) \|\| ''\} counts=\{data\?\.counts\.departments\} onPick=\{\(d\) => set\(\{ department: d, section: '' \}\)\} \/>/);
+    const bar = inbox('DepartmentBar.tsx');
+    expect(bar).toContain("button('', 'All', !value)");
+    expect(bar).toContain("onPick(company ? '' : 'company')");
+    expect(bar).toContain('aria-pressed');
+    // the buttons show the department there, so the filter panel neither repeats nor counts it
+    const chats = inbox('ChatList.tsx');
+    expect(chats).toContain("const active = PANEL_KEYS.filter((k) => get(k) && !(buttons && (k === 'department' || k === 'section'))).length;");
+    expect(chats).toContain('{!buttons && <TextField {...field} select label="Department"');
+  });
+
+  it('a manager sets the accounts\' departments from the Agency Inbox; the list is read again after', () => {
+    const page = web('pages', 'online-sale', 'InboxPage.tsx');
+    expect(page).toContain("{space === 'agency' && setup?.setsDepartment && <Button size=\"small\" variant=\"outlined\" startIcon={<AccountTreeRoundedIcon />} onClick={() => setAccounts(true)}>Account departments</Button>}");
+    expect(page).toContain("usePageState('inbox.accounts', false, { step: true })");
+    expect(page).toContain('onChanged={() => setListKey((k) => k + 1)}');
+    const dialog = inbox('AccountDepartmentsDialog.tsx');
+    expect(dialog).toContain("api.get<InboxAccount[]>('/online-sale/inbox/accounts')");
+    expect(dialog).toContain("api.put<InboxAccount[]>('/online-sale/inbox/accounts/department', { channel: a.channel, accountId: a.accountId, department: department || null })");
+    const routes = readFileSync(join(__dirname, '..', '..', 'src', 'inbox', 'inbox.controller.ts'), 'utf8');
+    expect(routes).toContain("@Get('accounts')");
+    expect(routes).toContain("@Put('accounts/department')");
   });
 
   it('WeChat and e-mail have their names and their own icons', () => {

@@ -207,6 +207,16 @@ export type Department = LineSection;
 export const DEPARTMENT_LABEL = SECTION_LABEL;
 export const isDepartment = isLineSection;
 
+/**
+ * The department of one of our own inbox accounts (owner, 2026-12-27: "By account, set once"): a WhatsApp
+ * number, a Facebook Page, an Instagram account or a respond.io channel. A chat on it that nobody put in a
+ * department counts in it. Our own LINE accounts keep their section (Settings, LINE accounts) instead.
+ */
+export interface AccountDepartment { channel: string; accountId: string; department: string }
+
+/** Our own LINE accounts have a section; only respond.io's LINE channels take an account department. */
+export const takesAccountDepartment = (a: { channel: string; accountId: string }) => a.channel !== 'line' || a.accountId.startsWith(RESPONDIO_ACCOUNT);
+
 /** What a manager chose, checked: a department, or null (or empty) to take it away. */
 export function cleanDepartment(v: unknown): Department | null | { error: string } {
   if (v === null || v === '') return null;
@@ -217,16 +227,64 @@ export function cleanDepartment(v: unknown): Department | null | { error: string
  * The chats of a department: put in it, or put in none and on a LINE account of that section.
  * `lineAccounts` are the connected accounts other than the main one. Null for a department that does not exist.
  */
-export function departmentWhere(department: unknown, lineAccounts: { id: string; section: string }[]): Where | null {
+export function departmentWhere(department: unknown, lineAccounts: { id: string; section: string }[], byAccount: AccountDepartment[] = []): Where | null {
   if (!isDepartment(department)) return null;
   const accounts = lineAccounts.length ? sectionAccounts(department, lineAccounts) ?? [] : [];
-  return { OR: [{ department }, ...(accounts.length ? [{ department: null, channel: 'line', accountId: { in: accounts } }] : [])] };
+  // and, since 2026-12-27, the chats on an account of that department
+  const theirs = new Map<string, string[]>();
+  for (const a of byAccount) if (a.department === department && takesAccountDepartment(a)) theirs.set(a.channel, [...(theirs.get(a.channel) ?? []), a.accountId]);
+  return { OR: [
+    { department },
+    ...(accounts.length ? [{ department: null, channel: 'line', accountId: { in: accounts } }] : []),
+    ...[...theirs].map(([channel, ids]) => ({ department: null, channel, accountId: { in: ids } })),
+  ] };
 }
 
-/** A chat's department by the same rule: its own, else its LINE account's section. */
-export function departmentOf(chat: { department?: string | null; channel: string; accountId: string }, lineAccounts: { id: string; section: string }[]): Department | null {
+/** A chat's department by the same rule: its own, else its LINE account's section, else its account's department. */
+export function departmentOf(
+  chat: { department?: string | null; channel: string; accountId: string }, lineAccounts: { id: string; section: string }[], byAccount: AccountDepartment[] = [],
+): Department | null {
   if (isDepartment(chat.department)) return chat.department;
-  return chat.channel === 'line' && lineAccounts.length ? sectionOf(chat.accountId, lineAccounts) : null;
+  const section = chat.channel === 'line' && lineAccounts.length ? sectionOf(chat.accountId, lineAccounts) : null;
+  if (section) return section;
+  if (!takesAccountDepartment(chat)) return null;
+  const d = byAccount.find((a) => a.channel === chat.channel && a.accountId === chat.accountId)?.department;
+  return isDepartment(d) ? d : null;
+}
+
+/**
+ * The department buttons of the inboxes (owner, 2026-12-27): one for each department, and two more -
+ *   company         Company communication: IT, Purchasing, HR, and Accounting and Other with them
+ *   staff_groups    All company groups: every LINE group or chat room with our own people, whatever
+ *                   department it is in (not an agency's or a customer's)
+ */
+export const COMPANY_DEPARTMENTS: readonly Department[] = ['it', 'purchasing', 'hr', 'accounting', 'other'];
+export const STAFF_GROUPS: Where = { groupKind: { in: ['group', 'room'] }, contactType: { notIn: ['agency', 'customer'] } };
+export const INBOX_VIEWS = [...LINE_SECTIONS, 'company', 'staff_groups'] as const;
+export type InboxView = (typeof INBOX_VIEWS)[number];
+export const isInboxView = (v: unknown): v is InboxView => INBOX_VIEWS.includes(v as InboxView);
+
+/** The chats of a button: a department, Company communication, or All company groups. Null for anything else. */
+export function inboxViewWhere(view: unknown, lineAccounts: { id: string; section: string }[], byAccount: AccountDepartment[] = []): Where | null {
+  if (view === 'staff_groups') return STAFF_GROUPS;
+  if (view === 'company') return { OR: COMPANY_DEPARTMENTS.map((d) => departmentWhere(d, lineAccounts, byAccount)!) };
+  return departmentWhere(view, lineAccounts, byAccount);
+}
+
+/** How many chats each button has, from (channel, account, department) counts, by the same rule as one chat. */
+export function viewCounts(
+  rows: { channel: string; accountId: string; department: string | null; n: number }[], groups: number,
+  lineAccounts: { id: string; section: string }[], byAccount: AccountDepartment[] = [],
+): Record<InboxView, number> {
+  const out = Object.fromEntries(INBOX_VIEWS.map((v) => [v, 0])) as Record<InboxView, number>;
+  for (const r of rows) {
+    const d = departmentOf(r, lineAccounts, byAccount);
+    if (!d) continue;
+    out[d] += r.n;
+    if (COMPANY_DEPARTMENTS.includes(d)) out.company += r.n;
+  }
+  out.staff_groups = groups;
+  return out;
 }
 
 // ─── spaces ──────────────────────────────────────────────────────────────────────────────────
