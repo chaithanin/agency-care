@@ -104,7 +104,7 @@ export class CreateTaskDto {
 
 /**
  * The completion report a person writes when they mark a task done (owner, 2026-12-24): what happened
- * and the result. Its rule - both required, at least 5 characters that are not spaces - is
+ * and the result. Its rule - both required, any text that is not only spaces (2026-12-27) - is
  * task-completion.rules.ts, which answers in plain words; this only keeps the shape at the door.
  */
 export class CompletionReportDto {

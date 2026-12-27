@@ -16,7 +16,7 @@ import { toast } from '../toast';
  * report (api/src/task/task-completion.rules.ts - the rule and its words live there; the limits below
  * only keep Save closed until the server would accept it).
  *
- *   What happened   required, at least 5 characters that are not spaces
+ *   What happened   required: any text (owner, 2026-12-27 "Accept any text"; it was 5 characters) - spaces alone are not text
  *   Result          required, the same
  *   Files           optional; uploaded to the task's Files (POST /attachments/task/:id) once it is saved
  *
@@ -25,7 +25,7 @@ import { toast } from '../toast';
  * refuses, its words are shown here and nothing closes. Undo / reopen is unchanged: it needs no report.
  */
 
-export const COMPLETION_MIN = 5;
+export const COMPLETION_MIN = 1;
 export const COMPLETION_MAX = 2000;
 
 /** What the person writes. */
@@ -199,7 +199,7 @@ export function CompletionFields({ value, onChange, disabled, autoFocus = false 
         label={label} required fullWidth multiline minRows={3} autoFocus={focus} value={text}
         onChange={(e) => onChange({ ...value, [key]: e.target.value })} disabled={disabled} error={short || long}
         placeholder={hint}
-        helperText={long ? `At most ${COMPLETION_MAX} characters` : short ? `At least ${COMPLETION_MIN} characters` : `${text.trim().length} / ${COMPLETION_MAX}`}
+        helperText={long ? `At most ${COMPLETION_MAX} characters` : short ? 'Write something here' : `${text.trim().length} / ${COMPLETION_MAX}`}
         inputProps={{ maxLength: COMPLETION_MAX + 200 }}
       />
     );
