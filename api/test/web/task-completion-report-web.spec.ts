@@ -66,6 +66,12 @@ describe('the dialog', () => {
     expect(DIALOG).toMatch(/disabled=\{busy \|\| !ok\}/);
   });
 
+  it('any text opens Mark as done (owner, 2026-12-27 "Accept any text"); a box of spaces only says so', () => {
+    expect(COMPLETION_MIN).toBe(1);
+    expect(DIALOG).toContain("short ? 'Write something here'");
+    expect(DIALOG).not.toMatch(/At least \$\{COMPLETION_MIN\} characters/);
+  });
+
   it('a refusal from the server is shown in the dialog, and nothing closes', () => {
     expect(DIALOG).toMatch(/catch \(e\) \{\s*setErr\(errMsg\(e\)\); setBusy\(false\);\s*return;/);
     expect(DIALOG).toMatch(/\{err && <Alert severity="error">\{err\}<\/Alert>\}/);

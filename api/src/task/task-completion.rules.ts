@@ -11,7 +11,7 @@
  *
  * ── The report ──────────────────────────────────────────────────────────────
  *
- *   What happened   required, at least 5 characters that are not spaces, at most 2000
+ *   What happened   required, any text that is not only spaces (was 5 characters until 2026-12-27), at most 2000
  *   Result          required, the same
  *
  * Kept in `Task.report` under `completion`, beside whatever else the report holds (the Management
@@ -57,8 +57,12 @@
  */
 import { managedIn, type EditableTask } from './task-edit.rules';
 
-/** The least of each part, counted without spaces. */
-export const COMPLETION_MIN = 5;
+/**
+ * The least of each part, counted without spaces. It was 5; the owner chose "Accept any text"
+ * (2026-12-27: a report of four letters kept Done closed and read as a bug), so any letter will do.
+ * Spaces alone are still not a report, and the report is still required.
+ */
+export const COMPLETION_MIN = 1;
 /** The most of each part. */
 export const COMPLETION_MAX = 2000;
 
@@ -88,7 +92,7 @@ export function completionProblem(input: unknown): string | null {
   for (const [key, label] of PARTS) {
     const v = input[key];
     const text = typeof v === 'string' ? v.trim() : '';
-    if (solid(text) < COMPLETION_MIN) return `Write at least ${COMPLETION_MIN} characters under "${label}".`;
+    if (solid(text) < COMPLETION_MIN) return `Write something under "${label}".`;
     if (text.length > COMPLETION_MAX) return `"${label}" can be at most ${COMPLETION_MAX} characters.`;
   }
   return null;

@@ -12,7 +12,7 @@ import { describeTaskEvent } from '../../src/management/task-conversation.rules'
 import { BulkTaskStatusDto, UpdateTaskDto } from '../../src/task/dto/task.dto';
 import {
   COMPLETION_MAX, COMPLETION_REQUIRED, DECIDES_REQUEST, DECIDE_WITH_REPORT, completionOf, completionProblem, completionRefusal, decidesRequest, hasWorkReport,
-  readCompletion, withCompletion,
+  readCompletion, withCompletion, COMPLETION_MIN,
 } from '../../src/task/task-completion.rules';
 
 /**
@@ -25,7 +25,8 @@ import {
  * and the server refuses Done without one; Done done by the system is unchanged.
  *
  * What this proves:
- *  - the rule: both parts required, at least 5 characters that are not spaces, at most 2000; a note in
+ *  - the rule: both parts required, any text that is not only spaces (owner, 2026-12-27 "Accept any
+ *    text"; it was 5 characters), at most 2000; a note in
  *    `reason` is not a report;
  *  - PATCH /tasks/:id refuses Done without it - in plain words, before anything is written or set off -
  *    and keeps it under report.completion with who wrote it and when, every other key of the report
@@ -117,9 +118,12 @@ describe('the rule: what happened and the result, both written', () => {
     expect(readCompletion({ whatHappened: '  Called her  ', result: ' Booked ' + 'x' })).toEqual({ whatHappened: 'Called her', result: 'Booked x' });
   });
 
-  it('exactly 5 characters that are not spaces is enough; spaces between them do not count against it', () => {
-    expect(completionProblem({ whatHappened: 'a b c d e', result: 'ok ok ok' })).toBeNull();
-    expect(completionProblem({ whatHappened: 'abcde', result: '12345' })).toBeNull();
+  it('any text is enough (owner, 2026-12-27 "Accept any text"): the four letters that kept Done closed, one letter, a dot', () => {
+    expect(COMPLETION_MIN).toBe(1);
+    expect(completionProblem({ whatHappened: 'dddd', result: 'dddd' })).toBeNull();
+    expect(completionProblem({ whatHappened: 'x', result: '.' })).toBeNull();
+    expect(completionProblem({ whatHappened: ' ok ', result: '   .   ' })).toBeNull();
+    expect(readCompletion({ whatHappened: ' dddd ', result: 'ok' })).toEqual({ whatHappened: 'dddd', result: 'ok' });
   });
 
   const bad: [string, unknown, RegExp][] = [
@@ -128,9 +132,8 @@ describe('the rule: what happened and the result, both written', () => {
     ['an array', [REPORT], /what happened and the result/],
     ['What happened missing', { result: REPORT.result }, /"What happened"/],
     ['Result missing', { whatHappened: REPORT.whatHappened }, /"Result"/],
-    ['What happened too short', { whatHappened: 'ok', result: REPORT.result }, /at least 5 characters under "What happened"/],
-    ['Result only spaces and a dot', { whatHappened: REPORT.whatHappened, result: '   .   ' }, /at least 5 characters under "Result"/],
-    ['four letters padded with spaces', { whatHappened: ' a b c d ', result: REPORT.result }, /at least 5/],
+    ['What happened empty', { whatHappened: '', result: REPORT.result }, /Write something under "What happened"/],
+    ['Result only spaces', { whatHappened: REPORT.whatHappened, result: '   \n\t  ' }, /Write something under "Result"/],
     ['a number instead of text', { whatHappened: 12345, result: REPORT.result }, /"What happened"/],
     ['What happened too long', { whatHappened: 'x'.repeat(COMPLETION_MAX + 1), result: REPORT.result }, /at most 2000/],
     ['Result too long', { whatHappened: REPORT.whatHappened, result: 'y'.repeat(COMPLETION_MAX + 1) }, /"Result" can be at most/],
@@ -153,7 +156,7 @@ describe('the rule: what happened and the result, both written', () => {
     expect(completionRefusal({ status: 'pending', report: { completion: { ...REPORT, at: 'x', byUserId: 'u' } } }, undefined)).toBeNull();
     expect(completionRefusal({ status: 'in_progress', report: { discussionSummary: 'Talked through prices', visitResult: 'Interested' } }, undefined)).toBeNull();
     // a report sent is judged on its own, even when the task has one
-    expect(completionRefusal({ status: 'pending', report: { completion: REPORT } }, { whatHappened: 'x', result: 'y' })).toMatch(/at least 5/);
+    expect(completionRefusal({ status: 'pending', report: { completion: REPORT } }, { whatHappened: 'x', result: '  ' })).toMatch(/Write something under "Result"/);
   });
 
   it('NEGATIVE - half a work report, or an empty completion, is not a report', () => {
@@ -208,10 +211,10 @@ describe('PATCH /tasks/:id - Done by a person', () => {
     expect(w.prisma.task.update).not.toHaveBeenCalled();
   });
 
-  it('NEGATIVE - a report too short is refused with what is missing', async () => {
+  it('NEGATIVE - a report with an empty part is refused with what is missing', async () => {
     const w = world([plain()]);
-    await expect(w.svc.update(SAM, 'T', { status: 'done', completion: { whatHappened: 'Called', result: 'ok' } } as never))
-      .rejects.toThrow('Write at least 5 characters under "Result".');
+    await expect(w.svc.update(SAM, 'T', { status: 'done', completion: { whatHappened: 'Called', result: '   ' } } as never))
+      .rejects.toThrow('Write something under "Result".');
     expect(w.prisma.task.update).not.toHaveBeenCalled();
   });
 
@@ -309,7 +312,7 @@ describe('POST /tasks/bulk-status - Done', () => {
 
   it('NEGATIVE - a report that would be refused is refused once, before any task changes', async () => {
     const w = world([plain({ id: 'A' }), plain({ id: 'B' })]);
-    await expect(w.svc.bulkStatus(MAX, { ids: ['A', 'B'], status: 'done', completion: { whatHappened: 'hi', result: 'ok' } }))
+    await expect(w.svc.bulkStatus(MAX, { ids: ['A', 'B'], status: 'done', completion: { whatHappened: 'hi', result: '   ' } }))
       .rejects.toBeInstanceOf(BadRequestException);
     expect(w.prisma.task.update).not.toHaveBeenCalled();
   });
@@ -376,10 +379,10 @@ describe('a task opened for a request: Done is the request\'s decision, and it c
     expect(w.prisma.task.update).not.toHaveBeenCalled();
   });
 
-  it('NEGATIVE - a short report is refused the same way, before anything is decided', async () => {
+  it('NEGATIVE - a report with an empty part is refused the same way, before anything is decided', async () => {
     const w = world([approval()], decider('close'));
-    await expect(w.svc.update(SAM, 'R', { status: 'done', completion: { whatHappened: 'ok', result: 'Approved the request' } } as never))
-      .rejects.toThrow('Write at least 5 characters under "What happened".');
+    await expect(w.svc.update(SAM, 'R', { status: 'done', completion: { whatHappened: ' ', result: 'Approved the request' } } as never))
+      .rejects.toThrow('Write something under "What happened".');
     expect(decided).not.toHaveBeenCalled();
     expect(w.task('R').status).toBe('pending');
     expect(w.prisma.taskComment.create).not.toHaveBeenCalled();
@@ -410,12 +413,12 @@ describe('a task opened for a request: Done is the request\'s decision, and it c
     expect(w.task('R').report.completion).toMatchObject({ ...REPORT, byUserId: 'u-sam' });
   });
 
-  it('the task page\'s "Approve the request" asks for it too: refused with none or a short one, nothing decided', async () => {
+  it('the task page\'s "Approve the request" asks for it too: refused with none or an empty part, nothing decided', async () => {
     const w = world([approval()], decider('close'));
     const mgmt = mgmtOf(w);
     await expect(mgmt.decideRecord(MAX, 'R', 'approve')).rejects.toThrow(new BadRequestException(COMPLETION_REQUIRED));
-    await expect(mgmt.decideRecord(MAX, 'R', 'approve', 'Fine by me', { whatHappened: 'Read it', result: 'ok' }))
-      .rejects.toThrow('Write at least 5 characters under "Result".');
+    await expect(mgmt.decideRecord(MAX, 'R', 'approve', 'Fine by me', { whatHappened: 'Read it', result: '' }))
+      .rejects.toThrow('Write something under "Result".');
     expect(decided).not.toHaveBeenCalled();
     expect(w.task('R')).toMatchObject({ status: 'pending', report: null });
     expect(w.prisma.task.update).not.toHaveBeenCalled();
