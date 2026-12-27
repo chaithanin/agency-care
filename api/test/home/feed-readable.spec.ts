@@ -159,8 +159,11 @@ describe('the feed is wired to the rules', () => {
   it('an office visit edit names who came and when, in a sentence (32 live rows had no name)', () => {
     expect(HOME).toMatch(/const ovMap = new Map/);
     expect(HOME).toMatch(/\[ov\.customerName, ovAgency\]\.filter\(Boolean\)\.join\(' · '\)/);
-    expect(HOME).toMatch(/update: 'updated'/);
-    expect(HOME).not.toMatch(/update: 'edited'/);
+    // the verbs moved to feed-detail.rules.ts (2026-12-27): the card and the detail window share them
+    const RULES = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'home', 'feed-detail.rules.ts'), 'utf8');
+    expect(RULES).toMatch(/update: 'updated'/);
+    expect(RULES).not.toMatch(/update: 'edited'/);
+    expect(HOME).toMatch(/title: auditTitle\(a\.action, a\.entity\)/);
   });
 
   it('the constant "Site Visit plan" label is gone', () => {
