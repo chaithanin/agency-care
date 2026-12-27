@@ -51,6 +51,31 @@ function Tile({ src, alt, size, onClick, resolve }: {
   );
 }
 
+/**
+ * The photo the strip's own viewer shows. With `resolve` the entry is turned into a url first, as the
+ * tiles do (2026-12-26: the report drill-downs show private office-visit photos and use this viewer).
+ */
+function ViewerImage({ src, alt, resolve }: { src: string; alt: string; resolve?: (photo: string) => Promise<string> }) {
+  const [shown, setShown] = useState(resolve ? '' : src);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    if (!resolve) { setShown(src); return undefined; }
+    let alive = true;
+    resolve(src).then((u) => { if (alive) { if (u) setShown(u); else setBroken(true); } }).catch(() => { if (alive) setBroken(true); });
+    return () => { alive = false; };
+  }, [src, resolve]);
+  if (broken) {
+    return (
+      <Box sx={{ width: 'min(90vw, 480px)', height: 240, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'grey.500' }}>
+        <BrokenImageOutlinedIcon /><Typography variant="body2" sx={{ ml: 1 }}>This photo could not be opened.</Typography>
+      </Box>
+    );
+  }
+  if (!shown) return <Box aria-label="Loading photo" sx={{ width: 'min(90vw, 480px)', height: 240 }} />;
+  return <Box component="img" src={shown} alt={alt} onError={() => setBroken(true)}
+    sx={{ display: 'block', maxWidth: '90vw', maxHeight: '80vh', objectFit: 'contain' }} />;
+}
+
 export default function PhotoStrip({ photos, size = 56, limit = STRIP_LIMIT, label, wrap = false, onOpen, resolve }: {
   photos?: unknown;
   size?: number;
@@ -110,8 +135,7 @@ export default function PhotoStrip({ photos, size = 56, limit = STRIP_LIMIT, lab
         onClick={(e) => e.stopPropagation()}>
         <Box sx={{ position: 'relative', bgcolor: 'common.black' }}>
           {open != null && (
-            <Box component="img" src={all[open]} alt={`${label ? `${label} — ` : ''}photo ${open + 1} of ${total}`}
-              sx={{ display: 'block', maxWidth: '90vw', maxHeight: '80vh', objectFit: 'contain' }} />
+            <ViewerImage key={all[open]} src={all[open]} resolve={resolve} alt={`${label ? `${label} — ` : ''}photo ${open + 1} of ${total}`} />
           )}
           <IconButton aria-label="Close" onClick={() => setOpen(null)}
             sx={{ position: 'absolute', top: 6, right: 6, color: '#fff', bgcolor: 'rgba(0,0,0,.45)' }}>
