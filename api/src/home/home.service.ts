@@ -10,7 +10,7 @@ import {
   FEED_RECORD_KINDS, checkinGpsLabel, customerRecordFacts, customerRecordLabel, customerRecordTab, officeVisitPurposeLabel, photoUrls,
 } from './feed.rules';
 import { labelFromKey, prettyValue } from './pretty-value';
-import { bangkokDay, capitalise, feedKindOf, foldFeed, matrixFeedEntry, planChange, reportHeadline, shortDay } from './feed-describe.rules';
+import { bangkokDay, feedKindOf, foldFeed, matrixFeedEntry, planChange, reportHeadline, shortDay } from './feed-describe.rules';
 import { SELLING_POSITIONS } from '../common/positions';
 import { channelOfKind, channelOfRecord, channelText } from '../common/activity-channel';
 import { physicalVisitWhere } from '../common/reporting-metrics';
@@ -27,8 +27,19 @@ import { mainSellerByAgency } from '../assignment/agency-sellers.rules';
 import { readSellerRows } from '../assignment/agency-sellers';
 import { LeadForm, ONLINE_DEFAULT_DAYS, OnlineRow, onlineCard, onlineFeedSql, onlineSourcesFor } from './feed-online.rules';
 import { bookingFacts, changeFacts, factsOf, feedFrom, leadFacts, recordFacts, withoutEmptyFields } from './feed-facts.rules';
+import { AUDIT_ENTITY, VISIT_FIELD_LABEL, auditTitle, namedFields, officeVisitContext, splitAuditChanges } from './feed-detail.rules';
 
 const DAY = 86400000;
+
+/** What the detail window reads of an office visit: its own card and an edit of it open the same. */
+const OV_DETAIL_SELECT = {
+  visitNo: true, visitAt: true, purpose: true, customerName: true, customerPhone: true,
+  location: true, locationDetail: true, note: true, result: true, problemHelp: true, feedback: true,
+  nextAction: true, nextPlanStatus: true, nextVisitDate: true, nextVisitTime: true,
+  interestedProjects: true, interestedQuota: true,
+  status: true, photos: true, customerKind: true, broughtCustomer: true, meetingMode: true,
+  agencyId: true, saleId: true,
+} as const;
 
 /** "Assigned by" in a detail dialog: the person, "Themselves", "Automatically" or "AI"; nothing when unknown. */
 const assignedLine = (by: AssignedBy | null): Record<string, string> => {
@@ -470,8 +481,6 @@ export class HomeService {
           nationality: true, languageTag: true, agencyName: true, note: true, dataSource: true },
       }).catch(() => [] as any[]) : [];
       const leadById = new Map((auLeads as any[]).map((l) => [l.id, l]));
-      const verb: Record<string, string> = { create: 'added', update: 'updated', delete: 'deleted', assign: 'assigned', unassign: 'unassigned', restore: 'restored', approve: 'approved', login: 'logged in', impersonate: 'impersonated' };
-      const entLabel: Record<string, string> = { agency: 'Agency', appointment: 'Appointment', booking: 'Booking', office_visit: 'Office visit', customer_lead: 'Customer', plans: 'Plan', agency_location: 'Agency location' };
       for (const a of audits as any[]) {
         const meta: any = a.metadata ?? {};
         if (a.entity === 'agency_matrix') {
@@ -531,7 +540,7 @@ export class HomeService {
             ? [ov.customerName, ovAgency].filter(Boolean).join(' · ')
             : (meta.agencyName || meta.customerName || lead?.name || meta.apptNo || '');
         const changes: string[] = Array.isArray(meta.changes) ? meta.changes : [];
-        const noun = String(entLabel[a.entity] ?? a.entity.replace(/_/g, ' ')).toLowerCase();
+        const noun = String(AUDIT_ENTITY[a.entity] ?? a.entity.replace(/_/g, ' ')).toLowerCase();
         const changedLine = changes.length ? `Changed ${changes.map((c) => labelFromKey(c).toLowerCase()).join(', ')}` : '';
         // a new customer: what they were registered with; an edit: what it was and what it is now
         const auFacts = a.action === 'create' && lead
@@ -544,7 +553,7 @@ export class HomeService {
           actor: a.user?.name,
           actorPhoto: a.user?.photoUrl ?? null,
           // "Updated an office visit", not "edited Office visit"
-          title: `${capitalise(verb[a.action] ?? a.action)} ${/^[aeiou]/.test(noun) ? 'an' : 'a'} ${noun}`,
+          title: auditTitle(a.action, a.entity),
           customerName: name ?? '',
           description: [
             ov ? [officeVisitPurposeLabel(ov.purpose), shortDay(ov.visitAt)].filter(Boolean).join(' · ') : '',
@@ -1133,17 +1142,20 @@ export class HomeService {
         : [...new Set([...Object.keys(before), ...Object.keys(after)])];
 
       // ผู้เขียน audit บางที่เก็บค่าใหม่ไว้ระดับบนสุด (meta.outcome) ไม่ได้อยู่ใน meta.after
-      const changes = fields.map((f) => ({
-        field: f,
-        label: this.fieldLabel(f),
-        before: this.pretty(before?.[f]),
-        after: this.pretty(after?.[f] ?? meta?.[f]),
-      }));
+      // A field changed with no value kept is named, not printed as "— → —" (feed-detail.rules.ts).
+      // An office visit edit always opens as the owner chose (2026-12-27): the fields it updated,
+      // then the visit itself.
+      const isVisit = a.entity === 'office_visit';
+      const { changes, named } = isVisit
+        ? { changes: [], named: namedFields(fields, (f) => VISIT_FIELD_LABEL[f] || this.fieldLabel(f)) }
+        : splitAuditChanges(fields, before, after, meta, (f) => this.fieldLabel(f), (_f, v) => this.pretty(v));
 
       // ข้อมูลอื่นที่ผู้เขียน audit แนบมา เช่น reason / nextActionAt / note
       const SKIP = new Set(['before', 'after', 'changes', 'remark', 'action', 'agencyName', 'customerName', ...fields]);
       const extras: Record<string, string> = {};
       for (const [k, v] of Object.entries(meta)) {
+        // an office visit's details are the visit's own; "Note: photo added" is not its note
+        if (isVisit) break;
         if (SKIP.has(k) || v === null || v === undefined || v === '') continue;
         if (typeof v === 'object') continue;
         extras[this.fieldLabel(k)] = this.pretty(v);
@@ -1153,7 +1165,20 @@ export class HomeService {
       let context: Record<string, string> = {};
       let link: string | null = null;
       let leadSource: string | null = null;
-      if (a.entity === 'visit_plan' && a.entityId) {
+      let photos: string[] | undefined;
+      if (isVisit && a.entityId) {
+        // the visit itself, as its own card opens it: an edit row keeps only what changed
+        const o = await this.prisma.officeVisit.findUnique({ where: { id: a.entityId }, select: OV_DETAIL_SELECT }).catch(() => null);
+        if (o) {
+          const [ovAgency, ovSale] = await Promise.all([
+            o.agencyId ? this.prisma.agency.findUnique({ where: { id: o.agencyId }, select: { name: true, code: true } }).catch(() => null) : null,
+            o.saleId ? this.prisma.user.findUnique({ where: { id: o.saleId }, select: { name: true } }).catch(() => null) : null,
+          ]);
+          photos = photoUrls(o.photos);
+          context = officeVisitContext(o, ovAgency, ovSale?.name ?? null, photos.length);
+          link = `/office-visits?open=${a.entityId}`;
+        }
+      } else if (a.entity === 'visit_plan' && a.entityId) {
         const vp = await this.prisma.visitPlan.findUnique({
           where: { id: a.entityId },
           select: { planDate: true, status: true, actionType: true, note: true,
@@ -1201,19 +1226,24 @@ export class HomeService {
       } else if (meta.agencyName || meta.customerName) {
         context = { Name: meta.agencyName ?? meta.customerName };
       }
-      context = { ...context, ...extras };
+      // what the record says comes first; a note the row carried does not overwrite the visit's own Note
+      for (const [k, v] of Object.entries(extras)) if (!(k in context)) context[k] = v;
 
       return {
         kind: 'audit',
         action: a.action,
         entity: a.entity,
+        title: auditTitle(a.action, a.entity),
         from: from({ kind: 'audit', entity: a.entity }, { actor: a.user?.name, dataSource: leadSource }),
         actor: a.user?.name ?? 'System',
         actorPhoto: a.user?.photoUrl ?? null,
         occurredAt: a.createdAt,
         changes,
+        // changed, with no value kept: "Fields updated: Note, Result, …"
+        changedFields: named,
         context,
         link,
+        ...(photos ? { photos } : {}),
         remark: meta.remark ?? meta.action ?? null,
       };
     }
@@ -1269,13 +1299,7 @@ export class HomeService {
           context: { Priority: n.priority ?? '—', ...((n.summary || n.content) ? { Message: (n.summary || n.content) as string } : {}) } };
       },
       ov: async () => {
-        const o = await this.prisma.officeVisit.findUnique({
-          where: { id },
-          select: { visitNo: true, visitAt: true, purpose: true, customerName: true, customerPhone: true,
-            location: true, locationDetail: true, note: true, result: true, nextAction: true, nextVisitDate: true,
-            status: true, photos: true, customerKind: true, broughtCustomer: true, meetingMode: true,
-            agencyId: true, saleId: true },
-        });
+        const o = await this.prisma.officeVisit.findUnique({ where: { id }, select: OV_DETAIL_SELECT });
         if (!o) return null;
         // OfficeVisit keeps ids, not relations — resolve the names the same way the feed does
         const [ovAgency, ovSale] = await Promise.all([
@@ -1292,24 +1316,8 @@ export class HomeService {
           actorPhoto: ovSale?.photoUrl ?? null,
           occurredAt: o.visitAt,
           link: `/office-visits?open=${id}`,
-          context: {
-            ...(o.visitNo ? { 'Visit no.': o.visitNo } : {}),
-            Customer: o.customerName ?? '—',
-            ...(o.customerPhone ? { Phone: o.customerPhone } : {}),
-            Agency: ovAgency?.name ?? '—',
-            ...(ovAgency?.code ? { 'Agency code': ovAgency.code } : {}),
-            Sales: ovSale?.name ?? '—',
-            Status: o.status ?? '—',
-            Where: [o.location, o.locationDetail].filter(Boolean).join(' · ') || '—',
-            ...(o.meetingMode ? { 'Meeting mode': o.meetingMode } : {}),
-            ...(o.customerKind ? { 'Customer kind': o.customerKind } : {}),
-            ...(o.broughtCustomer ? { 'Brought customer': o.broughtCustomer } : {}),
-            ...(o.note ? { Note: o.note } : {}),
-            ...(o.result ? { Result: o.result } : {}),
-            ...(o.nextAction ? { 'Next action': o.nextAction } : {}),
-            ...(o.nextVisitDate ? { 'Next visit': o.nextVisitDate.toISOString().slice(0, 10) } : {}),
-            Photos: ovPhotos.length ? String(ovPhotos.length) : 'None',
-          },
+          // every report field, the same list an edit of this visit opens with (feed-detail.rules.ts)
+          context: officeVisitContext(o, ovAgency, ovSale?.name ?? null, ovPhotos.length),
         };
       },
       ci: async () => {
