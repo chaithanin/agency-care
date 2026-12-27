@@ -1,7 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
-import { NOT_PHYSICAL_TEMPLATES, physicalVisitWhere } from '../common/reporting-metrics'
-import { OFF_PLAN_STATUSES, workedWhere } from '../common/activity-progress';
+import { physicalVisitWhere } from '../common/reporting-metrics'
+import { keyedAsWhere } from '../common/activity-label'
+import { OFF_PLAN_STATUSES } from '../common/activity-progress';
 import { businessInstantRange, monthRangeUTC } from '../common/day-range';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { TARGET_KEYS, cleanTarget, monthEndOf } from '../manager-report/manager-report.rules';
@@ -36,10 +37,14 @@ const ACTIVITY_KINDS: WorkKind[] = [
   'have_customer', 'old_customer', 'orientation', 'new_agency',
 ];
 
-/** The visits that were to be made: not cancelled or moved, not a call, not a report without a visit. */
+/**
+ * The visits that were to be made: not cancelled or moved, and keyed as a visit (2026-12-27, the
+ * topic the plan was keyed in with - common/activity-label `keyedAs`): not a call or a text, not a
+ * Visit Us / Bring Customer / event plan, not a report without a visit.
+ */
 const plannedVisitsWhere = () => ({
   status: { notIn: OFF_PLAN_STATUSES as never },
-  OR: [{ workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } }, { workflowTemplate: null }],
+  ...keyedAsWhere(['visit']),
 });
 
 @Injectable()
@@ -265,10 +270,11 @@ export class KpiService {
   async getAgencyKpi(agencyId: string) {
     const [visits30, visits90, leads, tasks] = await Promise.all([
       this.prisma.visitPlan.count({
-        where: { agencyId, AND: [workedWhere()], planDate: { gte: new Date(Date.now() - 30 * 86400000) } },
+        // visits we made, keyed as a visit (2026-12-27, the Seller Report's rule); every worked plan before
+        where: { agencyId, planDate: { gte: new Date(Date.now() - 30 * 86400000) }, ...physicalVisitWhere() },
       }),
       this.prisma.visitPlan.count({
-        where: { agencyId, AND: [workedWhere()], planDate: { gte: new Date(Date.now() - 90 * 86400000) } },
+        where: { agencyId, planDate: { gte: new Date(Date.now() - 90 * 86400000) }, ...physicalVisitWhere() },
       }),
       this.prisma.visitReport.aggregate({
         where: { visitPlan: { agencyId } },

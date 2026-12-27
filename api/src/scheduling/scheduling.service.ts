@@ -36,6 +36,8 @@ import {
 } from './calendar-merge.rules';
 import { MGMT_TASKS } from '../management/management.service';
 import { taskDaysOverdue } from '../task/task-overdue.rules';
+import { physicalVisitWhere } from '../common/reporting-metrics';
+import { keyedAsWhere } from '../common/activity-label';
 import {
   managementTasksWhere, meetingsWhere, orderTasks, showsManagementWork, viewerMayReadTasks,
 } from './my-day-management.rules';
@@ -141,7 +143,7 @@ export class SchedulingService {
     // นับเยี่ยมที่ทำแล้ว (done) เดือนนี้ ต่อเซลส์
     const doneByEmp = await this.prisma.visitPlan.groupBy({
       by: ['employeeId'],
-      where: { status: 'done', planDate: { gte, lt } },
+      where: { ...physicalVisitWhere(), planDate: { gte, lt } },
       _count: { _all: true },
     });
     const doneMap = new Map(doneByEmp.map((d) => [d.employeeId, d._count._all]));
@@ -177,7 +179,7 @@ export class SchedulingService {
     const { y, m, gte, lt } = this.ym(year, month);
     const done = await this.prisma.visitPlan.groupBy({
       by: ['agencyId'],
-      where: { status: 'done', planDate: { gte, lt } },
+      where: { ...physicalVisitWhere(), planDate: { gte, lt } },
       _count: { _all: true },
     });
     const totalAgencies = await this.prisma.agency.count({ where: { status: 'active' } });
@@ -363,8 +365,10 @@ export class SchedulingService {
       }),
       this.prisma.dailySchedule.findUnique({ where: { employeeId_date: { employeeId: emp.id, date: todayUTC } } }),
       this.prisma.monthlyPlan.findUnique({ where: { employeeId_year_month: { employeeId: emp.id, year: y, month: m } } }),
-      this.prisma.visitPlan.count({ where: { employeeId: emp.id, status: 'done', planDate: { gte, lt } } }),
-      this.prisma.visitPlan.count({ where: { employeeId: emp.id, planDate: { gte, lt } } }),
+      // "Visits this month" (2026-12-27): visits we made, keyed as a visit - the Seller Report's rule -
+      // against the month's plans keyed as a visit; a call or a Matrix C / U / B tick is not a visit
+      this.prisma.visitPlan.count({ where: { employeeId: emp.id, planDate: { gte, lt }, ...physicalVisitWhere() } }),
+      this.prisma.visitPlan.count({ where: { employeeId: emp.id, planDate: { gte, lt }, AND: [keyedAsWhere(['visit'])] } }),
       this.prisma.agencyAssignment.count({ where: { employeeId: emp.id, isActive: true } }),
       // Office Visit Reports — visits assigned to this salesperson. PENDING ones always show
       // (outstanding to-dos); COMPLETED ones show as a record when the visit happened in the
@@ -643,7 +647,7 @@ export class SchedulingService {
     ).map((a) => a.agencyId);
     const doneByAgency = await this.prisma.visitPlan.groupBy({
       by: ['agencyId'],
-      where: { agencyId: { in: myAgencyIds }, status: 'done', planDate: { gte, lt } },
+      where: { agencyId: { in: myAgencyIds }, planDate: { gte, lt }, ...physicalVisitWhere() },
       _count: { _all: true },
     });
     let pass = 0, partial = 0;
@@ -825,7 +829,7 @@ export class SchedulingService {
     const ids = [...new Set(assigned.map((a) => a.agency?.id).filter((x): x is string => !!x))];
     const done = ids.length ? await this.prisma.visitPlan.groupBy({
       by: ['agencyId'],
-      where: { agencyId: { in: ids }, status: 'done', planDate: { gte: win.gte, lt: win.lt } },
+      where: { agencyId: { in: ids }, planDate: { gte: win.gte, lt: win.lt }, ...physicalVisitWhere() },
       _count: { _all: true },
     }) : [];
     const visitsOf = new Map(done.map((d) => [d.agencyId, d._count._all]));
@@ -1566,8 +1570,8 @@ export class SchedulingService {
       orderBy: { code: 'asc' },
     });
     const [planned, done, assign] = await Promise.all([
-      this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte, lt } }, _count: { _all: true } }),
-      this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { status: 'done', planDate: { gte, lt } }, _count: { _all: true } }),
+      this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte, lt }, AND: [keyedAsWhere(['visit'])] }, _count: { _all: true } }),
+      this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte, lt }, ...physicalVisitWhere() }, _count: { _all: true } }),
       this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true }, _count: { _all: true } }),
     ]);
     const pMap = new Map(planned.map((x) => [x.employeeId, x._count._all]));
