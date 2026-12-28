@@ -19,8 +19,8 @@ const AUTO_HIDE_MS = 9000;
  * a record or a task ("every time someone comments ... it should ring").
  */
 export const RING_TYPES: ReadonlySet<string> = new Set(['record_chat', 'task_comment', 'task_assigned', 'task_remind', 'task_mention', 'meeting_tagged']);
-/** A due follow-up rings over the whole screen (FollowUpRing), so it gets no card here. */
-const SHOWN_ELSEWHERE = 'follow_up_ring';
+/** A due follow-up rings over the whole screen (FollowUpRing), and a sales support inquiry has its own banner and ring (SalesSupportRing), so neither gets a card here. */
+const SHOWN_ELSEWHERE: ReadonlySet<string> = new Set(['follow_up_ring', 'sales_support_request', 'sales_support_reminder']);
 
 // balloon notification มุมขวาล่าง — โผล่ทุกหน้าเมื่อมี in-app notification ใหม่ของ user คนนี้
 export default function NotificationToaster() {
@@ -41,7 +41,7 @@ export default function NotificationToaster() {
     const chats = new Map<string, number>(); // the card of each chat: its next line takes the place of the last
     const unsub = subscribeRealtime('@notify', (p: unknown) => {
       const n = (p ?? {}) as { title?: string; body?: string; link?: string | null; type?: string };
-      if ((!n.title && !n.body) || n.type === SHOWN_ELSEWHERE) return;
+      if ((!n.title && !n.body) || SHOWN_ELSEWHERE.has(String(n.type ?? ''))) return;
       const key = ++seq + Date.now();
       // the line is already in front of them: that chat is open and on the screen
       const reading = n.type === 'record_chat' && document.visibilityState === 'visible' && n.link?.split('#')[0] === window.location.pathname;

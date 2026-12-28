@@ -80,6 +80,7 @@ import NavigationMemory from './NavigationMemory';
 import { PageColumnsButton, TableColumns } from './table/ColumnTable';
 import NotificationToaster from './NotificationToaster';
 import FollowUpRing from './FollowUpRing';
+import SalesSupportRing from './SalesSupportRing';
 import ChatDock from './ChatDock';
 import NotificationCenter from './NotificationCenter';
 import ActivityHistoryButton from './ActivityHistoryDrawer';
@@ -1080,6 +1081,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       <ConfirmHost />
       <NotificationToaster />
       <FollowUpRing />
+      {/* Sales support asked for by an agency in Booking: banner + ring until somebody takes it (2026-12-28) */}
+      <SalesSupportRing />
       {/* Popped-out employee chats (owner, 2026-11-18). Mounted once, here, so they stay open
           across pages; it renders nothing below `md` - computers only. */}
       <ChatDock />
