@@ -1,7 +1,8 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { FIGURES, FILTER_KEYS } from '../../src/intelligence/intelligence.contract';
-import { drillFilters, monthDays, narrowBy, periodNarrow } from '../../../web/src/components/intelligence/intelModel';
+import { drillFilters, isEmptyCell, isWideCell, leadColumn, monthDays, narrowBy, periodNarrow } from '../../../web/src/components/intelligence/intelModel';
+import { COLUMNS } from '../../src/intelligence/intelligence.rows';
 
 /**
  * The Management Dashboard (owner, 2026-12-24), read as source: what the owner asked of it that a
@@ -426,5 +427,88 @@ describe('the latest report a salesperson keyed in, on every list that names a c
 
   it('the person who wrote it is shown with their face', () => {
     expect(reports).toContain('<StaffNames people={[{ name: r.by }]}');
+  });
+});
+
+describe('the Tasks tab adds a task from where the figures are (owner, 2026-12-28)', () => {
+  const tasks = (() => {
+    const src = intel('sectionsActivity.tsx');
+    return src.slice(src.indexOf('export function TasksSection'), src.indexOf('\n}\n', src.indexOf('export function TasksSection')));
+  })();
+
+  it('an Add task button sits in the row of figures', () => {
+    const row = tasks.slice(tasks.indexOf('<HeadRow'), tasks.indexOf('</HeadRow>'));
+    expect(row).toContain('Add task');
+    expect(row).toContain('onClick={() => { setAdded(false); setAdding(true); }}');
+  });
+
+  it('opens the shared Add task form, and the figures are read again once it is saved', () => {
+    expect(tasks).toContain('<AddTaskDialog open onClose={() => setAdding(false)} onCreated={() => { setAdded(true); reload(); }} />');
+  });
+
+  it('the form is plain state, not a step of the history (back-forward skill: forms in a box)', () => {
+    expect(tasks).toMatch(/const \[adding, setAdding\] = useState\(false\)/);
+    expect(tasks).not.toMatch(/usePageState[^;]*adding/);
+  });
+});
+
+describe('the records read clearly on a phone (owner, 2026-12-28: "it is not clear what it is")', () => {
+  const records = intel('IntelRecords.tsx');
+
+  it('a phone gets one card per record instead of a table folded without its column names', () => {
+    expect(records).toMatch(/\) : phone \? \(\s*<PhoneRecords /);
+    expect(records).not.toContain('phoneCards(');
+    // every value on a card carries its column's name
+    expect(records).toMatch(/<Typography variant="caption" color="text.secondary" component="div"[^>]*>\{c\.label\}<\/Typography>/);
+  });
+
+  it('each card is headed by who or what it is about, with the rank as a badge', () => {
+    const key = (set: keyof typeof COLUMNS) => leadColumn(COLUMNS[set])?.key;
+    expect(key('agency')).toBe('agency'); // not Rank, which led the folded table
+    expect(key('agencyContacted')).toBe('agency');
+    expect(key('customer')).toBe('customer');
+    expect(key('task')).toBe('title');
+    expect(key('seller')).toBe('seller');
+    expect(key('project')).toBe('project');
+    expect(key('communication')).toBe('agency');
+    expect(leadColumn([{ key: 'date', kind: 'date' }])?.key).toBe('date');
+    expect(leadColumn([])).toBeUndefined();
+    expect(records).toContain("`#${r.cells[rank.key]}`");
+    expect(records).toContain('const fields = cols.filter((c) => c !== lead && c !== rank);');
+  });
+
+  it('numbers are always shown, even 0; empty text is left out; long text and reports take the whole width', () => {
+    expect(isEmptyCell(0)).toBe(false);
+    expect(isEmptyCell('')).toBe(true);
+    expect(isEmptyCell(null)).toBe(true);
+    expect(isEmptyCell(undefined)).toBe(true);
+    expect(records).toMatch(/!isEmptyCell\(r\.cells\[c\.key\]\) \|\| isSummed\(c\.kind\) \|\| c\.kind === 'percent'/);
+    expect(isWideCell({ kind: 'report' }, null)).toBe(true);
+    expect(isWideCell({ kind: 'text' }, 'Top-performing, Bring the most customers')).toBe(true);
+    expect(isWideCell({ kind: 'text' }, 'C001665')).toBe(false);
+    expect(isWideCell({ kind: 'number' }, 2)).toBe(false);
+  });
+
+  it('nothing is wider than the screen, the card opens the record like a row, and the totals come last', () => {
+    expect(records).toContain("gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))'");
+    expect(records).toContain("overflowWrap: 'anywhere'");
+    expect(records).toContain('onClick={go ? () => onOpen(go) : undefined}');
+    expect(records).toContain('<RowActions row={r} onDone={onChanged} />');
+    expect(records).toContain('Total of {num(total)}');
+    // the full-screen box is solid on a phone, so the page behind does not show through the cards
+    expect(records).toContain("PaperProps={phone ? { sx: { bgcolor: 'background.paper', backdropFilter: 'none' } } : undefined}");
+  });
+
+  it('on a computer the text columns keep a readable width, so a name or its classes do not run to five lines', () => {
+    expect(records).toContain("c === lead ? 200 : 150");
+    expect(records).toContain('minWidth: textWidth(c), maxWidth: 360');
+  });
+
+  it('on a phone the long "how it is counted" waits behind a link; a computer keeps it in view', () => {
+    expect(records).toContain("{howOpen ? 'Hide how these are counted' : 'How these are counted'}");
+    expect(records).toMatch(/<Collapse in=\{howOpen\}>/);
+    expect(records).toMatch(/: <Typography variant="body2" color="text.secondary" sx=\{\{ mb: 1 \}\}>\{answer\.counts\}<\/Typography>\)\}/);
+    // the form of the toggle is the box's own state, not a step of the history
+    expect(records).toContain('const [howOpen, setHowOpen] = useState(false);');
   });
 });

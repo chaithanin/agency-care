@@ -1,5 +1,7 @@
-import { useMemo } from 'react';
-import { Box, Typography, useTheme } from '@mui/material';
+import { useMemo, useState } from 'react';
+import { Alert, Box, Button, Typography, useTheme } from '@mui/material';
+import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
+import AddTaskDialog from '../AddTaskDialog';
 import { Section, Grid, num } from '../reportBlocks';
 import { presetRange } from '../dateRangePresets';
 import { usePageState } from '../../hooks/usePageState';
@@ -256,6 +258,10 @@ export function TasksSection() {
   const [state, setState] = usePageState<TaskState>('mgmt.taskState', 'overdue');
   const [q, setQ] = usePageState('mgmt.taskQ', '');
   const [pages, setPages] = usePageState('mgmt.taskPages', 1);
+  // Add a task from here (owner, 2026-12-28: "add task from here also"). The shared Add task form, as
+  // on the agency, the customer and the deal. A form box is plain state: Back leaves it, it is not a step.
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState(false);
   const done = t.completed.value;
   const due = t.completed.value + t.pending.value + t.overdue.value + t.in_progress.value;
   const colour = (s: TaskState) => (TASK_COLOR[s] === 'grey' ? theme.palette.text.disabled : theme.palette[TASK_COLOR[s]].main);
@@ -267,10 +273,23 @@ export function TasksSection() {
           <HeadTile key={s} label={TASK_STATE_LABEL[s]} value={num(t[s].value)} count={t[s].value} color={colour(s)} active={state === s}
             onClick={() => pick(s)} />
         ))}
+        <Button variant="outlined" startIcon={<AddTaskRoundedIcon />} onClick={() => { setAdded(false); setAdding(true); }}
+          sx={{
+            minHeight: 96, borderRadius: 2, borderStyle: 'dashed', borderWidth: 2, fontSize: 16, fontWeight: 700,
+            '&:hover': { borderStyle: 'dashed', borderWidth: 2 },
+          }}>
+          Add task
+        </Button>
       </HeadRow>
+      {added && (
+        <Alert severity="success" onClose={() => setAdded(false)} sx={{ mb: 1.5 }}>
+          Task added. It counts here once it is due in the period you are looking at.
+        </Alert>
+      )}
       <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>{TASK_STATE_LABEL[state]} tasks</Typography>
       <RecordsView embedded drill={statDrill(t[state], `${TASK_STATE_LABEL[state]} tasks`)} base={filters} search={q} onSearch={setQ}
         pages={pages} onPages={setPages} onChanged={reload} />
+      {adding && <AddTaskDialog open onClose={() => setAdding(false)} onCreated={() => { setAdded(true); reload(); }} />}
     </Section>
   );
 }
