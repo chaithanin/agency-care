@@ -37,6 +37,9 @@ import type { Drill } from '../components/intelligence/intelModel';
 import { homeSalesFilters, homeSalesFrom, isNotForThisAccount, type HomeSales } from '../utils/homeSales';
 import { useOnChange } from '../hooks/useOnChange';
 
+/** Where Seller Performance and Who's Working Today sit side by side: below it, one under the other. */
+const SIDE_BY_SIDE = '@media (min-width: 1760px)';
+
 /** How the counting numbers on this page read. They take the raw value, not a formatted string. */
 const int = (n: number) => Math.round(n).toLocaleString('en-US');
 const pct = (n: number) => `${Math.round(n)}%`;
@@ -630,8 +633,13 @@ export default function DashboardPage() {
           </Paper>
 
           {/* Seller table + attendance (boxes 6 / 7) */}
-          {/* minmax(0, ...): the seller table scrolls in its own box; with a plain 1fr it made the whole page wider than a phone */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: '2fr 1fr' }, gap: 2 }}>
+          {/* minmax(0, ...): the seller table scrolls in its own box; with a plain 1fr it made the whole page wider than a phone.
+              Side by side only from 1760px, and minmax there too (owner, 2026-12-28, "fix the sideways scroll"): with
+              '2fr 1fr' from lg the table's own width (about 910px with the Sold column) pushed Who's Working Today past
+              the edge and the whole page scrolled sideways on 1280-1500px screens. 1760px is where two thirds of the
+              page holds the whole table, so the common 1366 / 1440 / 1536 / 1600 laptops put the attendance box under
+              it and see every column; minmax keeps the page from widening whatever the names make the table. */}
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', [SIDE_BY_SIDE]: { gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)' }, gap: 2 }}>
             <Paper sx={{ p: 2 }}>
               <Stack direction="row" alignItems="center" gap={1} mb={1}>
                 <Groups fontSize="small" color="primary" />
