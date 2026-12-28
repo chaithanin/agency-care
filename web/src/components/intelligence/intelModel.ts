@@ -208,3 +208,19 @@ export const narrowBy = {
   project: (b: Bar): IntelFilters => ({ project: b.key || b.label }),
   period: (b: Bar): IntelFilters => periodNarrow(b.key),
 };
+
+/**
+ * The column a phone card of records is headed by (owner, 2026-12-28): who or what the row is about -
+ * the agency, customer, task, project or salesperson, whichever comes first - else the first column.
+ * The agency lists start with Rank, which the card shows as a badge beside the name instead.
+ */
+const LEAD_KEYS = ['agency', 'customer', 'title', 'project', 'seller'];
+export function leadColumn<C extends { key: string; kind: string }>(cols: readonly C[]): C | undefined {
+  return cols.find((c) => LEAD_KEYS.includes(c.key) && c.kind !== 'number' && c.kind !== 'money') ?? cols[0];
+}
+
+/** Nothing in the cell: a phone card leaves the line out (a number, even 0, is always shown). */
+export const isEmptyCell = (v: unknown): boolean => v === null || v === undefined || v === '';
+
+/** A value that needs the card's whole width: a report, or text longer than a short label. */
+export const isWideCell = (c: { kind: string }, v: unknown): boolean => c.kind === 'report' || (typeof v === 'string' && v.length > 22);
