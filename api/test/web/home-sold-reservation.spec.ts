@@ -73,3 +73,19 @@ describe('Home page: Sold and Reservation (owner, 2026-12-28)', () => {
     expect(page).toMatch(/usePageState<Drill \| null>\('dashboard\.salesDrill', null, \{ step: true \}\)/);
   });
 });
+
+describe('Dashboard: the page never scrolls sideways (owner, 2026-12-28, "fix the sideways scroll")', () => {
+  // the layout line itself, not the comment above it (which quotes the old value)
+  const grid = page.slice(page.indexOf('Seller table + attendance'), page.indexOf('Seller Performance</Typography>'))
+    .split('\n').find((l) => l.includes('gridTemplateColumns')) ?? '';
+
+  it('puts Who\'s Working Today under the table below 1760px, and side by side only with minmax columns', () => {
+    expect(page).toMatch(/const SIDE_BY_SIDE = '@media \(min-width: 1760px\)';/);
+    expect(grid).toMatch(/gridTemplateColumns: 'minmax\(0, 1fr\)', \[SIDE_BY_SIDE\]: \{ gridTemplateColumns: 'minmax\(0, 2fr\) minmax\(0, 1fr\)' \}/);
+  });
+
+  it('never uses a bare fr column there, which lets the table push the page wider', () => {
+    expect(grid).not.toMatch(/'\d?fr \d?fr'/);
+    expect(grid).not.toMatch(/lg: /);
+  });
+});
