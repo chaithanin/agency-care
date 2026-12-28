@@ -578,6 +578,15 @@ export class TaskService {
   }
 
   /**
+   * Start a task for the person who is on it - what "Take inquiry" does (sales-support). It is the
+   * person's own path: the same edit rule, History and notifications as pressing Start on the task.
+   * It lives here, in the Tasks module, because only this module may call `update` (task-completion-report.spec.ts).
+   */
+  startMine(user: RequestUser, id: string) {
+    return this.update(user, id, { status: 'in_progress' } as UpdateTaskDto);
+  }
+
+  /**
    * Edit a task or move its status (PATCH /tasks/:id). Who may, and to which status, is decided in
    * task-edit.rules.ts (owner, 2026-11-30). Before that, the only check was "a salesperson must be on
    * it": every other role could rewrite any task in the company, and any status could be written over

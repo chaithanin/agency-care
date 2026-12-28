@@ -123,6 +123,7 @@ import { CompanyDocumentsModule } from './company-documents/company-documents.mo
 import { MeetingsModule } from './meetings/meetings.module';
 import { LegacyModule } from './legacy/legacy.module';
 import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
+import { SalesSupportModule } from './sales-support/sales-support.module';
 import { BookingSyncModule } from './booking-sync/booking-sync.module';
 import { MaterialRequisitionModule } from './material-requisition/requisition.module';
 import { TagModule } from './tag/tag.module';
@@ -292,6 +293,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     InsightsModule,
     UnitRequestModule,
     BookingIntegrationModule,
+    SalesSupportModule,
     BookingSyncModule,
     MaterialRequisitionModule,
     TagModule,
