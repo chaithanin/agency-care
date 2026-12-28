@@ -1,9 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { RequestUser } from '../common/current-user.decorator';
 import { workedWhere } from '../common/activity-progress';
-import { CustomerSightService, leadSightWhere, type Sight } from '../common/customer-sight';
+import { CustomerSightService, NOT_YOUR_CUSTOMER, leadSightWhere, type Sight } from '../common/customer-sight';
+import { readLeadBriefs, type LeadReader } from '../common/lead-brief';
 import { bangkokToday, businessDayStart } from '../common/day-range';
 import { nextActionLabel } from '../common/next-actions';
 import { SELLING_POSITIONS } from '../common/positions';
@@ -27,7 +28,7 @@ import { WorkLedgerService, type Ledger } from '../work-ledger/work-ledger.servi
 import { toCsv, toXlsx } from '../events/reports.service';
 import {
   CHANNEL_LABEL, CUSTOMER_STATUS_LABEL, EXPORT_LIMIT, FIGURES, RECORDS_PAGE, RESERVATION_STATUS_LABEL, TASK_STATE_LABEL,
-  type AgencyChartsAnswer, type Figure, type IntelFilters, type OverviewAnswer, type RecordsAnswer,
+  type AgencyChartsAnswer, type CustomerReportsAnswer, type Figure, type IntelFilters, type IntelRow, type OverviewAnswer, type RecordsAnswer,
 } from './intelligence.contract';
 import {
   LEGACY_BASIS, LOST_STATUSES, NO_FACT, activityTypeOf, agencyTableNote, assertRangeLength, channelOf, customerStatusOf, customersOnce,
@@ -46,6 +47,7 @@ import { indexMango, matchDeal } from '../integrations/mango-re/deal-match.rules
 import { contractValueOf, isRental, rentalValueOf, salesValueOf } from '../deals/deal-kind';
 import { agencyChartsOf, chartFindOf, chartOnlyOf } from './intelligence.agency-charts';
 import { summaryWorkbook } from './intelligence.export';
+import { REPORTS_UNREAD, REPORT_TEXT_MAX, hasReportColumn, withReports } from './intelligence.reports';
 
 /** A guard on the reads summed in memory, not a working limit; the answer says when one was reached. */
 const READ_GUARD = 50_000;
@@ -172,10 +174,54 @@ export class IntelligenceService {
     const skip = peek ? 0 : Math.max(0, Math.floor(Number(raw.skip ?? 0)) || 0);
     const ds = await this.collect(user, raw, { recent: figure === 'calls' && (key === 'this_week' || key === 'this_month'), texts: !peek }, { peek });
     const list = recordsOf(ds, figure, key);
+    const page = list.rows.slice(skip, skip + (peek ? PEEK_ROWS : RECORDS_PAGE));
+    // the customers' reports are read for the rows shown only: a list can hold thousands of customers
+    const reported = hasReportColumn(list.columns) ? await this.reportsOn(user, page, REPORT_TEXT_MAX) : { rows: page };
     return {
       figure, key, title: list.title, counts: list.counts, columns: publicColumns(list.columns),
-      rows: list.rows.slice(skip, skip + (peek ? PEEK_ROWS : RECORDS_PAGE)), total: list.rows.length, skip, totals: totalsOf(list.columns, list.rows),
+      rows: reported.rows, total: list.rows.length, skip, totals: totalsOf(list.columns, list.rows),
+      ...(reported.error ? { reportsError: reported.error } : {}),
     };
+  }
+
+  /**
+   * Every report keyed in about one customer, newest first: the "Latest report" column, pressed
+   * (intelligence.reports.ts). Only for a customer in the reader's sight, as everywhere.
+   */
+  async customerReports(user: RequestUser, raw: Record<string, unknown>): Promise<CustomerReportsAnswer> {
+    const id = typeof raw.customerId === 'string' ? raw.customerId.trim() : '';
+    if (!id) throw new BadRequestException('Which customer?');
+    const lead = await this.prisma.customerLead.findUnique({ where: { id }, select: { id: true, name: true } });
+    if (!lead) throw new NotFoundException('This customer is no longer in the system.');
+    const [seenTasks, reader] = await Promise.all([seenBy(this.prisma, user.id), this.leadReaderOf(user)]);
+    const brief = (await readLeadBriefs(this.prisma, [id], { seenTasks, reader, talks: Number.MAX_SAFE_INTEGER })).get(id);
+    if (!brief || brief.restricted) throw new ForbiddenException(NOT_YOUR_CUSTOMER);
+    return { customer: { id: lead.id, name: lead.name }, reports: brief.discussed };
+  }
+
+  /** The reader of the customers' reports: the same customer sight as the rest of the page. */
+  private async leadReaderOf(user: RequestUser): Promise<LeadReader> {
+    const sight = await this.sights.sightFor(user);
+    return { everything: sight.all, sight };
+  }
+
+  /**
+   * The rows with their customers' newest reports (common/lead-brief.ts). A failed read leaves the rows
+   * as they are and says so: a list without its reports is still the list, and must not read as
+   * "nothing written".
+   */
+  private async reportsOn(user: RequestUser, rows: IntelRow[], max = Infinity): Promise<{ rows: IntelRow[]; error?: string }> {
+    const ids = [...new Set(rows.map((r) => r.leadId).filter((x): x is string => !!x))];
+    if (!ids.length) return { rows: withReports(rows, new Map(), max) };
+    try {
+      const [seenTasks, reader] = await Promise.all([seenBy(this.prisma, user.id), this.leadReaderOf(user)]);
+      // the newest one is all a row shows; `discussedTotal` still counts them all
+      const briefs = await readLeadBriefs(this.prisma, ids, { seenTasks, reader, talks: 1 });
+      return { rows: withReports(rows, briefs, max) };
+    } catch (e) {
+      this.logger.warn(`Management Dashboard: the customers' reports could not be read: ${(e as Error).message}`);
+      return { rows, error: REPORTS_UNREAD };
+    }
   }
 
   /** The rows of one figure as a file, or `figure=summary` as the management workbook. */
@@ -195,11 +241,15 @@ export class IntelligenceService {
     const list = recordsOf(ds, figure, key);
     const cols = list.columns.map((c) => ({ key: c.key, header: c.kind === 'percent' ? `${c.label} (%)` : c.label }));
     const percent = new Set(list.columns.filter((c) => c.kind === 'percent').map((c) => c.key));
-    const rows: Record<string, unknown>[] = list.rows.slice(0, EXPORT_LIMIT).map((r) => Object.fromEntries(list.columns.map((c) => {
+    // the file has every report in full, like the page has the newest
+    const inFile = list.rows.slice(0, EXPORT_LIMIT);
+    const reported = hasReportColumn(list.columns) ? await this.reportsOn(user, inFile) : { rows: inFile };
+    const rows: Record<string, unknown>[] = reported.rows.map((r) => Object.fromEntries(list.columns.map((c) => {
       const v = r.cells[c.key];
       return [c.key, percent.has(c.key) && typeof v === 'number' ? Math.round(v * 1000) / 10 : v];
     })));
     if (list.rows.length > EXPORT_LIMIT) rows.push({ [cols[0].key]: `Only the first ${EXPORT_LIMIT} of ${list.rows.length} rows are in this file.` });
+    if (reported.error) rows.push({ [cols[0].key]: reported.error });
     const name = `management-${figure}${key ? `-${key.replace(/[^a-z0-9_-]/gi, '')}` : ''}_${stamp}.${format}`;
     return format === 'csv'
       ? { body: toCsv(cols, rows), type: 'text/csv; charset=utf-8', name }
@@ -522,7 +572,7 @@ export class IntelligenceService {
       const buyer = leadShown(deal?.leadId ?? ev?.leadIds[0]);
       const m: MangoFact = {
         ...NO_FACT, id: i.id, date: i.date, project: r.project, roomType: r.type, size: r.size, value: r.value ?? 0, sellerName: seller,
-        agencyName: agency, agentName: hit?.agentName?.trim() || null, agencyFrom: hit?.from ?? null, number: r.number, bookingId: r.bookingId,
+        agencyName: agency, agentName: hit?.agentName?.trim() || null, agencyFrom: hit?.from ?? null, number: r.number, bookingId: r.bookingId, leadId: buyer,
         agencyId: hit?.agencyId ?? null, people: who, teams: teamsOf(who), projects: [r.project], building: r.building, unit: r.room, customer: r.customer,
         saleStatuses: ['won'], texts: [],
       };

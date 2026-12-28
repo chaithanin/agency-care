@@ -389,3 +389,42 @@ describe('on both menus, one route', () => {
     expect(modules).toContain("['My Dashboard', '/management-dashboard',");
   });
 });
+
+describe('the latest report a salesperson keyed in, on every list that names a customer (owner, 2026-12-27)', () => {
+  const records = intel('IntelRecords.tsx');
+  const reports = intel('IntelReports.tsx');
+  const peek = intel('IntelPeek.tsx');
+
+  it('the records table shows it in its own cell, with the way to every report', () => {
+    expect(records).toContain("{c.kind === 'report' ? <ReportCell row={r} onOpen={openReports} /> : <Cell v={r.cells[c.key]} c={c} />}");
+    expect(reports).toContain("{r.total > 1 ? `All ${num(r.total)} reports` : 'Open the report'}");
+    // pressing it opens the reports, not the row's own page
+    expect(reports).toContain('onClick={(e) => { e.stopPropagation(); onOpen(row); }}');
+    expect(reports).toContain('Nothing written yet');
+  });
+
+  it('every report is a box over the list, and a step Back closes (back-forward skill)', () => {
+    expect(reports).toContain("usePageState<ReportsOpen | null>('intel.reportsOf', null, { step: true })");
+    expect(records).toContain('<CustomerReportsDialog open={reportsOf?.from === from ? reportsOf : null} onClose={() => setReportsOf(null)} />');
+    // read on the open value, so a box brought back by Back is read again
+    expect(reports).toContain('getCustomerReports(id, ctl.signal)');
+    expect(read('web', 'src', 'api', 'intelligence.ts')).toContain("api.get<CustomerReportsAnswer>('/intelligence/customer-reports', { params: { customerId }, signal })");
+  });
+
+  it('says so when the reports could not be read, instead of an empty column', () => {
+    expect(records).toContain('{answer?.reportsError && (');
+    expect(reports).toContain("if (r === undefined || (!r && !row.leadId)) return <Typography component=\"span\" color=\"text.disabled\">—</Typography>;");
+  });
+
+  it('the box under the mouse shows it for every customer figure, and is wider for it', () => {
+    for (const f of ['visited_us', 'customers', 'enquiries', 'journey', 'reservations', 'holdings', 'sales', 'mango_sales', 'tasks']) {
+      expect(peek).toMatch(new RegExp(`\\n  ${f}: \\[[^\\]]*'lastReport'`));
+    }
+    expect(peek).toContain("(c.kind === 'report' ? (");
+    expect(peek).toContain("width: reports ? 'min(820px, calc(100vw - 16px))'");
+  });
+
+  it('the person who wrote it is shown with their face', () => {
+    expect(reports).toContain('<StaffNames people={[{ name: r.by }]}');
+  });
+});

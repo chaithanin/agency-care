@@ -14,7 +14,10 @@
  *   - a won deal with no sale date is dated by the day it was marked won (stageChangedAt), here and
  *     on Agency Report & Score;
  *   - who sees what: management the whole company, a team leader their team, a salesperson their own
- *     (common/work-visibility.ts and common/customer-sight.ts, the rules every report already uses).
+ *     (common/work-visibility.ts and common/customer-sight.ts, the rules every report already uses);
+ *   - (2026-12-27) every list that names a customer shows the newest report a salesperson keyed in
+ *     about that customer - when, who, how, the words - and how many there are; pressing it lists them
+ *     all, newest first. The reports are every kind the customer's history holds (intelligence.reports.ts).
  */
 
 // ─── the filters ────────────────────────────────────────────────────────────────────────────────
@@ -130,7 +133,8 @@ export type Figure = (typeof FIGURES)[number];
  * page draws with each one's photo (owner, 2026-12-26: "every time when there is seller name there will
  * also be his profile picture"); an export writes the names as text.
  */
-export type ColumnKind = 'text' | 'date' | 'datetime' | 'number' | 'money' | 'percent' | 'status' | 'person';
+/** `report`: the customer's latest report, from the row's `report` (the cell holds the same in one line). */
+export type ColumnKind = 'text' | 'date' | 'datetime' | 'number' | 'money' | 'percent' | 'status' | 'person' | 'report';
 export interface IntelColumn { key: string; label: string; kind: ColumnKind }
 
 /** What a row is, so the page offers the right actions on it. */
@@ -155,6 +159,27 @@ export interface IntelRow {
   taskId: string | null;
   /** The chat on the record (components/RecordChat.tsx), when it has one; null for the others. */
   chat: RecordChatRef | null;
+  /**
+   * The newest report a salesperson keyed in about the row's customer, on the lists that have the
+   * "Latest report" column (2026-12-27); absent on the others, null when nothing is written yet.
+   */
+  report?: RowReport | null;
+}
+
+/**
+ * One thing a salesperson wrote about a customer: a note, a call's summary, an office visit, a
+ * meeting report, a deal follow-up... (common/lead-brief.ts, what the Manager Report shows as
+ * "what was discussed"). `at` is ISO; `how` says where it was keyed in.
+ */
+export interface CustomerTalk { at: string; how: string; by: string | null; text: string }
+
+/** The newest of them, and how many there are in all (2026-12-27, owner: "Latest + all on press"). */
+export interface RowReport extends CustomerTalk { total: number }
+
+/** GET /intelligence/customer-reports?customerId= - every report on one customer, newest first. */
+export interface CustomerReportsAnswer {
+  customer: { id: string; name: string };
+  reports: CustomerTalk[];
 }
 
 /**
@@ -177,6 +202,8 @@ export interface RecordsAnswer {
   skip: number;
   /** Totals of the money / number columns over ALL matching rows, by column key. */
   totals: Record<string, number>;
+  /** Set when the "Latest report" column could not be read: the rows are there, their reports are not. */
+  reportsError?: string;
 }
 
 export const RECORDS_PAGE = 100;
@@ -409,6 +436,11 @@ export function getPeek(figure: Figure, key: string | null | undefined, filters:
   const params: Record<string, string | number> = { figure, ...filterParams(filters), peek: 1 };
   if (key) params.key = key;
   return api.get<RecordsAnswer>('/intelligence/records', { params, signal }).then((r) => r.data);
+}
+
+/** Every report keyed in about one customer, newest first (the "Latest report" column, pressed). */
+export function getCustomerReports(customerId: string, signal?: AbortSignal): Promise<CustomerReportsAnswer> {
+  return api.get<CustomerReportsAnswer>('/intelligence/customer-reports', { params: { customerId }, signal }).then((r) => r.data);
 }
 
 /** What the server writes as a file: one figure's records, or `summary` - the whole page as a workbook. */

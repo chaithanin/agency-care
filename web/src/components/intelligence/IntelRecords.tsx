@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Stack,
+  Alert, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Stack,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
@@ -25,6 +25,7 @@ import { StaffNames } from '../StaffName';
 import { cellText, drillFilters, isSummed, peopleOf, type Drill } from './intelModel';
 import { THAI_PDF_NOTE, exportRecordsPdf, printRecords } from './intelExports';
 import RowActions from './RowActions';
+import { CustomerReportsDialog, ReportCell, useReportsOpen } from './IntelReports';
 
 /**
  * The records behind a number (GET /intelligence/records): what is counted in one sentence, a search
@@ -110,6 +111,13 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
 
   const changed = useCallback(() => { setNonce((x) => x + 1); onChanged(); }, [onChanged]);
 
+  // a customer's every report, over this list; `from` keeps another list on the page from opening it too
+  const [reportsOf, setReportsOf] = useReportsOpen();
+  const from = `${embedded ? 'in' : 'box'}:${drill.figure}:${drill.key ?? ''}`;
+  const openReports = useCallback((r: IntelRow) => {
+    if (r.leadId) setReportsOf({ id: r.leadId, name: String(r.cells.customer ?? '') || 'the customer', from });
+  }, [from, setReportsOf]);
+
   const cols = answer?.columns ?? [];
   const total = answer?.total ?? 0;
   const summed = cols.filter((c) => isSummed(c.kind) && typeof answer?.totals[c.key] === 'number');
@@ -128,6 +136,9 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
       </Stack>
       {loading && answer && <LinearProgress sx={{ mb: 0.5 }} />}
       {error && <LoadError what="the records" error={error} compact onRetry={() => setNonce((x) => x + 1)} />}
+      {answer?.reportsError && (
+        <Alert severity="warning" sx={{ mb: 1 }} action={<Button color="inherit" size="small" onClick={() => setNonce((x) => x + 1)}>Retry</Button>}>{answer.reportsError}</Alert>
+      )}
       {loading && !answer ? (
         <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
           <Table size="small"><TableBody><TableSkeleton rows={6} cols={5} /></TableBody></Table>
@@ -156,7 +167,7 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
                     <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{i + 1}</TableCell>
                     {cols.map((c, j) => (
                       <TableCell key={c.key} align={right(c)} sx={{ fontSize: 14, fontWeight: j === 0 ? 600 : undefined, fontVariantNumeric: isSummed(c.kind) ? 'tabular-nums' : undefined, whiteSpace: isSummed(c.kind) || c.kind === 'date' ? 'nowrap' : undefined, maxWidth: 360 }}>
-                        <Cell v={r.cells[c.key]} c={c} />
+                        {c.kind === 'report' ? <ReportCell row={r} onOpen={openReports} /> : <Cell v={r.cells[c.key]} c={c} />}
                       </TableCell>
                     ))}
                     {actions && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}><RowActions row={r} onDone={changed} /></TableCell>}
@@ -183,6 +194,7 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
           {more ? 'Loading…' : `Load ${num(Math.min(RECORDS_PAGE, total - rows.length))} more (${num(rows.length)} of ${num(total)})`}
         </Button>
       )}
+      <CustomerReportsDialog open={reportsOf?.from === from ? reportsOf : null} onClose={() => setReportsOf(null)} />
     </Box>
   );
 }

@@ -11,6 +11,7 @@ import {
   type AgencyClass, type AgencyScoreRow, type IntelColumn, type IntelRow, type JourneyStep, type ProjectRow,
   type RecordChatRef, type RowEntity, type SellerScoreRow, type TaskState, type CustomerStatus,
 } from './intelligence.contract';
+import { REPORT_COLUMN } from './intelligence.reports';
 import { furthestStep, type Fact } from './intelligence.rules';
 import { AGENCY_FROM_LABEL, SOLD_SOURCE_LABEL, type AgencyFrom, type SoldSource } from './intelligence.sold';
 
@@ -152,6 +153,8 @@ export interface MangoFact extends Fact {
   agencyFrom: AgencyFrom | null;
   number: string | null;
   bookingId: string | null;
+  /** The buyer when our records name them (the deal's customer, else the one matched by name); for the "Latest report". */
+  leadId: string | null;
 }
 
 export interface TaskFact extends Fact {
@@ -189,7 +192,7 @@ export const COLUMNS = {
   ],
   visitedUs: [
     c('date', 'Date', 'date'), c('time', 'Time'), c('agency', 'Agency'), c('contact', 'Contact person'), c('receivedBy', 'Received by', 'person'),
-    c('projects', 'Projects discussed'), c('unit', 'Unit shown'), c('customer', 'Customer'), c('what', 'What'), c('result', 'Result'),
+    c('projects', 'Projects discussed'), c('unit', 'Unit shown'), c('customer', 'Customer'), c(REPORT_COLUMN, 'Latest report', 'report'), c('what', 'What'), c('result', 'Result'),
     c('followUpNote', 'Follow-up'), c('followUpDue', 'Follow-up date', 'date'),
   ],
   agencyContacted: [
@@ -203,29 +206,30 @@ export const COLUMNS = {
   ],
   customer: [
     c('registered', 'Registered', 'date'), c('customer', 'Customer'), c('phone', 'Phone'), c('agency', 'Agency'), c('seller', 'Salesperson', 'person'),
-    c('projects', 'Project of interest'), c('unitsViewed', 'Units viewed'), c('status', 'Status', 'status'), c('bought', 'Bought'),
+    c(REPORT_COLUMN, 'Latest report', 'report'), c('projects', 'Project of interest'), c('unitsViewed', 'Units viewed'), c('status', 'Status', 'status'), c('bought', 'Bought'),
     c('step', 'Furthest step'), c('lastContact', 'Last contact', 'date'), c('nextFollowUp', 'Next follow-up', 'date'),
   ],
   hold: [
     c('project', 'Project'), c('building', 'Building'), c('floor', 'Floor'), c('unit', 'Unit'), c('type', 'Type'), c('size', 'Size'),
     c('price', 'Price', 'money'), c('units', 'Units', 'number'), c('agency', 'Agency'), c('seller', 'Salesperson', 'person'), c('closer', 'Closer', 'person'),
-    c('customer', 'Customer'), c('reservationDate', 'Reservation date', 'date'), c('holdingDate', 'Holding date', 'date'),
+    c('customer', 'Customer'), c(REPORT_COLUMN, 'Latest report', 'report'), c('reservationDate', 'Reservation date', 'date'), c('holdingDate', 'Holding date', 'date'),
     c('status', 'Status', 'status'), c('expiry', 'Hold until', 'date'), c('daysLeft', 'Days left', 'number', false),
   ],
   sale: [
     c('date', 'Sale date', 'date'), c('dateBasis', 'Dated by'), c('source', 'Recorded in', 'status'), c('project', 'Project'), c('building', 'Building'),
     c('unit', 'Unit'), c('type', 'Type'), c('size', 'Size'), c('units', 'Units', 'number'), c('value', 'Sales value', 'money'),
     c('rentalValue', 'Rental value', 'money'), c('agency', 'Agency'), c('agent', 'Agent'), c('agencyFrom', 'Agency from'), c('seller', 'Salesperson', 'person'),
-    c('closer', 'Closer', 'person'), c('customer', 'Customer'), c('number', 'Contract / book no.'), c('stage', 'Stage'),
+    c('closer', 'Closer', 'person'), c('customer', 'Customer'), c(REPORT_COLUMN, 'Latest report', 'report'), c('number', 'Contract / book no.'), c('stage', 'Stage'),
   ],
   mango: [
     c('date', 'Book date', 'date'), c('project', 'Project'), c('room', 'Room'), c('type', 'Type'), c('size', 'Size (sq.m.)', 'number', false),
     c('value', 'Net price', 'money'), c('units', 'Rooms', 'number'), c('seller', 'Salesperson', 'person'), c('agency', 'Agency'), c('agent', 'Agent'),
-    c('agencyFrom', 'Agency from'), c('customer', 'Customer'), c('number', 'Contract / book no.'),
+    c('agencyFrom', 'Agency from'), c('customer', 'Customer'), c(REPORT_COLUMN, 'Latest report', 'report'), c('number', 'Contract / book no.'),
   ],
   task: [
     c('due', 'Due', 'date'), c('time', 'Time'), c('title', 'Task'), c('state', 'Status', 'status'), c('assignee', 'Assigned to', 'person'),
-    c('agency', 'Agency'), c('customer', 'Customer'), c('project', 'Project'), c('unit', 'Unit'), c('daysOverdue', 'Days overdue', 'number', false),
+    c('agency', 'Agency'), c('customer', 'Customer'), c(REPORT_COLUMN, 'Latest report', 'report'), c('project', 'Project'), c('unit', 'Unit'),
+    c('daysOverdue', 'Days overdue', 'number', false),
     c('done', 'Completed', 'date'), c('tag', 'Type'),
   ],
   agency: [
@@ -378,7 +382,7 @@ export function mangoRow(f: MangoFact): IntelRow {
   return row(f.id, 'mango', {
     date: f.date, project: f.project, room: f.unit, type: f.roomType, size: f.size, value: f.value, units: 1, seller: f.sellerName,
     agency: f.agencyName, agent: f.agentName, agencyFrom: fromWords(f.agencyFrom), customer: f.customer, number: f.number,
-  }, f.bookingId ? dealLink(f.bookingId) : SOLD_ROOMS, { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.people[0] ?? null, dealId: f.bookingId });
+  }, f.bookingId ? dealLink(f.bookingId) : SOLD_ROOMS, { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.people[0] ?? null, leadId: f.leadId, dealId: f.bookingId });
 }
 
 export function taskRow(f: TaskFact): IntelRow {
