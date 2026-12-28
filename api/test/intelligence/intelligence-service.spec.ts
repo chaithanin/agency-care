@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { IntelligenceService } from '../../src/intelligence/intelligence.service';
 import { chartNotes } from '../../src/intelligence/intelligence.agency-charts';
 import { FILTER_NOTE, LEGACY_BASIS, agencyTableNote, isAgencyTableNote } from '../../src/intelligence/intelligence.rules';
@@ -554,5 +554,95 @@ describe('units sold: Mango\'s rooms and the won deals Mango does not have (owne
     const reads = load.mock.calls.length;
     await svc.records(seller, { ...PERIOD, figure: 'sales', peek: '1' });
     expect(load.mock.calls.length).toBeGreaterThan(reads);
+  });
+});
+
+describe('the latest report a salesperson keyed in, on every list that names a customer (owner, 2026-12-27)', () => {
+  type Models = Record<string, Record<string, jest.Mock>>;
+  const note = (id: string, leadId: string, day: string, text: string) =>
+    ({ id, customerLeadId: leadId, kind: 'note', data: { note: text }, createdById: 'u-anna', createdAt: at(day) });
+  function reported(level: 'company' | 'team' | 'self' = 'company') {
+    const s = setup(level);
+    const p = s.prisma as unknown as Models;
+    p.customerRecord = { findMany: jest.fn(async () => [
+      note('r1', 'l1', '2026-12-03', 'Wants a 2-bed at Unio, budget 5M'),
+      note('r2', 'l1', '2026-12-05', 'Saw the show unit\nSending the price list'),
+    ]) };
+    p.user = { findMany: jest.fn(async (a?: { where?: { id?: { in?: string[] } } }) => ((a?.where?.id?.in ?? []).includes('u-anna') ? [{ id: 'u-anna', name: 'Anna' }] : [])) };
+    p.customerLead.findUnique = jest.fn(async (a: { where: { id: string } }) => LEADS.find((l) => l.id === a.where.id) ?? null);
+    return s;
+  }
+
+  it('shows the newest report on the customer\'s row: when, who, how, the words, and how many there are', async () => {
+    const { svc } = reported();
+    const r = await svc.records(manager, { ...PERIOD, figure: 'customers' });
+    const keys = r.columns.map((c) => c.key);
+    expect(keys[keys.indexOf('seller') + 1]).toBe('lastReport');
+    expect(r.columns.find((c) => c.key === 'lastReport')).toMatchObject({ label: 'Latest report', kind: 'report' });
+    const row = r.rows.find((x) => x.leadId === 'l1')!;
+    expect(row.report).toMatchObject({ how: 'Note', by: 'Anna', text: 'Saw the show unit\nSending the price list', total: 2 });
+    expect(row.cells.lastReport).toBe('5 Dec 2026 · Anna · Note: Saw the show unit / Sending the price list');
+    expect(r.reportsError).toBeUndefined();
+  });
+
+  it('a customer with nothing written says so; a row with no customer has no report', async () => {
+    const { svc } = reported();
+    const enquiries = await svc.records(manager, { ...PERIOD, figure: 'enquiries' });
+    const walkIn = enquiries.rows.find((x) => x.leadId === 'l3')!;
+    expect(walkIn.report).toBeNull();
+    expect(walkIn.cells.lastReport).toBeNull();
+    const holds = await svc.records(manager, { ...PERIOD, figure: 'reservations' });
+    expect(holds.columns.map((c) => c.key)).toContain('lastReport');
+    expect(holds.rows.every((x) => x.leadId === null && x.report === null)).toBe(true);
+  });
+
+  it('the units sold, the Mango rooms and the tasks carry their buyer\'s report too', async () => {
+    const { svc } = reported();
+    for (const figure of ['sales', 'mango_sales']) {
+      const r = await svc.records(manager, { ...PERIOD, figure });
+      expect(r.rows[0]).toMatchObject({ leadId: 'l1', report: { text: 'Saw the show unit\nSending the price list', total: 2 } });
+    }
+    const tasks = await svc.records(manager, { ...PERIOD, figure: 'tasks' });
+    expect(tasks.rows.find((x) => x.leadId === 'l1')?.report?.total).toBe(2);
+  });
+
+  it('lists about agencies have no such column, and read no reports', async () => {
+    const { svc, prisma } = reported();
+    const r = await svc.records(manager, { ...PERIOD, figure: 'communications' });
+    expect(r.columns.map((c) => c.key)).not.toContain('lastReport');
+    expect(r.rows.every((x) => x.report === undefined)).toBe(true);
+    expect((prisma as unknown as Models).customerRecord.findMany).not.toHaveBeenCalled();
+  });
+
+  it('reports that cannot be read leave the rows as they are, and say so', async () => {
+    const { svc, prisma } = reported();
+    (prisma as unknown as Models).conversationLog = { findMany: jest.fn(async () => { throw new Error('connection lost'); }) };
+    const r = await svc.records(manager, { ...PERIOD, figure: 'customers' });
+    expect(r.rows.length).toBeGreaterThan(0);
+    expect(r.rows.every((x) => x.report === undefined)).toBe(true);
+    expect(r.reportsError).toMatch(/could not be read/);
+  });
+
+  it('the file has the reports in full', async () => {
+    const { svc } = reported();
+    const f = await svc.exportFile(manager, { ...PERIOD, figure: 'customers', format: 'csv' });
+    expect(String(f.body)).toContain('Latest report');
+    expect(String(f.body)).toContain('Anna · Note: Saw the show unit / Sending the price list');
+  });
+
+  it('pressed, it lists every report on the customer, newest first', async () => {
+    const { svc } = reported();
+    const a = await svc.customerReports(manager, { customerId: 'l1' });
+    expect(a.customer).toEqual({ id: 'l1', name: 'Somchai Jaidee' });
+    expect(a.reports.map((x) => x.text)).toEqual(['Saw the show unit\nSending the price list', 'Wants a 2-bed at Unio, budget 5M']);
+    await expect(svc.customerReports(manager, {})).rejects.toThrow(BadRequestException);
+    await expect(svc.customerReports(manager, { customerId: 'nobody' })).rejects.toThrow(NotFoundException);
+  });
+
+  it('only for a customer in the reader\'s sight', async () => {
+    const { svc } = reported('self');
+    await expect(svc.customerReports(seller, { customerId: 'l1' })).resolves.toMatchObject({ customer: { id: 'l1' } });
+    // the walk-in is Ben's
+    await expect(svc.customerReports(seller, { customerId: 'l3' })).rejects.toThrow(ForbiddenException);
   });
 });

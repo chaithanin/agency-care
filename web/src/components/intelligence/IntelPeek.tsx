@@ -4,6 +4,7 @@ import { getPeek, type Figure, type IntelColumn, type IntelFilters, type Records
 import { errMsg } from '../../api/client';
 import { num } from '../reportBlocks';
 import { cellText, drillFilters, type Drill } from './intelModel';
+import { ReportBrief } from './IntelReports';
 
 /**
  * The small box a number opens when the mouse rests on it (owner, 2026-12-27: "if our mouse standing
@@ -20,7 +21,10 @@ const REST_MS = 350;
 /** How long a box's records are kept on this page. */
 const KEEP_MS = 60_000;
 
-/** The columns a box shows for each figure, the most telling first; at most six are shown. */
+/**
+ * The columns a box shows for each figure, the most telling first; at most six are shown, seven with
+ * the customer's latest report (2026-12-27), when the box is wider.
+ */
 const PEEK_COLUMNS: Partial<Record<Figure, string[]>> = {
   agencies_contacted: ['agency', 'sellers', 'communications', 'visits', 'visitedUs', 'lastContact'],
   communications: ['date', 'agency', 'seller', 'channel', 'what', 'result'],
@@ -28,20 +32,21 @@ const PEEK_COLUMNS: Partial<Record<Figure, string[]>> = {
   texts: ['date', 'agency', 'seller', 'channel', 'what', 'result'],
   follow_ups: ['due', 'status', 'seller', 'agency', 'action'],
   visits: ['date', 'agency', 'seller', 'purpose', 'contact', 'result'],
-  visited_us: ['date', 'agency', 'contact', 'receivedBy', 'customer', 'projects'],
-  customers: ['registered', 'customer', 'agency', 'seller', 'status', 'projects'],
-  enquiries: ['registered', 'customer', 'agency', 'seller', 'status', 'projects'],
-  journey: ['registered', 'customer', 'agency', 'seller', 'step'],
-  reservations: ['project', 'unit', 'agency', 'customer', 'price', 'status'],
-  holdings: ['project', 'unit', 'agency', 'customer', 'price', 'status'],
-  sales: ['date', 'project', 'unit', 'agency', 'agent', 'seller', 'value'],
-  mango_sales: ['date', 'project', 'room', 'agency', 'agent', 'seller', 'value'],
-  tasks: ['due', 'title', 'assignee', 'state', 'agency'],
+  visited_us: ['date', 'agency', 'contact', 'receivedBy', 'customer', 'lastReport', 'projects'],
+  customers: ['registered', 'customer', 'agency', 'seller', 'lastReport', 'status', 'projects'],
+  enquiries: ['registered', 'customer', 'agency', 'seller', 'lastReport', 'status', 'projects'],
+  journey: ['registered', 'customer', 'agency', 'seller', 'lastReport', 'step'],
+  reservations: ['project', 'unit', 'agency', 'customer', 'lastReport', 'price', 'status'],
+  holdings: ['project', 'unit', 'agency', 'customer', 'lastReport', 'price', 'status'],
+  sales: ['date', 'project', 'unit', 'agency', 'agent', 'customer', 'lastReport', 'seller', 'value'],
+  mango_sales: ['date', 'project', 'room', 'agency', 'agent', 'customer', 'lastReport', 'seller', 'value'],
+  tasks: ['due', 'title', 'assignee', 'state', 'customer', 'lastReport', 'agency'],
   agencies: ['rank', 'agency', 'score', 'customers', 'sales'],
   sellers: ['seller', 'calls', 'visits', 'customers', 'sales'],
   projects: ['project', 'enquiries', 'customers', 'sales'],
 };
 const MOST_COLUMNS = 6;
+const MOST_WITH_REPORT = 7;
 
 /** A column the click already names one value of says nothing in the box. */
 function narrowedAway(key: string, narrow: IntelFilters): boolean {
@@ -55,7 +60,9 @@ export function peekColumns(answer: RecordsAnswer, narrow: IntelFilters): IntelC
   const wanted = PEEK_COLUMNS[answer.figure] ?? answer.columns.map((c) => c.key);
   const byKey = new Map(answer.columns.map((c) => [c.key, c]));
   const filled = (k: string) => answer.rows.some((r) => r.cells[k] != null && r.cells[k] !== '');
-  return wanted.filter((k) => byKey.has(k) && !narrowedAway(k, narrow) && filled(k)).slice(0, MOST_COLUMNS).map((k) => byKey.get(k)!);
+  const shown = wanted.filter((k) => byKey.has(k) && !narrowedAway(k, narrow) && filled(k));
+  const most = shown.some((k) => byKey.get(k)!.kind === 'report') ? MOST_WITH_REPORT : MOST_COLUMNS;
+  return shown.slice(0, most).map((k) => byKey.get(k)!);
 }
 
 type Kept = { at: number; got: Promise<RecordsAnswer> };
@@ -130,9 +137,10 @@ function PeekBox({ drill, filters, ask }: { drill: Drill; filters: IntelFilters;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask]);
   const cols = answer ? peekColumns(answer, drill.narrow) : [];
+  const reports = cols.some((c) => c.kind === 'report');
   return (
     <Paper elevation={8} role="tooltip" sx={{
-      p: 1.5, width: 'min(620px, calc(100vw - 16px))', borderRadius: 2, border: '1px solid', borderColor: 'divider',
+      p: 1.5, width: reports ? 'min(820px, calc(100vw - 16px))' : 'min(620px, calc(100vw - 16px))', borderRadius: 2, border: '1px solid', borderColor: 'divider',
       // solid: the theme's cards are glass, and a box over a chart must be read, not seen through
       bgcolor: (t) => (t.palette.mode === 'light' ? t.palette.common.white : t.palette.background.paper), backgroundImage: 'none', backdropFilter: 'none',
     }}>
@@ -155,12 +163,14 @@ function PeekBox({ drill, filters, ask }: { drill: Drill; filters: IntelFilters;
             <TableBody>
               {answer.rows.map((r) => (
                 <TableRow key={r.id}>
-                  {cols.map((c) => (
+                  {cols.map((c) => (c.kind === 'report' ? (
+                    <TableCell key={c.key} sx={{ width: 260, maxWidth: 260, verticalAlign: 'top' }}><ReportBrief row={r} /></TableCell>
+                  ) : (
                     <TableCell key={c.key} align={c.kind === 'money' || c.kind === 'number' ? 'right' : 'left'}
-                      sx={{ maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                      sx={{ maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', verticalAlign: 'top' }}>
                       {cellText(r.cells[c.key], c.kind)}
                     </TableCell>
-                  ))}
+                  )))}
                 </TableRow>
               ))}
             </TableBody>

@@ -338,7 +338,9 @@ const names = (rows: Array<{ id: string; name: string }>) => new Map(rows.map((r
  * The brief of every lead in `leadIds`, by lead id.
  *
  * `seenTasks` is `seenBy(prisma, user.id)` (task/task-private.rules.ts): a private task is nobody
- * else's next step. `reader` is `leadReader(prisma, user)`.
+ * else's next step. `reader` is `leadReader(prisma, user)`. `talks` is how many of what was discussed
+ * each brief carries (LEAD_TALKS_MAX unless asked; one customer's every report on the Management
+ * Dashboard asks for all of them).
  *
  * A failed query THROWS. A brief missing one of its sources would read "Not contacted" or "Not
  * recorded", which is a statement about the lead; the caller shows its error, or leaves the briefs out
@@ -346,7 +348,7 @@ const names = (rows: Array<{ id: string; name: string }>) => new Map(rows.map((r
  */
 export async function readLeadBriefs(
   db: LeadBriefDb, leadIds: string[],
-  opts: { seenTasks: Prisma.TaskWhereInput; reader: LeadReader; today?: string },
+  opts: { seenTasks: Prisma.TaskWhereInput; reader: LeadReader; today?: string; talks?: number },
 ): Promise<Map<string, LeadBrief>> {
   const out = new Map<string, LeadBrief>();
   const ids = [...new Set(leadIds)];
@@ -358,7 +360,7 @@ export async function readLeadBriefs(
 
 async function readChunk(
   db: LeadBriefDb, ids: string[],
-  { seenTasks, reader, today = bangkokToday() }: { seenTasks: Prisma.TaskWhereInput; reader: LeadReader; today?: string },
+  { seenTasks, reader, today = bangkokToday(), talks: talksMax = LEAD_TALKS_MAX }: { seenTasks: Prisma.TaskWhereInput; reader: LeadReader; today?: string; talks?: number },
 ): Promise<Map<string, LeadBrief>> {
   const inLeads = { in: ids };
   const [leads, records, logs, visits, calls, replies, appts, deals, stages, audit] = await Promise.all([
@@ -507,7 +509,7 @@ async function readChunk(
       ...of('deals').filter((d) => d.holdNoteAt).map((d) => ({ at: iso(d.holdNoteAt)!, how: 'On hold', by: who(d.holdNoteById), text: clean(d.holdNote) })),
       { at: iso(l.createdAt)!, how: 'Registration', by: null, text: clean(l.note) },
     ]);
-    brief.discussed = talks.slice(0, LEAD_TALKS_MAX);
+    brief.discussed = talks.slice(0, talksMax);
     brief.discussedTotal = talks.length;
     brief.deal = dealOf(of('deals'), stage);
     brief.appointments = appointmentsAround(of('appts'), today);
