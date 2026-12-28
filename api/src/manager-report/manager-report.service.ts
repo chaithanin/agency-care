@@ -31,7 +31,8 @@ import { WorkLedgerService, type ItemQuery } from '../work-ledger/work-ledger.se
 import {
   ALL_TEAMS, DealMove, MISSED_CALL_STATUSES, callsBySeller, cleanTarget, contactSource, dealMoveOf, eachDay, latestMovePerDeal,
   addMonths, holdSegments, ledgerVisitRow, monthEndOf, monthOf, monthStartOf, monthsEndingAt, moveStands, onHoldDuring, platformKey,
-  reportsWithoutLoggedCall, type StageChange, targetAsOf, targetFigure, targetRecord, teamTarget, visitDayOf, visitsNoPlanHolds, withSellerWork,
+  reportsWithoutLoggedCall, type StageChange, targetAsOf, targetRecord, teamTarget, visitDayOf, visitsNoPlanHolds, withSellerWork,
+  TARGET_TOPICS, TOPIC_FIELDS, type TopicField, type TopicTargets, topicFigures,
 } from './manager-report.rules';
 import { HOLDING_STAGE_KEYS } from '../deals/holding-bucket.rules';
 import { connectedCallWhere } from '../calling/agency-phone-match.rules';
@@ -110,7 +111,7 @@ const COUNTING = {
   deals: 'Deals that moved on the deal board in the period, from their stage history; each deal once per move. Closed and Cancelled only while the deal is still there. A sale itself is counted above, from Mango.',
   tasks: 'Management tasks (the Management board), open and overdue by the shared overdue rule.',
   photos: 'Check-in photos on visit plans, and photo reports added to customers (their Photo report tab), in the period.',
-  targets: "What each target means: visits = visits made to an agency's office this month; calls = calls made to agencies this month, from the sellers' reports and the phone log; sales = rooms booked in Mango this month at the net price, as Deals Closed on CRM 360. The KPI page counts the same. A team's target is the one set for the team, or the sum of its sellers' when none is set. The sellers are the month's target list: everybody who sells, less anybody taken off it in Set targets, plus anybody put on it there.",
+  targets: "What each target means: agency visits office = visits made to an agency's office this month; agency visits us = visits an agency made to us this month (office visits by an agency, Agency Visits Us reports, showroom appointments that took place, U on the Agency Matrix); bring customer = customers who came this month, as the sellers' Have Customer column counts them; sales = rooms booked in Mango this month at the net price, as Deals Closed on CRM 360; calls = calls made to agencies this month, from the sellers' reports and the phone log. The KPI page counts the same. A team's target is the one set for the team, or the sum of its sellers' when none is set. The sellers are the month's target list: everybody who sells, less anybody taken off it in Set targets, plus anybody put on it there.",
 } as const;
 
 /** A deal as the report's deal lists show it. */
@@ -504,7 +505,7 @@ export class ManagerReportService {
         orderBy: [{ meetingDate: 'asc' }, { startTime: 'asc' }], take: 200,
       }).catch(reads.emptyOn('meetings')),
       stagesP,
-      this.prisma.kpiTarget.findMany({ where: { period, employeeId: { in: personIds } }, select: { employeeId: true, salesTarget: true, visitTarget: true, callTarget: true } })
+      this.prisma.kpiTarget.findMany({ where: { period, employeeId: { in: personIds } }, select: { employeeId: true, salesTarget: true, visitTarget: true, callTarget: true, visitedUsTarget: true, customerTarget: true } })
         .catch(reads.emptyOn('targets')),
       this.prisma.team.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }).catch(reads.emptyOn('the teams')),
       this.prisma.teamTarget.findMany({ where: { period } }).catch(reads.emptyOn('the team targets')),
@@ -930,11 +931,8 @@ export class ManagerReportService {
         split: rangeSplit.get(e.id) ?? emptySplit(), work: w.counts, reportsMissing: w.reportsMissing, soldValue: w.soldValue,
         callLog: logBy.get(e.id) ?? 0, onlineLeads: leadsBy.get(e.id) ?? 0,
         tasks: sellerTaskCount.get(e.id) ?? { open: 0, overdue: 0 },
-        month: {
-          visits: targetFigure(m.counts.visit_agency, t?.visitTarget, asOf),
-          calls: targetFigure(m.counts.call_agency, t?.callTarget, asOf),
-          sales: { ...targetFigure(m.soldValue, t?.salesTarget, asOf), units: m.counts.sold },
-        },
+        // the five target topics (owner, 2026-12-27), each against its own ledger kind
+        month: topicFigures(m.counts, m.soldValue, asOf, (field) => ({ target: t?.[field] })),
       };
     });
 
@@ -951,11 +949,10 @@ export class ManagerReportService {
       // a team leader's "all" is their own people, against no company target
       const { counts, soldValue } = sumOf(monthWork.items.filter((i) => (one || (led && key === ALL_TEAMS) ? i.people.some((p) => ids.has(p)) : key === ALL_TEAMS || i.people.some((p) => teamOf.get(p) === key))));
       const set = one || (led && key === ALL_TEAMS) ? undefined : setFor.get(key);
-      const figure = (actual: number, field: 'visitTarget' | 'callTarget' | 'salesTarget') => {
-        const { target, from: targetFrom } = teamTarget(set?.[field], members.map((r) => targetOf.get(r.employeeId)?.[field]));
-        return { ...targetFigure(actual, target, asOf), targetFrom };
-      };
-      return { visits: figure(counts.visit_agency, 'visitTarget'), calls: figure(counts.call_agency, 'callTarget'), sales: { ...figure(soldValue, 'salesTarget'), units: counts.sold } };
+      return topicFigures(counts, soldValue, asOf, (field) => {
+        const { target, from } = teamTarget((set as TopicTargets | undefined)?.[field], members.map((r) => (targetOf.get(r.employeeId) as TopicTargets | undefined)?.[field]));
+        return { target, from };
+      });
     };
 
     const v = crm;
@@ -1032,7 +1029,7 @@ export class ManagerReportService {
         teams: one ? [] : teams.filter((t) => !led || led.teamIds.includes(t.id)).map((t) => ({ teamId: t.id, name: t.name, members: sellerRows.filter((r) => r.teamId === t.id) })).filter((t) => t.members.length)
           .map((t) => ({ teamId: t.teamId, name: t.name, sellers: t.members.length, ...teamFigures(t.teamId, t.members) })),
         salesOther: one || led || !monthSold.rest.counts.sold ? null : { units: monthSold.rest.counts.sold, value: monthSold.rest.soldValue, names: monthSold.restNames },
-        sellersWithTargets: sellerRows.filter((r) => r.month.visits.target !== null || r.month.calls.target !== null || r.month.sales.target !== null).length,
+        sellersWithTargets: sellerRows.filter((r) => TARGET_TOPICS.some((x) => r.month[x.key].target !== null)).length,
       },
       buckets: SELLER_ACTIVITY_BUCKETS,
     };
@@ -1067,7 +1064,7 @@ export class ManagerReportService {
     const [rows, teams, teamRows, everybody] = await Promise.all([
       this.prisma.kpiTarget.findMany({
         where: { period, employeeId: { in: list.map((e) => e.id) } },
-        select: { employeeId: true, salesTarget: true, visitTarget: true, callTarget: true, updatedAt: true },
+        select: { employeeId: true, salesTarget: true, visitTarget: true, callTarget: true, visitedUsTarget: true, customerTarget: true, updatedAt: true },
       }),
       this.prisma.team.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
       this.prisma.teamTarget.findMany({ where: { period } }),
@@ -1075,9 +1072,11 @@ export class ManagerReportService {
     ]);
     const at = new Map(rows.map((r) => [r.employeeId, r]));
     const setFor = new Map(teamRows.map((t) => [t.teamKey, t]));
+    // the five target topics (owner, 2026-12-27), null where none is set
+    const fieldsOf = (t: TopicTargets | undefined) => Object.fromEntries(TOPIC_FIELDS.map((f) => [f, t?.[f] ?? null])) as Record<TopicField, number | null>;
     const teamRow = (teamKey: string, name: string, sellers: number) => {
       const t = setFor.get(teamKey);
-      return { teamKey, name, sellers, salesTarget: t?.salesTarget ?? null, visitTarget: t?.visitTarget ?? null, callTarget: t?.callTarget ?? null };
+      return { teamKey, name, sellers, ...fieldsOf(t) };
     };
     return {
       period,
@@ -1089,7 +1088,7 @@ export class ManagerReportService {
         const t = at.get(e.id);
         return {
           employeeId: e.id, name: e.name, code: e.code, position: e.position, photoUrl: e.photoUrl || e.user?.photoUrl || null, team: e.team?.name ?? null,
-          salesTarget: t?.salesTarget ?? null, visitTarget: t?.visitTarget ?? null, callTarget: t?.callTarget ?? null,
+          ...fieldsOf(t),
           updatedAt: t?.updatedAt ? t.updatedAt.toISOString() : null,
           added: decided.get(e.id) === true && !isSellingPosition(e.position),
         };
@@ -1136,7 +1135,7 @@ export class ManagerReportService {
     const [targets, changes, work] = await Promise.all([
       this.prisma.kpiTarget.findMany({
         where: { employeeId, period: { in: periods } },
-        select: { period: true, salesTarget: true, visitTarget: true, callTarget: true },
+        select: { period: true, salesTarget: true, visitTarget: true, callTarget: true, visitedUsTarget: true, customerTarget: true },
       }).catch(reads.emptyOn('targets')),
       this.prisma.targetListEntry.findMany({
         where: { employeeId, fromPeriod: { lte: last } },
@@ -1156,12 +1155,10 @@ export class ManagerReportService {
       return {
         period, from: `${period}-01`, to: end, asOf, current,
         onList: onTargetList(person.position, targetListDecisions(changes, period).get(employeeId)),
-        visits: targetFigure(counts.visit_agency, t?.visitTarget, asOf),
-        calls: targetFigure(counts.call_agency, t?.callTarget, asOf),
-        sales: { ...targetFigure(soldValue, t?.salesTarget, asOf), units: counts.sold },
+        ...topicFigures(counts, soldValue, asOf, (field) => ({ target: (t as TopicTargets | undefined)?.[field] })),
       };
     });
-    const record = (key: 'visits' | 'calls' | 'sales') => targetRecord(months.map((m) => ({ finished: !m.current, fig: m[key] })));
+    const record = (key: (typeof TARGET_TOPICS)[number]['key']) => targetRecord(months.map((m) => ({ finished: !m.current, fig: m[key] })));
     const later = addMonths(last, HISTORY_MONTHS);
     return {
       person: {
@@ -1173,7 +1170,7 @@ export class ManagerReportService {
       earlier: addMonths(periods[0], -1),
       later: last < thisMonth ? (later < thisMonth ? later : thisMonth) : null,
       months: [...months].reverse(),
-      record: { visits: record('visits'), calls: record('calls'), sales: record('sales') },
+      record: Object.fromEntries(TARGET_TOPICS.map((x) => [x.key, record(x.key)])) as Record<(typeof TARGET_TOPICS)[number]['key'], ReturnType<typeof record>>,
       counting: COUNTING.targets,
       incomplete: reads.incomplete || work.status.incomplete,
       missing: [...new Set([...reads.missing, ...work.status.missing])],
@@ -1211,8 +1208,8 @@ export class ManagerReportService {
     if (teamKey !== ALL_TEAMS && !(await this.prisma.team.findUnique({ where: { id: teamKey }, select: { id: true } }))) {
       throw new BadRequestException('That team is not in the staff list.');
     }
-    const data: { salesTarget?: number | null; visitTarget?: number | null; callTarget?: number | null } = {};
-    for (const k of ['salesTarget', 'visitTarget', 'callTarget'] as const) {
+    const data: Partial<Record<TopicField, number | null>> = {};
+    for (const k of TOPIC_FIELDS) {
       const v = cleanTarget(k, dto?.[k]);
       if (v !== undefined) data[k] = v;
     }

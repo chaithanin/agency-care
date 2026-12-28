@@ -4,6 +4,7 @@ import { applyOnboardingChecklistMigrations } from '../agency-onboarding/onboard
 import { applyInboxDepartmentMigrations } from '../inbox/inbox-departments.migrations';
 import { applyAgencyRequestTypesMigrations } from '../agency-requests/agency-request-types.migrations';
 import { applyAgencyWechatMigrations } from '../agency/agency-wechat.migrations';
+import { applyTargetTopicsMigrations } from '../manager-report/target-topics.migrations';
 import { applyAudienceTermsMigrations } from '../agency-promotion/audience-terms.migrations';
 import { applyTaskDepartmentTrainingMigrations } from '../task/task-department-training.migrations';
 import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journey.migrations';
@@ -6482,6 +6483,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await applyAgencyRequestTypesMigrations(this).then(() => this.logger.log('Agency request types ready')).catch((e) => this.logger.error(`Agency request types: ${(e as Error).message}`));
     // The agency's WeChat (owner, 2026-12-15). One nullable column; undo in the file.
     await applyAgencyWechatMigrations(this).then(() => this.logger.log('Agency WeChat column ready')).catch((e) => this.logger.error(`Agency WeChat column: ${(e as Error).message}`));
+    // The five target topics (owner, 2026-12-27): "agency visits us" and "bring customer" targets on a seller's
+    // and a team's month. Four nullable columns, after team_targets exists (above); undo in the file.
+    await applyTargetTopicsMigrations(this).then(() => this.logger.log('Target topic columns ready')).catch((e) => this.logger.error(`Target topic columns: ${(e as Error).message}`));
     // A customer's further phone numbers (#11, owner 2026-12-15): one new table, additive only (customer-lead/customer-phones.migrations.ts)
     await applyCustomerPhonesMigrations(this).then(() => this.logger.log('Customer phones table ready')).catch((e) => this.logger.error(`Customer phones table: ${(e as Error).message}`));
     // Main and co-seller of an agency (owner, 2026-12-22). One column with a default; undo in the file.

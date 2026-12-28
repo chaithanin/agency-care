@@ -1174,6 +1174,9 @@ model KpiTarget {
   salesTarget     Float?    @map("sales_target") // เป้ายอดขาย (บาท)
   followupTarget  Int?      @map("followup_target") // เป้า follow-up tasks
   callTarget      Int?      @map("call_target") // monthly call target (owner, 2026-12-05) - Call plans done
+  // the five target topics (owner, 2026-12-27): agency visits office, agency visits us, bring customer, sale, call
+  visitedUsTarget Int?      @map("visited_us_target") // agencies that visit us this month (agency_visits_us)
+  customerTarget  Int?      @map("customer_target") // customers an agency brought this month (have_customer)
   // Actuals (computed/cached)
   visitActual     Int?      @default(0) @map("visit_actual")
   newAgencyActual Int?      @default(0) @map("new_agency_actual")
@@ -1200,6 +1203,9 @@ model TeamTarget {
   salesTarget Float?   @map("sales_target")
   visitTarget Int?     @map("visit_target")
   callTarget  Int?     @map("call_target")
+  // owner, 2026-12-27: the five target topics, for a team too
+  visitedUsTarget Int? @map("visited_us_target")
+  customerTarget  Int? @map("customer_target")
   updatedById String?  @map("updated_by_id") // User.id
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
