@@ -103,18 +103,26 @@ export class CreateTaskDto {
 }
 
 /**
- * The completion report a person writes when they mark a task done (owner, 2026-12-24): what happened
- * and the result. Its rule - both required, any text that is not only spaces (2026-12-27) - is
+ * The completion report a person writes when they mark a task done (owner, 2026-12-24): one text since
+ * 2026-12-29 ("combine the 2 boxes"); what happened and the result, the two parts of before, are still
+ * taken from a page that was not reloaded. Its rule - required, any text that is not only spaces - is
  * task-completion.rules.ts, which answers in plain words; this only keeps the shape at the door.
  */
 export class CompletionReportDto {
+  @IsOptional()
+  @IsString({ message: 'Write the report' })
+  @MaxLength(COMPLETION_MAX, { message: `The report can be at most ${COMPLETION_MAX} characters.` })
+  text?: string;
+
+  @IsOptional()
   @IsString({ message: 'Write what happened' })
   @MaxLength(COMPLETION_MAX, { message: `"What happened" can be at most ${COMPLETION_MAX} characters.` })
-  whatHappened!: string;
+  whatHappened?: string;
 
+  @IsOptional()
   @IsString({ message: 'Write the result' })
   @MaxLength(COMPLETION_MAX, { message: `"Result" can be at most ${COMPLETION_MAX} characters.` })
-  result!: string;
+  result?: string;
 }
 
 export class UpdateTaskDto {

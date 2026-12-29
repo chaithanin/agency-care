@@ -409,7 +409,7 @@ export default function TasksPage() {
 
   /**
    * Done, from any control on this page - the row's button, its Status menu, the edit dialog, the bulk
-   * bar - asks for the completion report first: what happened and the result (owner, 2026-12-24). The
+   * bar - asks for the completion report first, one box (owner, 2026-12-24; 2026-12-29). The
    * dialog calls `save`, which is the same Done as before with the report in its body. A task opened for
    * a request asks it too - its Done is the request's decision (owner, 2026-12-25) - and starts blank:
    * each decision writes its own report, never the one an earlier stage of an agency request left.

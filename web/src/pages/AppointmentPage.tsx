@@ -2073,7 +2073,7 @@ function TaskQuickEditDialog({ task, onClose, onSaved }: { task: { id: string; t
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  // Done asks for the completion report first - what happened and the result (owner, 2026-12-24)
+  // Done asks for the completion report first (owner, 2026-12-24; one box since 2026-12-29)
   const [completing, setCompleting] = useState(false);
   const doneChosen = status === 'done' && task.status !== 'done';
   const save = async () => {
