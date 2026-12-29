@@ -19,7 +19,7 @@ import { QuickRow, ROW_BUTTON } from './quickRow';
  *
  *   Start     POST /management/tasks/:id/start
  *   Done      PATCH /tasks/:id - the status rules of the Tasks page, with the completion report
- *             (what happened and the result) written in CompleteTaskDialog first (owner, 2026-12-24)
+ *             (one box since 2026-12-29) written in CompleteTaskDialog first (owner, 2026-12-24)
  *   Done      a Management-assigned task: opens its report, which is handed in and approved there
  *   Approve   POST /management/tasks/:id/approve, after a yes
  *   Comment   the task's own chat (RecordChat), which rings the people on it

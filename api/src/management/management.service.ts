@@ -22,7 +22,7 @@ import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
 import { ONBOARDING_TASK_TAG } from '../agency-onboarding/onboarding-work.rules';
 import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } from '../task/task-overdue.rules';
 import { allowedStatuses, canChangeTask, managedIn, mayOpenTask } from '../task/task-edit.rules';
-import { DECIDE_WITH_REPORT, completionOf, completionRefusal, decidesRequest, readCompletion, stampCompletion, withCompletion } from '../task/task-completion.rules';
+import { DECIDE_WITH_REPORT, completionOf, completionRefusal, decidesRequest, readCompletion, reportText, stampCompletion, withCompletion } from '../task/task-completion.rules';
 import { TEAM_REQUEST_WHERE, isTeamRequestTask } from '../task/agency-team-request.rules';
 import { NOT_PRIVATE, maySeeTask, maySetVisibility, cannotBePrivate, privateOwnerFor, seenBy, taskViewer, visibilityOf } from '../task/task-private.rules';
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
@@ -986,10 +986,10 @@ export class ManagementService {
     const completion = stampCompletion(written, user);
     const report = withCompletion(t.report, completion) as Prisma.InputJsonValue;
     await this.prisma.task.update({ where: { id }, data: { report } });
-    // the History line says the report was written, with its result (task-conversation.rules.ts)
+    // the History line says the report was written, with what it says (task-conversation.rules.ts)
     this.audited(user, 'update', t, {
-      changes: ['completion'], before: { completion: completionOf(t.report)?.result ?? null },
-      after: { title: t.title ?? null, completion: completion.result },
+      changes: ['completion'], before: { completion: completionOf(t.report)?.text ?? null },
+      after: { title: t.title ?? null, completion: reportText(completion) },
     });
     return { ...handled, report };
   }

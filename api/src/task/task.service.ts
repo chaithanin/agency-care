@@ -45,7 +45,7 @@ import { departmentForNewTask } from './task-department.rules';
 import { needsFollowUpWhen, taskWhenProblem } from './task-due.rules';
 import { SALES_SELF_ONLY, assignsOthersAsSales } from './task-people.rules';
 import {
-  completionOf, completionProblem, completionRefusal, readCompletion, stampCompletion, withCompletion, type CompletionInput, type CompletionReport,
+  completionOf, completionProblem, completionRefusal, readCompletion, reportText, stampCompletion, withCompletion, type CompletionInput, type CompletionReport,
 } from './task-completion.rules';
 
 /** May this person see this task? The list's rule, for one task — it lives in task-sight.ts. */
@@ -704,13 +704,13 @@ export class TaskService {
     // read as "changed everything". Same shape as every other edit: { changes, before, after }.
     const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
     const diff = auditChanges(
-      { ...task, dueDate: day(task.dueDate), assigneeIds: task.assigneeIds ?? [], visibility: visibilityOf(task), completion: completionOf(task.report)?.result ?? null },
+      { ...task, dueDate: day(task.dueDate), assigneeIds: task.assigneeIds ?? [], visibility: visibilityOf(task), completion: completionOf(task.report)?.text ?? null },
       {
         visibility: privateOwnerId !== undefined ? visibilityOf({ privateOwnerId }) : undefined,
         title: dto.title, description: dto.description, priority: dto.priority, tag: dto.tag,
         reason: dto.reason, customerName: dto.customerName,
-        // the History line says the report was written, with its result (management/task-conversation.rules.ts)
-        completion: completion?.result,
+        // the History line says the report was written, with what it says (management/task-conversation.rules.ts)
+        completion: completion ? reportText(completion) : undefined,
         dueDate: dto.dueDate !== undefined ? day(dto.dueDate) : undefined,
         dueTime: dto.dueTime !== undefined ? (dto.dueTime || null) : undefined,
         status: nextStatus,
