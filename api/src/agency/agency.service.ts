@@ -752,7 +752,13 @@ export class AgencyService {
     return { agencyId: id, name: a.name, complete: missing.length === 0, missing };
   }
 
-  async create(dto: CreateAgencyDto, userId?: string, user?: RequestUser) {
+  /**
+   * `opts.profileLater`: Add information's New Agency (owner, 2026-12-29, "Create now, rest in
+   * onboarding" - agency-from-visit.rules.ts). The agency is made from its name, phone and links, and
+   * the profile this form requires up front is asked for in its onboarding instead. `opts.addedById`:
+   * the seller who brought it, for their New Agency target.
+   */
+  async create(dto: CreateAgencyDto, userId?: string, user?: RequestUser, opts: { profileLater?: boolean; addedById?: string | null } = {}) {
     dto = withoutApprovalStatus(dto) as CreateAgencyDto; // decided only by submit / approve / reject
     const rate =this.checkAgencyRate(dto, { agencyType: null, commissionRatePct: null }, user);
     // code ว่างได้ → gen ให้อัตโนมัติ (ไม่ชนกับ code เดิม)
@@ -774,7 +780,7 @@ export class AgencyService {
 
     // หัวข้อ 3-6 ต้องครบตอนสร้างใหม่ (แก้ไขภายหลังไม่บังคับ เพื่อไม่ล็อกข้อมูลเก่าที่ import มา)
     // ปิดได้ด้วย AGENCY_PROFILE_REQUIRED=off
-    if (process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
+    if (!opts.profileLater && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
       const missing = missingAgencyProfile(rest as never);
       if (missing.length) {
         throw new BadRequestException({
@@ -786,7 +792,10 @@ export class AgencyService {
     }
 
     const agency = await this.prisma.agency.create({
-      data: { ...rest, code, ...(pd !== undefined ? { profileData: pd as Prisma.InputJsonValue } : {}) } as Prisma.AgencyUncheckedCreateInput,
+      data: {
+        ...rest, code, ...(pd !== undefined ? { profileData: pd as Prisma.InputJsonValue } : {}),
+        ...(opts.addedById ? { addedById: opts.addedById } : {}),
+      } as Prisma.AgencyUncheckedCreateInput,
     });
     this.auditRow({ userId, action: 'create', entity: 'agency', entityId: agency.id,
       metadata: { after: { name: agency.name, code: agency.code } } });

@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../automation/automation.service';
 import { NotificationService } from '../notification/notification.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
+import { introducesNewAgency } from '../agency/agency-from-visit.rules';
 import { answersChangedType, applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
 import { normaliseNextPlanStatus } from './next-plan.rules';
 import { ambiguityMessage, dealToSync, syncAuditNote } from './deal-sync.rules';
@@ -743,7 +744,10 @@ export class OfficeVisitService {
     if (dto.agencyId && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
       const ag = await this.db.agency.findUnique({ where: { id: String(dto.agencyId) } });
       const missing = ag ? missingAgencyProfile(ag as never) : [];
-      if (missing.length) {
+      // Except the New Agency visit that brought a new agency in (Add information, owner 2026-12-29:
+      // "Create now, rest in onboarding"): its profile is asked for in its onboarding, and the visit
+      // that introduced it belongs on its page. Only while it is still a new agency.
+      if (missing.length && !introducesNewAgency(dto.visitType, ag)) {
         throw new BadRequestException({
           message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
           code: 'AGENCY_PROFILE_INCOMPLETE', agencyId: dto.agencyId, missing,
