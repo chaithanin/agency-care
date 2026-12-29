@@ -1,6 +1,7 @@
 import { ReactNode, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Box, ButtonBase, Typography, useMediaQuery, useTheme } from '@mui/material';
+import { Box, ButtonBase, IconButton, Typography, useMediaQuery, useTheme } from '@mui/material';
+import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import AddAnything from './AddAnything';
 
@@ -12,8 +13,9 @@ import AddAnything from './AddAnything';
  * while the page scrolls, below `md`: a phone, a folding phone open, a small tablet held upright. On a
  * computer every page keeps its own layout and there is no bar.
  *
- * In it: what the page puts there with `InPageBar` (its search, its dates and filters, its tabs), and
- * + Add. A page with no search of its own there has the search of the whole system (the top bar's
+ * In it: the menu (☰, owner 2026-12-29, a phone screenshot of the top bar's ☰ circled: "Please add this
+ * to the ... new menu version we added to our mobile version" - it scrolled away with the top bar), what
+ * the page puts there with `InPageBar` (its search, its dates and filters, its tabs), and + Add. A page with no search of its own there has the search of the whole system (the top bar's
  * Search, Ctrl+K) in its place, so every page can be searched from the bar from the start.
  *
  * Its height is `--page-bar-h` on the page, 0px on a computer: anything else a page keeps at the top
@@ -55,7 +57,7 @@ export function PageBarProvider({ children }: { children: ReactNode }) {
 }
 
 /** The bar itself, first in the page (Layout). */
-export function PageBar({ onSearch, menuPaths }: { onSearch: () => void; menuPaths: ReadonlySet<string> }) {
+export function PageBar({ onSearch, onMenu, menuPaths }: { onSearch: () => void; onMenu: () => void; menuPaths: ReadonlySet<string> }) {
   const slot = useContext(SlotContext);
   const inBar = useInBar();
   const box = useRef<HTMLDivElement | null>(null);
@@ -80,6 +82,10 @@ export function PageBar({ onSearch, menuPaths }: { onSearch: () => void; menuPat
         display: 'flex', flexDirection: 'column', gap: 0.75,
       }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+        <IconButton aria-label="Open navigation menu" onClick={onMenu}
+          sx={{ flexShrink: 0, width: 40, height: 40, border: 1, borderColor: 'divider', bgcolor: 'background.paper', color: 'text.primary' }}>
+          <MenuRoundedIcon />
+        </IconButton>
         {!ownSearch && (
           <ButtonBase onClick={onSearch} aria-label="Search the whole system"
             sx={{

@@ -146,7 +146,7 @@ export default function VisitsPage() {
         <Stack direction="row" spacing={1}>
           <PageHistoryButton />
           <Button startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
-          <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setAdding(true)}>Add Visit</Button>
+          <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setAdding(true)}>Add information</Button>
         </Stack>
       </Stack>
 
@@ -209,7 +209,7 @@ export default function VisitsPage() {
       ) : loading ? (
         <TableSkeletonBlock rows={6} cols={6} />
       ) : !rows.length ? (
-        <EmptyState title={asked.trim() ? `No visit matches "${asked.trim()}"` : 'No visits in this range'} message={asked.trim() ? 'Every word must be in a name or in what was written. Try fewer words.' : 'Widen the dates, or add the visit you have just made.'} onCreate={() => setAdding(true)} createLabel="Add Visit" />
+        <EmptyState title={asked.trim() ? `No visit matches "${asked.trim()}"` : 'No visits in this range'} message={asked.trim() ? 'Every word must be in a name or in what was written. Try fewer words.' : 'Widen the dates, or add the visit you have just made.'} onCreate={() => setAdding(true)} createLabel="Add information" />
       ) : (
         <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small" sx={(t) => ({ minWidth: 980, '& td': { verticalAlign: 'top' }, [t.breakpoints.down('sm')]: phoneCards(4, 7) })}>

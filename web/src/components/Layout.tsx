@@ -58,7 +58,6 @@ import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
-import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import LearnMoreButton from './LearnMoreButton';
 import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded';
@@ -921,11 +920,8 @@ export default function Layout({ children }: { children: ReactNode }) {
                   </IconButton>
                 </span>
               </Tooltip>
-              {!mdUp && (
-                <IconButton aria-label="Open navigation menu" onClick={() => setMobileOpen(true)} sx={{ color: 'text.primary' }}>
-                  <MenuRoundedIcon />
-                </IconButton>
-              )}
+              {/* The menu (☰) on a phone is the first thing in the page bar, which stays at the top while
+                  the page scrolls (owner, 2026-12-29; pageBar/PageBar.tsx), no longer here. */}
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="h5" noWrap sx={{ lineHeight: 1.15, fontSize: { xs: '1.02rem', md: '1.5rem' } }}>
                   {greet}, {user?.name?.split(' ')[0]} 👋
@@ -1084,7 +1080,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               kept at the top while the page scrolls (owner, 2026-12-29; pageBar/PageBar.tsx). */}
           <Box component="main" id="main-content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1, outline: 'none' }}>
             <PageBarProvider>
-              <PageBar onSearch={() => setPaletteOpen(true)} menuPaths={menuPaths} />
+              <PageBar onSearch={() => setPaletteOpen(true)} onMenu={() => setMobileOpen(true)} menuPaths={menuPaths} />
               <PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary>
             </PageBarProvider>
           </Box>

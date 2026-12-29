@@ -5,7 +5,7 @@ import {
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
-import DirectionsCarRoundedIcon from '@mui/icons-material/DirectionsCarRounded';
+import EditNoteRoundedIcon from '@mui/icons-material/EditNoteRounded';
 import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
 import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
@@ -53,8 +53,8 @@ export default function AddAnything({ menuPaths }: { menuPaths: ReadonlySet<stri
                 primaryTypographyProps={{ fontWeight: 700, fontSize: 16 }} />
             </ListItemButton>
             <ListItemButton sx={row} onClick={() => pick('activity')}>
-              <ListItemIcon><DirectionsCarRoundedIcon color="primary" /></ListItemIcon>
-              <ListItemText primary="Activity" secondary="A visit, a call or a text to an agency, or an agency that came to us"
+              <ListItemIcon><EditNoteRoundedIcon color="primary" /></ListItemIcon>
+              <ListItemText primary="Information" secondary="A call, a text, a visit, a customer an agency brought, an orientation"
                 primaryTypographyProps={{ fontWeight: 700, fontSize: 16 }} />
             </ListItemButton>
             {requests.length > 0 && (
