@@ -215,10 +215,189 @@ export type Foldable = {
   line?: string;
   count?: number;
   details?: string[];
+  /** Which piece of one activity the row is (see ActivityPart). No part is an edit. */
+  part?: ActivityPart;
+  /** A next plan's or task's few words, added to the next action line: "Call plan made". */
+  brief?: string;
+  facts?: unknown;
+  /** The records whose photos and files the card shows (feed-media.rules.ts); a folded card has all of its pieces'. */
+  media?: unknown[];
 };
 
 /** At most this many lines on a folded card; the rest are counted, not listed. */
 export const FOLD_DETAIL_LIMIT = 4;
+
+/**
+ * Which piece of ONE activity a feed row is.
+ *
+ * Owner, 2026-12-26, with a phone screenshot of Taisa's call to Rog Property Group at 19:35: "it show
+ * every time 3 activities updates on 1 activity ... it need to show 1 time with full good information
+ * combination". Saving one Call report with a next action writes, in the same second: the report
+ * (`report`), the plan's own edits - the report's fields and the next action (`edit`), the next plan
+ * the follow-up makes (`next_plan`), that plan's task (`next_task`), and it closes the follow-up task
+ * this call was the answer to (`done_task`). Each was its own card: "Follow Up — Rog ... Done",
+ * "5 updates to the Call plan" (listing field names) and "Planned a Call plan for 28 Dec".
+ * A visit's check-in (`checkin`) is a piece too since its photos are on the card (2026-12-27): as its
+ * own card it showed the same photos a second time.
+ *
+ * Every piece carries the same `activityKey`, and foldFeed makes them one card: the report's, with the
+ * next action and the task it closed as its lines.
+ */
+export type ActivityPart = 'report' | 'edit' | 'checkin' | 'next_plan' | 'next_task' | 'done_task';
+
+/**
+ * The key the pieces of one activity share: one person, one plan, one Bangkok day - the plan the
+ * report was written on (the next plan and its task are keyed on the plan they follow).
+ */
+export function activityKey(person: string | null | undefined, planId: string, at: Date | string): string {
+  return `act|${person ?? ''}|${planId}|${bangkokDay(at)}`;
+}
+
+/** What the follow-up writes on a task it makes when the report had no "next plan" text. */
+const DEFAULT_FOLLOW_UP_TEXT = 'The follow-up set on the report about';
+
+/** "Call Again — Rog Property Group Co.,Ltd." → "Call Again": the card names the agency already. */
+const taskLabel = (title: string) => {
+  const at = title.lastIndexOf(' — ');
+  return (at > 0 ? title.slice(0, at) : title).trim() || title;
+};
+
+/** The task fields taskPiece reads. */
+export type FeedTask = {
+  type?: string | null;
+  status?: string | null;
+  title: string;
+  description?: string | null;
+  dueDate?: Date | string | null;
+  doneAt?: Date | string | null;
+  updatedAt: Date | string;
+  visitPlanId?: string | null;
+};
+
+/**
+ * The piece of an activity a task is, or null for a task that is its own news.
+ *
+ * Only tasks the system made from an activity (`type: 'auto'`) fold into it: a task a person handed out
+ * stays its own card. A done one belongs to the plan whose report closed it (its `visitPlanId`, on the
+ * day it was done); an open follow-up task to the plan whose report made it (`origin`, read from its
+ * follow-up row).
+ */
+export function taskPiece(
+  t: FeedTask, person: string | null | undefined, origin: { originType: string; originId: string } | null | undefined,
+): Pick<Foldable, 'foldKey' | 'part' | 'line' | 'brief'> | null {
+  if (t.type !== 'auto') return null;
+  const label = taskLabel(t.title);
+  const due = shortDay(t.dueDate);
+  if (t.status === 'done') {
+    if (!t.visitPlanId) return null;
+    const text = str(t.description);
+    const said = text && !text.startsWith(DEFAULT_FOLLOW_UP_TEXT) ? text.slice(0, 300) : null;
+    return {
+      foldKey: activityKey(person, t.visitPlanId, t.doneAt ?? t.updatedAt),
+      part: 'done_task',
+      line: `Done the ${label} task${due ? ` (due ${due})` : ''}${said ? `: ${said}` : ''}`,
+    };
+  }
+  if (origin?.originType !== 'visit_plan' || !origin.originId) return null;
+  return {
+    foldKey: activityKey(person, origin.originId, t.updatedAt),
+    part: 'next_task',
+    line: `Task added: ${label}${due ? `, due ${due}` : ''}`,
+    brief: 'task added',
+  };
+}
+
+/**
+ * The next plan a report's follow-up made or moved (audit `via: 'follow_up_of_report'`), as a piece of
+ * the activity it follows (`of`). Null for any other plan row.
+ */
+export function nextPlanPiece(
+  action: string, meta: Record<string, unknown> | null | undefined, person: string | null | undefined,
+  at: Date | string, noun: string, planDate?: Date | string | null,
+): Pick<Foldable, 'foldKey' | 'part' | 'line' | 'brief'> | null {
+  const m = (meta ?? {}) as Record<string, any>;
+  const of = str(m.of);
+  if (m.via !== 'follow_up_of_report' || !of || (action !== 'create' && action !== 'update')) return null;
+  const day = shortDay((m.after ?? {}).planDate ?? planDate);
+  const made = action === 'create';
+  return {
+    foldKey: activityKey(person, of, at),
+    part: 'next_plan',
+    line: `${made ? 'Planned' : 'Moved'} the next ${noun}${day ? ` ${made ? 'for' : 'to'} ${day}` : ''}`,
+    brief: `${noun} ${made ? 'made' : 'moved'}`,
+  };
+}
+
+/** Oldest first, the newest state of each piece, and too many counted - the lines of a folded card. */
+function limited(lines: string[]): string[] {
+  const hidden = lines.length - FOLD_DETAIL_LIMIT;
+  return hidden > 0 ? [`${hidden} earlier ${hidden === 1 ? 'change' : 'changes'}`, ...lines.slice(hidden)] : lines;
+}
+
+/**
+ * The pieces of one activity as ONE card (see ActivityPart). Rows newest first.
+ *
+ * The card is the report's when the report is there - its headline, the person spoken with and the
+ * summary, its facts, its id (so Open opens the report) - else the plan's newest edit, else the next
+ * plan, else the task. It sits where the newest piece is. Its lines say what the report does not:
+ * what changed on the plan in words (the report's own fields, listed by name, are dropped: the report
+ * says them in full), the next action with the plan and task it made, and the task it closed.
+ */
+function activityCard<T extends Foldable>(rows: T[], subject: (row: T, n: number) => string): T {
+  const partOf = (r: T): ActivityPart => r.part ?? 'edit';
+  const of = (p: ActivityPart) => rows.filter((r) => partOf(r) === p);
+  const reports = of('report');
+  const edits = of('edit');
+  const plans = of('next_plan');
+  const made = of('next_task');
+  const done = of('done_task');
+  const checkins = of('checkin');
+  const base = reports[0] ?? edits[0] ?? checkins[0] ?? plans[0] ?? made[0] ?? done[0];
+
+  const seen = new Set<string>();
+  const editLines: string[] = [];
+  let nextLine: string | null = null;
+  for (const r of edits) {
+    const key = r.changeKey ?? r.line ?? r.title;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // the newest next action is the one that stands
+    if (key === 'next') { nextLine = r.line ?? r.title; continue; }
+    if (reports.length && key.startsWith('other:')) continue;
+    editLines.push(r.line ?? r.title);
+  }
+  editLines.reverse();
+
+  const plan = plans[0];
+  const task = made[0];
+  const alsoMade = [plan && plan !== base ? plan.brief : null, task && task !== base ? task.brief : null].filter(Boolean) as string[];
+  let next: string | null = nextLine
+    ? `${nextLine}${alsoMade.length ? ` (${alsoMade.join(', ')})` : ''}`
+    : plan && plan !== base
+      ? `${plan.line ?? plan.title}${task && task !== base ? ` (${task.brief})` : ''}`
+      : task && task !== base ? task.line ?? task.title : null;
+  const doneLines = [...new Set(done.filter((r) => r !== base).map((r) => r.line ?? r.title))];
+  // the check-in came first: oldest first, as the edits
+  const checkinLines = [...new Set(checkins.filter((r) => r !== base).map((r) => r.line ?? r.title))].reverse();
+
+  let title = base.title;
+  let lines = limited(editLines);
+  if (partOf(base) === 'edit') {
+    const told = editLines.length + (nextLine ? 1 : 0);
+    if (told > 1) title = subject(base, edits.length);
+    // one thing changed on the plan: that thing is the headline, not "1 update"
+    else if (nextLine && next) { title = next; next = null; } else if (editLines.length === 1) { title = editLines[0]; lines = []; }
+  }
+  const details = [...checkinLines, ...lines, ...(next ? [next] : []), ...doneLines].filter((l) => l && l !== title);
+  const media = rows.flatMap((r) => r.media ?? []);
+  const card: T = {
+    ...base, occurredAt: rows[0].occurredAt, title, count: undefined, details: details.length ? details : undefined,
+    ...(media.length ? { media } : {}),
+  };
+  // the facts of the newest of several edits would read as all of them; a report's facts are the report
+  if (partOf(base) === 'edit' && edits.length > 1) delete card.facts;
+  return card;
+}
 
 /**
  * Fold rows that share a `foldKey` into the NEWEST of them.
@@ -227,25 +406,36 @@ export const FOLD_DETAIL_LIMIT = 4;
  * time and photo, so "open" lands on the latest change and the card sits where that change belongs.
  * Rows need not be adjacent: one person's edits to one plan, interleaved with other people's work,
  * are still one thing that person did.
+ *
+ * A group that holds more than edits - the plan's report, the next plan and task its follow-up made,
+ * the task it closed (ActivityPart) - is one activity, and becomes that activity's card instead
+ * (activityCard): the report's, at the newest piece's place.
  */
 export function foldFeed<T extends Foldable>(rows: T[], subject: (row: T, n: number) => string): T[] {
   const out: T[] = [];
-  const groups = new Map<string, { head: T; seen: Set<string>; lines: string[] }>();
+  const groups = new Map<string, { at: number; rows: T[]; head: T; seen: Set<string>; lines: string[] }>();
   for (const row of rows) {
     if (!row.foldKey) { out.push(row); continue; }
     const g = groups.get(row.foldKey);
     if (!g) {
       const head = { ...row, count: 1 };
-      groups.set(row.foldKey, { head, seen: new Set([row.changeKey ?? row.line ?? row.title]), lines: [row.line ?? row.title] });
+      groups.set(row.foldKey, { at: out.length, rows: [row], head, seen: new Set([row.changeKey ?? row.line ?? row.title]), lines: [row.line ?? row.title] });
       out.push(head);
       continue;
     }
+    g.rows.push(row);
     g.head.count = (g.head.count ?? 1) + 1;
     const key = row.changeKey ?? row.line ?? row.title;
     if (!g.seen.has(key)) { g.seen.add(key); g.lines.push(row.line ?? row.title); }
   }
   for (const g of groups.values()) {
-    if ((g.head.count ?? 1) < 2) continue;
+    if ((g.head.count ?? 1) < 2) {
+      // a report or a task alone is left exactly as it came
+      if ((g.rows[0].part ?? 'edit') !== 'edit') out[g.at] = g.rows[0];
+      continue;
+    }
+    // the pieces of one activity - a report, its next plan, its tasks - are the activity's one card
+    if (g.rows.some((r) => (r.part ?? 'edit') !== 'edit')) { out[g.at] = activityCard(g.rows, subject); continue; }
     // Three checklist ticks are one fact — the checklist as it now stands — so the card says that
     // fact as its headline (with the "3 updates" count beside it), not "3 updates" over one bullet.
     if (g.lines.length === 1) continue;
