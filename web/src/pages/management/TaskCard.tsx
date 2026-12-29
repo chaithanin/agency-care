@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
-import { Avatar, Box, Button, Grid, Link, Paper, Stack, Typography } from '@mui/material';
+import { Avatar, Box, Button, Link, Paper, Stack, Typography } from '@mui/material';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { initialsOf } from '../../components/PersonChip';
 import { PrivateTaskChip } from '../../components/task/TaskVisibility';
@@ -7,7 +8,8 @@ import { ChannelChip } from '../../components/ActivityChannel';
 import WrittenReport from '../../components/WrittenReport';
 import { formatDate, formatDateTime } from '../../utils/format';
 import { personColor } from './personColor';
-import { LATE, LATE_TEXT, PRIORITY, delayText, dueLine, isLate, statusOf, type TaskRow, type Written } from './mgmt';
+import { QuickRow, ROW_BUTTON } from './quickRow';
+import { LATE, LATE_TEXT, PRIORITY, dayText, delayText, dueText, isLate, statusOf, type TaskRow, type Written } from './mgmt';
 
 /**
  * A task, wherever Management lists one (owner, 2026-12-08: "must show seller photo profile picture,
@@ -82,6 +84,76 @@ function Words({ w, title, by = true, query, lines, fontSize }: { w: Written; ti
   );
 }
 
+/**
+ * Who, when, by whom: one tidy block of label and value rows (owner, 2026-12-29, a phone screenshot of a
+ * card: "make the visual of this place more smart design arrangement of space and information"). On a
+ * phone it sits under the words, on a wide screen beside them.
+ */
+/** The due date under the label "Due": the day it was first due once late, else today / tomorrow / in N days / the day. */
+function dueValue(t: TaskRow): string {
+  if (!t.dueDate) return 'No due date';
+  if (isLate(t) || t.status === 'cancelled') return dayText(t.firstDue ?? t.dueDate);
+  const s = dueText(t.dueDate).replace(/^Due /, '');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function TaskFacts({ t, people, focus, late, showAssigner }: {
+  t: TaskRow; people: ReturnType<typeof peopleOf>; focus: string[]; late: boolean; showAssigner: boolean;
+}) {
+  const label = (text: string) => <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600, whiteSpace: 'nowrap', pt: 0.25 }}>{text}</Typography>;
+  const finished = t.status === 'done' && t.doneAt;
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', columnGap: 1.5, rowGap: 1, alignItems: 'start',
+      p: 1.25, borderRadius: 1.5, bgcolor: 'action.hover', width: { md: 320 }, flexShrink: 0, alignSelf: { md: 'flex-start' } }}>
+      {label('Responsible')}
+      <Stack spacing={0.75} sx={{ minWidth: 0 }}>
+        {people.length === 0 && <Typography sx={{ fontSize: 16 }}>—</Typography>}
+        {people.slice(0, 4).map((p, i) => {
+          const picked = focus.includes(p.id);
+          return (
+            <Stack key={p.id || p.name} direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+              <Face name={p.name} photoUrl={p.photoUrl} size={i === 0 ? 36 : 28} ring={picked ? personColor(p.id) : undefined} />
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: 16, fontWeight: 700, lineHeight: 1.25, overflowWrap: 'anywhere' }}>{p.name}</Typography>
+                {/* the position the server sends is the lead's; with somebody else first it would be theirs */}
+                {i === 0 && p.id === t.people?.[0]?.id && t.assigneePosition && <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.25 }}>{t.assigneePosition}</Typography>}
+                {picked && focus.length < (t.people?.length ?? 0) && <Typography variant="body2" sx={{ fontWeight: 700, color: 'primary.main' }}>The person you looked for</Typography>}
+              </Box>
+            </Stack>
+          );
+        })}
+        {people.length > 4 && <Typography variant="body2" color="text.secondary">and {people.length - 4} more</Typography>}
+      </Stack>
+
+      {label(finished ? 'Finished' : 'Due')}
+      <Typography sx={{ fontSize: 16, fontWeight: 700, color: late ? LATE_TEXT : 'text.primary', pt: 0.1 }}>
+        {finished ? formatDate(t.doneAt) : dueValue(t)}
+      </Typography>
+
+      {t.createdAt && <>{label('Created')}<Typography sx={{ fontSize: 15, pt: 0.1 }}>{formatDate(t.createdAt)}</Typography></>}
+
+      {showAssigner && t.assignedBy && (
+        <>
+          {label('Assigned by')}
+          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+            <Face name={t.assignedBy} photoUrl={t.assignedByPhoto} size={24} />
+            <Typography sx={{ fontSize: 15, minWidth: 0, overflowWrap: 'anywhere' }}>
+              {t.assignedBy}{t.assignedByPosition && <Box component="span" sx={{ color: 'text.secondary' }}>, {t.assignedByPosition}</Box>}
+            </Typography>
+          </Stack>
+        </>
+      )}
+    </Box>
+  );
+}
+
+/**
+ * A task's card: what it is (title, what it is about, its marks, its words) on top; who and when in
+ * one block of rows; and the buttons together in one row along the bottom (TaskQuick's, laid out as a
+ * row through QuickRow, then the card's own Open). Before (owner's phone screenshot, 2026-12-29) every
+ * part was its own full-width line: a big face, the due date, Start, Done, Comment, Attach and Open one
+ * under the other.
+ */
 export default function TaskCard({ t, query = '', action = 'Open', showAssigner = true, extra, focus = [] }: {
   t: TaskRow;
   /** The people picked or searched for: shown first among the people responsible, and marked. */
@@ -99,66 +171,35 @@ export default function TaskCard({ t, query = '', action = 'Open', showAssigner 
   const about = aboutTask(t);
   return (
     <Paper onClick={() => nav(to)}
-      sx={{ p: { xs: 2, sm: 2.5 }, borderLeft: `8px solid ${late ? LATE : statusOf(t.status).bg}`, borderRadius: 2, cursor: 'pointer', '&:hover': { boxShadow: 5 } }}>
-      <Grid container spacing={2}>
-        <Grid item xs={12} md={7}>
+      sx={{ p: { xs: 1.75, sm: 2.25 }, borderLeft: `6px solid ${late ? LATE : statusOf(t.status).bg}`, borderRadius: 2, cursor: 'pointer', '&:hover': { boxShadow: 5 } }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} gap={{ xs: 1.5, md: 2.5 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
           <Link component={RouterLink} to={to} underline="hover" color="text.primary" onClick={(e) => e.stopPropagation()}
-            sx={{ fontSize: 20, fontWeight: 800, lineHeight: 1.3, overflowWrap: 'anywhere' }}>{t.title}</Link>
-          {about && <Typography sx={{ fontSize: 16 }} color="text.secondary">{about}</Typography>}
-          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
-            <DelayMark task={t} />
-            <ProgressMark status={t.status} />
-            {(t.priority === 'high' || t.priority === 'urgent') && <Typography component="span" sx={{ fontSize: 15, fontWeight: 800, color: t.priority === 'urgent' ? LATE_TEXT : (th) => (th.palette.mode === 'dark' ? '#FDBA74' : '#9A3412') }}>{PRIORITY[t.priority].label}</Typography>}
+            sx={{ fontSize: { xs: 18, sm: 20 }, fontWeight: 800, lineHeight: 1.3, overflowWrap: 'anywhere' }}>{t.title}</Link>
+          {about && <Typography sx={{ fontSize: 15, mt: 0.25 }} color="text.secondary">{about}</Typography>}
+          <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
+            <DelayMark task={t} size={14} />
+            <ProgressMark status={t.status} size={14} />
+            {(t.priority === 'high' || t.priority === 'urgent') && <Typography component="span" sx={{ fontSize: 14, fontWeight: 800, color: t.priority === 'urgent' ? LATE_TEXT : (th) => (th.palette.mode === 'dark' ? '#FDBA74' : '#9A3412') }}>{PRIORITY[t.priority].label}</Typography>}
             <PrivateTaskChip visibility={t.visibility} />
             <ChannelChip channel={t.channel} />
           </Stack>
           {t.description
-            ? <Box sx={{ mt: 1 }}><WrittenReport text={t.description} query={query} fontSize={17} /></Box>
-            : !t.lastWritten && <Typography sx={{ mt: 1, fontSize: 16 }} color="text.secondary">Nothing written on it yet.</Typography>}
+            ? <Box sx={{ mt: 1 }}><WrittenReport text={t.description} query={query} fontSize={16} /></Box>
+            : !t.lastWritten && <Typography variant="body2" sx={{ mt: 1 }} color="text.secondary">Nothing written on it yet.</Typography>}
           <LastWords t={t} query={query} />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>Responsible</Typography>
-          <Stack spacing={0.75}>
-            {people.length === 0 && <Typography sx={{ fontSize: 17 }}>—</Typography>}
-            {people.slice(0, 4).map((p, i) => {
-              const picked = focus.includes(p.id);
-              return (
-                <Stack key={p.id || p.name} direction="row" spacing={1} alignItems="center">
-                  <Face name={p.name} photoUrl={p.photoUrl} size={i === 0 ? 48 : 32} ring={picked ? personColor(p.id) : undefined} />
-                  <Box sx={{ minWidth: 0 }}>
-                    <Typography sx={{ fontSize: i === 0 ? 17 : 16, fontWeight: 700, overflowWrap: 'anywhere' }}>{p.name}</Typography>
-                    {/* the position the server sends is the lead's; with somebody else first it would be theirs */}
-                    {i === 0 && p.id === t.people?.[0]?.id && t.assigneePosition && <Typography variant="body2" color="text.secondary">{t.assigneePosition}</Typography>}
-                    {picked && focus.length < (t.people?.length ?? 0) && <Typography variant="body2" sx={{ fontWeight: 700, color: 'primary.main' }}>The person you looked for</Typography>}
-                  </Box>
-                </Stack>
-              );
-            })}
-            {people.length > 4 && <Typography variant="body2" color="text.secondary">and {people.length - 4} more</Typography>}
-          </Stack>
-          {showAssigner && t.assignedBy && (
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1.25 }}>
-              <Face name={t.assignedBy} photoUrl={t.assignedByPhoto} size={32} />
-              <Typography variant="body2" sx={{ minWidth: 0 }}>
-                <Box component="span" sx={{ color: 'text.secondary' }}>Assigned by </Box>{t.assignedBy}
-                {t.assignedByPosition && <Box component="span" sx={{ color: 'text.secondary' }}>, {t.assignedByPosition}</Box>}
-              </Typography>
-            </Stack>
-          )}
-        </Grid>
-        <Grid item xs={12} sm={6} md={2}>
-          <Typography sx={{ fontSize: 17, fontWeight: 700, color: late ? LATE_TEXT : 'text.primary' }}>
-            {t.status === 'done' && t.doneAt ? `Finished ${formatDate(t.doneAt)}` : dueLine(t)}
-          </Typography>
-          {t.createdAt && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Created {formatDate(t.createdAt)}</Typography>}
-          {extra}
-          <Button fullWidth variant="outlined" onClick={(e) => { e.stopPropagation(); nav(to); }} aria-label={`${action}: ${t.title}`}
-            sx={{ mt: 1.5, minHeight: 48, fontSize: 17, fontWeight: 700, textTransform: 'none', borderRadius: 2, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>
-            {action}
-          </Button>
-        </Grid>
-      </Grid>
+        </Box>
+        <TaskFacts t={t} people={people} focus={focus} late={late} showAssigner={showAssigner} />
+      </Stack>
+      {/* the buttons: two big ones (Start, Done) side by side on a phone, the rest in a row under them */}
+      <Box onClick={(e) => e.stopPropagation()}
+        sx={{ mt: 1.5, pt: 1.5, borderTop: 1, borderColor: 'divider', display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: { md: 'flex-end' } }}>
+        <QuickRow.Provider value>{extra}</QuickRow.Provider>
+        <Button variant="outlined" endIcon={<ChevronRightRoundedIcon />} onClick={() => nav(to)} aria-label={`${action}: ${t.title}`}
+          sx={{ ...ROW_BUTTON, flex: { xs: '1 1 0', md: '0 0 auto' }, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>
+          {action}
+        </Button>
+      </Box>
     </Paper>
   );
 }

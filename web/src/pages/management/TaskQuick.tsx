@@ -1,5 +1,5 @@
-import { useState, type MouseEvent } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
+import { useContext, useState, type MouseEvent } from 'react';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
 import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
 import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
 import { useNavigate } from 'react-router-dom';
@@ -9,6 +9,7 @@ import RecordChat from '../../components/RecordChat';
 import CompleteTaskDialog, { completeTask } from '../../components/task/CompleteTaskDialog';
 import { toast } from '../../components/toast';
 import type { QuickMove, TaskRow } from './mgmt';
+import { QuickRow, ROW_BUTTON } from './quickRow';
 
 /**
  * The quick buttons on a task's card (owner, 2026-12-10, 49.jpg: "quick status change, started or done,
@@ -29,6 +30,8 @@ const btn = { minHeight: 44, fontSize: 16, fontWeight: 700, textTransform: 'none
 
 export default function TaskQuick({ t, onChanged }: { t: TaskRow; onChanged: () => void }) {
   const nav = useNavigate();
+  // in a task card's bottom row (QuickRow): side by side there; stacked on the board's small cards
+  const inRow = useContext(QuickRow);
   const [busy, setBusy] = useState(false);
   const [talking, setTalking] = useState(false);
   const [said, setSaid] = useState(false);
@@ -63,19 +66,24 @@ export default function TaskQuick({ t, onChanged }: { t: TaskRow; onChanged: () 
   const closeChat = () => { setTalking(false); if (said) { setSaid(false); onChanged(); } };
   const closeFiles = () => { setFiling(false); if (filed) { setFiled(false); onChanged(); } };
 
+  // In the row: Start and Done half the width each on a phone (a pair on their own line), Comment and
+  // Attach sharing the next line with the card's Open; all at their own width on a wide screen.
+  const big = inRow ? { ...ROW_BUTTON, flex: { xs: '1 1 calc(50% - 8px)', md: '0 0 auto' }, px: 2.5 } : btn;
+  const small = inRow ? { ...ROW_BUTTON, flex: { xs: '1 1 0', md: '0 0 auto' }, bgcolor: 'action.hover', color: 'text.primary' } : btn;
+  const Wrap = inRow ? Box : Stack;
   return (
-    <Stack spacing={1} sx={{ mt: 1.5 }} onClick={stop}>
+    <Wrap {...(inRow ? { sx: { display: 'contents' } } : { spacing: 1, sx: { mt: 1.5 } })} onClick={stop}>
       {moves.map((m) => (
-        <Button key={m} fullWidth disabled={busy} variant={m === 'start' ? 'outlined' : 'contained'} color={m === 'start' ? 'primary' : 'success'}
-          aria-label={`${LABEL[m]}: ${t.title}`} onClick={() => void run(m)} sx={btn}>{LABEL[m]}</Button>
+        <Button key={m} fullWidth={!inRow} disabled={busy} variant={m === 'start' ? 'outlined' : 'contained'} color={m === 'start' ? 'primary' : 'success'}
+          aria-label={`${LABEL[m]}: ${t.title}`} onClick={() => void run(m)} sx={big}>{LABEL[m]}</Button>
       ))}
       {canComment && (
-        <Button fullWidth variant="text" startIcon={<ChatBubbleOutlineRoundedIcon />} aria-label={`Comment on ${t.title}`} onClick={() => setTalking(true)} sx={btn}>
+        <Button fullWidth={!inRow} variant="text" startIcon={<ChatBubbleOutlineRoundedIcon />} aria-label={`Comment on ${t.title}`} onClick={() => setTalking(true)} sx={small}>
           Comment
         </Button>
       )}
       {canAttach && (
-        <Button fullWidth variant="text" startIcon={<AttachFileRoundedIcon />} aria-label={`Attach a file to ${t.title}`} onClick={() => setFiling(true)} sx={btn}>
+        <Button fullWidth={!inRow} variant="text" startIcon={<AttachFileRoundedIcon />} aria-label={`Attach a file to ${t.title}`} onClick={() => setFiling(true)} sx={small}>
           Attach
         </Button>
       )}
@@ -110,6 +118,6 @@ export default function TaskQuick({ t, onChanged }: { t: TaskRow; onChanged: () 
           <Button variant="contained" color="success" disabled={busy} onClick={() => void approve()} sx={btn}>Approve</Button>
         </DialogActions>
       </Dialog>
-    </Stack>
+    </Wrap>
   );
 }
