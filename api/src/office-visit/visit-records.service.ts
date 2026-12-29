@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { OFFICE_VISIT_ADMINS, mayOpenOfficeVisit } from './office-visit-access';
-import { PlanForPhotos, PlanPhotoRows, dayText, markLettersOfPlan, photosOfPlans, plannedByOf } from './visit-photos.rules';
+import { PlanForPhotos, PlanPhotoRows, photosOfPlans, plannedByOf } from './visit-photos.rules';
+import { readPlanPhotoRows } from './visit-photos.read';
 import { isVisitManager, planAccess } from '../visit/visit-access';
 import {
   LastVisitCandidate, VISIT_TYPE_LABEL, VisitType, isVisitType, pickLastVisit, visitTypeOf, visitTypeWhere,
@@ -237,50 +238,11 @@ export class VisitRecordsService {
   /**
    * Every photo of these plans, from the five places a plan keeps them (visit-photos.rules.ts): one
    * read per place for the whole page. A place that cannot be read is left out with a warning - a
-   * photo is never a reason for the list itself to fail.
+   * photo is never a reason for the list itself to fail. The reads are shared with the Home feed
+   * (visit-photos.read.ts).
    */
-  private async planPhotoRows(plans: PlanForPhotos[]): Promise<PlanPhotoRows> {
-    const empty: PlanPhotoRows = { checkins: [], work: [], attachments: [], marks: [], conversations: [] };
-    if (!plans.length) return empty;
-    const ids = plans.map((p) => p.id);
-    const letters = [...new Set(plans.flatMap((p) => markLettersOfPlan(p)))];
-    const days = [...new Set(plans.map((p) => dayText(p.planDate)))].map((d) => new Date(`${d}T00:00:00.000Z`));
-    const read = async <T>(what: string, q: () => Promise<T[]>): Promise<T[]> => {
-      try { return await q(); } catch (e) { this.logger.warn(`Visit photos: ${what} not read: ${(e as Error).message}`); return []; }
-    };
-    const [checkins, work, attachments, marks, conversations] = await Promise.all([
-      read('check-in photos', () => this.db.visitCheckin.findMany({
-        where: { visitPlanId: { in: ids } },
-        select: { visitPlanId: true, photos: { select: { url: true, phase: true, takenAt: true }, orderBy: { takenAt: 'asc' } } },
-      })),
-      read('work photos', () => this.db.visitWorkPhoto.findMany({
-        where: { visitPlanId: { in: ids } },
-        select: { visitPlanId: true, url: true, caption: true, takenAt: true },
-        orderBy: { takenAt: 'asc' },
-      })),
-      read('plan files', () => this.db.attachment.findMany({
-        where: { entity: 'visit_plan', entityId: { in: ids } },
-        select: { id: true, entityId: true, name: true, contentType: true, size: true, createdAt: true },
-        orderBy: { createdAt: 'asc' },
-      })),
-      // no key to the plan: the cells of these agencies, sellers and days; photosOfPlans pairs them
-      read('Agency Matrix photos', () => this.db.agencyActivityMark.findMany({
-        where: {
-          agencyId: { in: [...new Set(plans.map((p) => p.agencyId))] },
-          employeeId: { in: [...new Set(plans.map((p) => p.employeeId))] },
-          date: { in: days },
-          activityType: { in: letters },
-        },
-        select: { agencyId: true, employeeId: true, date: true, activityType: true, photoUrl: true, preCheck: true, updatedAt: true },
-        take: 5000,
-      })),
-      read('conversation log files', () => this.db.conversationLog.findMany({
-        where: { visitPlanId: { in: ids } },
-        select: { visitPlanId: true, attachments: true, createdAt: true },
-        orderBy: { createdAt: 'asc' },
-      })),
-    ]);
-    return { checkins, work, attachments, marks, conversations };
+  private planPhotoRows(plans: PlanForPhotos[]): Promise<PlanPhotoRows> {
+    return readPlanPhotoRows(this.db, plans, (what, e) => this.logger.warn(`Visit photos: ${what} not read: ${(e as Error).message}`));
   }
 
   /**
