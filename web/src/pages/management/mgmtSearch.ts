@@ -7,21 +7,54 @@
  *
  * Which day each kind goes by is the server's rule, repeated here only in the words people read:
  * a task by the day it was first due, a meeting by its own date, a document by the day it was uploaded.
+ *
+ * Under them, on the pages that list tasks, two rows of chips (owner, 2026-12-29: "we need to have
+ * option to search by agency related things or for customer follow up or sales follow up with
+ * customer. So we can view it by category filter also"; asked which, "Both"): what a task is about,
+ * and the calendar's kinds. Kept in the address too (`topic`, `kind`), beside the words and the dates.
  */
 import { presetRange, type DateRange } from '../../components/dateRangePresets';
+import { TASK_CATEGORIES } from '../../utils/myDayWork';
 import { queryWords, textMatches } from '../../utils/textMatch';
 import { monthRange, shiftYmd } from '../../utils/today';
 import { MENU } from './mgmt';
 
-export interface MgmtSearch { q: string; from: string; to: string }
+/** `topic` and `kind` are there only when one is picked: none is All. */
+export interface MgmtSearch { q: string; from: string; to: string; topic?: string; kind?: string }
+
+/**
+ * What a task is about. The server decides it from what the task records, never from its title
+ * (api/src/management/task-topic.rules.ts); a test keeps these words the same as its.
+ */
+export const TASK_TOPICS = [
+  { key: 'agency', label: 'Agency' },
+  { key: 'customer', label: 'Customer follow-up' },
+  { key: 'sales', label: 'Sales follow-up' },
+  { key: 'internal', label: 'Internal' },
+  { key: 'others', label: 'Others' },
+] as const;
+/** The calendar's kinds: Customer, Task, Call, Visit, Old customer, Sold, Others (task-category.rules.ts). */
+export const TASK_KINDS = TASK_CATEGORIES;
+/** The two rows, in the order they are shown. `param` is the name in the address and to the server. */
+export const PICK_ROWS = [
+  { param: 'topic', label: 'Topic', options: TASK_TOPICS },
+  { param: 'kind', label: 'Kind', options: TASK_KINDS },
+] as const;
+export type PickParam = (typeof PICK_ROWS)[number]['param'];
 
 const isDay = (v: string | null): v is string => /^\d{4}-\d{2}-\d{2}$/.test(v ?? '');
+/** A pick that is not one of the chips is no pick: an old link, a typo. */
+const pickIn = (options: readonly { key: string }[], v: string | null) => (options.some((o) => o.key === v) ? v! : '');
 
 export function readSearch(sp: URLSearchParams): MgmtSearch {
   const day = (k: string) => { const v = sp.get(k); return isDay(v) ? v : ''; };
-  return { q: (sp.get('q') ?? '').trim(), from: day('from'), to: day('to') };
+  const topic = pickIn(TASK_TOPICS, sp.get('topic'));
+  const kind = pickIn(TASK_KINDS, sp.get('kind'));
+  return { q: (sp.get('q') ?? '').trim(), from: day('from'), to: day('to'), ...(topic ? { topic } : {}), ...(kind ? { kind } : {}) };
 }
+/** Words or dates: what the whole of Management is searched by. The chips are `picksOn`. */
 export const searchOn = (s: MgmtSearch) => !!(queryWords(s.q).length || s.from || s.to);
+export const picksOn = (s: Pick<MgmtSearch, 'topic' | 'kind'>) => !!(s.topic || s.kind);
 
 /** The address with some of it changed. The page number belongs to the list that was there before. */
 export function withParams(sp: URLSearchParams, change: Record<string, string | null | undefined>): URLSearchParams {
@@ -35,13 +68,52 @@ export function withParams(sp: URLSearchParams, change: Record<string, string | 
 const SEARCHED = ['/management/my-tasks', '/management', '/management/tasks', '/management/team', '/management/documents', '/management/meetings', '/management/sales-tasks'];
 export const answersSearch = (path: string) => SEARCHED.includes(path.replace(/\/+$/, ''));
 
-/** A link to another page of Management, with the search that is on. Reports and Settings have their own. */
+/** The pages that list tasks, where the chips are offered. Sellers' tasks is a view of All tasks. */
+const TASK_LISTS = ['/management/my-tasks', '/management', '/management/tasks', '/management/sales-tasks'];
+export const answersPicks = (path: string) => TASK_LISTS.includes(path.replace(/\/+$/, ''));
+
+/**
+ * A link to another page of Management, with the search that is on. Reports and Settings have their
+ * own. The chips go along to the other pages that list tasks; Team, Documents and Meetings have none.
+ */
 export function carrySearch(to: string, s: MgmtSearch): string {
   const [path, query = ''] = to.split('?');
-  if (!searchOn(s) || !answersSearch(path)) return to;
+  const words = searchOn(s) && answersSearch(path);
+  const picks = picksOn(s) && answersPicks(path);
+  if (!words && !picks) return to;
   const n = new URLSearchParams(query);
-  for (const k of ['q', 'from', 'to'] as const) if (s[k]) n.set(k, s[k]);
+  if (words) for (const k of ['q', 'from', 'to'] as const) if (s[k]) n.set(k, s[k]);
+  if (picks) for (const k of ['topic', 'kind'] as const) { const v = s[k]; if (v) n.set(k, v); }
   return `${path}?${n}`;
+}
+
+/** The chips as the server is asked for them: only those picked. */
+export const picksParams = (s: Pick<MgmtSearch, 'topic' | 'kind'>): Record<string, string> =>
+  ({ ...(s.topic ? { topic: s.topic } : {}), ...(s.kind ? { kind: s.kind } : {}) });
+
+/** How many tasks each chip would show; `all` is the row's own total. Sent by the server or counted here. */
+export interface PickCounts { topic: Record<string, number>; kind: Record<string, number> }
+
+interface Sorted { topic?: { key: string } | null; category?: { key: string } | null }
+const fits = (t: Sorted, s: Pick<MgmtSearch, 'topic' | 'kind'>) =>
+  (!s.topic || t.topic?.key === s.topic) && (!s.kind || t.category?.key === s.kind);
+
+/** The tasks of a list that is all here already that the chips keep. */
+export const picked = <T extends Sorted>(rows: T[], s: Pick<MgmtSearch, 'topic' | 'kind'>): T[] =>
+  (picksOn(s) ? rows.filter((t) => fits(t, s)) : rows);
+
+/**
+ * The counts beside the chips, for a list that is all here: each row counted with the other row's
+ * pick on and not its own, as the server counts them (api task-topic.rules.ts `chipCounts`).
+ */
+export function pickCounts(rows: Sorted[], s: Pick<MgmtSearch, 'topic' | 'kind'>): PickCounts {
+  const topic: Record<string, number> = Object.fromEntries(['all', ...TASK_TOPICS.map((o) => o.key)].map((k) => [k, 0]));
+  const kind: Record<string, number> = Object.fromEntries(['all', ...TASK_KINDS.map((o) => o.key)].map((k) => [k, 0]));
+  for (const t of rows) {
+    if (fits(t, { kind: s.kind })) { topic.all += 1; if (t.topic && t.topic.key in topic) topic[t.topic.key] += 1; }
+    if (fits(t, { topic: s.topic })) { kind.all += 1; if (t.category && t.category.key in kind) kind[t.category.key] += 1; }
+  }
+  return { topic, kind };
 }
 
 /** Where a search typed on the page of one task or one meeting goes: that page is not a list. */

@@ -5,7 +5,8 @@ import { conversationsOfTasks } from '../record-chat/conversation';
 import { inConversation } from '../record-chat/record-chat.rules';
 import { peopleOnTask } from '../task/task-people.rules';
 import { LastWritten, firstDueDay, lastWritten, taskReportText } from './task-board.rules';
-import { TASK_KINDS, TaskKind, taskKind } from './task-category.rules';
+import { TASK_KINDS, TaskKind } from './task-category.rules';
+import { TASK_TOPICS, TaskSort, TaskTopic, TaskTopicFacts, sortOf } from './task-topic.rules';
 
 export interface TaskPerson { id: string; name: string; photoUrl: string | null }
 export interface TaskExtras {
@@ -28,6 +29,50 @@ export interface TaskExtras {
   theirLast: LastWritten | null;
   /** What kind of work it is, for the calendar (task-category.rules.ts). */
   category: { key: TaskKind; label: string };
+  /** What it is about: an agency, a customer, a sale, inside the company (task-topic.rules.ts). */
+  topic: { key: TaskTopic; label: string };
+}
+
+/**
+ * The columns a task's kind and topic are read from (task-category.rules.ts, task-topic.rules.ts).
+ * A list that is cut on the server reads them for every task it found, so the chips above it filter
+ * and count the whole search, not the page shown.
+ */
+export const SORT_COLUMNS = {
+  id: true, tag: true, dealId: true, customerLeadId: true, visitPlanId: true, agencyId: true, onboardingId: true, depositId: true,
+  unitNo: true, customerName: true, sourceType: true, helpRequestId: true,
+} as const;
+export type SortRow = { id: string; visitPlanId?: string | null } & Omit<TaskTopicFacts, 'plan' | 'dealWon'>;
+
+/** Ids asked for at once: a search of the whole sales team can find thousands of tasks. */
+const IDS_AT_ONCE = 5000;
+async function byIds<R>(ids: string[], read: (part: string[]) => Promise<R[]>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < ids.length; i += IDS_AT_ONCE) out.push(...await read(ids.slice(i, i + IDS_AT_ONCE)));
+  return out;
+}
+
+/**
+ * The kind and the topic of each task, by id. What the activity behind a task was, and whether its
+ * deal is sold, are read here, once for all of them; a task with neither asks for nothing more.
+ */
+export async function taskSorts(prisma: PrismaService, tasks: SortRow[]): Promise<Map<string, TaskSort>> {
+  if (!tasks.length) return new Map();
+  const planIds = [...new Set(tasks.map((t) => t.visitPlanId).filter((v): v is string => !!v))];
+  const dealIds = [...new Set(tasks.map((t) => t.dealId).filter((v): v is string => !!v))];
+  const [plans, deals, won] = await Promise.all([
+    planIds.length
+      ? byIds(planIds, (ids) => prisma.visitPlan.findMany({ where: { id: { in: ids } }, select: { id: true, workflowTemplate: true, actionType: true, customerType: true } }))
+      : [],
+    dealIds.length ? byIds(dealIds, (ids) => prisma.booking.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } })) : [],
+    dealIds.length ? prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }) : [],
+  ]);
+  const plan = new Map(plans.map((p) => [p.id, p]));
+  const wonKeys = new Set(won.map((s) => s.key));
+  const sold = new Set(deals.filter((d) => wonKeys.has(d.status)).map((d) => d.id));
+  return new Map(tasks.map((t) => [t.id, sortOf({
+    ...t, dealWon: !!t.dealId && sold.has(t.dealId), plan: t.visitPlanId ? plan.get(t.visitPlanId) ?? null : null,
+  })]));
 }
 
 /** A list shows the start of a long text; the task page holds all of it. */
@@ -54,18 +99,15 @@ export class TaskExtrasService {
     const tasks = await this.prisma.task.findMany({
       where: { id: { in: ids } },
       select: {
-        id: true, description: true, createdAt: true, createdById: true, assignedToId: true, assigneeIds: true,
-        dueDate: true, carryCount: true, report: true, submittedAt: true,
-        privateOwnerId: true, visitPlanId: true, sourceType: true, sourceId: true, tag: true, dealId: true, customerLeadId: true,
+        ...SORT_COLUMNS, description: true, createdAt: true, createdById: true, assignedToId: true, assigneeIds: true,
+        dueDate: true, carryCount: true, report: true, submittedAt: true, privateOwnerId: true, sourceId: true,
       },
     });
     // The chat of a task made from an activity is the activity's (record-chat/): a line written on the
     // activity is on the task's page too, so it is the task's last word as well.
     const roots = await conversationsOfTasks(this.prisma, tasks);
     const shared = [...new Map([...roots.values()].filter((r) => r.type !== 'task').map((r) => [`${r.type}:${r.id}`, r])).values()];
-    const planIds = [...new Set(tasks.map((t) => t.visitPlanId).filter((v): v is string => !!v))];
-    const dealIds = [...new Set(tasks.map((t) => t.dealId).filter((v): v is string => !!v))];
-    const [lines, plans, deals, won] = await Promise.all([
+    const [lines, sorts] = await Promise.all([
       // the newest line of each writer in each place it is kept: the newest of a task, and the newest of
       // the people on it, are among them. The Remind button writes a line too; it says nothing about the work.
       this.prisma.taskComment.findMany({
@@ -73,11 +115,7 @@ export class TaskExtrasService {
         orderBy: { createdAt: 'desc' }, distinct: ['taskId', 'recordType', 'recordId', 'authorId'],
         select: { taskId: true, recordType: true, recordId: true, authorId: true, body: true, createdAt: true },
       }),
-      planIds.length
-        ? this.prisma.visitPlan.findMany({ where: { id: { in: planIds } }, select: { id: true, workflowTemplate: true, actionType: true, customerType: true } })
-        : [],
-      dealIds.length ? this.prisma.booking.findMany({ where: { id: { in: dealIds } }, select: { id: true, status: true } }) : [],
-      dealIds.length ? this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }) : [],
+      taskSorts(this.prisma, tasks),
     ]);
     const people = [...new Set(tasks.flatMap((t) => peopleOnTask(t)))];
     const others = [...new Set([...tasks.map((t) => t.createdById), ...lines.map((c) => c.authorId)].filter(Boolean) as string[])];
@@ -98,9 +136,6 @@ export class TaskExtrasService {
     }
     const loginOf = new Map(employees.filter((e) => e.userId).map((e) => [e.id, e.userId as string]));
     const task = new Map(tasks.map((t) => [t.id, t]));
-    const plan = new Map(plans.map((p) => [p.id, p]));
-    const wonKeys = new Set(won.map((s) => s.key));
-    const sold = new Set(deals.filter((d) => wonKeys.has(d.status)).map((d) => d.id));
     const said = (c: (typeof lines)[number] | undefined): LastWritten | null => (c
       ? { kind: 'comment', text: shortWritten(c.body.trim(), ROW_TEXT) ?? '', at: c.createdAt, byId: c.authorId, byName: who.get(c.authorId)?.name ?? null, byPhoto: who.get(c.authorId)?.photoUrl ?? null }
       : null);
@@ -122,7 +157,8 @@ export class TaskExtrasService {
       const last = lastWritten(said(mine[0]), report);
       // the report is written by the people on the task, so it is theirs too
       const theirs = lastWritten(said(mine.find((l) => logins.has(l.authorId))), report);
-      const kind = taskKind({ ...t, dealWon: !!t?.dealId && sold.has(t.dealId), plan: t?.visitPlanId ? plan.get(t.visitPlanId) ?? null : null });
+      // a row whose task is gone is sorted by nothing it records: Others, as the kind always said
+      const { kind, topic } = sorts.get(r.id) ?? sortOf({});
       return {
         ...r,
         createdAt: t?.createdAt ?? null,
@@ -135,6 +171,7 @@ export class TaskExtrasService {
         lastWritten: last,
         theirLast: sameWords(theirs, last) ? null : theirs,
         category: { key: kind, label: TASK_KINDS[kind] },
+        topic: { key: topic, label: TASK_TOPICS[topic] },
       };
     });
   }
