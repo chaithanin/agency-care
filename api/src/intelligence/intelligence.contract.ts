@@ -248,6 +248,32 @@ export interface AgencyScoreRow {
   score: number; rank: number; classes: AgencyClass[];
 }
 
+/**
+ * What each "top" class is picked by. Its list runs from the highest of that down, and an agency's #
+ * there is its place in the list (owner, 2026-12-29, the "Agencies: Bring the most customers" box on a
+ * phone: "you can see from the higher rankings upper order list and running order going down as you
+ * slide down so the higher is showing in the top list"). The other classes keep the scorecard's own
+ * rank order and rank.
+ */
+export const CLASS_MEASURE: Partial<Record<AgencyClass, 'score' | 'customers' | 'salesValue'>> = {
+  top: 'score', most_customers: 'customers', highest_value: 'salesValue',
+};
+
+/** The order of a class's list: the highest of its measure first, then the scorecard's rank. */
+export function classListOrder(cls: string | null | undefined) {
+  const f = cls ? CLASS_MEASURE[cls as AgencyClass] : undefined;
+  return (a: AgencyScoreRow, b: AgencyScoreRow) => (f ? b[f] - a[f] : 0) || a.rank - b.rank;
+}
+
+/**
+ * The agencies of one class, in its order. In a "top" class each carries its place in that list as
+ * its rank (1, 2, 3 going down); in the others, and with no class, the scorecard's rank.
+ */
+export function classList<T extends AgencyScoreRow>(rows: readonly T[], cls: string | null | undefined): T[] {
+  const xs = (cls ? rows.filter((r) => r.classes.includes(cls as AgencyClass)) : [...rows]).sort(classListOrder(cls));
+  return cls && CLASS_MEASURE[cls as AgencyClass] ? xs.map((r, i) => ({ ...r, rank: i + 1 })) : xs;
+}
+
 export interface SellerScoreRow {
   sellerId: string; name: string; team: string | null;
   agenciesAssigned: number; agenciesContacted: number; calls: number; texts: number; visits: number; visitedUs: number;

@@ -24,12 +24,14 @@ export const LABELS = { channel: CHANNEL_LABEL, customerStatus: CUSTOMER_STATUS_
  * over everything. They work together: "1-24 December + Daniel + Love It Wongamat + Agency Visits"
  * shows only what is all four. What is chosen shows as chips, each with its own clear.
  */
-export default function IntelFilterPanel({ filters, set, clear, defaultRange, choices }: {
+export default function IntelFilterPanel({ filters, set, clear, defaultRange, choices, inSheet = false }: {
   filters: IntelFilters;
   set: (part: IntelFilters) => void;
   clear: () => void;
   defaultRange: { from: string; to: string };
   choices: OverviewAnswer['choices'] | null;
+  /** drawn in the tab bar's sheet (FiltersInTabs): every picker in place, no sheet of its own and no frame */
+  inSheet?: boolean;
 }) {
   // the date chips start on the preset the range already is; a range set from outside (Clear all, a
   // chip's clear) draws them afresh
@@ -79,14 +81,15 @@ export default function IntelFilterPanel({ filters, set, clear, defaultRange, ch
   );
 
   return (
-    <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, mb: 2, borderRadius: 2 }} role="search" aria-label="Filters">
+    <Paper variant={inSheet ? 'elevation' : 'outlined'} elevation={0}
+      sx={inSheet ? { p: 0, bgcolor: 'transparent' } : { p: { xs: 1.5, md: 2 }, mb: 2, borderRadius: 2 }} role="search" aria-label="Filters">
       <Stack direction={{ xs: 'column', lg: 'row' }} gap={1.5} alignItems={{ lg: 'center' }} justifyContent="space-between">
         <DateRangeFilter key={rangeKey} value={{ from: filters.from ?? '', to: filters.to ?? '' }} onChange={(r) => set(r)} />
         <SearchField value={filters.q ?? ''} onChange={(q) => set({ q })} placeholder="Search everything: agency, customer, unit, note" width="min(380px, 100%)" />
       </Stack>
       {/* in place on a wide screen; behind a "More filters" button, in a sheet, on a phone */}
       <Box sx={{ mt: { xs: 1.25, md: 0 } }}>
-        <ResponsiveFilters activeCount={count} onClear={() => { clear(); fresh(); }} title="More filters">{pickers}</ResponsiveFilters>
+        {inSheet ? pickers : <ResponsiveFilters activeCount={count} onClear={() => { clear(); fresh(); }} title="More filters">{pickers}</ResponsiveFilters>}
       </Box>
 
       {(active.length > 0 || otherRange) && (

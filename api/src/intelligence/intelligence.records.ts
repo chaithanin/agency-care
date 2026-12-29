@@ -5,7 +5,7 @@
  */
 import { BadRequestException } from '@nestjs/common';
 import {
-  AGENCY_CLASS_LABEL, CHANNEL_LABEL, CUSTOMER_STATUS_LABEL, JOURNEY_LABEL, RESERVATION_STATUS_LABEL, TASK_STATE_LABEL,
+  AGENCY_CLASS_LABEL, CHANNEL_LABEL, CUSTOMER_STATUS_LABEL, JOURNEY_LABEL, RESERVATION_STATUS_LABEL, TASK_STATE_LABEL, classList,
   type Figure, type IntelRow,
 } from './intelligence.contract';
 import {
@@ -277,7 +277,8 @@ export function recordsOf(ds: Dataset, figure: Figure, key: string | null): Reco
     }
     case 'agencies': {
       const all = agencyScorecard(ds);
-      const xs = k === 'no_contact_30' ? quietAgencies(ds, all) : k && isAgencyClass(k) ? all.filter((r) => r.classes.includes(k)) : all;
+      // a class's list in its own order: "Bring the most customers" from the most down, numbered 1, 2, 3 (classList)
+      const xs = k === 'no_contact_30' ? quietAgencies(ds, all) : k && isAgencyClass(k) ? classList(all, k) : all;
       return out(COLUMNS.agency, xs.map(agencyRow));
     }
     case 'sellers':

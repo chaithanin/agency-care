@@ -13,7 +13,7 @@ import { usePageState } from '../../hooks/usePageState';
 import { formatDate } from '../../utils/format';
 import { textMatches } from '../../utils/textMatch';
 import {
-  AGENCY_CLASSES, AGENCY_CLASS_LABEL, type AgencyClass, type AgencyScoreRow, type Bar, type IntelFilters, type IntelRow, type SellerScoreRow,
+  AGENCY_CLASSES, AGENCY_CLASS_LABEL, classList, type AgencyClass, type AgencyScoreRow, type Bar, type IntelFilters, type IntelRow, type SellerScoreRow,
 } from '../../api/intelligence';
 import { DrillCell, HeadRow, HeadTile, Measure, Panel, RankBars, Split, drillOf, money, moneyShort, statDrill, useIntel } from './IntelBlocks';
 import { Columns } from './IntelCharts';
@@ -284,10 +284,10 @@ export function AgenciesSection() {
   const [cls, setCls] = usePageState('mgmt.agencyClass', '');
   const [q, setQ] = usePageState('mgmt.agencyQ', '');
   const counts = useMemo(() => new Map(data.agencies.classes.map((b) => [b.cls, b.value])), [data.agencies.classes]);
-  const list = useMemo(() => [...data.agencies.rows]
-    .filter((r) => !cls || r.classes.includes(cls as AgencyClass))
-    .filter((r) => !q.trim() || textMatches([r.name, r.code, ...r.sellers, ...r.classes.map((c) => AGENCY_CLASS_LABEL[c])], q))
-    .sort((a, b) => a.rank - b.rank), [data.agencies.rows, cls, q]);
+  // A class in its own order, as its records box lists it: "Bring the most customers" from the most down,
+  // each # its place in that class (owner, 2026-12-29). The search narrows it after, so a place stays put.
+  const list = useMemo(() => classList(data.agencies.rows, cls)
+    .filter((r) => !q.trim() || textMatches([r.name, r.code, ...r.sellers, ...r.classes.map((c) => AGENCY_CLASS_LABEL[c])], q)), [data.agencies.rows, cls, q]);
   const pg = usePagination(list, 'mgmt-agencies');
   const a = (r: AgencyScoreRow): IntelFilters => ({ agencyId: r.agencyId });
   const dr = (figure: Parameters<typeof drillOf>[0], what: string, r: AgencyScoreRow, key: string | null = null) => drillOf(figure, `${what} · ${r.name}`, key, a(r));
