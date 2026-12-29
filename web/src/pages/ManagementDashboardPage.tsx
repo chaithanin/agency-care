@@ -13,6 +13,8 @@ import PrintRoundedIcon from '@mui/icons-material/PrintRounded';
 import { errMsg } from '../api/client';
 import { FILTER_KEYS, downloadExport, getOverview, type IntelFilters, type OverviewAnswer } from '../api/intelligence';
 import { countActive } from '../components/ResponsiveFilters';
+import SearchField from '../components/SearchField';
+import { InPageBar, useHasPageBar, useTabInView } from '../components/pageBar/PageBar';
 import { usePageState } from '../hooks/usePageState';
 import { useDebounced } from '../hooks/useDebounced';
 import { useRegisterExport } from '../context/ExportContext';
@@ -24,7 +26,7 @@ import { IntelProvider, NotesBox, SeesChip, type IntelCtx } from '../components/
 import IntelFilterPanel, { LABELS } from '../components/intelligence/IntelFilterPanel';
 import { RecordsDialog } from '../components/intelligence/IntelRecords';
 import { useIntelFilters } from '../components/intelligence/useIntelFilters';
-import { SEES_LABEL, drillFilters, filtersLine, type Drill } from '../components/intelligence/intelModel';
+import { SEES_LABEL, drillFilters, filtersLine, type Drill, shortRange } from '../components/intelligence/intelModel';
 import { THAI_PDF_NOTE, exportOverviewPdf, overviewParts, printOverview } from '../components/intelligence/intelExports';
 import { forgetPeeks } from '../components/intelligence/IntelPeek';
 import {
@@ -71,6 +73,10 @@ const BODY: Record<SectionKey, () => JSX.Element> = {
 export default function ManagementDashboardPage() {
   const { filters, set, clear, defaultRange } = useIntelFilters();
   const [section, setSection] = usePageState<SectionKey>('mgmt.section', 'overview', { url: 'section' });
+  // on a phone the search, the dates and filters and the tabs are in the page bar (owner, 2026-12-29)
+  const hasBar = useHasPageBar();
+  const sectionLabel = SECTIONS.find((s) => s.key === section)?.label ?? '';
+  const barTabs = useTabInView(section);
   const [drill, setDrill] = usePageState<Drill | null>('mgmt.drill', null, { step: true });
   const [drillQ, setDrillQ] = usePageState('mgmt.drillQ', '');
   const [drillPages, setDrillPages] = usePageState('mgmt.drillPages', 1);
@@ -139,19 +145,42 @@ export default function ManagementDashboardPage() {
         </Stack>
       </Stack>
 
-      <IntelFilterPanel filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={data?.choices ?? null} />
+      {!hasBar && <IntelFilterPanel filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={data?.choices ?? null} />}
 
       {data && <NotesBox notes={data.notes} />}
 
-      <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2, position: 'sticky', top: 0, zIndex: 2, bgcolor: 'background.default', display: 'flex', alignItems: 'center' }}>
-        {/* the dates and filters, always at hand while the page scrolls (owner, 2026-12-29) */}
-        <FiltersInTabs filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={data?.choices ?? null} />
-        <Tabs value={section} onChange={(_, v: SectionKey) => setSection(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
-          aria-label="Dashboard sections" sx={{ flex: 1, minWidth: 0, '& .MuiTab-root': { textTransform: 'none', fontWeight: 700, minHeight: 44 } }}>
-          {SECTIONS.map((s) => <Tab key={s.key} value={s.key} label={s.label} id={`mgmt-tab-${s.key}`} aria-controls="mgmt-section" />)}
-        </Tabs>
-        {loading && data && <LinearProgress sx={{ position: 'absolute', left: 0, right: 0, bottom: -1, height: 2 }} aria-label="Reading the figures" />}
-      </Box>
+      {hasBar ? (
+        <>
+          {/* the bar's first row: this tab's search beside the dates and filters; the tabs under it */}
+          <InPageBar search>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <SearchField value={filters.q ?? ''} onChange={(q) => set({ q })} placeholder={`Search ${sectionLabel.toLowerCase()}…`} width="100%" />
+            </Box>
+            <FiltersInTabs filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={data?.choices ?? null}
+              section={section} sectionLabel={sectionLabel} inBar />
+          </InPageBar>
+          <InPageBar below>
+            <Box ref={barTabs} sx={{ position: 'relative' }}>
+          <Tabs value={section} onChange={(_, v: SectionKey) => setSection(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
+            aria-label="Dashboard sections" sx={{ flex: 1, minWidth: 0, '& .MuiTab-root': { textTransform: 'none', fontWeight: 700, minHeight: 44 } }}>
+            {SECTIONS.map((s) => <Tab key={s.key} value={s.key} label={s.label} id={`mgmt-tab-${s.key}`} aria-controls="mgmt-section" />)}
+          </Tabs>
+              {loading && data && <LinearProgress sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2 }} aria-label="Reading the figures" />}
+            </Box>
+          </InPageBar>
+        </>
+      ) : (
+        <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2, position: 'sticky', top: 0, zIndex: 2, bgcolor: 'background.default', display: 'flex', alignItems: 'center' }}>
+          {/* the dates and filters, always at hand while the page scrolls (owner, 2026-12-29) */}
+          <FiltersInTabs filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={data?.choices ?? null}
+            section={section} sectionLabel={sectionLabel} />
+          <Tabs value={section} onChange={(_, v: SectionKey) => setSection(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
+            aria-label="Dashboard sections" sx={{ flex: 1, minWidth: 0, '& .MuiTab-root': { textTransform: 'none', fontWeight: 700, minHeight: 44 } }}>
+            {SECTIONS.map((s) => <Tab key={s.key} value={s.key} label={s.label} id={`mgmt-tab-${s.key}`} aria-controls="mgmt-section" />)}
+          </Tabs>
+          {loading && data && <LinearProgress sx={{ position: 'absolute', left: 0, right: 0, bottom: -1, height: 2 }} aria-label="Reading the figures" />}
+        </Box>
+      )}
 
       <Box id="mgmt-section" role="tabpanel" aria-labelledby={`mgmt-tab-${section}`}>
         {error && <Box sx={{ mb: 2 }}><LoadError what="the dashboard" error={error} onRetry={reload} /></Box>}
@@ -170,6 +199,7 @@ export default function ManagementDashboardPage() {
 
 const shortDay = (d?: string) => (d ? formatDate(`${d}T00:00:00+07:00`, { day: 'numeric', month: 'short', timeZone: 'Asia/Bangkok' }) : '');
 
+
 /**
  * The dates and filters at the start of the tab bar, which stays at the top while the page scrolls
  * (owner, 2026-12-29, a phone screenshot of the Communication tab: "show here in the menu that you
@@ -180,24 +210,32 @@ const shortDay = (d?: string) => (d ? formatDate(`${d}T00:00:00+07:00`, { day: '
  * Plain state, not a step of the history: it holds choices, which are remembered themselves
  * (useIntelFilters), not records to come Back to.
  */
-function FiltersInTabs({ filters, set, clear, defaultRange, choices }: {
+function FiltersInTabs({ filters, set, clear, defaultRange, choices, section, sectionLabel, inBar = false }: {
   filters: IntelFilters;
   set: (part: IntelFilters) => void;
   clear: () => void;
   defaultRange: { from: string; to: string };
   choices: OverviewAnswer['choices'] | null;
+  /** The tab on screen: its own filters come first in the sheet ("Yes, per tab", owner 2026-12-29). */
+  section: string;
+  sectionLabel: string;
+  /** In the page bar, beside the search: the search is not in the sheet a second time. */
+  inBar?: boolean;
 }) {
   const theme = useTheme();
   const phone = useMediaQuery(theme.breakpoints.down('sm'));
   const [open, setOpen] = useState(false);
   const count = countActive(...FILTER_KEYS.filter((k) => k !== 'from' && k !== 'to').map((k) => filters[k]));
-  const days = filters.from === filters.to ? shortDay(filters.from) : `${shortDay(filters.from)} – ${shortDay(filters.to)}`;
+  const days = inBar ? shortRange(filters.from, filters.to)
+    : filters.from === filters.to ? shortDay(filters.from) : `${shortDay(filters.from)} – ${shortDay(filters.to)}`;
   return (
     <>
       <Button size="small" variant="outlined" onClick={() => setOpen(true)} aria-haspopup="dialog"
         aria-label={`Dates and filters: ${days}${count ? `, ${count} filter${count === 1 ? '' : 's'} on` : ''}`}
         startIcon={<Badge color="primary" badgeContent={count} invisible={!count}><TuneRoundedIcon /></Badge>}
-        sx={{ flexShrink: 0, mr: 1, ml: 0.5, my: 0.5, textTransform: 'none', fontWeight: 700, whiteSpace: 'nowrap', borderRadius: 999 }}>
+        sx={inBar
+          ? { flexShrink: 0, minHeight: 40, textTransform: 'none', fontWeight: 700, whiteSpace: 'nowrap', borderRadius: 999, bgcolor: 'background.paper' }
+          : { flexShrink: 0, mr: 1, ml: 0.5, my: 0.5, textTransform: 'none', fontWeight: 700, whiteSpace: 'nowrap', borderRadius: 999 }}>
         {days || 'Dates and filters'}
       </Button>
       <Drawer anchor={phone ? 'bottom' : 'right'} open={open} onClose={() => setOpen(false)}
@@ -209,7 +247,8 @@ function FiltersInTabs({ filters, set, clear, defaultRange, choices }: {
           <IconButton aria-label="Close dates and filters" onClick={() => setOpen(false)}><CloseRoundedIcon /></IconButton>
         </Stack>
         <Box sx={{ p: 2, overflowY: 'auto' }}>
-          <IntelFilterPanel inSheet filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={choices} />
+          <IntelFilterPanel inSheet filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={choices}
+            section={section} sectionLabel={sectionLabel} withSearch={!inBar} />
         </Box>
         <Stack direction="row" gap={1} sx={{ p: 2, pt: 1, borderTop: 1, borderColor: 'divider' }}>
           <Button onClick={clear} sx={{ flexShrink: 0, whiteSpace: 'nowrap' }} disabled={!count && filters.from === defaultRange.from && filters.to === defaultRange.to}>Clear all</Button>

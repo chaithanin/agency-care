@@ -147,6 +147,8 @@ import { api } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
 import { MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
 import { ev as eventsApi } from '../api/events';
+import { PageBar, PageBarProvider } from './pageBar/PageBar';
+import { pathsOf } from './pageBar/addItems';
 
 const DRAWER_WIDTH = 252;
 
@@ -558,6 +560,12 @@ export default function Layout({ children }: { children: ReactNode }) {
    * export header, and a hidden page still has a name.
    */
   const visibleNavItems = navItems.filter((it) => (!it.adminOnly || isAdmin) && !it.hidden);
+  // the pages this person's menu has, by the same rules as the menu below: + Add in the page bar
+  // offers a request only when its page is one of them
+  const menuPaths = pathsOf(isManager
+    ? managerGroups.filter((g) => (g as { visible?: boolean }).visible !== false)
+      .flatMap((g) => g.items.filter((it) => (!(it as { adminOnly?: boolean }).adminOnly || isAdmin) && !(it as { hidden?: boolean }).hidden))
+    : visibleNavItems);
 
   // Auto-open the group that contains the current page
   const activeGroupKey = managerGroups.find((g) => g.items.some((it) => it.to === loc.pathname))?.key;
@@ -1072,7 +1080,14 @@ export default function Layout({ children }: { children: ReactNode }) {
           {/* Each step of the history keeps its scroll position for Back and Forward (2026-12-24). */}
           <NavigationMemory />
           {/* The page itself is the `main` landmark (2026-11-30); the skip link above focuses it. */}
-          <Box component="main" id="main-content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1, outline: 'none' }}><PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary></Box>
+          {/* On a phone the page bar comes first: the page's search, dates, filters and tabs, and + Add,
+              kept at the top while the page scrolls (owner, 2026-12-29; pageBar/PageBar.tsx). */}
+          <Box component="main" id="main-content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1, outline: 'none' }}>
+            <PageBarProvider>
+              <PageBar onSearch={() => setPaletteOpen(true)} menuPaths={menuPaths} />
+              <PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary>
+            </PageBarProvider>
+          </Box>
         </Box>
       </Box>
 

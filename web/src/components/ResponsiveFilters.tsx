@@ -2,11 +2,16 @@ import { ReactNode, useState } from 'react';
 import { Badge, Box, Button, Drawer, IconButton, Stack, Typography, useMediaQuery, useTheme } from '@mui/material';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import { InPageBar, useHasPageBar } from './pageBar/PageBar';
 
 /**
  * Filters that survive small screens (UX-012). On md and up the children render in place
  * (wrap your existing sidebar/filter box). Below md they move into a bottom sheet opened by a
  * "Filters" button that shows how many filters are active — so filtering is never lost on mobile.
+ *
+ * That button is in the page bar (pageBar/PageBar.tsx), which stays at the top while the page scrolls
+ * (owner, 2026-12-29: the search and the filters of every page at hand on a phone). `summary` says on
+ * it what is chosen, e.g. the dates; `inBar={false}` keeps it in the page, for a second set of filters.
  *
  *   <ResponsiveFilters activeCount={countActive(search, from, to, sellers)}>
  *     …the same filter controls as before…
@@ -35,31 +40,48 @@ export function countActive(...values: unknown[]): number {
     return true;
   }).length;
 }
-export default function ResponsiveFilters({ children, activeCount = 0, onClear, title = 'Filters' }: {
+export default function ResponsiveFilters({ children, activeCount = 0, onClear, title = 'Filters', summary, inBar = true }: {
   children: ReactNode;
   activeCount?: number;
   /** Optional "Clear all" inside the sheet. */
   onClear?: () => void;
   title?: string;
+  /** What the button says in the page bar instead of the title, e.g. the dates chosen. */
+  summary?: string;
+  /** In the page bar on a phone (the default), or in the page where it is. */
+  inBar?: boolean;
 }) {
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
+  const hasBar = useHasPageBar();
   const [open, setOpen] = useState(false);
 
   if (!mobile) return <>{children}</>;
+  const barred = inBar && hasBar;
 
   return (
     <>
-      <Button
-        variant="outlined"
-        size="small"
-        onClick={() => setOpen(true)}
-        startIcon={<Badge color="primary" badgeContent={activeCount} invisible={!activeCount}><TuneRoundedIcon /></Badge>}
-        aria-haspopup="dialog"
-        sx={{ alignSelf: 'flex-start' }}
-      >
-        {title}
-      </Button>
+      {barred ? (
+        <InPageBar>
+          <Button variant="outlined" onClick={() => setOpen(true)} aria-haspopup="dialog"
+            aria-label={`${title}${summary ? `: ${summary}` : ''}${activeCount ? `, ${activeCount} on` : ''}`}
+            startIcon={<Badge color="primary" badgeContent={activeCount} invisible={!activeCount}><TuneRoundedIcon /></Badge>}
+            sx={{ minHeight: 40, minWidth: 0, maxWidth: '100%', borderRadius: 999, textTransform: 'none', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', bgcolor: 'background.paper' }}>
+            {summary || title}
+          </Button>
+        </InPageBar>
+      ) : (
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() => setOpen(true)}
+          startIcon={<Badge color="primary" badgeContent={activeCount} invisible={!activeCount}><TuneRoundedIcon /></Badge>}
+          aria-haspopup="dialog"
+          sx={{ alignSelf: 'flex-start' }}
+        >
+          {title}
+        </Button>
+      )}
       <Drawer
         anchor="bottom"
         open={open}

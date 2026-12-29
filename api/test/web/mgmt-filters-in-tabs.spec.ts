@@ -14,7 +14,9 @@ describe('the Management Dashboard has its dates and filters in the tab bar', ()
   const panel = web('components/intelligence/IntelFilterPanel.tsx');
 
   it('a button at the start of the sticky tab bar, before the tabs', () => {
-    const bar = page.slice(page.indexOf("position: 'sticky'"), page.indexOf('</Tabs>'));
+    // on a computer; on a phone they are in the page bar (phone-page-bar.spec.ts)
+    const sticky = page.indexOf("position: 'sticky'");
+    const bar = page.slice(sticky, page.indexOf('</Tabs>', sticky));
     expect(bar).toContain('<FiltersInTabs');
     expect(bar.indexOf('<FiltersInTabs')).toBeLessThan(bar.indexOf('<Tabs'));
   });
@@ -28,8 +30,8 @@ describe('the Management Dashboard has its dates and filters in the tab bar', ()
 
   it('it opens the very same filters as the panel, with the page state, so the figures follow them', () => {
     const fn = page.slice(page.indexOf('function FiltersInTabs'));
-    expect(fn).toContain('<IntelFilterPanel inSheet filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={choices} />');
-    expect(page).toContain('<FiltersInTabs filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={data?.choices ?? null} />');
+    expect(fn).toContain('<IntelFilterPanel inSheet filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={choices}');
+    expect(page).toContain('<FiltersInTabs filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={data?.choices ?? null}');
   });
 
   it('in the sheet every picker shows in place (no second sheet inside the first)', () => {
@@ -44,7 +46,8 @@ describe('the Management Dashboard has its dates and filters in the tab bar', ()
   });
 
   it('the panel above the page is still there, and the Agency Report charts still use it as before', () => {
-    expect(page).toContain('<IntelFilterPanel filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={data?.choices ?? null} />');
+    // on a computer; on a phone the bar has it all (search, dates and filters), so it is not there twice
+    expect(page).toContain('{!hasBar && <IntelFilterPanel filters={filters} set={set} clear={clear} defaultRange={defaultRange} choices={data?.choices ?? null} />}');
     expect(web('components/agency/AgencyActivityCharts.tsx')).not.toContain('inSheet');
   });
 });

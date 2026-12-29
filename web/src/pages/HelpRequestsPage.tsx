@@ -110,6 +110,13 @@ export default function HelpRequestsPage() {
   const [outcomeChoice, setOutcomeChoice] = useState('');
   const [outcomeNote, setOutcomeNote] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  // + Add in the page bar opens the form (`?new=1`, owner 2026-12-29); the address is put back without it
+  useEffect(() => {
+    if (sp.get('new') !== '1') return;
+    setCreateOpen(true);
+    const rest = new URLSearchParams(sp); rest.delete('new');
+    setSp(rest, { replace: true });
+  }, [sp, setSp]);
   // The request opened here is a step of the history (only its id is kept): Back from its task comes
   // back to it, Back with it open closes it. One a link opened (`?id=`) shows on the link's own entry.
   const [detailId, setDetailId, setDetailIdHere] = usePageState<string | null>('helpRequests.open', null, { step: true });
