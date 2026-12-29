@@ -17,8 +17,10 @@ import TaskQuick from './TaskQuick';
 import { planGroups } from './taskPlan';
 
 /** ปุ่มดำเนินการหลัก "ปุ่มเดียว" ตามสถานะ */
-function mainAction(status: string) {
-  if (status === 'pending') return 'Start working';
+function mainAction(status: string, quick: TaskRow['quick'] = []) {
+  // with its own Start button beside it on the card, this one only opens the task (owner, 2026-12-29:
+  // "Start" and "Start working" side by side read as two different things)
+  if (status === 'pending') return quick?.includes('start') ? 'Open' : 'Start working';
   if (status === 'in_progress' || status === 'waiting') return 'Continue';
   return 'Open';
 }
@@ -78,7 +80,7 @@ export default function MyTasksPage() {
                     {g.label} ({g.tasks.length})
                   </Typography>
                   <Stack spacing={1.5}>
-                    {g.tasks.map((t) => <TaskCard key={t.id} t={t} query={search.q} action={mainAction(t.status)} extra={<TaskQuick t={t} onChanged={load} />} />)}
+                    {g.tasks.map((t) => <TaskCard key={t.id} t={t} query={search.q} action={mainAction(t.status, t.quick)} extra={<TaskQuick t={t} onChanged={load} />} />)}
                   </Stack>
                 </Box>
               ))}
