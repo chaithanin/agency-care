@@ -1,6 +1,7 @@
 import { PRESETS, presetRange, type DateRange } from '../../components/dateRangePresets';
 import { formatDate } from '../../utils/format';
 import { ORIGINS } from '../../utils/origin';
+import { joinShown, shown } from '../../utils/shownValue';
 
 /**
  * Online Leads: the words, the tabs and the address of the page (2026-12-08). Kept apart from the page
@@ -53,6 +54,28 @@ export function withChange(sp: URLSearchParams, change: Record<string, string>):
 }
 export const FILTERS = ['origin', 'search', 'from', 'to', 'seller'] as const;
 export const anyFilter = (a: Asked): boolean => FILTERS.some((k) => !!a[k]);
+
+/** The customer's own fields, as a row of the list has them. */
+export interface LeadFields {
+  phone: string | null; mobile: string | null; email: string | null; nationality: string | null; project: string | null;
+  source: string | null; campaign: string | null; leadForm: string | null; respondIo: { stage: string | null } | null;
+}
+
+/**
+ * What a lead's row and card say about the customer, every value that says nothing left out (owner,
+ * 2026-12-29: the phone cards read "null · null" and "Interested in null"; utils/shownValue.ts).
+ * `reach` and `from` are '' when there is nothing to say, the others null.
+ */
+export function leadLines(it: LeadFields): { reach: string; from: string; project: string | null; nationality: string | null; stage: string | null } {
+  return {
+    // the first number there is: a phone of "null" leaves the mobile its place
+    reach: joinShown([shown(it.phone) ?? it.mobile, it.email]),
+    from: joinShown([it.source, it.campaign, it.leadForm]),
+    project: shown(it.project),
+    nationality: shown(it.nationality),
+    stage: shown(it.respondIo?.stage),
+  };
+}
 
 /** The link a number opens, so the list it opens has the same filters as the number. */
 export const leadsLink = (q: Partial<Record<'kind' | 'view' | 'origin' | 'from' | 'to' | 'search' | 'seller' | 'sort', string>>): string =>
