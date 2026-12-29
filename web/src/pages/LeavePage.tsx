@@ -122,6 +122,14 @@ export default function LeavePage() {
   const [rejectId, setRejectId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [err, setErr] = useState('');
+  // + Add in the page bar opens the form (`?new=1`, owner 2026-12-29); the address is put back without it
+  const [addParams, setAddParams] = useSearchParams();
+  useEffect(() => {
+    if (addParams.get('new') !== '1') return;
+    setOpenAdd(true); setErr('');
+    const rest = new URLSearchParams(addParams); rest.delete('new');
+    setAddParams(rest, { replace: true });
+  }, [addParams, setAddParams]);
   const [saving, setSaving] = useState(false);
   const [leavesLoading, setLeavesLoading] = useState(true);
   const [leavesError, setLeavesError] = useState('');

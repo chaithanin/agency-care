@@ -52,7 +52,8 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
 }) {
   const nav = useNavigate();
   const theme = useTheme();
-  const phone = useMediaQuery(theme.breakpoints.down('sm'));
+  // cards up to a small tablet: at 600–900px the seven-column table (~990px) scrolled sideways (2026-12-29)
+  const phone = useMediaQuery(theme.breakpoints.down('md'));
   const q = useDebounced(search, 350);
   const filters = useMemo(() => {
     const f = drillFilters(base, drill.narrow, drill.dates);
