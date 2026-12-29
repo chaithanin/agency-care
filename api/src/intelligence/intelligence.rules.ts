@@ -18,7 +18,7 @@ import { buildMatchKey } from '../customer-lead/customer-lead.service';
 import { isTaskOpen, isTaskOverdue, taskDaysOverdue } from '../task/task-overdue.rules';
 import { WORK_KINDS, matchesWords, type WorkKind } from '../work-ledger/work-ledger.rules';
 import {
-  AGENCY_CLASSES, CHANNELS, CUSTOMER_STATUSES, JOURNEY_STEPS, RESERVATION_STATUSES, SALE_STATUSES, TASK_STATES,
+  AGENCY_CLASSES, CHANNELS, CLASS_MEASURE, CUSTOMER_STATUSES, JOURNEY_STEPS, RESERVATION_STATUSES, SALE_STATUSES, TASK_STATES,
   type AgencyClass, type Channel, type CustomerStatus, type IntelFilters, type JourneyStep, type ReservationStatus,
   type SaleStatus, type TaskState,
 } from './intelligence.contract';
@@ -525,9 +525,11 @@ export function agencyClasses<T extends ClassInput>(rows: readonly T[], periodEn
     [...rows].filter((r) => pick(r) > 0).sort((a, b) => pick(b) - pick(a) || rankOrder(a, b)).slice(0, CLASS_RULES.topN)
       .forEach((r) => out.get(r.agencyId)!.push(cls));
   };
-  top((r) => r.score, 'top');
-  top((r) => r.customers, 'most_customers');
-  top((r) => r.salesValue, 'highest_value');
+  // picked by the same figure their lists are ordered by (CLASS_MEASURE, classList)
+  for (const cls of ['top', 'most_customers', 'highest_value'] as const) {
+    const f = CLASS_MEASURE[cls]!;
+    top((r) => r[f], cls);
+  }
   for (const r of rows) {
     const mine = out.get(r.agencyId)!;
     if (r.customers >= CLASS_RULES.manyCustomers && r.sales === 0) mine.push('enquiries_no_sales');
