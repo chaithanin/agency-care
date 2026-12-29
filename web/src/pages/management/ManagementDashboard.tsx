@@ -9,7 +9,8 @@ import { formatDate } from '../../utils/format';
 import { businessToday, shiftYmd } from '../../utils/today';
 import LoadError from '../../components/LoadError';
 import MgmtResults from './MgmtResults';
-import { useMgmtSearch } from './MgmtSearchBar';
+import { ChipCounts, useMgmtSearch } from './MgmtSearchBar';
+import { carrySearch, pickCounts, picked, type PickCounts } from './mgmtSearch';
 import TaskCard, { Face } from './TaskCard';
 import TaskQuick from './TaskQuick';
 import { useAuth } from '../../auth/AuthContext';
@@ -30,12 +31,18 @@ const kpiLink = (k: (typeof KPIS)[number]) => `/management/tasks?${new URLSearch
 })}`;
 const VIEWS = [['All tasks as a list', ''], ['Calendar', '?view=calendar'], ['Pipeline', '?view=pipeline'], ["Sellers' tasks", '?filter=sellers']] as const;
 
-/** Home: where Management stands today - or, while something is searched, what was found everywhere. */
+/**
+ * Home: where Management stands today - or, while something is searched, what was found everywhere.
+ * The chips (owner, 2026-12-29) narrow the urgent tasks, and the tasks found; the four numbers and the
+ * team are counted as always, and the buttons under them open All tasks with the chips still on.
+ */
 export default function ManagementDashboard() {
   const [d, setD] = useState<Dash | null>(null);
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
-  const { search, on } = useMgmtSearch();
+  const { search, searching } = useMgmtSearch();
+  // the counts of the tasks found by a search, from the server (MgmtResults)
+  const [foundChips, setFoundChips] = useState<PickCounts | null>(null);
   const { user } = useAuth();
 
   const [loadError, setLoadError] = useState('');
@@ -47,6 +54,9 @@ export default function ManagementDashboard() {
 
   const today = formatDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const bigBtn = { minHeight: BIG.btnHeight, fontSize: BIG.body, fontWeight: 700, textTransform: 'none' as const, borderRadius: 2 };
+  // the urgent tasks are all here already: the chips narrow and count them in the page
+  const urgent = d ? picked(d.urgent, search) : [];
+  const chipCounts = searching ? foundChips : d ? pickCounts(d.urgent, search) : null;
 
   return (
     <Box sx={{ p: { xs: 2, md: 3 } }}>
@@ -68,9 +78,9 @@ export default function ManagementDashboard() {
         </Stack>
       </Stack>
 
-      <MgmtNav />
+      <ChipCounts.Provider value={chipCounts}><MgmtNav /></ChipCounts.Provider>
 
-      {on ? <MgmtResults search={search} /> : loadError && !d ? <LoadError what="the management dashboard" error={loadError} onRetry={load} />
+      {searching ? <MgmtResults search={search} onCounts={setFoundChips} /> : loadError && !d ? <LoadError what="the management dashboard" error={loadError} onRetry={load} />
         : !d ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box> : (
         <>
           <Grid container spacing={2} mb={2}>
@@ -92,7 +102,7 @@ export default function ManagementDashboard() {
           <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" alignItems="center" mb={4}>
             <Typography sx={{ fontSize: BIG.body, fontWeight: 700 }}>See the tasks as</Typography>
             {VIEWS.map(([label, query]) => (
-              <Button key={label} variant="outlined" onClick={() => nav(`/management/tasks${query}`)} sx={{ ...bigBtn, px: 2.5, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>{label}</Button>
+              <Button key={label} variant="outlined" onClick={() => nav(carrySearch(`/management/tasks${query}`, search))} sx={{ ...bigBtn, px: 2.5, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>{label}</Button>
             ))}
           </Stack>
 
@@ -104,7 +114,14 @@ export default function ManagementDashboard() {
                 {d.urgent.length === 0 && (
                   <Paper sx={{ p: 3 }}><Typography sx={{ fontSize: BIG.body }} color="text.secondary">Nothing urgent right now.</Typography></Paper>
                 )}
-                {d.urgent.map((t) => <TaskCard key={t.id} t={t} action={t.status === 'submitted' ? 'Review' : 'Open'} extra={<TaskQuick t={t} onChanged={load} />} />)}
+                {d.urgent.length > 0 && urgent.length === 0 && (
+                  <Paper sx={{ p: 3 }}>
+                    <Typography sx={{ fontSize: BIG.body }} color="text.secondary">
+                      {d.urgent.length} urgent task{d.urgent.length === 1 ? '' : 's'}, none of the topic and kind picked.
+                    </Typography>
+                  </Paper>
+                )}
+                {urgent.map((t) => <TaskCard key={t.id} t={t} action={t.status === 'submitted' ? 'Review' : 'Open'} extra={<TaskQuick t={t} onChanged={load} />} />)}
               </Stack>
             </Grid>
 
