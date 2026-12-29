@@ -15,7 +15,12 @@ import { toast } from './toast';
 import { businessNowInput, fromBusinessInput } from '../utils/today';
 import { ASKS_APPOINTMENT, REPORT_TYPES, officeVisitAnswers, reportTypeByKey } from '../utils/reportTypes';
 
-// Phase 4 — Add Visit, where the fields follow the type.
+// Phase 4 — Add information (Add Visit until 2026-12-29), where the fields follow the type.
+//
+// Its name (owner, 2026-12-29, a phone screenshot of the title circled: "edit this to be Add information
+// instead of Add Visit, as it makes more sense"): most of its types are not a visit - a call, a text, a
+// customer brought, an orientation. Every button that opens it says the same. What it saves, and where,
+// is as before: an office visit when somebody came to us, else an activity of Activity Plan.
 //
 // The rule that matters is not "hide the field": it is **clear it**. When the type changes, the
 // values this type does not ask for are dropped from the form's own state, so what the person sees
@@ -233,10 +238,10 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
         nextVisitDate: nextVisitDate || null,
         photos,
       });
-      toast.success('Visit saved');
+      toast.success('Saved');
       onSaved();
     } catch (e) {
-      toast.error(errMsg(e) || 'That visit could not be saved.');
+      toast.error(errMsg(e) || 'That could not be saved.');
     } finally {
       setSaving(false);
     }
@@ -244,11 +249,11 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
 
   return (
     <Dialog open={open} onClose={onCancel} maxWidth="md" fullWidth aria-labelledby="add-visit-title">
-      <DialogTitle id="add-visit-title" sx={{ fontWeight: 700 }}>Add Visit</DialogTitle>
+      <DialogTitle id="add-visit-title" sx={{ fontWeight: 700 }}>Add information</DialogTitle>
       <DialogContent dividers>
-        <Typography variant="caption" color="text.secondary">Visit Type *</Typography>
+        <Typography variant="caption" color="text.secondary">What was it? *</Typography>
         <Box
-          role="radiogroup" aria-label="Visit Type"
+          role="radiogroup" aria-label="What was it?"
           sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 1, mt: 0.5, mb: 2 }}
         >
           {REPORT_TYPES.map((t) => (
@@ -265,7 +270,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
         </Box>
 
         {!chosen ? (
-          <Typography variant="body2" color="text.secondary">Choose what kind of visit it was.</Typography>
+          <Typography variant="body2" color="text.secondary">Choose what it was: a call, a text, a visit, a customer brought…</Typography>
         ) : (
         <>
         {asksAppointment && (
@@ -443,7 +448,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
       <DialogActions sx={{ px: 3, py: 2 }}>
         <Button onClick={onCancel} disabled={saving}>Cancel</Button>
         <Button variant="contained" onClick={save} disabled={saving || uploading || !chosen || !!missing.length || !visitAt}>
-          {saving ? 'Saving…' : asActivity ? 'Save & Write Report' : 'Save Visit'}
+          {saving ? 'Saving…' : asActivity ? 'Save & Write Report' : 'Save'}
         </Button>
       </DialogActions>
     </Dialog>

@@ -16,11 +16,24 @@ describe('the page bar on a phone', () => {
   const layout = web('components/Layout.tsx');
 
   it('is first in every page, below md only, and stays at the top while the page scrolls', () => {
-    expect(layout).toContain('<PageBar onSearch={() => setPaletteOpen(true)} menuPaths={menuPaths} />');
+    expect(layout).toContain('<PageBar onSearch={() => setPaletteOpen(true)} onMenu={() => setMobileOpen(true)} menuPaths={menuPaths} />');
     expect(bar).toContain("export const BAR_BELOW = 'md' as const;");
     expect(bar).toContain('if (!inBar || !slot) return null;');
     expect(bar).toMatch(/position: 'sticky', top: 0/);
     expect(bar).toContain('role="toolbar" aria-label="Search, filters and add"');
+  });
+
+  it('the menu (☰) is first in it, so it stays at hand while the page scrolls; the top bar no longer has one (owner, 2026-12-29)', () => {
+    const row = bar.slice(bar.indexOf('role="toolbar"'), bar.indexOf('<AddAnything'));
+    expect(row.indexOf('aria-label="Open navigation menu" onClick={onMenu}')).toBeGreaterThan(-1);
+    expect(row.indexOf('aria-label="Open navigation menu"')).toBeLessThan(row.indexOf('aria-label="Search the whole system"'));
+    expect(row.indexOf('aria-label="Open navigation menu"')).toBeLessThan(row.indexOf('ref={slot.setRow}'));
+    expect(row).not.toMatch(/\{!ownSearch && \(\s*<IconButton aria-label="Open navigation menu"/); // there with the page's own search too
+    expect(layout.match(/Open navigation menu/g)).toBeNull();
+    expect(layout).not.toContain('MenuRoundedIcon');
+    // the drawer it opens is the one the top bar's ☰ opened, below md - where the bar is
+    expect(layout).toContain("const mdUp = useMediaQuery(theme.breakpoints.up('md'));");
+    expect(layout).toContain('onClose={() => setMobileOpen(false)}');
   });
 
   it('says its height, so whatever else a page keeps at the top sits under it, and 0px on a computer', () => {
@@ -46,6 +59,31 @@ describe('the page bar on a phone', () => {
     expect(add).toContain("{open === 'task' && <AddTaskDialog open");
     expect(add).toContain("{open === 'activity' && <AddVisitDialog open");
     expect(add).toContain('nav(r.to)');
+  });
+});
+
+describe('Add information, the form of a call, a text, a visit... (Add Visit until 2026-12-29)', () => {
+  // owner, 2026-12-29, its title circled: "edit this to be Add information instead of Add Visit, as it
+  // makes more sense and link all data" - every button that opens it says the same.
+  const dialog = web('components/AddVisitDialog.tsx');
+  it('is called Add information, and asks what it was', () => {
+    expect(dialog).toContain('>Add information</DialogTitle>');
+    expect(dialog).toContain('role="radiogroup" aria-label="What was it?"');
+    expect(dialog).not.toMatch(/>Add Visit<|'Save Visit'|'Visit saved'|kind of visit it was/);
+  });
+  it('every button that opens it says Add information', () => {
+    expect(web('components/pageBar/AddAnything.tsx')).toContain('<ListItemText primary="Information"');
+    for (const f of ['pages/VisitsPage.tsx', 'components/AgencyVisitsTab.tsx', 'components/AgencyLastVisitCard.tsx']) {
+      const src = web(f);
+      expect(src).toContain('AddVisitDialog');
+      expect(src).toContain('Add information');
+      expect(src).not.toContain('Add Visit');
+    }
+    expect(web('components/agency/AgencyQuickActions.tsx')).toContain('aria-label={`Add information about ${agency.name}`}');
+  });
+  it('what it saves, and where, is as before: an office visit when they came to us, else an activity', () => {
+    expect(dialog).toContain("await api.post('/office-visits', {");
+    expect(dialog).toContain('if (asActivity) { await saveActivity(); return; }');
   });
 });
 
