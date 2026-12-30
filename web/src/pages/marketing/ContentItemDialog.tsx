@@ -1,0 +1,355 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton,
+  InputAdornment, MenuItem, Paper, Stack, TextField, Tooltip, Typography, useMediaQuery, useTheme,
+} from '@mui/material';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
+import PaletteRoundedIcon from '@mui/icons-material/PaletteRounded';
+import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
+import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
+import { api, errMsg } from '../../api/client';
+import Attachments from '../../components/Attachments';
+import RecordChat from '../../components/RecordChat';
+import StaffName from '../../components/StaffName';
+import { confirmAction } from '../../components/confirm';
+import { toast } from '../../components/toast';
+import {
+  ACTION_LABEL, GUIDE_HINT, STATUS_COLOR, STEPS, baht, shortDay, stepIndex,
+  type Action, type ContentItem, type PlannerMeta, type PlannerPerson,
+} from './contentPlanner';
+
+/** The form: what can be typed into an item. Dates as the inputs hold them (Bangkok wall clock). */
+interface Form {
+  title: string; category: string; approach: string; channels: string[]; project: string;
+  publishAt: string; copyDueOn: string; designDueOn: string;
+  ownerId: string; designerId: string; approverId: string;
+  copyText: string; hashtags: string; visualGuide: string; canvaUrl: string;
+  budget: string; budgetNote: string; marketingBudgetId: string;
+}
+
+const formOf = (it: ContentItem | null, meId: string, seed?: Partial<Form>): Form => ({
+  title: it?.title ?? '', category: it?.category ?? '', approach: it?.approach ?? 'organic', channels: it?.channels ?? [],
+  project: it?.project ?? '', publishAt: it?.publishDay && it.publishTime ? `${it.publishDay}T${it.publishTime}` : '',
+  copyDueOn: it?.copyDueOn ?? '', designDueOn: it?.designDueOn ?? '',
+  ownerId: it?.owner?.id ?? meId, designerId: it?.designer?.id ?? '', approverId: it?.approver?.id ?? '',
+  copyText: it?.copyText ?? '', hashtags: it?.hashtags ?? '', visualGuide: it?.visualGuide ?? '', canvaUrl: it?.canvaUrl ?? '',
+  budget: it?.budget == null ? '' : String(it.budget), budgetNote: it?.budgetNote ?? '', marketingBudgetId: it?.marketingBudgetId ?? '',
+  ...seed,
+});
+
+const CONTENT: (keyof Form)[] = ['copyText', 'hashtags', 'visualGuide', 'canvaUrl'];
+
+export function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
+  return (
+    <Box sx={{ mt: 2.5 }}>
+      <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
+        <Typography variant="overline" sx={{ fontWeight: 800, letterSpacing: 0.8, color: 'text.secondary', flex: 1, lineHeight: 1.6 }}>{title}</Typography>
+        {right}
+      </Stack>
+      {children}
+    </Box>
+  );
+}
+
+/** A person picker with faces, for the item and the repeat plan. */
+export function PersonPick({ label, value, onChange, people, disabled, helper, allowNone = true }: {
+  label: string; value: string; onChange: (v: string) => void; people: PlannerPerson[]; disabled?: boolean; helper?: string; allowNone?: boolean;
+}) {
+  return (
+    <TextField select fullWidth size="small" label={label} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} helperText={helper}
+      SelectProps={{ renderValue: (v) => { const p = people.find((x) => x.id === v); return p ? <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={22} /> : <Typography variant="body2" color="text.secondary">Nobody yet</Typography>; }, displayEmpty: true }}
+      InputLabelProps={{ shrink: true }}>
+      {allowNone && <MenuItem value=""><em>Nobody yet</em></MenuItem>}
+      {people.map((p) => (
+        <MenuItem key={p.id} value={p.id}>
+          <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={24} sub={p.team ? 'Marketing' : p.approver ? 'Manager' : null} />
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+
+/**
+ * One piece of content: its plan, people, copy, visual guideline and Canva design, files, budget,
+ * approval and chat (owner, 2026-12-30). On a phone it fills the screen. `id` null makes a new one.
+ */
+export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, seed }: {
+  id: string | null; meta: PlannerMeta; meId: string; onClose: () => void; onChanged: (it: ContentItem) => void; seed?: Partial<Form>;
+}) {
+  const theme = useTheme();
+  const phone = useMediaQuery(theme.breakpoints.down('md'));
+  const [item, setItem] = useState<ContentItem | null>(null);
+  const [f, setF] = useState<Form>(() => formOf(null, meId, seed));
+  const [loading, setLoading] = useState(!!id);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [ask, setAsk] = useState<null | { action: Action; text: string }>(null);
+  const [currentId, setCurrentId] = useState<string | null>(id);
+
+  const load = useCallback(async (which: string) => {
+    setLoading(true); setErr('');
+    try {
+      const r = await api.get<ContentItem>(`/marketing-content/items/${which}`);
+      setItem(r.data); setF(formOf(r.data, meId));
+    } catch (e) { setErr(errMsg(e)); } finally { setLoading(false); }
+  }, [meId]);
+  useEffect(() => { if (currentId) void load(currentId); }, [currentId, load]);
+
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
+  const base = useMemo(() => formOf(item, meId, item ? undefined : seed), [item, meId, seed]);
+  const dirtyKeys = (Object.keys(f) as (keyof Form)[]).filter((k) => JSON.stringify(f[k]) !== JSON.stringify(base[k]));
+  const dirty = !item || dirtyKeys.length > 0;
+  const status = item?.status ?? 'draft';
+  const locked = status === 'published' || status === 'cancelled';
+  const contentLocked = locked || status === 'waiting_approval';
+  const reapprove = status === 'approved' && dirtyKeys.some((k) => CONTENT.includes(k));
+
+  const team = meta.people.filter((p) => p.team || p.id === f.ownerId || p.id === f.designerId);
+  const staff = [...team, ...meta.people.filter((p) => !team.includes(p))];
+  const approvers = meta.people.filter((p) => p.approver && p.id !== f.ownerId);
+
+  const payload = () => ({
+    ...f, project: f.project || null, publishAt: f.publishAt || null, copyDueOn: f.copyDueOn || null, designDueOn: f.designDueOn || null,
+    designerId: f.designerId || null, approverId: f.approverId || null, hashtags: f.hashtags || null, canvaUrl: f.canvaUrl || null,
+    budget: f.budget.trim() === '' ? null : f.budget, budgetNote: f.budgetNote || null, marketingBudgetId: f.marketingBudgetId || null,
+  });
+
+  const save = async (): Promise<ContentItem | null> => {
+    if (reapprove && !(await confirmAction({ title: 'Send it back for approval?', message: 'It is approved. Changing its copy or design takes it back to Design ready, and it needs approval again.', confirmLabel: 'Save and send back' }))) return null;
+    setBusy(true); setErr('');
+    try {
+      const r = item
+        ? await api.patch<ContentItem>(`/marketing-content/items/${item.id}`, payload())
+        : await api.post<ContentItem>('/marketing-content/items', payload());
+      setItem(r.data); setF(formOf(r.data, meId)); setCurrentId(r.data.id);
+      onChanged(r.data);
+      toast.success(item ? 'Saved' : 'Content item made');
+      return r.data;
+    } catch (e) { setErr(errMsg(e)); return null; } finally { setBusy(false); }
+  };
+
+  const act = async (action: Action, extra: { note?: string; url?: string } = {}) => {
+    let it = item;
+    if (it && dirtyKeys.length) it = await save();
+    if (!it) return;
+    if (action === 'cancel' && !(await confirmAction({ title: 'Cancel this item?', message: 'It leaves the board and the reminders stop. It can be reopened later.', confirmLabel: 'Cancel item', destructive: true }))) return;
+    setBusy(true); setErr('');
+    try {
+      const r = await api.post<ContentItem>(`/marketing-content/items/${it.id}/${action}`, extra);
+      setItem(r.data); setF(formOf(r.data, meId)); onChanged(r.data); setAsk(null);
+      toast.success(`${ACTION_LABEL[action]}: done`);
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  const press = (action: Action) => {
+    if (action === 'ask_changes' || action === 'publish') setAsk({ action, text: '' });
+    else void act(action);
+  };
+
+  const step = stepIndex(status);
+  const offlineOnly = f.channels.length > 0 && f.channels.every((c) => ['print', 'other'].includes(c));
+
+  return (
+    <Dialog open onClose={onClose} fullScreen={phone} fullWidth maxWidth="md" scroll="paper" aria-labelledby="content-item-title">
+      <DialogTitle id="content-item-title" sx={{ pr: 6, pb: 1 }}>
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Typography component="span" variant="h6" sx={{ fontWeight: 800 }}>{item ? 'Content item' : 'New content item'}</Typography>
+          {item && <Chip size="small" label={item.statusLabel} sx={{ bgcolor: STATUS_COLOR[item.status], color: '#fff', fontWeight: 700 }} />}
+          {item?.planId && <Chip size="small" variant="outlined" icon={<ReplayRoundedIcon />} label="Repeat plan" />}
+        </Stack>
+        <IconButton aria-label="Close" onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers sx={{ px: { xs: 2, md: 3 } }}>
+        {loading ? <Box sx={{ py: 6, textAlign: 'center' }}><CircularProgress /></Box> : (
+          <>
+            {item && step >= 0 && (
+              <Stack direction="row" spacing={0.5} sx={{ mb: 2, pb: 0.5, overflowX: 'auto', scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } }} aria-label="Where it is">
+                {STEPS.map((s, i) => (
+                  <Box key={s.status} sx={{ flex: 1, minWidth: 46, '& .MuiTypography-root': { fontSize: 11, whiteSpace: 'nowrap' } }}>
+                    <Box sx={{ height: 6, borderRadius: 3, bgcolor: i <= step ? (status === 'changes_asked' && i === step ? STATUS_COLOR.changes_asked : STATUS_COLOR[s.status]) : 'action.hover' }} />
+                    <Typography variant="caption" sx={{ fontWeight: i === step ? 800 : 500, color: i <= step ? 'text.primary' : 'text.disabled' }}>
+                      {status === 'changes_asked' && i === step ? 'Changes' : s.label}
+                    </Typography>
+                  </Box>
+                ))}
+              </Stack>
+            )}
+
+            {item?.status === 'changes_asked' && item.decisionNote && (
+              <Alert severity="error" sx={{ mb: 2 }}><b>{item.decidedBy?.name ?? 'The approver'} asked for changes:</b> {item.decisionNote}</Alert>
+            )}
+            {item?.status === 'waiting_approval' && (
+              <Alert severity="warning" sx={{ mb: 2 }}>Waiting for {item.approver?.name ?? 'the approver'} since {shortDay(item.submittedAt?.slice(0, 10))}. The copy and design are locked until they decide.</Alert>
+            )}
+            {item?.status === 'published' && (
+              <Alert severity="success" sx={{ mb: 2 }} action={item.publishedUrl ? <Button color="inherit" size="small" href={item.publishedUrl} target="_blank" rel="noopener noreferrer" endIcon={<OpenInNewRoundedIcon />}>Open</Button> : undefined}>
+                Published {shortDay(item.publishedAt?.slice(0, 10))}{item.publishedUrl ? '' : ' (no link: print or offline)'}
+              </Alert>
+            )}
+
+            {item && item.actions.length > 0 && (
+              <Paper variant="outlined" sx={{ p: 1.5, mb: 1, borderRadius: 2, bgcolor: 'action.hover' }}>
+                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>Next step</Typography>
+                <Stack direction="row" spacing={1} sx={{ mt: 0.75 }} flexWrap="wrap" useFlexGap>
+                  {item.actions.map((a) => {
+                    const quiet = a.action === 'cancel' || a.action === 'ask_changes';
+                    return (
+                      <Tooltip key={a.action} title={a.missing ?? ''}>
+                        <span>
+                          <Button size="medium" variant={quiet ? 'outlined' : 'contained'} color={a.action === 'cancel' ? 'inherit' : a.action === 'ask_changes' ? 'error' : a.action === 'approve' ? 'success' : 'primary'}
+                            disabled={busy || !!a.missing} onClick={() => press(a.action)} startIcon={a.action === 'approve' ? <CheckCircleRoundedIcon /> : undefined}
+                            sx={{ textTransform: 'none', fontWeight: 700, minHeight: 40 }}>
+                            {ACTION_LABEL[a.action]}
+                          </Button>
+                        </span>
+                      </Tooltip>
+                    );
+                  })}
+                </Stack>
+                {item.actions.filter((a) => a.missing).map((a) => <Typography key={a.action} variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>{ACTION_LABEL[a.action]}: {a.missing}</Typography>)}
+              </Paper>
+            )}
+
+            {ask && (
+              <Paper variant="outlined" sx={{ p: 1.5, mb: 1, borderRadius: 2, borderColor: ask.action === 'ask_changes' ? 'error.main' : 'success.main' }}>
+                <TextField autoFocus fullWidth size="small" multiline={ask.action === 'ask_changes'} minRows={2}
+                  label={ask.action === 'ask_changes' ? 'What needs to change?' : offlineOnly ? 'Link (optional for print / offline)' : 'Link to the published post'}
+                  placeholder={ask.action === 'ask_changes' ? 'e.g. Bigger price, use the sea-view photo' : 'https://www.facebook.com/...'}
+                  value={ask.text} onChange={(e) => setAsk({ ...ask, text: e.target.value })} />
+                <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 1 }}>
+                  <Button onClick={() => setAsk(null)} sx={{ textTransform: 'none' }}>Back</Button>
+                  <Button variant="contained" color={ask.action === 'ask_changes' ? 'error' : 'primary'} disabled={busy}
+                    onClick={() => act(ask.action, ask.action === 'ask_changes' ? { note: ask.text } : { url: ask.text })} sx={{ textTransform: 'none', fontWeight: 700 }}>
+                    {ACTION_LABEL[ask.action]}
+                  </Button>
+                </Stack>
+              </Paper>
+            )}
+
+            {err && <Alert severity="error" sx={{ my: 1 }} onClose={() => setErr('')}>{err}</Alert>}
+            {reapprove && <Alert severity="info" sx={{ my: 1 }}>Saving this change to the copy or design takes it back to Design ready: it needs approval again.</Alert>}
+
+            <TextField fullWidth label="Title" value={f.title} onChange={(e) => set('title', e.target.value)} disabled={locked} required
+              placeholder="e.g. Sea-view 2 bed promotion · January" sx={{ mt: 1 }} inputProps={{ maxLength: 160 }} />
+
+            <Section title="Plan">
+              <Stack spacing={1.5}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                  <TextField select fullWidth size="small" label="Category" value={f.category} onChange={(e) => set('category', e.target.value)} disabled={locked} required>
+                    {meta.categories.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
+                  </TextField>
+                  <TextField select fullWidth size="small" label="Approach" value={f.approach} onChange={(e) => set('approach', e.target.value)} disabled={locked}>
+                    {meta.approaches.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
+                  </TextField>
+                </Stack>
+                <Box>
+                  <Typography variant="caption" color="text.secondary">Channels</Typography>
+                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                    {meta.channels.map((c) => {
+                      const on = f.channels.includes(c.code);
+                      return <Chip key={c.code} label={c.name} clickable={!locked} color={on ? 'primary' : 'default'} variant={on ? 'filled' : 'outlined'}
+                        onClick={locked ? undefined : () => set('channels', on ? f.channels.filter((x) => x !== c.code) : [...f.channels, c.code])} sx={{ fontWeight: on ? 700 : 500 }} />;
+                    })}
+                  </Stack>
+                </Box>
+                <TextField fullWidth size="small" label="Project" value={f.project} onChange={(e) => set('project', e.target.value)} disabled={locked} placeholder="e.g. The Panora Pattaya" />
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                  <TextField fullWidth size="small" type="datetime-local" label="Goes out (Bangkok)" value={f.publishAt} onChange={(e) => set('publishAt', e.target.value)} disabled={locked} InputLabelProps={{ shrink: true }} />
+                  <TextField fullWidth size="small" type="date" label="Copy due" value={f.copyDueOn} onChange={(e) => set('copyDueOn', e.target.value)} disabled={locked} InputLabelProps={{ shrink: true }}
+                    error={!!item?.late.copy} helperText={item?.late.copy ? 'Late' : undefined} />
+                  <TextField fullWidth size="small" type="date" label="Design due" value={f.designDueOn} onChange={(e) => set('designDueOn', e.target.value)} disabled={locked} InputLabelProps={{ shrink: true }}
+                    error={!!item?.late.design} helperText={item?.late.design ? 'Late' : undefined} />
+                </Stack>
+              </Stack>
+            </Section>
+
+            <Section title="People">
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <PersonPick label="Writes the copy" value={f.ownerId} onChange={(v) => set('ownerId', v)} people={staff} disabled={locked} allowNone={false} />
+                <PersonPick label="Makes the design" value={f.designerId} onChange={(v) => set('designerId', v)} people={staff} disabled={locked} helper={f.designerId ? undefined : 'Nobody: the writer designs it too'} />
+                <PersonPick label="Approves it" value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers} disabled={locked} helper="A manager, an admin or the super admin" />
+              </Stack>
+            </Section>
+
+            <Section title="Copy">
+              <TextField fullWidth multiline minRows={4} label="Copy" value={f.copyText} onChange={(e) => set('copyText', e.target.value)} disabled={contentLocked}
+                placeholder="The words that go out with the post" inputProps={{ maxLength: 10000 }} helperText={`${f.copyText.length} characters`} />
+              <TextField fullWidth size="small" label="Hashtags" value={f.hashtags} onChange={(e) => set('hashtags', e.target.value)} disabled={contentLocked} sx={{ mt: 1.5 }} placeholder="#Pattaya #Condo" />
+            </Section>
+
+            <Section title="Design">
+              <TextField fullWidth multiline minRows={4} label="Visual guideline: what the graphic must be" value={f.visualGuide} onChange={(e) => set('visualGuide', e.target.value)}
+                disabled={contentLocked} placeholder={GUIDE_HINT} inputProps={{ maxLength: 4000 }} />
+              <TextField fullWidth size="small" label="Canva design link" value={f.canvaUrl} onChange={(e) => set('canvaUrl', e.target.value)} disabled={contentLocked} sx={{ mt: 1.5 }}
+                placeholder="https://www.canva.com/design/..."
+                InputProps={{
+                  startAdornment: <InputAdornment position="start"><PaletteRoundedIcon sx={{ color: '#00C4CC' }} /></InputAdornment>,
+                  endAdornment: item?.canvaUrl ? <InputAdornment position="end"><Tooltip title="Open in Canva"><IconButton edge="end" href={item.canvaUrl} target="_blank" rel="noopener noreferrer" aria-label="Open in Canva"><OpenInNewRoundedIcon /></IconButton></Tooltip></InputAdornment> : undefined,
+                }} />
+              {item?.canvaEmbed && (
+                <Box sx={{ mt: 1.5, borderRadius: 2, overflow: 'hidden', border: 1, borderColor: 'divider', position: 'relative', pt: '75%', bgcolor: 'action.hover' }}>
+                  <Box component="iframe" src={item.canvaEmbed} title="Canva design preview" loading="lazy" allowFullScreen
+                    sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }} />
+                </Box>
+              )}
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>{meta.canva.note}</Typography>
+              <Box sx={{ mt: 1.5 }}>
+                {item ? <Attachments entity="marketing_content" id={item.id} label="Photos and design files" onChanged={() => void load(item.id)} readOnly={locked} />
+                  : <Typography variant="body2" color="text.secondary">Photos and files can be added once the item is made.</Typography>}
+              </Box>
+            </Section>
+
+            <Section title="Budget" right={item?.budget != null ? <Chip size="small" label={baht(item.budget)} color="secondary" /> : undefined}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <TextField fullWidth size="small" label="Budget (baht)" value={f.budget} onChange={(e) => set('budget', e.target.value.replace(/[^\d.,]/g, ''))} disabled={status === 'cancelled'}
+                  inputProps={{ inputMode: 'decimal' }} placeholder="Empty: no budget" InputProps={{ startAdornment: <InputAdornment position="start">฿</InputAdornment> }} />
+                <TextField select fullWidth size="small" label="Counts toward Ad Budget" value={f.marketingBudgetId} onChange={(e) => set('marketingBudgetId', e.target.value)} disabled={status === 'cancelled'}>
+                  <MenuItem value=""><em>None</em></MenuItem>
+                  {meta.budgets.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}{b.approved != null ? ` · ${baht(b.approved)}` : ''}</MenuItem>)}
+                </TextField>
+              </Stack>
+              <TextField fullWidth size="small" label="What the budget is for" value={f.budgetNote} onChange={(e) => set('budgetNote', e.target.value)} disabled={status === 'cancelled'} sx={{ mt: 1.5 }} placeholder="e.g. Boost 7 days, Pattaya + Bangkok, 25-55" />
+            </Section>
+
+            {item && (item.decisions?.length ?? 0) > 0 && (
+              <Section title="Approval history">
+                <Stack spacing={1}>
+                  {item.decisions!.map((d, i) => (
+                    <Stack key={i} direction="row" spacing={1} alignItems="flex-start">
+                      <Box>
+                        <Typography variant="body2" component="div">
+                          <StaffName inline bold name={d.by.name} userId={d.by.id} photoUrl={d.by.photoUrl} size={22} /> {d.decision === 'approved' ? 'approved' : 'asked for changes'} · version {d.version}
+                        </Typography>
+                        {d.note && <Typography variant="body2" color="text.secondary">{d.note}</Typography>}
+                        <Typography variant="caption" color="text.disabled">{new Date(d.at).toLocaleString('en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</Typography>
+                      </Box>
+                    </Stack>
+                  ))}
+                </Stack>
+              </Section>
+            )}
+
+            {item && (
+              <Section title="Chat">
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>Type @ to tag someone. The writer, designer and approver hear about every message.</Typography>
+                <RecordChat type="marketing_content" id={item.id} maxHeight={phone ? 360 : 300}
+                  people={[item.owner, item.designer, item.approver].filter((p): p is NonNullable<typeof p> => !!p).map((p) => ({ id: p.id, name: p.name }))} />
+              </Section>
+            )}
+          </>
+        )}
+      </DialogContent>
+      <Divider />
+      <DialogActions sx={{ px: 2, py: 1.25 }}>
+        {item && <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>Made by {item.createdBy?.name ?? 'someone'}</Typography>}
+        <Button onClick={onClose} sx={{ textTransform: 'none' }}>{dirty && item ? 'Close without saving' : 'Close'}</Button>
+        {(!item || (!locked || status === 'published')) && (
+          <Button variant="contained" onClick={() => void save()} disabled={busy || loading || (item ? !dirtyKeys.length : !f.title.trim() || !f.category)} sx={{ textTransform: 'none', fontWeight: 700, minWidth: 110 }}>
+            {busy ? <CircularProgress size={20} color="inherit" /> : item ? 'Save' : 'Make item'}
+          </Button>
+        )}
+      </DialogActions>
+    </Dialog>
+  );
+}

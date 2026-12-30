@@ -1,0 +1,536 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { NotificationService } from '../notification/notification.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { CatchCron } from '../common/catch-cron';
+import { EXTERNAL_ROLES } from '../common/deal-visibility';
+import type { RequestUser } from '../common/current-user.decorator';
+import { bangkok } from '../social-center/social-plan.rules';
+import {
+  APPROACHES, APPROACH_LABEL, APPROVER_ROLES, CATEGORY_MASTER, CHANNELS, CHANNEL_LABEL, DEFAULT_CATEGORIES,
+  MARKETING_DEPARTMENT, OPEN, REMINDER_TEXT, STATUSES, STATUS_LABEL, addDays, afterAction, available, canvaLink, cleanItem, cleanPlan,
+  dateColumn, dayOf, decide, dutiesOf, editEffect, isAction, isLead, isStatus, itemOfPlan, mayWorkOnContent, personLine, planDays,
+  planWindow, publishDay, rangeOf, remindersFor, type Actor, type CleanItem, type CleanPlan, type ItemValues, type Status,
+} from './marketing-content.rules';
+
+export const ASSIGNED_KEY = 'marketing_content_assigned';
+export const APPROVAL_KEY = 'marketing_content_approval';
+export const DECIDED_KEY = 'marketing_content_decided';
+export const DUE_KEY = 'marketing_content_due';
+export const OVERDUE_KEY = 'marketing_content_overdue';
+/** The attachments entity, the record-chat type and the MarketingApproval subject of an item. */
+export const CONTENT_ENTITY = 'marketing_content';
+export const SUBJECT = 'content';
+
+const PAGE = '/marketing/content';
+const linkOf = (id: string) => `${PAGE}?item=${encodeURIComponent(id)}`;
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const baht = (satang: bigint | number | null | undefined) => (satang == null ? null : Number(satang) / 100);
+
+type Row = NonNullable<Awaited<ReturnType<PrismaService['marketingContentItem']['findUnique']>>>;
+type PlanRow = NonNullable<Awaited<ReturnType<PrismaService['marketingContentPlan']['findUnique']>>>;
+interface Person { id: string; name: string; photoUrl: string | null; role: string; team: boolean; approver: boolean }
+
+/** An item's values as the rules take them, for an edit. */
+const valuesOf = (r: Row): ItemValues => ({
+  title: r.title, category: r.category, approach: r.approach as CleanItem['approach'], channels: r.channels as CleanItem['channels'], project: r.project,
+  publishAt: r.publishAt, copyDueOn: dayOf(r.copyDueOn), designDueOn: dayOf(r.designDueOn),
+  ownerId: r.ownerId, designerId: r.designerId, approverId: r.approverId, copyText: r.copyText, hashtags: r.hashtags,
+  visualGuide: r.visualGuide, canvaUrl: r.canvaUrl, budgetSatang: r.budgetSatang == null ? null : Number(r.budgetSatang),
+  budgetNote: r.budgetNote, marketingBudgetId: r.marketingBudgetId,
+});
+
+/** The columns a clean item writes. */
+const columnsOf = (v: CleanItem) => ({
+  title: v.title, category: v.category, approach: v.approach, channels: v.channels, project: v.project,
+  publishAt: v.publishAt, copyDueOn: v.copyDueOn ? dateColumn(v.copyDueOn) : null, designDueOn: v.designDueOn ? dateColumn(v.designDueOn) : null,
+  ownerId: v.ownerId, designerId: v.designerId, approverId: v.approverId, copyText: v.copyText, hashtags: v.hashtags,
+  visualGuide: v.visualGuide, canvaUrl: v.canvaUrl, budgetSatang: v.budgetSatang == null ? null : BigInt(v.budgetSatang),
+  budgetNote: v.budgetNote, marketingBudgetId: v.marketingBudgetId,
+});
+
+/** The names the page sends, against the names of the rules' values (the page sends `budget` in baht). */
+const SENT_AS: Record<string, string> = { budgetSatang: 'budget' };
+
+/**
+ * Marketing Content Planner (owner, 2026-12-30). Items from idea to published, their approval, the
+ * repeat plans that make them, each person's duties, and the morning reminders.
+ *
+ * Nothing here publishes anything anywhere: "Published" is the team's word, with the link they paste.
+ */
+@Injectable()
+export class MarketingContentService {
+  private readonly logger = new Logger(MarketingContentService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly notif: NotificationService,
+    @Optional() private readonly realtime?: RealtimeGateway,
+  ) {}
+
+  // ── who ──────────────────────────────────────────────────────────────────────────────────────
+
+  private actor(me: RequestUser): Actor {
+    return { id: me.id, role: me.role, activeRole: me.activeRole };
+  }
+
+  private async inDepartment(me: RequestUser): Promise<boolean> {
+    if (!me.employeeId) return false;
+    return (await this.prisma.employee.count({ where: { id: me.employeeId, department: { code: MARKETING_DEPARTMENT } } })) > 0;
+  }
+
+  /** The planner's people: the marketing team (by role or department) and everyone who may approve. */
+  async people(): Promise<Person[]> {
+    const rows = await this.prisma.user.findMany({
+      where: {
+        isActive: true,
+        role: { notIn: EXTERNAL_ROLES as never },
+        OR: [
+          { role: { in: ['marketing', ...APPROVER_ROLES] as never } },
+          { additionalRoles: { hasSome: ['marketing', ...APPROVER_ROLES] } },
+          { employee: { department: { code: MARKETING_DEPARTMENT } } },
+        ],
+      },
+      select: { id: true, name: true, role: true, photoUrl: true, additionalRoles: true, employee: { select: { photoUrl: true, department: { select: { code: true } } } } },
+      orderBy: { name: 'asc' },
+      take: 500,
+    });
+    return rows.map((u) => {
+      const roles = [u.role as string, ...u.additionalRoles];
+      return {
+        id: u.id, name: u.name, photoUrl: u.photoUrl ?? u.employee?.photoUrl ?? null, role: u.role,
+        team: roles.includes('marketing') || u.employee?.department?.code === MARKETING_DEPARTMENT,
+        approver: roles.some((r) => (APPROVER_ROLES as readonly string[]).includes(r)),
+      };
+    });
+  }
+
+  private async names(ids: (string | null | undefined)[]) {
+    const u = [...new Set(ids.filter(Boolean) as string[])];
+    const rows = u.length ? await this.prisma.user.findMany({ where: { id: { in: u } }, select: { id: true, name: true, photoUrl: true, employee: { select: { photoUrl: true } } } }) : [];
+    return new Map(rows.map((x) => [x.id, { id: x.id, name: x.name, photoUrl: x.photoUrl ?? x.employee?.photoUrl ?? null }]));
+  }
+
+  /** The writer and designer must be active staff; the approver must also hold a manager's role. */
+  private async assertPeople(v: { ownerId: string; designerId: string | null; approverId: string | null }) {
+    const ids = [...new Set([v.ownerId, v.designerId, v.approverId].filter(Boolean) as string[])];
+    const rows = await this.prisma.user.findMany({ where: { id: { in: ids }, isActive: true, role: { notIn: EXTERNAL_ROLES as never } }, select: { id: true, role: true, additionalRoles: true } });
+    const found = new Map(rows.map((r) => [r.id, [r.role as string, ...r.additionalRoles]]));
+    if (!found.has(v.ownerId)) throw new BadRequestException('Choose an active member of staff to write it');
+    if (v.designerId && !found.has(v.designerId)) throw new BadRequestException('Choose an active member of staff to design it');
+    if (v.approverId) {
+      const roles = found.get(v.approverId);
+      if (!roles) throw new BadRequestException('Choose an active approver');
+      if (!roles.some((r) => (APPROVER_ROLES as readonly string[]).includes(r))) throw new BadRequestException('The approver must be a manager, an admin or the super admin');
+    }
+  }
+
+  private async categories(): Promise<{ code: string; name: string }[]> {
+    const rows = await this.prisma.masterData.findMany({ where: { category: CATEGORY_MASTER, isActive: true }, orderBy: [{ sortOrder: 'asc' }, { nameEn: 'asc' }], select: { code: true, nameEn: true } });
+    return rows.length ? rows.map((r) => ({ code: r.code, name: r.nameEn })) : DEFAULT_CATEGORIES;
+  }
+
+  private async assertBudget(id: string | null) {
+    if (!id) return;
+    if (!(await this.prisma.marketingBudget.findUnique({ where: { id }, select: { id: true } }))) throw new BadRequestException('That Ad Budget is not there any more');
+  }
+
+  // ── what the page needs to draw itself ───────────────────────────────────────────────────────
+
+  async meta() {
+    const [categories, people, budgets] = await Promise.all([
+      this.categories(),
+      this.people(),
+      this.prisma.marketingBudget.findMany({ where: { state: 'approved' }, orderBy: { period: 'desc' }, take: 60, select: { id: true, period: true, scopeName: true, scopeKind: true, approvedSatang: true } }),
+    ]);
+    return {
+      categories,
+      approaches: APPROACHES.map((a) => ({ code: a, name: APPROACH_LABEL[a] })),
+      channels: CHANNELS.map((c) => ({ code: c, name: CHANNEL_LABEL[c] })),
+      statuses: STATUSES.map((s) => ({ code: s, name: STATUS_LABEL[s] })),
+      people,
+      budgets: budgets.map((b) => ({ id: b.id, name: `${b.period} · ${b.scopeName || (b.scopeKind === 'all' ? 'All ads' : b.scopeKind)}`, approved: baht(b.approvedSatang) })),
+      // said plainly on the page: the link is kept, the preview is Canva's own, nothing is signed in
+      canva: { connected: false, note: 'Paste the link of the Canva design. Its preview shows here when the design is shared as "Anyone with the link can view". A full Canva connection needs a Canva Connect app.' },
+    };
+  }
+
+  // ── items ────────────────────────────────────────────────────────────────────────────────────
+
+  private async fileCounts(ids: string[]) {
+    if (!ids.length) return new Map<string, number>();
+    const rows = await this.prisma.attachment.groupBy({ by: ['entityId'], where: { entity: CONTENT_ENTITY, entityId: { in: ids } }, _count: { _all: true } });
+    return new Map(rows.map((r) => [r.entityId, r._count._all]));
+  }
+
+  private view(r: Row, people: Map<string, { id: string; name: string; photoUrl: string | null }>, cats: Map<string, string>, files: number, actor: Actor, today: string) {
+    const pub = publishDay(r.publishAt);
+    const copyDue = dayOf(r.copyDueOn);
+    const designDue = dayOf(r.designDueOn);
+    const state = { status: r.status, ownerId: r.ownerId, designerId: r.designerId, approverId: r.approverId, createdById: r.createdById, copyText: r.copyText, canvaUrl: r.canvaUrl, channels: r.channels };
+    const person = (id: string | null) => (id ? people.get(id) ?? { id, name: 'Unknown', photoUrl: null } : null);
+    return {
+      id: r.id, title: r.title, category: r.category, categoryName: cats.get(r.category) ?? r.category,
+      approach: r.approach, approachLabel: APPROACH_LABEL[r.approach as keyof typeof APPROACH_LABEL] ?? r.approach,
+      channels: r.channels, project: r.project,
+      status: r.status, statusLabel: STATUS_LABEL[r.status as Status] ?? r.status,
+      publishAt: r.publishAt, publishDay: pub, publishTime: r.publishAt ? bangkok(r.publishAt).time : null, copyDueOn: copyDue, designDueOn: designDue,
+      owner: person(r.ownerId), designer: person(r.designerId), approver: person(r.approverId), createdBy: person(r.createdById),
+      copyText: r.copyText, hashtags: r.hashtags, visualGuide: r.visualGuide,
+      canvaUrl: r.canvaUrl, canvaEmbed: canvaLink(r.canvaUrl).embed,
+      budget: baht(r.budgetSatang), budgetNote: r.budgetNote, marketingBudgetId: r.marketingBudgetId,
+      planId: r.planId, publishedUrl: r.publishedUrl, publishedAt: r.publishedAt,
+      version: r.version, submittedAt: r.submittedAt, decidedAt: r.decidedAt, decidedBy: person(r.decidedById), decisionNote: r.decisionNote,
+      files,
+      late: {
+        copy: ['draft', 'changes_asked'].includes(r.status) && !!copyDue && copyDue < today,
+        design: ['draft', 'copy_ready', 'changes_asked'].includes(r.status) && !!designDue && designDue < today,
+        publish: (OPEN as readonly string[]).includes(r.status) && !!pub && pub < today,
+      },
+      actions: available(state, actor, files),
+      createdAt: r.createdAt, updatedAt: r.updatedAt,
+    };
+  }
+
+  private async views(rows: Row[], me: RequestUser) {
+    const [people, cats, files] = await Promise.all([
+      this.names(rows.flatMap((r) => [r.ownerId, r.designerId, r.approverId, r.createdById, r.decidedById])),
+      this.categories().then((c) => new Map(c.map((x) => [x.code, x.name]))),
+      this.fileCounts(rows.map((r) => r.id)),
+    ]);
+    const today = bangkok(Date.now()).day;
+    return rows.map((r) => this.view(r, people, cats, files.get(r.id) ?? 0, this.actor(me), today));
+  }
+
+  /**
+   * The board and the calendar: every open item whatever its date, and the published or cancelled ones
+   * whose publish day (or, undated, whose making) is in the range. Filters as the page sends them.
+   */
+  async list(me: RequestUser, q: Record<string, string>) {
+    const r = rangeOf(q.from, q.to);
+    const and: Record<string, unknown>[] = [{
+      OR: [
+        { status: { in: [...OPEN] } },
+        { publishAt: { gte: r.start, lte: r.end } },
+        { publishAt: null, createdAt: { gte: r.start, lte: r.end } },
+      ],
+    }];
+    if (q.status && isStatus(q.status)) and.push({ status: q.status });
+    if (q.category) and.push({ category: str(q.category, 60) });
+    if (q.approach && (APPROACHES as readonly string[]).includes(q.approach)) and.push({ approach: q.approach });
+    if (q.channel && (CHANNELS as readonly string[]).includes(q.channel)) and.push({ channels: { has: q.channel } });
+    if (q.personId) { const p = str(q.personId, 40); and.push({ OR: [{ ownerId: p }, { designerId: p }, { approverId: p }] }); }
+    if (q.project) and.push({ project: str(q.project, 120) });
+    if (q.q) and.push({ title: { contains: str(q.q, 100), mode: 'insensitive' } });
+    const rows = await this.prisma.marketingContentItem.findMany({
+      where: { AND: and }, orderBy: [{ publishAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }], take: 1500,
+    });
+    const items = await this.views(rows, me);
+    const inRange = items.filter((i) => i.status !== 'cancelled' && !!i.publishDay && i.publishDay >= r.from && i.publishDay <= r.to);
+    return {
+      from: r.from, to: r.to, items,
+      budget: { total: inRange.reduce((s, i) => s + (i.budget ?? 0), 0), items: inRange.filter((i) => i.budget != null).length },
+      more: rows.length >= 1500,
+    };
+  }
+
+  private async load(id: string): Promise<Row> {
+    const row = await this.prisma.marketingContentItem.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Content item not found');
+    return row;
+  }
+
+  private async assertMay(me: RequestUser, row: Row) {
+    if (mayWorkOnContent(this.actor(me), row, await this.inDepartment(me))) return;
+    throw new ForbiddenException('Only the marketing team, managers and the people on this item can open it');
+  }
+
+  async one(me: RequestUser, id: string) {
+    const row = await this.load(id);
+    await this.assertMay(me, row);
+    const [view] = await this.views([row], me);
+    const decisions = await this.prisma.marketingApproval.findMany({ where: { subjectKind: SUBJECT, subjectId: id }, orderBy: { createdAt: 'asc' } });
+    const who = await this.names(decisions.map((d) => d.deciderId));
+    return {
+      ...view,
+      decisions: decisions.map((d) => ({ version: d.version, decision: d.decision, note: d.note, at: d.createdAt, by: who.get(d.deciderId) ?? { id: d.deciderId, name: 'Unknown', photoUrl: null } })),
+    };
+  }
+
+  async create(me: RequestUser, body: Record<string, unknown>) {
+    const cats = (await this.categories()).map((c) => c.code);
+    const { value, problems } = cleanItem(body, cats);
+    if (!value) throw new BadRequestException(problems.join('; '));
+    await this.assertPeople(value);
+    await this.assertBudget(value.marketingBudgetId);
+    const row = await this.prisma.marketingContentItem.create({ data: { ...columnsOf(value), status: 'draft', createdById: me.id } });
+    this.audit.log(me.id, 'create', CONTENT_ENTITY, row.id, { title: row.title, status: row.status }).catch(() => undefined);
+    await this.tellAssigned(me, row, [row.ownerId, row.designerId, row.approverId]);
+    this.changed(row.id);
+    return this.one(me, row.id);
+  }
+
+  async update(me: RequestUser, id: string, body: Record<string, unknown>) {
+    const cur = await this.load(id);
+    await this.assertMay(me, cur);
+    const cats = (await this.categories()).map((c) => c.code);
+    const before = valuesOf(cur);
+    const { value, problems } = cleanItem(body, cats, before);
+    if (!value) throw new BadRequestException(problems.join('; '));
+    // which fields really change: an untouched field that the page sent back as it was changes nothing
+    const changed = (Object.keys(value) as (keyof CleanItem)[]).filter((k) => {
+      const a = value[k]; const b = before[k as keyof ItemValues];
+      const norm = (x: unknown) => (x instanceof Date ? x.getTime() : Array.isArray(x) ? [...x].sort().join('|') : x ?? null);
+      return norm(a) !== norm(b);
+    }).map((k) => SENT_AS[k] ?? k);
+    if (!changed.length) return this.one(me, id);
+    const effect = editEffect(cur.status, changed);
+    if ('refused' in effect) throw new BadRequestException(effect.refused);
+    if (changed.some((f) => ['ownerId', 'designerId', 'approverId'].includes(f))) await this.assertPeople(value);
+    if (changed.includes('marketingBudgetId')) await this.assertBudget(value.marketingBudgetId);
+    const data: Record<string, unknown> = columnsOf(value);
+    if (effect.to) data.status = effect.to;
+    if (effect.reapprove) Object.assign(data, { version: cur.version + 1, decidedAt: null, decidedById: null, decisionNote: null, submittedAt: null });
+    // written only if nobody moved it meanwhile: an edit made against an old status could undo a decision
+    const done = await this.prisma.marketingContentItem.updateMany({ where: { id, status: cur.status, version: cur.version }, data });
+    if (!done.count) throw new ConflictException('Someone changed this item just now. Open it again to see the latest');
+    this.audit.log(me.id, 'update', CONTENT_ENTITY, id, { title: value.title, fields: changed, ...(effect.to ? { status: { from: cur.status, to: effect.to } } : {}) }).catch(() => undefined);
+    const added = [value.ownerId, value.designerId, value.approverId].filter((p) => p && ![cur.ownerId, cur.designerId, cur.approverId].includes(p));
+    await this.tellAssigned(me, await this.load(id), added);
+    this.changed(id);
+    return { ...(await this.one(me, id)), reapprove: effect.reapprove };
+  }
+
+  async act(me: RequestUser, id: string, action: unknown, body: { note?: unknown; url?: unknown }) {
+    if (!isAction(action)) throw new BadRequestException('Unknown action');
+    const cur = await this.load(id);
+    await this.assertMay(me, cur);
+    const files = (await this.fileCounts([id])).get(id) ?? 0;
+    const opts = { files, note: typeof body?.note === 'string' ? body.note : null, url: typeof body?.url === 'string' ? body.url : null };
+    const d = decide(action, cur, this.actor(me), opts);
+    if ('refused' in d) throw new BadRequestException(d.refused);
+    const now = new Date();
+    const data = { status: d.to, ...afterAction(action, cur, me.id, opts, now) };
+    const note = (opts.note ?? '').trim().slice(0, 1_000) || null;
+    const version = cur.version; // the version decided: read before anything is written
+    const stale = () => new ConflictException('Someone changed this item just now. Open it again to see the latest');
+    if (action === 'approve' || action === 'ask_changes') {
+      // the item and its decision together, or neither: a decision is a MarketingApproval of this
+      // version, and each version is decided once (the table's unique key says so too)
+      await this.prisma.$transaction(async (tx) => {
+        const w = await tx.marketingContentItem.updateMany({ where: { id, status: cur.status, version }, data });
+        if (!w.count) throw stale();
+        await tx.marketingApproval.create({ data: { subjectKind: SUBJECT, subjectId: id, version, step: 1, decision: action === 'approve' ? 'approved' : 'rejected', note, deciderId: me.id } });
+      }).catch((e) => {
+        if ((e as { code?: string }).code === 'P2002') throw new ConflictException('This version has already been decided');
+        throw e;
+      });
+    } else {
+      const w = await this.prisma.marketingContentItem.updateMany({ where: { id, status: cur.status, version: cur.version }, data });
+      if (!w.count) throw stale();
+    }
+    this.audit.log(me.id, action === 'approve' ? 'approve' : 'update', CONTENT_ENTITY, id, { title: cur.title, action, status: { from: cur.status, to: d.to }, ...(opts.note ? { note: opts.note.slice(0, 300) } : {}) }).catch(() => undefined);
+    await this.tellAction(me, cur, action, opts.note);
+    this.changed(id);
+    return this.one(me, id);
+  }
+
+  // ── telling people ───────────────────────────────────────────────────────────────────────────
+
+  private changed(id: string) {
+    this.realtime?.emitChange('marketing_content', { id });
+  }
+
+  private async tell(key: string, to: (string | null | undefined)[], me: RequestUser | null, title: string, body: string, link: string) {
+    for (const uid of new Set(to.filter(Boolean) as string[])) {
+      if (me && uid === me.id) continue;
+      await this.notif.createInAppFor(key, uid, title, body, 'marketing', link).catch((e) => this.logger.warn(`${key} to ${uid}: ${(e as Error).message}`));
+    }
+  }
+
+  private async tellAssigned(me: RequestUser, row: Row, to: (string | null)[]) {
+    const who = me.name || 'Somebody';
+    const role = (uid: string) => (uid === row.approverId ? 'approve' : uid === row.designerId ? 'design' : 'write');
+    for (const uid of new Set(to.filter(Boolean) as string[])) {
+      await this.tell(ASSIGNED_KEY, [uid], me, `${who} asked you to ${role(uid)} a content item`, row.title, linkOf(row.id));
+    }
+  }
+
+  private async tellAction(me: RequestUser, row: Row, action: string, note: string | null) {
+    const who = me.name || 'Somebody';
+    if (action === 'submit') await this.tell(APPROVAL_KEY, [row.approverId], me, `${who} needs your approval`, row.title, linkOf(row.id));
+    if (action === 'approve') await this.tell(DECIDED_KEY, [row.ownerId, row.designerId], me, `Approved: ${row.title}`, `${who} approved it${note?.trim() ? `: ${note.trim().slice(0, 200)}` : ''}`, linkOf(row.id));
+    if (action === 'ask_changes') await this.tell(DECIDED_KEY, [row.ownerId, row.designerId], me, `Changes asked: ${row.title}`, `${who}: ${(note ?? '').trim().slice(0, 200)}`, linkOf(row.id));
+  }
+
+  // ── duties and the team report ───────────────────────────────────────────────────────────────
+
+  async duties(me: RequestUser, userId?: string) {
+    const uid = str(userId, 40) || me.id;
+    const rows = await this.prisma.marketingContentItem.findMany({
+      where: { status: { in: [...OPEN] }, OR: [{ ownerId: uid }, { designerId: uid }, { approverId: uid }] }, take: 2000,
+    });
+    const today = bangkok(Date.now()).day;
+    const all = dutiesOf(uid, rows, today);
+    const person = (await this.names([uid])).get(uid) ?? null;
+    return {
+      person, today,
+      overdue: all.filter((d) => d.overdue),
+      dueToday: all.filter((d) => d.today),
+      upcoming: all.filter((d) => !d.overdue && !d.today && !!d.due && d.due <= addDays(today, 7)),
+      later: all.filter((d) => !d.overdue && !d.today && (!d.due || d.due > addDays(today, 7))),
+    };
+  }
+
+  /** Each member's duties today and their work in the period (this week unless the page says). */
+  async team(me: RequestUser, q: Record<string, string>) {
+    const r = rangeOf(q.from, q.to);
+    const today = bangkok(Date.now()).day;
+    const [people, rows] = await Promise.all([
+      this.people(),
+      this.prisma.marketingContentItem.findMany({
+        where: { OR: [{ status: { in: [...OPEN] } }, { publishedAt: { gte: r.start, lte: r.end } }, { decidedAt: { gte: r.start, lte: r.end } }] }, take: 3000,
+      }),
+    ]);
+    const onItems = new Set(rows.flatMap((x) => [x.ownerId, x.designerId, x.approverId, x.decidedById]).filter(Boolean) as string[]);
+    const extra = await this.names([...onItems].filter((id) => !people.some((p) => p.id === id)));
+    const members = [
+      ...people.filter((p) => p.team || onItems.has(p.id)),
+      ...[...extra.values()].map((p) => ({ ...p, role: '', team: false, approver: false })),
+    ];
+    const lines = members.map((p) => ({ person: { id: p.id, name: p.name, photoUrl: p.photoUrl }, team: p.team, ...personLine(p.id, rows, today, r.from, r.to) }))
+      .sort((a, b) => b.overdue - a.overdue || b.today - a.today || a.person.name.localeCompare(b.person.name));
+    return { from: r.from, to: r.to, today, lines, viewerLeads: isLead(this.actor(me)) };
+  }
+
+  // ── repeat plans ─────────────────────────────────────────────────────────────────────────────
+
+  private planValues(p: PlanRow): Partial<CleanPlan> {
+    return {
+      title: p.title, category: p.category, approach: p.approach as CleanPlan['approach'], channels: p.channels as CleanPlan['channels'], project: p.project,
+      ownerId: p.ownerId, designerId: p.designerId, approverId: p.approverId, copyText: p.copyText, visualGuide: p.visualGuide,
+      budgetSatang: p.budgetSatang == null ? null : Number(p.budgetSatang), repeat: p.repeat as CleanPlan['repeat'], weekdays: p.weekdays,
+      monthDay: p.monthDay, time: p.time, copyLeadDays: p.copyLeadDays, designLeadDays: p.designLeadDays,
+      startsOn: dayOf(p.startsOn)!, endsOn: dayOf(p.endsOn), active: p.active,
+    };
+  }
+
+  async plans() {
+    const rows = await this.prisma.marketingContentPlan.findMany({ orderBy: [{ active: 'desc' }, { title: 'asc' }], take: 300 });
+    const people = await this.names(rows.flatMap((p) => [p.ownerId, p.designerId, p.approverId]));
+    const today = bangkok(Date.now()).day;
+    const made = rows.length ? await this.prisma.marketingContentItem.groupBy({ by: ['planId'], where: { planId: { in: rows.map((p) => p.id) } }, _count: { _all: true } }) : [];
+    return {
+      plans: rows.map((p) => {
+        const v = this.planValues(p);
+        return {
+          ...v, id: p.id, budget: baht(p.budgetSatang), madeUntil: p.madeUntil,
+          owner: people.get(p.ownerId) ?? null, designer: p.designerId ? people.get(p.designerId) ?? null : null, approver: p.approverId ? people.get(p.approverId) ?? null : null,
+          next: planDays({ repeat: p.repeat, weekdays: p.weekdays, monthDay: p.monthDay, startsOn: v.startsOn!, endsOn: v.endsOn ?? null, active: p.active }, today, addDays(today, 62)).slice(0, 4),
+          items: made.find((m) => m.planId === p.id)?._count._all ?? 0,
+        };
+      }),
+    };
+  }
+
+  async savePlan(me: RequestUser, id: string | null, body: Record<string, unknown>) {
+    const cur = id ? await this.prisma.marketingContentPlan.findUnique({ where: { id } }) : null;
+    if (id && !cur) throw new NotFoundException('Repeat plan not found');
+    if (cur && ![cur.createdById, cur.ownerId].includes(me.id) && !isLead(this.actor(me))) throw new ForbiddenException('Only whoever made this plan, its writer, or a manager can change it');
+    const cats = (await this.categories()).map((c) => c.code);
+    const { value, problems } = cleanPlan(body, cats, cur ? this.planValues(cur) : {});
+    if (!value) throw new BadRequestException(problems.join('; '));
+    await this.assertPeople(value);
+    const data = {
+      title: value.title, category: value.category, approach: value.approach, channels: value.channels, project: value.project,
+      ownerId: value.ownerId, designerId: value.designerId, approverId: value.approverId, copyText: value.copyText, visualGuide: value.visualGuide,
+      budgetSatang: value.budgetSatang == null ? null : BigInt(value.budgetSatang), repeat: value.repeat, weekdays: value.weekdays, monthDay: value.monthDay,
+      time: value.time, copyLeadDays: value.copyLeadDays, designLeadDays: value.designLeadDays,
+      startsOn: dateColumn(value.startsOn), endsOn: value.endsOn ? dateColumn(value.endsOn) : null, active: value.active,
+    };
+    const row = cur
+      ? await this.prisma.marketingContentPlan.update({ where: { id: cur.id }, data })
+      : await this.prisma.marketingContentPlan.create({ data: { ...data, createdById: me.id } });
+    this.audit.log(me.id, cur ? 'update' : 'create', 'marketing_content_plan', row.id, { title: row.title, repeat: row.repeat, active: row.active }).catch(() => undefined);
+    // its next three weeks at once, so the calendar shows them now and not after tonight's run
+    const made = await this.makeFromPlans(Date.now(), row.id);
+    return { id: row.id, made: made.made };
+  }
+
+  /**
+   * Makes each active plan's items up to three weeks ahead. A day already made is never made twice:
+   * the (plan, day) pair is unique, and `madeUntil` moves only forward.
+   */
+  async makeFromPlans(now = Date.now(), onlyPlanId?: string) {
+    const today = bangkok(now).day;
+    const plans = await this.prisma.marketingContentPlan.findMany({ where: { active: true, ...(onlyPlanId ? { id: onlyPlanId } : {}) } });
+    let made = 0;
+    for (const p of plans) {
+      const v = this.planValues(p) as CleanPlan;
+      const win = planWindow({ repeat: p.repeat, weekdays: p.weekdays, monthDay: p.monthDay, startsOn: v.startsOn, endsOn: v.endsOn, active: p.active, madeUntil: p.madeUntil }, today);
+      if (!win) continue;
+      const days = planDays({ repeat: p.repeat, weekdays: p.weekdays, monthDay: p.monthDay, startsOn: v.startsOn, endsOn: v.endsOn, active: p.active }, win.from, win.to);
+      try {
+        const res = days.length
+          ? await this.prisma.marketingContentItem.createMany({
+            data: days.map((day) => {
+              const it = itemOfPlan({ ...v, id: p.id }, day, today);
+              return { ...it, budgetSatang: it.budgetSatang == null ? null : BigInt(it.budgetSatang), createdById: p.createdById };
+            }),
+            skipDuplicates: true,
+          })
+          : { count: 0 };
+        await this.prisma.marketingContentPlan.updateMany({ where: { id: p.id, OR: [{ madeUntil: null }, { madeUntil: { lt: win.to } }] }, data: { madeUntil: win.to } });
+        made += res.count;
+        if (res.count) {
+          await this.tell(ASSIGNED_KEY, [p.ownerId, p.designerId], null, `${res.count} new content item${res.count > 1 ? 's' : ''} from a repeat plan`, p.title, `${PAGE}?view=duties`);
+          this.changed('');
+        }
+      } catch (e) {
+        this.logger.warn(`repeat plan ${p.id}: ${(e as Error).message}`);
+      }
+    }
+    return { plans: plans.length, made };
+  }
+
+  /** Every night at 00:30 Bangkok: the repeat plans make their next days. */
+  @Cron('30 0 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
+  async planCron() {
+    return this.makeFromPlans();
+  }
+
+  // ── the morning reminders ────────────────────────────────────────────────────────────────────
+
+  /** Every morning at 09:00 Bangkok: due tomorrow, due today, waiting too long, goes out today; then each person's overdue count. */
+  @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
+  async morning(now = Date.now()) {
+    const rows = await this.prisma.marketingContentItem.findMany({ where: { status: { in: [...OPEN] } }, take: 5000 });
+    let sent = 0;
+    for (const it of rows) {
+      for (const r of remindersFor(it, now)) {
+        // claimed first: two runs, or a retry, never send the same reminder twice
+        const claimed = await this.prisma.marketingContentItem.updateMany({ where: { id: it.id, NOT: { remindersSent: { has: r.key } } }, data: { remindersSent: { push: r.key } } });
+        if (!claimed.count) continue;
+        const t = REMINDER_TEXT[r.kind](it.title);
+        await this.tell(r.kind === 'approval_waiting' ? APPROVAL_KEY : DUE_KEY, [r.userId], null, t.title, t.body, linkOf(it.id));
+        sent += 1;
+      }
+    }
+    const today = bangkok(now).day;
+    const people = new Set(rows.flatMap((x) => [x.ownerId, x.designerId ?? x.ownerId, x.approverId]).filter(Boolean) as string[]);
+    let digests = 0;
+    for (const uid of people) {
+      const late = dutiesOf(uid, rows, today).filter((d) => d.overdue).length;
+      if (!late) continue;
+      await this.notif.createInAppFor(OVERDUE_KEY, uid, 'Content duties overdue', `${late} of your Content Planner duties ${late > 1 ? 'are' : 'is'} past the due day`, 'marketing', `${PAGE}?view=duties`)
+        .catch((e) => this.logger.warn(`${OVERDUE_KEY} to ${uid}: ${(e as Error).message}`));
+      digests += 1;
+    }
+    return { items: rows.length, sent, digests };
+  }
+}

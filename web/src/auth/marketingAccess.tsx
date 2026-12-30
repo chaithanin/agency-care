@@ -32,3 +32,15 @@ export function MarketingOnly({ children }: { children: ReactNode }) {
     </Box>
   );
 }
+
+/**
+ * The Content Planner (owner, 2026-12-30: "Marketing + managers"): open to marketing staff and
+ * managers, unlike the rest of Marketing above. The server's twin is CONTENT_ROLES in
+ * api/src/marketing-content/marketing-content.rules.ts (which also lets in the Marketing department).
+ */
+export const CONTENT_PLANNER_ROLES = ['admin', 'super_admin', 'manager', 'marketing'] as const;
+
+export function useSeesContentPlanner(): boolean {
+  const { user } = useAuth();
+  return can(user, CONTENT_PLANNER_ROLES);
+}
