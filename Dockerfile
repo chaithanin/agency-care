@@ -43,7 +43,11 @@ RUN pnpm --filter ./web build
 
 # prisma generate + build api
 RUN pnpm --filter ./api exec prisma generate
-RUN pnpm --filter ./api build
+# The server compile needs a little over Node's default heap (about 2 GB on Cloud Build's default
+# 8 GB machine): on 2026-12-30 it ran out ("JavaScript heap out of memory") on 2 of 4 builds. 4 GB
+# for this one step only; NODE_OPTIONS is not set as ENV, so the runtime stage and the live app
+# keep Node's default and their 1 GiB.
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm --filter ./api build
 
 # ย้าย web build เข้า api/public (ให้ API เสิร์ฟ web)
 RUN rm -rf api/public && cp -r web/dist api/public
