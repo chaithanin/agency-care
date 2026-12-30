@@ -24,6 +24,7 @@ import {
 import { motionProps } from '../components/ui/chartMotion';
 import DrillDown from '../components/DrillDown';
 import { usePageState } from '../hooks/usePageState';
+import NameTick from '../components/NameTick';
 
 /**
  * Which direction is good news, per headline figure.
@@ -561,7 +562,7 @@ export default function OmnichannelOverviewPage() {
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={data.funnel.stages} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,.08)" />
-                <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} angle={-18} textAnchor="end" height={54} />
+                <XAxis dataKey="label" interval={0} angle={-18} textAnchor="end" height={54} tick={(t) => <NameTick {...t} side="bottom" fontSize={10} />} />
                 <YAxis tick={{ fontSize: 11 }} />
                 <RTooltip contentStyle={{ background: '#111827', border: '1px solid #374151', borderRadius: 12 }} />
                 <Bar {...motionProps(0)} dataKey="value" name="Leads" fill={SERIES[0]} radius={[4, 4, 0, 0]} />
@@ -588,7 +589,7 @@ export default function OmnichannelOverviewPage() {
                   <BarChart layout="vertical" data={data.projects} margin={{ top: 4, right: 16, left: 8, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,.08)" />
                     <XAxis type="number" tick={{ fontSize: 11 }} />
-                    <YAxis type="category" dataKey="project" width={130} tick={{ fontSize: 11 }} />
+                    <YAxis type="category" dataKey="project" width={130} interval={0} tick={(t) => <NameTick {...t} fontSize={11} />} />
                     <RTooltip contentStyle={{ background: '#111827', border: '1px solid #374151', borderRadius: 12 }} />
                     <Bar {...motionProps(0)} dataKey="value" name="Leads" fill={SERIES[2]} radius={[0, 4, 4, 0]} />
                   </BarChart>
