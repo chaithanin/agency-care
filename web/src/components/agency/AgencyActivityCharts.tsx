@@ -439,7 +439,7 @@ function ChartCard({
                 <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} tickFormatter={(v) => num(Number(v))} />
                 {/* two lines at most a name, cut with "…" - recharts' own wrapping ran long names into the next bar's (owner, 2026-12-30) */}
                 <YAxis type="category" dataKey="name" width={phone ? 104 : 150} interval={0}
-                  tick={(t) => <NameTick {...t} maxWidth={phone ? 96 : 142} fontSize={phone ? 10 : 11} fill={theme.palette.text.secondary} fontFamily={String(theme.typography.fontFamily ?? '')} />} />
+                  tick={(t) => <NameTick {...t} maxWidth={phone ? 96 : 142} fontSize={phone ? 10 : 11} fill={theme.palette.text.secondary} fontFamily={String(theme.typography.fontFamily ?? '')} shorten />} />
                 <ReTip cursor={{ fill: theme.palette.action.hover }} content={<BarTip chart={chart} />} />
                 <Bar {...motionProps(0)} dataKey="value" fill={theme.palette.primary.main} radius={[0, 4, 4, 0]}
                   cursor="pointer" onClick={(_, i) => { const b = rows[i]; if (b) onBar(chart, b, dates); }}>

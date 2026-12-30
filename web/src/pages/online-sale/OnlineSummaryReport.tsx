@@ -27,6 +27,7 @@ import { formatDate } from '../../utils/format';
 import type { Channel } from '../../utils/inbox';
 import { ChannelIcon } from './inbox/ChannelAvatar';
 import { dayLabel, leadsLink, originLabel, presetOf } from './onlineLeads';
+import NameTick from '../../components/NameTick';
 
 /**
  * The Online Pipeline's Summary report (owner, 2026-12-10). The figures and their definitions come from
@@ -273,7 +274,7 @@ function HBars({ rows, colour, unit }: { rows: { name: string; count: number }[]
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={top} layout="vertical" margin={{ top: 0, right: 24, bottom: 0, left: 8 }}>
           <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-          <YAxis type="category" dataKey="name" width={150} tick={{ fontSize: 11 }} />
+          <YAxis type="category" dataKey="name" width={150} interval={0} tick={(t) => <NameTick {...t} fontSize={11} />} />
           <RTooltip formatter={(v) => [`${n(Number(v))} ${unit}`, '']} />
           <Bar {...motionProps(0)} dataKey="count" fill={colour} radius={[0, 4, 4, 0]} />
         </BarChart>
@@ -522,7 +523,7 @@ export default function OnlineSummaryReport({ onClose }: { onClose: () => void }
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={data.firstEntry.bands} margin={{ top: 4, right: 8, bottom: 4, left: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke={theme.palette.divider} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} interval={0} />
+                      <XAxis dataKey="label" interval={0} height={40} tick={(t) => <NameTick {...t} side="bottom" fontSize={11} />} />
                       <YAxis allowDecimals={false} tick={{ fontSize: 11 }} width={36} />
                       <RTooltip formatter={(v) => [`${n(Number(v))} leads`, '']} />
                       <Bar {...motionProps(0)} dataKey="count" name="Leads" fill={theme.palette.primary.main} radius={[4, 4, 0, 0]} />

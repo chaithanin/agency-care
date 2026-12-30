@@ -85,6 +85,50 @@ export function nameLines(text: string, maxWidth: number, measure: Measure, maxL
   return kept;
 }
 
+/**
+ * How many lines fit in `room` (a bar's row, or the height under a column), at least one and at most
+ * `max`. Every chart in the system (owner, 2026-12-30: "Fix the overlapping names in the other charts
+ * too") has its own row height, so the number is worked out, not fixed: two where they fit, else one.
+ */
+export function linesThatFit(room: number, fontSize: number, max = NAME_MAX_LINES): number {
+  if (!(room > 0) || !(fontSize > 0)) return max;
+  return Math.max(1, Math.min(max, Math.floor(room / (fontSize * NAME_LINE_HEIGHT))));
+}
+
+/** Room kept free on each side of a column's name, so two never touch. */
+export const BAND_GAP = 6;
+
+const sinOf = (deg: number) => Math.abs(Math.sin((deg * Math.PI) / 180));
+
+/**
+ * A name under a column: straight and centred in its column, or tilted, one line as long as the room
+ * under the axis allows - whichever leaves the name more room. Tilted names lie parallel, and they
+ * clear each other only when the columns are far enough apart for the tilt (`band · sin(angle)` at
+ * least a line): names tilted 15-18° on narrow columns, as three charts had, still ran into the next
+ * one, so a tilt that shallow is made steeper (45°, or upright on the narrowest columns).
+ * `angle` is the chart's own tilt, if it has one (its axis height was set for it); `left`, how far the
+ * column is from the chart's left edge - a tilted name runs leftwards and must not run off the chart.
+ */
+export function bottomLayout(band: number, axisHeight: number, fontSize: number, angle = 0, left = Infinity):
+  { angle: number; room: number; lines: number } {
+  const lh = fontSize * NAME_LINE_HEIGHT;
+  const straight = { angle: 0, room: Math.max(12, band - BAND_GAP), lines: linesThatFit(axisHeight - 8, fontSize) };
+  const cos = (a: number) => Math.abs(Math.cos((a * Math.PI) / 180));
+  const tilted = (a: number) => {
+    const under = Math.max(24, (axisHeight - 10) / sinOf(a));
+    const edge = cos(a) > 0.01 && left > 0 ? (left - 2) / cos(a) : Infinity;
+    return { angle: a, room: Math.max(24, Math.min(under, edge)), lines: 1 };
+  };
+  if (!(band > 0)) return angle ? tilted(angle) : straight;
+  const clear = (a: number) => band * sinOf(a) >= lh + 2;
+  if (!angle) {
+    const t = tilted(-45);
+    return clear(-45) && t.room > straight.room * straight.lines ? t : straight;
+  }
+  if (clear(angle)) return tilted(angle);
+  return clear(-45) ? tilted(-45) : tilted(-90);
+}
+
 /** Where each line's baseline sits from the bar's middle, so the lines are centred on the bar. */
 export function lineOffsets(count: number, fontSize: number): number[] {
   const lh = fontSize * NAME_LINE_HEIGHT;
