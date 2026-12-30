@@ -9,6 +9,7 @@ import WrittenReport from '../../components/WrittenReport';
 import { formatDate, formatDateTime } from '../../utils/format';
 import { personColor } from './personColor';
 import { QuickRow, ROW_BUTTON } from './quickRow';
+import TaskQuickUpdate from '../../components/task/TaskQuickUpdate';
 import { LATE, LATE_TEXT, PRIORITY, dayText, delayText, dueText, isLate, statusOf, type TaskRow, type Written } from './mgmt';
 
 /**
@@ -154,7 +155,7 @@ function TaskFacts({ t, people, focus, late, showAssigner }: {
  * part was its own full-width line: a big face, the due date, Start, Done, Comment, Attach and Open one
  * under the other.
  */
-export default function TaskCard({ t, query = '', action = 'Open', showAssigner = true, extra, focus = [] }: {
+export default function TaskCard({ t, query = '', action = 'Open', showAssigner = true, extra, focus = [], onChanged }: {
   t: TaskRow;
   /** The people picked or searched for: shown first among the people responsible, and marked. */
   focus?: string[];
@@ -163,6 +164,8 @@ export default function TaskCard({ t, query = '', action = 'Open', showAssigner 
   action?: string;
   showAssigner?: boolean;
   extra?: ReactNode;
+  /** After the Update box beside the status changed the task: the list reloads. */
+  onChanged?: () => void;
 }) {
   const nav = useNavigate();
   const to = `/management/tasks/${t.id}`;
@@ -180,6 +183,7 @@ export default function TaskCard({ t, query = '', action = 'Open', showAssigner 
           <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
             <DelayMark task={t} size={14} />
             <ProgressMark status={t.status} size={14} />
+            <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={onChanged} />
             {(t.priority === 'high' || t.priority === 'urgent') && <Typography component="span" sx={{ fontSize: 14, fontWeight: 800, color: t.priority === 'urgent' ? LATE_TEXT : (th) => (th.palette.mode === 'dark' ? '#FDBA74' : '#9A3412') }}>{PRIORITY[t.priority].label}</Typography>}
             <PrivateTaskChip visibility={t.visibility} />
             <ChannelChip channel={t.channel} />

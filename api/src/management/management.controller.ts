@@ -37,11 +37,17 @@ export class ManagementController {
   @Get('my-tasks')
   async myTasks(@CurrentUser() user: RequestUser) { return this.board.quickFor(user, await this.extras.add(await this.svc.myTasks(user))); }
 
+  /**
+   * One task. It also carries the quick buttons this person may press on it (`quick`, `canComment`,
+   * `canAttach`, the same TaskBoardService.quickFor the cards use), for the Update box any list opens
+   * (owner, 2026-12-30: "add button to easily change task status from here … from all reports view
+   * interface"; web/src/components/task/TaskQuickUpdate.tsx).
+   */
   @Get('tasks/:id')
   async get(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     const t = await this.svc.get(user, id);
-    const [more] = await this.extras.add([t]);
-    return { ...t, firstDue: more.firstDue, lastWritten: more.lastWritten };
+    const [[more], [withButtons]] = await Promise.all([this.extras.add([t]), this.board.quickFor(user, [t])]);
+    return { ...(withButtons ?? t), firstDue: more.firstDue, lastWritten: more.lastWritten };
   }
 
   /** The conversation on a task. Same read rule as the task itself. */

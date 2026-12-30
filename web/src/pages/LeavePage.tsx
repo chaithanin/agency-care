@@ -32,6 +32,7 @@ import StaffName from '../components/StaffName';
 import Attachments from '../components/Attachments';
 import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
 
 interface LeaveRequest {
   id: string;
@@ -65,11 +66,14 @@ const TASK_STATUS_TEXT: Record<string, string> = {
 function LeaveTaskLink({ task }: { task?: LeaveRequest['linkedTask'] }) {
   if (!task) return null;
   return (
-    <Tooltip title={task.title}>
-      <Button size="small" component={RouterLink} to={`/management/tasks/${task.id}`} sx={{ alignSelf: 'center' }}>
-        Task: {TASK_STATUS_TEXT[task.status] ?? task.status}
-      </Button>
-    </Tooltip>
+    <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, alignSelf: 'center' }}>
+      <Tooltip title={task.title}>
+        <Button size="small" component={RouterLink} to={`/management/tasks/${task.id}`}>
+          Task: {TASK_STATUS_TEXT[task.status] ?? task.status}
+        </Button>
+      </Tooltip>
+      <TaskQuickUpdate taskId={task.id} title={task.title} />
+    </Box>
   );
 }
 

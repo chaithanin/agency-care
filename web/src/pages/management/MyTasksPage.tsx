@@ -84,7 +84,7 @@ export default function MyTasksPage() {
                     {g.label} ({g.tasks.length})
                   </Typography>
                   <Stack spacing={1.5}>
-                    {g.tasks.map((t) => <TaskCard key={t.id} t={t} query={search.q} action={mainAction(t.status, t.quick)} extra={<TaskQuick t={t} onChanged={load} />} />)}
+                    {g.tasks.map((t) => <TaskCard key={t.id} t={t} query={search.q} action={mainAction(t.status, t.quick)} extra={<TaskQuick t={t} onChanged={load} />} onChanged={load} />)}
                   </Stack>
                 </Box>
               ))}

@@ -11,6 +11,7 @@ import { toast } from '../../../components/toast';
 import { openAuthedFile, saveAuthedFile } from '../../../utils/download';
 import { statusColor, statusLabel } from '../../../utils/status';
 import { dayLabel, wordsOf, type ChatMessage, type ChatTask } from '../../../utils/inbox';
+import TaskQuickUpdate from '../../../components/task/TaskQuickUpdate';
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
 // not a Button: the phone style gives every Button wide sides, and two would not fit beside the time
@@ -129,6 +130,7 @@ export function TaskRow({ task: t }: { task: ChatTask }) {
         {t.canOpen ? <Box component={RouterLink} to={`/management/tasks/${t.id}`} sx={{ color: 'primary.main' }}>{label}</Box> : label}
       </Typography>
       <Chip size="small" variant="outlined" color={statusColor(t.status)} label={statusLabel(t.status)} sx={{ height: 22 }} />
+      {t.canOpen && <TaskQuickUpdate taskId={t.id} title={t.title} />}
     </Stack>
   );
 }
