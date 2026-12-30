@@ -19,7 +19,7 @@ import { ownsAdRequest } from '../advertising/advertising-access';
 // Who may see a marketing material request - the request's own rule, asked rather than copied.
 import { canTouchMaterialFiles } from '../material-request/material-request.rules';
 import { PLANNER_ROLES } from '../marketing-center/marketing-plan.rules';
-import { mayWorkOnContent } from '../marketing-content/marketing-content.rules';
+import { MARKETING_DEPARTMENT, mayWorkOnContent } from '../marketing-content/marketing-content.rules';
 // Company Documents and Meetings: the record's own write rule, asked rather than copied.
 import { mayManageRecords } from '../common/mgmt-records-access';
 import { AuditService } from '../audit/audit.service';
@@ -288,6 +288,8 @@ export class AttachmentsService {
       const item = await this.db.marketingContentItem.findUnique({ where: { id: entityId }, select: { ownerId: true, designerId: true, approverId: true, createdById: true } });
       if (!item) throw new NotFoundException('Content item not found');
       if (mayWorkOnContent({ id: actor.userId, role: actor.permanentRole ?? actor.role, activeRole: actor.activeRole ?? null }, item)) return;
+      // the Marketing department is the team whatever its members' role, as on the planner itself (MarketingContentService.inDepartment)
+      if (actor.employeeId && (await this.db.employee.count({ where: { id: actor.employeeId, department: { code: MARKETING_DEPARTMENT } } })) > 0) return;
       throw new ForbiddenException('Only the marketing team, managers and the people on this item work with its files');
     }
     if (entity === 'ad_draft') {

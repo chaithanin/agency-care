@@ -14,7 +14,7 @@ import SsoBookingPage from './materials/SsoBookingPage';
 import AgencyPortalEntry from './materials/PortalApp';
 import LineLinkPage from './pages/LineLinkPage';
 // Marketing pages: the system administrator only, for now (owner, 2026-11-27)
-import { MarketingOnly } from './auth/marketingAccess';
+import { ContentPlannerOnly, MarketingOnly } from './auth/marketingAccess';
 // Online Sale (owner, 2026-11-27): Online Sale staff and managers
 import { OnlineSaleOnly } from './auth/onlineSaleAccess';
 import { ManagementOnly } from './auth/managementAccess';
@@ -533,7 +533,7 @@ export default function App() {
         <Route path="/marketing/creatives" element={<MarketingOnly><CreativeLibraryPage /></MarketingOnly>} />
         <Route path="/marketing/results" element={<MarketingOnly><CampaignResultsPage /></MarketingOnly>} />
         {/* the Content Planner: marketing staff and managers (owner, 2026-12-30); the server decides who, as for the rest */}
-        <Route path="/marketing/content" element={<ContentPlannerPage />} />
+        <Route path="/marketing/content" element={<ContentPlannerOnly><ContentPlannerPage /></ContentPlannerOnly>} />
         <Route path="/social-center" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />
         <Route path="/social-center/:tab" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />
         <Route path="/social-center/:tab/:id" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />

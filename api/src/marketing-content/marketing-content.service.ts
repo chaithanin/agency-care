@@ -31,7 +31,8 @@ const baht = (satang: bigint | number | null | undefined) => (satang == null ? n
 
 type Row = NonNullable<Awaited<ReturnType<PrismaService['marketingContentItem']['findUnique']>>>;
 type PlanRow = NonNullable<Awaited<ReturnType<PrismaService['marketingContentPlan']['findUnique']>>>;
-interface Person { id: string; name: string; photoUrl: string | null; role: string; team: boolean; approver: boolean }
+/** A person the planner can name on an item (exported: the controller's return types name it). */
+export interface Person { id: string; name: string; photoUrl: string | null; role: string; team: boolean; approver: boolean }
 
 /** An item's values as the rules take them, for an edit. */
 const valuesOf = (r: Row): ItemValues => ({
