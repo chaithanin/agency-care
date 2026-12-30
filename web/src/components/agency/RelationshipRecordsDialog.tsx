@@ -15,6 +15,7 @@ import {
   COMMISSION_BASIS, TASKS_BASIS, commissionRecords, isServerFigure, recordHref, taskRecords,
   type CommissionEntry, type Figure, type RecordsAnswer, type RelRecord,
 } from '../../utils/relationshipRecords';
+import TaskQuickUpdate from '../task/TaskQuickUpdate';
 
 export interface OpenFigure {
   figure: Figure;
@@ -111,6 +112,8 @@ export default function RelationshipRecordsDialog({ agencyId, open, tasks, onClo
                   <Box sx={{ maxWidth: 360 }}>
                     <Typography variant="body2" fontWeight={600}>{r.title}</Typography>
                     {r.outcome && <Typography variant="caption" color="text.secondary" component="div">{r.outcome}</Typography>}
+                    {/* a task's row: its status is in the line above, and it is updated from here */}
+                    {r.source === 'task' && <Box sx={{ mt: 0.5 }}><TaskQuickUpdate taskId={r.id} title={r.title} /></Box>}
                   </Box>
                 ),
               },

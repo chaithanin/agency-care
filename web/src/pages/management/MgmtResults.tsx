@@ -102,7 +102,7 @@ export default function MgmtResults({ search, onCounts }: { search: MgmtSearch; 
 
             {found.tasks.total > 0 && (
               <Section title="Tasks" total={found.tasks.total} shown={found.tasks.rows.length} seeAll={all('/management/tasks')}>
-                <Stack spacing={1.5}>{found.tasks.rows.map((t) => <TaskCard key={t.id} t={t} query={q} extra={<TaskQuick t={t} onChanged={() => setAgain((n) => n + 1)} />} />)}</Stack>
+                <Stack spacing={1.5}>{found.tasks.rows.map((t) => <TaskCard key={t.id} t={t} query={q} extra={<TaskQuick t={t} onChanged={() => setAgain((n) => n + 1)} />} onChanged={() => setAgain((n) => n + 1)} />)}</Stack>
               </Section>
             )}
 

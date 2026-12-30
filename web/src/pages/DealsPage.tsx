@@ -102,6 +102,7 @@ import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import OnlineSummaryButton from './online-sale/OnlineSummaryButton';
 import { ChannelChip, ChannelPicker } from '../components/ActivityChannel';
 import { isActivityChannel } from '../utils/activityChannel';
+import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
 const LANGS = ['Eng', 'Tha', 'Rus', 'Ind', 'Chi']; // system language dropdown (matches CustomerFormDialog)
@@ -2134,6 +2135,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                     color={statusColor(t.status)} />
                   <Typography fontSize={16} sx={{ flex: 1 }} noWrap>{t.title}</Typography>
                   {t.dueDate && <Typography fontSize={14} color="text.secondary">{fmtDate(t.dueDate)}</Typography>}
+                  <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={() => void load()} />
                 </Stack>
               ))}
             </Stack>

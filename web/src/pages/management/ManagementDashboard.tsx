@@ -121,7 +121,7 @@ export default function ManagementDashboard() {
                     </Typography>
                   </Paper>
                 )}
-                {urgent.map((t) => <TaskCard key={t.id} t={t} action={t.status === 'submitted' ? 'Review' : 'Open'} extra={<TaskQuick t={t} onChanged={load} />} />)}
+                {urgent.map((t) => <TaskCard key={t.id} t={t} action={t.status === 'submitted' ? 'Review' : 'Open'} extra={<TaskQuick t={t} onChanged={load} />} onChanged={load} />)}
               </Stack>
             </Grid>
 

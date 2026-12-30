@@ -162,7 +162,8 @@ describe('the page', () => {
   const part = readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'components', 'MyDayManagement.tsx'), 'utf8');
 
   it('draws the Tasks and Meetings only when the server sent them', () => {
-    expect(page).toMatch(/data\.management && <MyDayManagement work=\{data\.management\} \/>/);
+    // the list reloads after a task's Update box changed it (owner, 2026-12-30, quick-task-update)
+    expect(page).toMatch(/data\.management && <MyDayManagement work=\{data\.management\} onChanged=\{\(\) => void load\(\)\} \/>/);
   });
 
   it('each row opens the task or meeting itself; the task list is left out when it is null', () => {

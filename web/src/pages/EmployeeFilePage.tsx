@@ -18,6 +18,7 @@ import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { useBackTo } from '../hooks/useBackTo';
 import { usePageState } from '../hooks/usePageState';
 import StaffName from '../components/StaffName';
+import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
 
 const GRADE_COLOR: Record<string, string> = { A: '#16A34A', B: '#2563EB', C: '#D97706', D: '#DC2626' };
 const MONTH_TH = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -165,7 +166,12 @@ export default function EmployeeFilePage() {
                     <TableCell>{t.title}</TableCell>
                     <TableCell><Chip label={t.priority} size="small" color={statusColor(t.priority, 'priority')} /></TableCell>
                     <TableCell>{formatDate(t.dueDate)}</TableCell>
-                    <TableCell><Chip label={t.status} size="small" color={statusColor(t.status)} /></TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={0.75} alignItems="center">
+                        <Chip label={t.status} size="small" color={statusColor(t.status)} />
+                        <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={load} />
+                      </Stack>
+                    </TableCell>
                   </TableRow>
                 ))}
                 {!emp.tasks?.length && <TableRow><TableCell colSpan={4} align="center" sx={{ py: 4, color: 'text.secondary' }}>No tasks</TableCell></TableRow>}

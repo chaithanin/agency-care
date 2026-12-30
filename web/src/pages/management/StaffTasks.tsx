@@ -242,7 +242,7 @@ export default function StaffTasks({ onCounts }: { onCounts?: (c: PickCounts | n
                   {list.rows.length > 0 && shown.length === 0 && (
                     <EmptyState title="No task matches" message={`Nothing in this list holds "${found.query}".`} />
                   )}
-                  <Stack spacing={1.5}>{pg.pageRows.map((x) => <TaskCard key={x.id} t={x} query={found.query} extra={<TaskQuick t={x} onChanged={() => setReload((n) => n + 1)} />} />)}</Stack>
+                  <Stack spacing={1.5}>{pg.pageRows.map((x) => <TaskCard key={x.id} t={x} query={found.query} extra={<TaskQuick t={x} onChanged={() => setReload((n) => n + 1)} />} onChanged={() => setReload((n) => n + 1)} />)}</Stack>
                   <TablePager {...pg.pager} />
                 </>)}
             </Paper>

@@ -76,7 +76,7 @@ export function ListView({ base, params, reload, picked, onPick, empty, query, p
       {data.total === 0 ? empty : (
         <Stack spacing={1.5}>
           <Typography sx={{ fontSize: BIG.body, fontWeight: 700 }} aria-live="polite">{data.total} task{data.total === 1 ? '' : 's'}, the most delayed first</Typography>
-          {data.rows.map((t) => <TaskCard key={t.id} t={t} query={query} focus={focus} extra={<TaskQuick t={t} onChanged={retry} />} />)}
+          {data.rows.map((t) => <TaskCard key={t.id} t={t} query={query} focus={focus} extra={<TaskQuick t={t} onChanged={retry} />} onChanged={retry} />)}
           <TablePager count={data.total} page={data.page} rowsPerPage={size} onPageChange={(_, p) => go(p)}
             onRowsPerPageChange={(e) => { setSize(parseInt(e.target.value, 10)); go(0); }} />
         </Stack>
@@ -99,7 +99,7 @@ export function CalendarView({ base, params, reload, picked, onPick, month, onMo
       {data.total > data.rows.length && (
         <Alert severity="warning" sx={{ mb: 2, fontSize: 16 }}>The calendar shows {data.rows.length} of the {data.total} tasks of this month. Choose a person, a filter or fewer days to see the rest.</Alert>
       )}
-      <TaskCalendar month={shown} onMonth={onMonth} rows={data.rows} total={data.total} undated={data.undated} today={data.today} picked={data.focus ?? picked} />
+      <TaskCalendar month={shown} onMonth={onMonth} rows={data.rows} total={data.total} undated={data.undated} today={data.today} picked={data.focus ?? picked} onChanged={retry} />
     </Box>
   );
 }
