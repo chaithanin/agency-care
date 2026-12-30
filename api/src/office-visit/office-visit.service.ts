@@ -67,7 +67,9 @@ const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 const NO_CUSTOMER_NAME = 'Walk-in customer';
 
 export const VISIT_PURPOSES = ['walk_in', 'appointment', 'payment', 'document', 'inspection', 'other'] as const;
-export const VISIT_LOCATIONS = ['office', 'project', 'branch'] as const;
+// 'showroom' (Love It Showroom) and 'agency' (the agency's office) joined on 2026-12-30 - see
+// visit-place.rules.ts. 'branch' is no longer offered; the visits that have it keep it.
+export const VISIT_LOCATIONS = ['office', 'project', 'branch', 'showroom', 'agency'] as const;
 
 /**
  * The visit's salespeople's names, ONE PER ID, in the same order as `saleIds` (2026-11-18).
@@ -1121,6 +1123,8 @@ export class OfficeVisitService {
     const effResult = data.result !== undefined ? data.result : row.result;
     // the same validation create uses, so an edit cannot store a status create would refuse
     if (data.nextPlanStatus !== undefined) data.nextPlanStatus = normaliseNextPlanStatus(data.nextPlanStatus);
+    // the places create accepts, and no other (2026-12-30): an unknown place is left as it was
+    if (data.location !== undefined && !(VISIT_LOCATIONS as readonly string[]).includes(data.location)) delete data.location;
 
     // Old Customer report (2026-12-03) — judged on the visit as it will be after this save, so an
     // edit that switches New ↔ Old clears or asks for exactly what create would.

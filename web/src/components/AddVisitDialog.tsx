@@ -16,6 +16,7 @@ import { useAuth } from '../auth/AuthContext';
 import { toast } from './toast';
 import { businessNowInput, fromBusinessInput } from '../utils/today';
 import { ASKS_APPOINTMENT, REPORT_TYPES, officeVisitAnswers, reportTypeByKey } from '../utils/reportTypes';
+import { PICKABLE_LOCATIONS } from '../api/officeVisits';
 
 // Phase 4 — Add information (Add Visit until 2026-12-29), where the fields follow the type.
 //
@@ -87,6 +88,8 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
   const [customerName, setCustomerName] = useState('');
   const [project, setProject] = useState<Opt | null>(null);
   const [unitNo, setUnitNo] = useState('');
+  // where it was: one tap, Marina Office already chosen (owner, 2026-12-30)
+  const [place, setPlace] = useState<string>('office');
   const [topics, setTopics] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -118,7 +121,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
     setType(''); setAppointment(''); setEmployeeId(''); setNewAgencyName(''); setCustomerPhone('');
     if (!agencyId) setAgency(null);
     setVisitAt(businessNowInput());
-    setSaleId(''); setAgent(null); setCustomerName(''); setProject(null); setUnitNo('');
+    setSaleId(''); setAgent(null); setCustomerName(''); setProject(null); setUnitNo(''); setPlace('office');
     setTopics([]); setNote(''); setFeedback(''); setNextAction(''); setNextVisitDate(''); setPhotos([]);
     setAgencyPhone(''); setAgentName(''); setAgentPhone(''); setLinks({}); setShowLinks(false); setCertificate(null); made.current = null;
 
@@ -293,6 +296,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
         agencyStaffId: newAgency ? newAgency.agentId : show('agencyStaffId') ? agent?.id ?? null : null,
         customerName: show('customerName') ? customerName.trim() : null,
         projectId: show('projectId') ? project?.id ?? null : null,
+        location: place,
         unitNo: show('unitNo') ? unitNo.trim() || null : null,
         discussionTopics: topics,
         note: note.trim() || null,
@@ -347,6 +351,22 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
             >
               <ToggleButton value="with" sx={{ textTransform: 'none' }}>With appointment</ToggleButton>
               <ToggleButton value="without" sx={{ textTransform: 'none' }}>Without appointment</ToggleButton>
+            </ToggleButtonGroup>
+          </Stack>
+        )}
+
+        {/* Where it was (owner, 2026-12-30): one tap, Marina Office already chosen. The deal card
+            says it with a pin that opens the map. An activity is the agency's own record: no place. */}
+        {!asActivity && (
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+            <Typography variant="body2" color="text.secondary">Where</Typography>
+            <ToggleButtonGroup
+              exclusive size="small" color="primary" value={place} aria-label="Where was it?"
+              onChange={(_, v) => v && setPlace(v as string)} sx={{ flexWrap: 'wrap' }}
+            >
+              {PICKABLE_LOCATIONS.map((l) => (
+                <ToggleButton key={l.key} value={l.key} sx={{ textTransform: 'none' }}>{l.label}</ToggleButton>
+              ))}
             </ToggleButtonGroup>
           </Stack>
         )}
