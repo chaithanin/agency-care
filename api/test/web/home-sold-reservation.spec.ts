@@ -12,12 +12,12 @@ const WEB = join(__dirname, '..', '..', '..', 'web', 'src');
 const page = readFileSync(join(WEB, 'pages', 'DashboardPage.tsx'), 'utf8');
 
 const stat = (value: number) => ({ value, figure: 'sales' as const });
-const answer = (over: Partial<{ sold: number; mango: number; deals: number; amount: number; res: number; resAmount: number; rows: { sellerId: string; sales: number }[] }> = {}) => ({
+const answer = (over: Partial<{ sold: number; mango: number; deals: number; amount: number; res: number; resAmount: number; rows: { sellerId: string; sales: number; holdings?: number }[] }> = {}) => ({
   headline: {
     sales: { ...stat(over.sold ?? 7), deals: 5, amount: over.amount ?? 21_500_000, avgPrice: null, mangoUnits: over.mango ?? 4, dealUnits: over.deals ?? 3, noAgency: 1 },
     reservations: { value: over.res ?? 12, figure: 'reservations' as const, amount: over.resAmount ?? 40_000_000 },
   },
-  sellers: { rows: (over.rows ?? [{ sellerId: 'e1', sales: 3 }, { sellerId: 'e2', sales: 0 }]) },
+  sellers: { rows: (over.rows ?? [{ sellerId: 'e1', sales: 3, holdings: 2 }, { sellerId: 'e2', sales: 0, holdings: 1 }, { sellerId: 'e3', sales: 1 }]) },
 }) as unknown as Parameters<typeof homeSalesFrom>[0];
 
 describe('Home page: Sold and Reservation (owner, 2026-12-28)', () => {
@@ -29,7 +29,7 @@ describe('Home page: Sold and Reservation (owner, 2026-12-28)', () => {
 
   it('gives each salesperson the units sold on their scorecard, none for one who sold none', () => {
     const s = homeSalesFrom(answer());
-    expect(s.bySeller).toEqual({ e1: 3, e2: 0 });
+    expect(s.bySeller).toEqual({ e1: 3, e2: 0, e3: 1 });
     expect(s.bySeller.someoneElse ?? 0).toBe(0);
   });
 
@@ -66,7 +66,32 @@ describe('Home page: Sold and Reservation (owner, 2026-12-28)', () => {
   it('has a Sold column in Seller Performance that opens the salesperson\'s own units', () => {
     expect(page).toMatch(/<span>Sold<\/span>/);
     expect(page).toMatch(/narrow: \{ sellerId: s\.id \}/);
-    expect(page).toMatch(/colSpan=\{SELLER_COLUMNS\.length \+ \(showSold \? 4 : 3\)\}/);
+    expect(page).toMatch(/colSpan=\{SELLER_COLUMNS\.length \+ \(showSold \? 5 : 3\)\}/);
+  });
+
+  // owner, 2026-12-30: "Please add ... holding. And also fix the data it is not correct because today we
+  // sold units" - today's units were on the deal board's Holding / Reservation stage, which Sold never
+  // counts. Asked, "Holding only".
+  it('gives each salesperson the deals they have on Holding now, from the same scorecard, none when it names none', () => {
+    const s = homeSalesFrom(answer());
+    expect(s.holdingBySeller).toEqual({ e1: 2, e2: 1, e3: 0 });
+    // a holding is not a sale: the two numbers are read apart
+    expect(s.bySeller.e2).toBe(0);
+    expect(s.holdingBySeller.e2).toBe(1);
+  });
+
+  it('has a Holding column beside Sold that opens the salesperson\'s own deals on the Holding side', () => {
+    expect(page).toMatch(/<span>Holding<\/span>/);
+    expect(page).toMatch(/const holdingOf = \(id: string\) => sales\.data\?\.holdingBySeller\[id\] \?\? 0;/);
+    expect(page).toMatch(/figure: 'holdings', key: null, title: `Holding · \$\{s\.name\}`, narrow: \{ sellerId: s\.id \}/);
+    // Sold comes first, then Holding, then Status
+    const head = page.slice(page.indexOf('<span>Sold</span>'), page.indexOf('<TableCell align="center">Status</TableCell>'));
+    expect(head).toContain('<span>Holding</span>');
+  });
+
+  it('NEGATIVE: Holding is never added into Sold, and a salesperson with nothing on Holding opens nothing', () => {
+    expect(page).not.toMatch(/soldOf\(s\.id\) \+ holdingOf/);
+    expect(page).toMatch(/onClick=\{holdingOf\(s\.id\) > 0 \?/);
   });
 
   it('keeps the records box a step of the history, so Back from a unit comes back to it', () => {
