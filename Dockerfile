@@ -65,7 +65,8 @@ COPY --from=build /app /app
 WORKDIR /app/api
 # Cloud Run ส่ง PORT=8080 มาให้ (แอปอ่าน process.env.PORT อยู่แล้ว)
 EXPOSE 8080
-# startup.sh เพิ่ม connection_limit=1 ให้ DATABASE_URL ก่อนรัน migrate + server
+# startup.sh starts the server. It no longer changes DATABASE_URL: the pool and the query time
+# limit are set in api/src/prisma/prisma.service.ts buildUrl().
 COPY startup.sh ./startup.sh
 RUN chmod +x startup.sh
 CMD ["./startup.sh"]

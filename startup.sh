@@ -1,19 +1,18 @@
 #!/bin/sh
 set -e
 
-# Add connection_limit=1 to DATABASE_URL. Each Cloud Run instance uses at most 1 DB connection.
+# DATABASE_URL is passed on as Cloud Run gives it. The pool size and the query time limit are set
+# by the app, in one place: api/src/prisma/prisma.service.ts buildUrl().
 #
-# This said "for Neon free tier". It is not Neon: the database is Cloud SQL `agency-care-db`,
-# POSTGRES_16, db-g1-small, ZONAL. See api/src/prisma/prisma.service.ts buildUrl() for the measured
-# cost - 23 pool timeouts and 183 unreachable-server failures in thirty days, all in background jobs
-# and all retried - and why the 1 is being left alone until the owner decides.
-if echo "$DATABASE_URL" | grep -qF '?'; then
-  export DATABASE_URL="${DATABASE_URL}&connection_limit=1&pool_timeout=15"
-else
-  export DATABASE_URL="${DATABASE_URL}?connection_limit=1&pool_timeout=15"
-fi
+# This script used to append `connection_limit=1&pool_timeout=15` here. buildUrl() keeps any URL
+# that already names connection_limit, so that line overrode the owner's pool of 3 (3 Nov 2026)
+# and it never reached production: every pool error logged since then says "connection limit: 1".
+# On 30 Dec 2026 that one connection hung at 11:38 Thai time and nobody could sign in for an hour.
+# Owner, 30 Dec 2026: "Yes, build the query time limit and pool of 3".
+#
+# To set the pool by hand again, put connection_limit in the agency-database-url secret, not here.
 
-echo "[startup] Database URL configured"
+echo "[startup] Database pool and query time limit: set by the app (prisma.service.ts)"
 echo "[startup] NODE_ENV: $NODE_ENV"
 echo "[startup] Starting server on port ${PORT:-3000}..."
 echo "[startup] Migrations will run inside NestJS onModuleInit..."
