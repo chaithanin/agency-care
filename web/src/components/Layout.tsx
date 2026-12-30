@@ -73,6 +73,7 @@ import TodayRoundedIcon from '@mui/icons-material/TodayRounded';
 import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
+import EditCalendarRoundedIcon from '@mui/icons-material/EditCalendarRounded';
 import PushBanner from './PushBanner';
 import TopScrollbars from './TopScrollbars';
 import NavigationMemory from './NavigationMemory';
@@ -144,7 +145,7 @@ import { useAuth, featureOn, type Role } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { api } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
-import { MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
+import { CONTENT_PLANNER_ROLES, MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
 import { ev as eventsApi } from '../api/events';
 import { PageBar, PageBarProvider } from './pageBar/PageBar';
 import { pathsOf } from './pageBar/addItems';
@@ -326,6 +327,13 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/marketing/creatives', label: 'Creative Library', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
     { to: '/marketing/audiences', label: 'Audiences & Conversions', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
   ];
+  // The Content Planner (owner, 2026-12-30: "Marketing + managers"): the one Marketing page open to the
+  // marketing team and managers; the rest above stays the system administrator's. Same roles as the server.
+  const seesPlanner = can(user, CONTENT_PLANNER_ROLES);
+  const marketingSection: NavEntry[] = [
+    ...(seesPlanner ? [{ to: '/marketing/content', label: 'Content Planner', icon: <EditCalendarRoundedIcon sx={{ color: '#7B1FA2' }} /> }] : []),
+    ...(seesMarketing ? marketingItems : []),
+  ];
 
   // Manager menu — organized into collapsible groups (duplicate pages merged into hubs)
   const managerGroups = [
@@ -461,7 +469,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'venio', label: 'Venio (previous data)', items: [
       { to: '/venio', label: 'Venio (Deals · Expense · Insights)', icon: <HandshakeRoundedIcon /> },
     ] },
-    { key: 'marketing', label: 'Marketing', visible: seesMarketing, items: marketingItems },
+    { key: 'marketing', label: 'Marketing', visible: marketingSection.length > 0, items: marketingSection },
     { key: 'comms', label: 'Communication', visible: isSupportManagerUp, items: [
       // respond.io, hidden on the owner's instruction (2026-10-26). `hidden` rather than removing
       // the line, so turning it back on is one flag and not an archaeology exercise.
@@ -549,7 +557,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   // different optional keys, so adding `hidden` to some of them produced a union TypeScript
   // could not assign to itself. The same widening is why the lines below already read
   // `it as { adminOnly?: boolean }`; naming the shape once is the smaller of the two evils.
-  const navItems: NavEntry[] = isManager ? managerGroups.flatMap((g) => g.items as NavEntry[]) : (isStaff ? [...staffNav, ...(seesMarketing ? marketingItems : [])] : [...salesNav, ...(seesOnline ? onlineSaleItems : [])]) as NavEntry[];
+  const navItems: NavEntry[] = isManager ? managerGroups.flatMap((g) => g.items as NavEntry[]) : (isStaff ? [...staffNav, ...marketingSection] : [...salesNav, ...(seesOnline ? onlineSaleItems : [])]) as NavEntry[];
   /**
    * The flat sales/staff menu rendered `navItems` straight, so it applied NEITHER `adminOnly`
    * NOR `hidden` - both of which the grouped manager menu has always applied. A `hidden` entry in
@@ -753,16 +761,16 @@ export default function Layout({ children }: { children: ReactNode }) {
                 </Box>
               );
             })
-          : visibleNavItems.filter((n) => !marketingItems.some((m) => m.to === n.to)).map((n) => renderNavItem(n))}
+          : visibleNavItems.filter((n) => !marketingSection.some((m) => m.to === n.to)).map((n) => renderNavItem(n))}
         {/* the Marketing section of the staff menu (the manager menu has it as a group above) */}
-        {menuHits === null && !isManager && isStaff && seesMarketing && (
+        {menuHits === null && !isManager && isStaff && marketingSection.length > 0 && (
           <>
             <ListItemText
               primary="Marketing"
               sx={{ px: 2, pt: 1.5, pb: 0.5 }}
-              primaryTypographyProps={{ fontSize: 13, fontWeight: 800, sx: { letterSpacing: 0.6, textTransform: 'uppercase', color: marketingItems.some((m) => m.to === loc.pathname) ? 'primary.main' : 'text.secondary' } }}
+              primaryTypographyProps={{ fontSize: 13, fontWeight: 800, sx: { letterSpacing: 0.6, textTransform: 'uppercase', color: marketingSection.some((m) => m.to === loc.pathname) ? 'primary.main' : 'text.secondary' } }}
             />
-            {marketingItems.map((n) => renderNavItem(n))}
+            {marketingSection.map((n) => renderNavItem(n))}
           </>
         )}
       </List>

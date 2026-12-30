@@ -35,7 +35,8 @@ import { toast } from './toast';
  * On an onboarding (owner, 2026-12-10) every line by somebody other than its seller is a task of the
  * seller until they reply here and mark it answered; `waiting` says what is waiting and for whom.
  */
-export type ChatRecordType = 'visit_plan' | 'office_visit' | 'task' | 'agency_onboarding';
+// marketing_content: a Content Planner item (owner, 2026-12-30)
+export type ChatRecordType = 'visit_plan' | 'office_visit' | 'task' | 'agency_onboarding' | 'marketing_content';
 
 /** An onboarding's questions waiting for its seller; null on any other chat. */
 export interface ChatWaiting {

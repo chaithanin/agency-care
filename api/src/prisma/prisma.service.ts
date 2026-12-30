@@ -9,6 +9,7 @@ import { applyTaskDepartmentTrainingMigrations } from '../task/task-department-t
 import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journey.migrations';
 import { applyCustomerPhonesMigrations } from '../customer-lead/customer-phones.migrations';
 import { applySellerRoleMigrations } from '../assignment/seller-role.migrations';
+import { applyMarketingContentMigrations } from '../marketing-content/marketing-content.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { MATERIALS_REQUISITION_ENV, MATERIALS_REQUISITION_UP, materialsMigrationEnabled } from './materials-requisition.migration';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
@@ -6486,5 +6487,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await applyCustomerPhonesMigrations(this).then(() => this.logger.log('Customer phones table ready')).catch((e) => this.logger.error(`Customer phones table: ${(e as Error).message}`));
     // Main and co-seller of an agency (owner, 2026-12-22). One column with a default; undo in the file.
     await applySellerRoleMigrations(this).then(() => this.logger.log('Agency seller role column ready')).catch((e) => this.logger.error(`Agency seller role column: ${(e as Error).message}`));
+    // Marketing Content Planner (owner, 2026-12-30, both tables approved): two new tables; the undo is in the file.
+    await applyMarketingContentMigrations(this).then(() => this.logger.log('Marketing content planner tables ready')).catch((e) => this.logger.error(`Marketing content planner tables: ${(e as Error).message}`));
   }
 }

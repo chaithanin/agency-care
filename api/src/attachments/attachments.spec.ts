@@ -62,6 +62,8 @@ describe('the rules', () => {
       'company_document', 'meeting',
       // materials inventory (#34): item photos, asset photos, damage photos
       'posm_item', 'inventory_asset', 'inventory_damage',
+      // a Content Planner item (2026-12-30): its photos and design files
+      'marketing_content',
     ]);
     expect(isAttachable('visit_plan')).toBe(true);
     expect(isAttachable('advertising_request')).toBe(true);
