@@ -12,7 +12,8 @@ import { onAnyTaskWhere, onTaskWhere, peopleOnTask } from '../task/task-people.r
 import { seenBy } from '../task/task-private.rules';
 import { departmentWhere } from '../task/task-department.rules';
 import { MGMT_TASKS, ManagementService } from './management.service';
-import { TaskExtrasService } from './task-extras.service';
+import { SORT_COLUMNS, TaskExtrasService, taskSorts } from './task-extras.service';
+import { TaskPicks, TaskSort, chipCounts, fitsPicks, hasPicks, readPicks } from './task-topic.rules';
 import { QuickTask, QuickViewer, filesManagerOf, mayAttach, quickMoves, workersOf } from './task-quick.rules';
 import {
   BoardTask, PIPELINE, REPORT_BOXES, boardOrder, columnOf, dueWhere, filterWhere, firstDueDay, inDays, inFilter, isBoardFilter, likeWord, namedPeople, taskWordWhere,
@@ -34,6 +35,20 @@ export interface BoardQuery {
   pageSize?: string;
   /** Pipeline: how many cards of each column. */
   each?: string;
+  /**
+   * The chips above the list (owner, 2026-12-29): what the task is about (agency, customer, sales,
+   * internal, others; task-topic.rules.ts) and what kind of work it is (the calendar's kinds,
+   * task-category.rules.ts). One of each at most; none, or `all`, is every task.
+   */
+  topic?: string;
+  kind?: string;
+}
+
+/** The picks of a query; an unknown one is refused, as an unknown filter is. */
+function picksOf(q: Pick<BoardQuery, 'topic' | 'kind'>): TaskPicks {
+  const { unknown, ...picks } = readPicks(q);
+  if (unknown) throw new BadRequestException(unknown);
+  return picks;
 }
 
 /**
@@ -149,8 +164,12 @@ export class TaskBoardService {
   /**
    * Every task of the search, in order. The lists are cut from this; the figures are its length.
    * `named`: the people the whole search names, whose tasks it then is (task-board.rules.ts `namedPeople`).
+   * `sorts`: the kind and topic of each, when `sorted` asks for them - the chips are picked and counted
+   * from them (task-topic.rules.ts). The chips' picks are not applied here: their counts need the rest.
    */
-  private async hits(q: BoardQuery, access: Prisma.TaskWhereInput[], today: string, staff?: StaffEntry[]): Promise<{ found: Hit[]; named: string[] }> {
+  private async hits(
+    q: BoardQuery, access: Prisma.TaskWhereInput[], today: string, staff?: StaffEntry[], sorted = false,
+  ): Promise<{ found: Hit[]; named: string[]; sorts: Map<string, TaskSort> }> {
     const filter = q.filter?.trim() || 'all';
     if (!isBoardFilter(filter)) throw new BadRequestException('Unknown filter');
     const from = q.from?.trim() || undefined;
@@ -170,12 +189,10 @@ export class TaskBoardService {
     }
     const found = await this.prisma.task.findMany({
       where: { AND: and },
-      select: { ...QUICK_SELECT, dueDate: true, carryCount: true, doneAt: true, createdAt: true },
+      select: { ...QUICK_SELECT, ...SORT_COLUMNS, dueDate: true, carryCount: true, doneAt: true, createdAt: true },
     });
-    return {
-      found: found.filter((t) => inFilter(t, filter, today) && inDays(firstDueDay(t), { from, to })).sort(boardOrder(today)),
-      named,
-    };
+    const kept = found.filter((t) => inFilter(t, filter, today) && inDays(firstDueDay(t), { from, to })).sort(boardOrder(today));
+    return { found: kept, named, sorts: sorted ? await taskSorts(this.prisma, kept) : new Map() };
   }
 
   /**
@@ -247,25 +264,33 @@ export class TaskBoardService {
   /**
    * `all` is the search; `hits` the ones of the faces picked. The faces are always those of `all`, so a
    * second can be added. `focus`: the people picked or named by the search, whom each card shows first.
+   * Both keep to the chips picked (topic, kind). `chips` counts each chip over the list as it would be
+   * without the chips, the faces picked still on, so a chip says how many it would show
+   * (task-topic.rules.ts `chipCounts`); `only` narrows that list, for the calendar's month.
    */
   private async board(user: RequestUser, q: BoardQuery, kind: BoardKind) {
+    const picks = picksOf(q);
     const today = bangkokToday();
     const scope = await this.scope(user, kind);
-    const { found: all, named } = await this.hits(q, scope.where, today);
+    const { found, named, sorts } = await this.hits(q, scope.where, today, undefined, true);
     const picked = new Set((q.people ?? '').split(',').map((x) => x.trim()).filter(Boolean));
+    const theirs = picked.size ? found.filter((t) => peopleOnTask(t, picked).length > 0) : found;
+    const fits = (t: Hit) => fitsPicks(sorts.get(t.id), picks);
     return {
-      today, all, scope, focus: [...new Set([...picked, ...named])],
-      hits: picked.size ? all.filter((t) => peopleOnTask(t, picked).length > 0) : all,
+      today, scope, focus: [...new Set([...picked, ...named])],
+      all: hasPicks(picks) ? found.filter(fits) : found,
+      hits: hasPicks(picks) ? theirs.filter(fits) : theirs,
+      chips: (only: (t: Hit) => boolean = () => true) => chipCounts(theirs.filter(only).map((t) => sorts.get(t.id)), picks),
     };
   }
 
   async list(user: RequestUser, q: BoardQuery, kind: BoardKind = 'board') {
-    const { today, all, hits, scope, focus } = await this.board(user, q, kind);
+    const { today, all, hits, scope, focus, chips } = await this.board(user, q, kind);
     const pageSize = count(q.pageSize, 25, 100);
     const last = Math.max(0, Math.ceil(hits.length / pageSize) - 1);
     const page = Math.min(Math.max(0, Number.parseInt(q.page ?? '0', 10) || 0), last);
     return {
-      total: hits.length, page, pageSize, focus, ...(scope.level ? { level: scope.level } : {}),
+      total: hits.length, page, pageSize, focus, ...(scope.level ? { level: scope.level } : {}), chips: chips(),
       people: await this.peopleOf(all, today, scope.among),
       rows: await this.rows(hits.slice(page * pageSize, (page + 1) * pageSize), scope, user),
     };
@@ -276,23 +301,25 @@ export class TaskBoardService {
     const month = dayRangeFilter(q.start, q.end, 'The month');
     if (!month?.gte || !month.lt) throw new BadRequestException('Ask for the first and the last day the calendar shows.');
     if (month.lt.getTime() - month.gte.getTime() > 45 * 86_400_000) throw new BadRequestException('Ask for one month at a time.');
-    const { today, all, hits, scope, focus } = await this.board(user, q, kind);
+    const { today, all, hits, scope, focus, chips } = await this.board(user, q, kind);
     const shown = (t: Hit) => !!t.dueDate && inDays(firstDueDay(t), { from: q.start, to: q.end });
     const inMonth = hits.filter(shown);
     return {
       today, total: inMonth.length, undated: hits.filter((t) => !t.dueDate).length, focus, ...(scope.level ? { level: scope.level } : {}),
+      // the month's: the chips count what the calendar would show
+      chips: chips(shown),
       people: await this.peopleOf(all.filter(shown), today, scope.among),
       rows: await this.rows(inMonth.slice(0, CALENDAR_ROWS), scope, user),
     };
   }
 
   async pipeline(user: RequestUser, q: BoardQuery, kind: BoardKind = 'board') {
-    const { today, all, hits, scope, focus } = await this.board(user, q, kind);
+    const { today, all, hits, scope, focus, chips } = await this.board(user, q, kind);
     const each = count(q.each, 20, 200);
     const columns = PIPELINE.map((c) => ({ key: c.key, label: c.label, hits: hits.filter((t) => columnOf(t.status) === c.key) }));
     const rows = new Map((await this.rows(columns.flatMap((c) => c.hits.slice(0, each)), scope, user)).map((r) => [r.id, r]));
     return {
-      total: hits.length, focus, ...(scope.level ? { level: scope.level } : {}), people: await this.peopleOf(all, today, scope.among),
+      total: hits.length, focus, ...(scope.level ? { level: scope.level } : {}), chips: chips(), people: await this.peopleOf(all, today, scope.among),
       columns: columns.map((c) => ({
         key: c.key, label: c.label, total: c.hits.length, late: c.hits.filter((t) => taskDaysOverdue(t, today) > 0).length,
         rows: c.hits.slice(0, each).flatMap((t) => rows.get(t.id) ?? []),
@@ -300,11 +327,19 @@ export class TaskBoardService {
     };
   }
 
-  /** The first few of a search, and how many there are: Home. With the same buttons as the board's list. */
-  async found(user: RequestUser, q: Pick<BoardQuery, 'q' | 'from' | 'to'>, staff: StaffEntry[], take: number) {
+  /**
+   * The first few of a search, and how many there are: Home. With the same buttons as the board's list,
+   * and the board's chips: the picks narrow them, and each chip is counted as on the board.
+   */
+  async found(user: RequestUser, q: Pick<BoardQuery, 'q' | 'from' | 'to' | 'topic' | 'kind'>, staff: StaffEntry[], take: number) {
+    const picks = picksOf(q);
     const scope = await this.scope(user, 'board');
-    const { found: hits } = await this.hits(q, scope.where, bangkokToday(), staff);
-    return { total: hits.length, rows: await this.rows(hits.slice(0, take), scope, user) };
+    const { found: all, sorts } = await this.hits(q, scope.where, bangkokToday(), staff, true);
+    const hits = hasPicks(picks) ? all.filter((t) => fitsPicks(sorts.get(t.id), picks)) : all;
+    return {
+      total: hits.length, chips: chipCounts(all.map((t) => sorts.get(t.id)), picks),
+      rows: await this.rows(hits.slice(0, take), scope, user),
+    };
   }
 
   /**

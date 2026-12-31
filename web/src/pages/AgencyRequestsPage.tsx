@@ -37,6 +37,9 @@ import MaterialRequestsPanel from './MaterialRequestsPanel';
 import GeneralSupportPanel from './GeneralSupportPanel';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
+/** What the server calls a request an agency made in Booking (api/src/sales-support/sales-support.rules.ts). */
+const SALES_SUPPORT_TYPE = 'Sales support';
+
 /**
  * Agency Requests (2026-11-18) - everything asked for on an agency's behalf, in one place. Since
  * 2026-12-10 the agencies waiting for approval too: the owner, "it is the same concept: put
@@ -182,7 +185,8 @@ function AllRequests({ types }: { types: RequestType[] }) {
       .catch((e) => { if (run === latest.current) setError(errMsg(e)); })
       .finally(() => { if (run === latest.current) setLoading(false); });
   }, [status, q, from, to, retry]);
-  useRealtime(['help_requests'], () => setRetry((n) => n + 1));
+  // 'tasks': a sales support request from Booking arrives as tasks, and taking one changes its stage
+  useRealtime(['help_requests', 'tasks'], () => setRetry((n) => n + 1));
 
   const loadedRows = data?.rows ?? [];
   const rows = loadedRows.filter((r) => matchesTypeFilter(r, typeFilter));
@@ -244,7 +248,7 @@ function AllRequests({ types }: { types: RequestType[] }) {
               <TableRow key={r.key} hover sx={{ cursor: 'pointer' }} onClick={() => setOpened(r)}>
                 <TableCell>
                   <Tooltip title={r.typeName ? `${UNIFIED_KIND_LABEL[r.kind]} · ${r.typeName}` : ''}>
-                    <Chip size="small" variant="outlined" color={r.typeName ? 'primary' : 'default'} label={requestTypeLabel(r)} />
+                    <Chip size="small" variant={r.typeName === SALES_SUPPORT_TYPE ? 'filled' : 'outlined'} color={r.typeName === SALES_SUPPORT_TYPE ? 'error' : r.typeName ? 'primary' : 'default'} label={requestTypeLabel(r)} />
                   </Tooltip>
                 </TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}><Chip size="small" color={stageColor(r)} label={r.stageLabel} /></TableCell>

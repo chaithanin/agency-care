@@ -7047,6 +7047,88 @@ model SocialSchedule {
   @@map("social_schedules")
 }
 
+/// Marketing Content Planner (owner, 2026-12-30: "marketing plan design and copy schedule ... with
+/// approval request ... reminder and automation repeated plan"). One piece of content from idea to
+/// published: its copy, its visual guideline and Canva link, its people, dates and budget. Files are
+/// shared attachments (entity `marketing_content`), the chat is TaskComment (record type
+/// `marketing_content`), each decision is a MarketingApproval (subject `content`). The owner approved
+/// this table on 2026-12-30. Rules: marketing-content/marketing-content.rules.ts. To undo: DROP TABLE.
+model MarketingContentItem {
+  id                String    @id @default(cuid())
+  title             String
+  category          String // a code: MasterData 'marketing_content_category', else the built-in list
+  approach          String    @default("organic") // organic | paid | influencer | offline | event
+  channels          String[]  @default([]) // facebook | instagram | tiktok | line | youtube | website | print | other
+  project           String?
+  status            String    @default("draft") // draft | copy_ready | design_ready | waiting_approval | changes_asked | approved | published | cancelled
+  publishAt         DateTime? @map("publish_at")
+  copyDueOn         DateTime? @map("copy_due_on") @db.Date
+  designDueOn       DateTime? @map("design_due_on") @db.Date
+  ownerId           String    @map("owner_id") // User: writes the copy and moves the item along
+  designerId        String?   @map("designer_id") // User: makes the graphic
+  approverId        String?   @map("approver_id") // User: picked on each item (owner, 2026-12-30), one step
+  copyText          String    @default("") @map("copy_text")
+  hashtags          String?
+  visualGuide       String    @default("") @map("visual_guide") // what the graphic must show
+  canvaUrl          String?   @map("canva_url")
+  budgetSatang      BigInt?   @map("budget_satang")
+  budgetNote        String?   @map("budget_note")
+  marketingBudgetId String?   @map("marketing_budget_id") // the Ad Budget it counts toward, if any
+  planId            String?   @map("plan_id") // the repeat plan that made it
+  planDay           String?   @map("plan_day") // YYYY-MM-DD Bangkok: which day of the plan it is
+  publishedUrl      String?   @map("published_url")
+  publishedAt       DateTime? @map("published_at")
+  version           Int       @default(1) // goes up when changes are asked: each version is decided once
+  submittedAt       DateTime? @map("submitted_at")
+  decidedAt         DateTime? @map("decided_at")
+  decidedById       String?   @map("decided_by_id")
+  decisionNote      String?   @map("decision_note")
+  remindersSent     String[]  @default([]) @map("reminders_sent") // "copy_today:2026-12-31": each reminder once
+  createdById       String    @map("created_by_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@unique([planId, planDay])
+  @@index([status, publishAt])
+  @@index([ownerId])
+  @@index([designerId])
+  @@index([approverId])
+  @@map("marketing_content_items")
+}
+
+/// A repeating content plan (owner, 2026-12-30): weekly or monthly, it makes the next items itself,
+/// three weeks ahead, with copy and design due a set number of days before each publish day.
+/// Approved by the owner on 2026-12-30. To undo: DROP TABLE.
+model MarketingContentPlan {
+  id             String    @id @default(cuid())
+  title          String
+  category       String
+  approach       String    @default("organic")
+  channels       String[]  @default([])
+  project        String?
+  ownerId        String    @map("owner_id")
+  designerId     String?   @map("designer_id")
+  approverId     String?   @map("approver_id")
+  copyText       String    @default("") @map("copy_text")
+  visualGuide    String    @default("") @map("visual_guide")
+  budgetSatang   BigInt?   @map("budget_satang")
+  repeat         String // weekly | monthly
+  weekdays       Int[]     @default([]) // weekly: 0 = Sunday ... 6 = Saturday, Bangkok
+  monthDay       Int?      @map("month_day") // monthly: 1-31; a shorter month uses its last day
+  time           String // HH:MM Bangkok: the publish time of each item
+  copyLeadDays   Int       @default(3) @map("copy_lead_days")
+  designLeadDays Int       @default(2) @map("design_lead_days")
+  startsOn       DateTime  @map("starts_on") @db.Date
+  endsOn         DateTime? @map("ends_on") @db.Date
+  active         Boolean   @default(true)
+  madeUntil      String?   @map("made_until") // YYYY-MM-DD Bangkok: items exist up to this day
+  createdById    String    @map("created_by_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@map("marketing_content_plans")
+}
+
 /// Company Documents on the Management page (owner, 2026-11-30): Training, SOP, Target, Meeting
 /// minutes, Others. The files themselves are shared attachments (entity `company_document`).
 /// Everybody reads; management writes (common/mgmt-records-access.ts). Deleting is a SOFT delete:

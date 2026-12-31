@@ -18,6 +18,7 @@ import { CONTACTS, DEPARTMENTS, STAGES, dayLabel, departmentLabel, listTime, sta
 import ChannelAvatar from './ChannelAvatar';
 import DayField from './DayField';
 import LabelMenu from './LabelMenu';
+import TaskQuickUpdate from '../../../components/task/TaskQuickUpdate';
 
 /**
  * The filters of the list. Each is a word in the address, and the server reads the same words.
@@ -156,7 +157,12 @@ function Row({ chat: c, open, onOpen, onLabels }: { chat: ChatItem; open: boolea
         {c.tasks.slice(0, 1).map((t) => {
           const label = `Task: ${t.title}, ${statusLabel(t.status)}${c.taskCount > 1 ? ` (+${c.taskCount - 1})` : ''}`;
           return t.canOpen
-            ? <Chip key={t.id} {...small} icon={<TaskAltRoundedIcon />} label={label} component={RouterLink} to={`/management/tasks/${t.id}`} clickable />
+            ? (
+              <Box key={t.id} component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                <Chip {...small} icon={<TaskAltRoundedIcon />} label={label} component={RouterLink} to={`/management/tasks/${t.id}`} clickable />
+                <TaskQuickUpdate taskId={t.id} title={t.title} variant="icon" />
+              </Box>
+            )
             : <Chip key={t.id} {...small} icon={<TaskAltRoundedIcon />} label={label} />;
         })}
         <Tooltip title="Labels">

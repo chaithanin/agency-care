@@ -3,6 +3,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { Button, Chip, Link, Stack, Typography } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import { statusLabel } from '../utils/status';
+import TaskQuickUpdate from './task/TaskQuickUpdate';
 
 /** The Management task an agency request opened, as the request's GET returns it. */
 export interface AgencyRequestTask { id: string; title: string; status: string }
@@ -30,6 +31,7 @@ export default function AgencyRequestTaskLine({ base, task, canCreate, onCreated
         <Typography variant="body2" color="text.secondary">Management task:</Typography>
         <Link component={RouterLink} to={`/management/tasks/${task.id}`} variant="body2" fontWeight={700}>{task.title}</Link>
         <Chip size="small" variant="outlined" label={TASK_STATUS_TEXT[task.status] ?? statusLabel(task.status)} />
+        <TaskQuickUpdate taskId={task.id} title={task.title} onChanged={onCreated} />
       </Stack>
     );
   }

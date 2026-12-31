@@ -51,6 +51,7 @@ import {
   type ActivityPart, type ActivityTag, type Finding, type Grade, type Measure, type Overview, type PeriodChoice, type RecordKind,
   type ScoreRow, type SellerPerformance,
 } from '../utils/agencyScores';
+import NameTick from '../components/NameTick';
 
 /**
  * Agencies → Scores (owner, 2026-12-10, screenshots 87-89): the Agency Report, the Score Ranking and
@@ -606,7 +607,8 @@ function TopChart({ rows, measure, onOpen }: { rows: ScoreRow[]; measure: Measur
           <BarChart data={top} layout="vertical" margin={{ top: 0, right: 24, bottom: 0, left: 8 }}>
             <CartesianGrid strokeDasharray="3 3" horizontal={false} />
             <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} tickFormatter={(v) => (measure === 'salesValue' ? formatMoneyShort(Number(v)) : num(Number(v)))} />
-            <YAxis type="category" dataKey="name" width={170} tick={{ fontSize: 11 }} />
+            {/* every name keeps to its own row or column: lines that fit, the rest cut with "…", the full name on hover (owner, 2026-12-30) */}
+            <YAxis type="category" dataKey="name" width={170} interval={0} tick={(t) => <NameTick {...t} fontSize={11} shorten />} />
             <ReTip formatter={(v) => [fmt(Number(v)), MEASURE_LABELS[measure]]} />
             <Bar {...motionProps(0)} dataKey="value" fill={theme.palette.primary.main} radius={[0, 4, 4, 0]}
               cursor="pointer" onClick={(_, i) => { const t = top[i]; if (t) onOpen(t.row); }} />
@@ -802,7 +804,7 @@ function SellerSection({ data, onSeller }: { data: Overview; onSeller: (s: Selle
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chart} margin={{ top: 8, right: 8, bottom: 0, left: -20 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="name" tick={{ fontSize: 11 }} interval={0} />
+                <XAxis dataKey="name" interval={0} height={56} tick={(t) => <NameTick {...t} side="bottom" fontSize={11} />} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                 <ReTip />
                 <Legend wrapperStyle={{ fontSize: 12 }} />

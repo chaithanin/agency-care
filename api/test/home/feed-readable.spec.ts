@@ -187,7 +187,7 @@ describe('the feed is wired to the rules', () => {
     expect(PAGE).toMatch(/width: \{ xs: 48, sm: 60 \}/);
     expect(PAGE).toMatch(/label=\{k\.label\}/);
     // `wrap`: three 96px tiles pushed a 375px phone 13px sideways before it was added
-    expect(PAGE).toMatch(/<PhotoStrip photos=\{p\.photos\} label=\{p\.title\} size=\{96\} wrap \/>/);
+    expect(PAGE).toMatch(/<PhotoStrip photos=\{p\.photos\} label=\{p\.title\} size=\{96\} wrap\b/);
     expect(PAGE).not.toMatch(/🏢/);
   });
 });

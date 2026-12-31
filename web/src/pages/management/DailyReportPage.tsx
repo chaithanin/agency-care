@@ -11,6 +11,7 @@ import { openDataReport } from '../../utils/pageExport';
 import { businessToday } from '../../utils/today';
 import { BIG, LATE_TEXT, delayText } from './mgmt';
 import { Face } from './TaskCard';
+import TaskQuickUpdate from '../../components/task/TaskQuickUpdate';
 
 /**
  * The managers' day, one card each, and the same as a printable page (owner, 2026-12-10: "Make report:
@@ -99,7 +100,7 @@ export default function DailyReportPage() {
       {!data && !error && <Paper><ListSkeleton rows={4} /></Paper>}
       {data && data.people.length === 0 && <Paper sx={{ p: 3 }}><Typography sx={{ fontSize: BIG.body }}>Nobody is in the Management team yet.</Typography></Paper>}
       <Stack spacing={2}>
-        {data?.people.map((p) => <PersonDay key={p.employeeId} p={p} isToday={data.isToday} />)}
+        {data?.people.map((p) => <PersonDay key={p.employeeId} p={p} isToday={data.isToday} onChanged={() => setAgain((n) => n + 1)} />)}
       </Stack>
     </Box>
   );
@@ -115,7 +116,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 const None = () => <Typography sx={{ fontSize: 16 }} color="text.secondary">None</Typography>;
 
-function PersonDay({ p, isToday }: { p: Person; isToday: boolean }) {
+function PersonDay({ p, isToday, onChanged }: { p: Person; isToday: boolean; onChanged: () => void }) {
   return (
     <Paper sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 2 }}>
       <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2 }}>
@@ -148,6 +149,7 @@ function PersonDay({ p, isToday }: { p: Person; isToday: boolean }) {
                     <Link component={RouterLink} to={`/management/tasks/${t.id}`} sx={{ fontSize: 16, fontWeight: 700 }}>{t.title}</Link>
                     {t.marks.map((m) => <Chip key={m.key} size="small" label={m.label} color={m.key === 'done' ? 'success' : m.key === 'due' ? 'warning' : 'default'} />)}
                     {t.late > 0 && <Typography component="span" sx={{ fontSize: 14, fontWeight: 800, color: LATE_TEXT }}>{delayText(t.late)}</Typography>}
+                    <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={onChanged} />
                   </Stack>
                 ))}
               </Stack>

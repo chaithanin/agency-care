@@ -39,8 +39,9 @@ describe('the server is the fence', () => {
 describe('the web hides every surface', () => {
   it('the Conversations menu entry', () => {
     expect(LAYOUT).toMatch(/hidden: !featureOn\(user, 'respondIo'\)/);
-    // and the filter that actually drops it — in BOTH places the menu is built
-    expect(LAYOUT.match(/!\(it as \{ hidden\?: boolean \}\)\.hidden/g)).toHaveLength(2);
+    // and the filter that actually drops it — in every place the menu is read: the menu, its search,
+    // and the pages + Add in the phone's page bar may offer a request on (2026-12-29)
+    expect(LAYOUT.match(/!\(it as \{ hidden\?: boolean \}\)\.hidden/g)).toHaveLength(3);
   });
 
   it('the /conversations and /settings/respondio routes', () => {

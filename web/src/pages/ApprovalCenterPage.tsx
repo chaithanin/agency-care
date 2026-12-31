@@ -25,6 +25,7 @@ import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { useAuth } from '../auth/AuthContext';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
 
 /** The tab after the module tabs: requests I sent or was tagged on. */
 const MINE_TAB = 7;
@@ -73,6 +74,8 @@ function LinkedTaskLine({ requestId, task, canCreate, onCreated }: {
         <Typography variant="body2" color="text.secondary">Management task:</Typography>
         <Link component={RouterLink} to={`/management/tasks/${task.id}`} variant="body2" fontWeight={700}>{task.title}</Link>
         <Chip size="small" variant="outlined" label={TASK_STATUS_TEXT[task.status] ?? statusLabel(task.status)} />
+        {/* closing a request's task decides the request: the box offers only what the server allows */}
+        <TaskQuickUpdate taskId={task.id} title={task.title} onChanged={onCreated} />
       </Stack>
     );
   }

@@ -18,7 +18,7 @@ import CallCampaignFields, { NO_CAMPAIGN, campaignPayload, type CampaignValue } 
  *
  *  - **Task** opens the task form on this agency, so the task shows under the agency, on the
  *    assignee's calendar and in the agency matrix.
- *  - **Visit** opens Add Visit with this agency filled in and locked.
+ *  - **Visit** opens Add information (Add Visit until 2026-12-29) with this agency filled in and locked.
  *  - **Call** dials the agency's number (on a phone) and records the call against the agency, with
  *    what was said - so it counts in the agency's calls and the call reports.
  *
@@ -44,8 +44,8 @@ export default function AgencyQuickActions({ agency, onDone, size = 'small' }: {
             <AddTaskRoundedIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title={`Record a visit to ${agency.name}`}>
-          <IconButton size={size} color="primary" aria-label={`Record a visit to ${agency.name}`} onClick={() => setOpen('visit')}>
+        <Tooltip title={`Add information about ${agency.name}: a visit, a call, a customer brought…`}>
+          <IconButton size={size} color="primary" aria-label={`Add information about ${agency.name}`} onClick={() => setOpen('visit')}>
             <DirectionsCarRoundedIcon fontSize="small" />
           </IconButton>
         </Tooltip>

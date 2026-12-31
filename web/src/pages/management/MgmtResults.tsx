@@ -10,13 +10,14 @@ import { ListSkeleton } from '../../components/Skeletons';
 import WrittenReport from '../../components/WrittenReport';
 import { formatDate } from '../../utils/format';
 import { BIG, DOCUMENT_CATEGORIES, dayText, meetingTypeMeta, tasksOf, type TaskRow } from './mgmt';
-import { carrySearch, pagesFound, type MgmtSearch } from './mgmtSearch';
+import { carrySearch, pagesFound, picksParams, type MgmtSearch, type PickCounts } from './mgmtSearch';
 import TaskCard, { Face } from './TaskCard';
 import TaskQuick from './TaskQuick';
 
 interface Group<T> { total: number; rows: T[] }
 interface Found {
-  tasks: Group<TaskRow>;
+  /** `chips`: how many tasks each chip above would show (api task-topic.rules.ts `chipCounts`). */
+  tasks: Group<TaskRow> & { chips?: PickCounts };
   people: Group<{ employeeId: string; name: string; nickname: string | null; position: string | null; photoUrl: string | null }>;
   documents: Group<{ id: string; title: string; category: string; categoryLabel: string; description: string | null; uploadedAt: string; uploadedByName: string | null; uploadedByPhoto: string | null }>;
   meetings: Group<{ id: string; title: string; type: string; typeLabel: string; meetingDate: string; startTime: string | null; minutes: string | null; attendees: { id: string; name: string; photoUrl: string | null }[] }>;
@@ -26,23 +27,27 @@ interface Found {
  * What the search finds anywhere in Management, on Home (owner, 2026-12-08: "search anything in this
  * page and any page in management and section of managements and reports"). Every result opens, and
  * each group leads to its page with the same search on, where all of them are.
+ *
+ * The chips picked (owner, 2026-12-29) narrow the tasks found, on the server; `onCounts` hands their
+ * counts to the page, whose search bar shows them.
  */
-export default function MgmtResults({ search }: { search: MgmtSearch }) {
+export default function MgmtResults({ search, onCounts }: { search: MgmtSearch; onCounts?: (c: PickCounts | null) => void }) {
   const nav = useNavigate();
   const { user } = useAuth();
   const [found, setFound] = useState<Found | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
   const [again, setAgain] = useState(0);
-  const { q, from, to } = search;
+  const { q, from, to, topic, kind } = search;
   useEffect(() => {
     let live = true;
     setBusy(true); setError('');
-    api.get<Found>('/management/search', { params: { q: q || undefined, from: from || undefined, to: to || undefined } })
+    api.get<Found>('/management/search', { params: { q: q || undefined, from: from || undefined, to: to || undefined, ...picksParams({ topic, kind }) } })
       .then((r) => { if (live) { setFound(r.data); setBusy(false); } })
       .catch((e) => { if (live) { setFound(null); setError(errMsg(e)); setBusy(false); } });
     return () => { live = false; };
-  }, [q, from, to, again]);
+  }, [q, from, to, topic, kind, again]);
+  useEffect(() => { onCounts?.(found?.tasks.chips ?? null); }, [found, onCounts]);
 
   const pages = pagesFound(q, user?.role, (k) => featureOn(user, k));
   // a team leader's board holds only the tasks they are on themselves; their people's are under Sellers' tasks
@@ -97,7 +102,7 @@ export default function MgmtResults({ search }: { search: MgmtSearch }) {
 
             {found.tasks.total > 0 && (
               <Section title="Tasks" total={found.tasks.total} shown={found.tasks.rows.length} seeAll={all('/management/tasks')}>
-                <Stack spacing={1.5}>{found.tasks.rows.map((t) => <TaskCard key={t.id} t={t} query={q} extra={<TaskQuick t={t} onChanged={() => setAgain((n) => n + 1)} />} />)}</Stack>
+                <Stack spacing={1.5}>{found.tasks.rows.map((t) => <TaskCard key={t.id} t={t} query={q} extra={<TaskQuick t={t} onChanged={() => setAgain((n) => n + 1)} />} onChanged={() => setAgain((n) => n + 1)} />)}</Stack>
               </Section>
             )}
 

@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import EmptyState from './EmptyState';
 import { formatDate } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
+import TaskQuickUpdate from './task/TaskQuickUpdate';
 
 /**
  * My Day for management (owner, 2026-12-04): Lennie's My Day was empty because a person who runs the
@@ -36,7 +37,7 @@ export interface MyDayManagementWork {
 
 const MEETING_TYPE: Record<string, string> = { morning: 'Morning meeting', weekly: 'Weekly meeting', other: 'Meeting' };
 
-export default function MyDayManagement({ work }: { work: MyDayManagementWork }) {
+export default function MyDayManagement({ work, onChanged }: { work: MyDayManagementWork; onChanged?: () => void }) {
   const nav = useNavigate();
   const tasks = work.tasks;
   return (
@@ -62,6 +63,7 @@ export default function MyDayManagement({ work }: { work: MyDayManagementWork })
                     )}
                     {t.priority === 'urgent' && <Chip size="small" color="warning" variant="outlined" label="Urgent" />}
                     <Chip size="small" color={statusColor(t.status)} label={statusLabel(t.status)} />
+                    <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={onChanged} />
                   </Stack>
                   <ChevronRightIcon color="action" />
                 </ListItemButton>

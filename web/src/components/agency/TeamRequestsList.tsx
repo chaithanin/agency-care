@@ -10,6 +10,7 @@ import { teamRequestsApi, type TeamRequest } from '../../api/teamRequests';
 import { matchesTeamFilter, personStatusLabel, teamRequestFilters, teamRequestStatusLabel, type TeamRequestFilter } from '../../utils/teamRequests';
 import { formatDate } from '../../utils/format';
 import { statusColor } from '../../utils/status';
+import TaskQuickUpdate from '../task/TaskQuickUpdate';
 import { usePagination } from '../../hooks/usePagination';
 import { usePageState } from '../../hooks/usePageState';
 import { staffPhotoFor, useStaffPhotos } from '../../hooks/useStaffPhotos';
@@ -138,9 +139,14 @@ export default function TeamRequestsList({ rows, error, onRetry, onNew, onlyId, 
                             label={`${p.name} · ${personStatusLabel(p.status)}`}
                             {...(p.canOpen ? { component: RouterLink, to: `/management/tasks/${p.taskId}`, clickable: true } : {})} />
                         );
-                        return p.reason
-                          ? <Tooltip key={p.taskId} title={`Reason: ${p.reason}`}>{chip}</Tooltip>
-                          : <Box key={p.taskId}>{chip}</Box>;
+                        // each person's chip is that person's own task: its Update box is theirs
+                        const update = p.canOpen ? <TaskQuickUpdate taskId={p.taskId} title={`${r.title ?? 'Request'} (${p.name})`} onChanged={onRetry} /> : null;
+                        return (
+                          <Stack key={p.taskId} direction="row" spacing={0.5} alignItems="center">
+                            {p.reason ? <Tooltip title={`Reason: ${p.reason}`}>{chip}</Tooltip> : <Box>{chip}</Box>}
+                            {update}
+                          </Stack>
+                        );
                       })}
                     </Stack>
                   </TableCell>

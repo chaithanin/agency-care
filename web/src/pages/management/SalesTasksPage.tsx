@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Box, Button, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ViewListRoundedIcon from '@mui/icons-material/ViewListRounded';
@@ -6,6 +7,7 @@ import EmptyState from '../../components/EmptyState';
 import { businessToday } from '../../utils/today';
 import { BIG } from './mgmt';
 import MgmtSearchBar, { useMgmtSearch } from './MgmtSearchBar';
+import { picksParams, type PickCounts } from './mgmtSearch';
 import SalesHubSections from './SalesHubSections';
 import { CalendarView, ListView, PipelineView, type Params, type ViewProps } from './TaskBoardViews';
 
@@ -30,6 +32,9 @@ const VIEWS = [
  * Above the tasks, the team's other shelves (owner, 2026-12-15): Files, Memo SOP, Booking, Marketing
  * materials, Meetings, Announcements, Text templates and Management request - each one an existing
  * module, offered only to whom its own page is (SalesHubSections / salesHub.ts).
+ *
+ * The chips under the search (owner, 2026-12-29: topic and kind) narrow the tasks on the server, as
+ * on All tasks; their counts come with each answer.
  */
 export default function SalesTasksPage() {
   const { sp, search, on, set } = useMgmtSearch();
@@ -38,18 +43,19 @@ export default function SalesTasksPage() {
   const picked = (sp.get('people') ?? '').split(',').filter(Boolean);
   const params: Params = {
     filter, ...(search.q ? { q: search.q } : {}), ...(search.from ? { from: search.from } : {}), ...(search.to ? { to: search.to } : {}),
-    ...(picked.length ? { people: picked.join(',') } : {}),
+    ...(picked.length ? { people: picked.join(',') } : {}), ...picksParams(search),
   };
+  const [chipCounts, setChipCounts] = useState<PickCounts | null>(null);
   const narrowed = on || filter !== 'all' || picked.length > 0;
   const bigBtn = { minHeight: BIG.btnHeight, fontSize: BIG.body, fontWeight: 700, textTransform: 'none' as const, borderRadius: 2 };
   const shared: ViewProps = {
-    base: '/management/sales-tasks', params, reload: 0, picked, onPick: (ids) => set({ people: ids.join(',') }),
+    base: '/management/sales-tasks', params, reload: 0, picked, onPick: (ids) => set({ people: ids.join(',') }), onCounts: setChipCounts,
     empty: (
       <Paper>
         {narrowed
           ? (
             <EmptyState title="No matching tasks" message="Nothing matches this filter or search.">
-              <Button variant="outlined" sx={{ textTransform: 'none', fontWeight: 700 }} onClick={() => set({ q: null, from: null, to: null, filter: null, people: null })}>Show all tasks</Button>
+              <Button variant="outlined" sx={{ textTransform: 'none', fontWeight: 700 }} onClick={() => set({ q: null, from: null, to: null, topic: null, kind: null, filter: null, people: null })}>Show all tasks</Button>
             </EmptyState>
           )
           : <EmptyState title="No tasks yet" message="The tasks of the sales team will show here." />}
@@ -66,7 +72,7 @@ export default function SalesTasksPage() {
 
       <SalesHubSections />
 
-      <MgmtSearchBar onTyped={() => {}} />
+      <MgmtSearchBar onTyped={() => {}} counts={chipCounts} />
 
       <ToggleButtonGroup exclusive value={view} aria-label="Show the tasks as" sx={{ mb: 2, width: { xs: '100%', sm: 'auto' } }}
         onChange={(_, v) => v && set({ view: v === 'list' ? null : v })}>

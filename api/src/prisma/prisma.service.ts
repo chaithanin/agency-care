@@ -9,6 +9,7 @@ import { applyTaskDepartmentTrainingMigrations } from '../task/task-department-t
 import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journey.migrations';
 import { applyCustomerPhonesMigrations } from '../customer-lead/customer-phones.migrations';
 import { applySellerRoleMigrations } from '../assignment/seller-role.migrations';
+import { applyMarketingContentMigrations } from '../marketing-content/marketing-content.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { MATERIALS_REQUISITION_ENV, MATERIALS_REQUISITION_UP, materialsMigrationEnabled } from './materials-requisition.migration';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
@@ -27,6 +28,11 @@ import { applyMaterialsInventoryMigrations } from '../inventory/materials-invent
 /** The pool, in one place so a test can read it without a database. */
 export const POOL_SIZE = 3;
 export const POOL_TIMEOUT_SECONDS = 15;
+/**
+ * How long one query may go without an answer before Prisma gives up on it and drops that
+ * connection (Prisma's `socket_timeout`). See "A time limit on every query" below.
+ */
+export const QUERY_TIME_LIMIT_SECONDS = 120;
 
 /**
  * The datasource URL, with the pool settings this service commits to.
@@ -63,16 +69,50 @@ export const POOL_TIMEOUT_SECONDS = 15;
  * The 183 unreachable-server failures are a different problem and are untouched by this: a ZONAL
  * instance has no failover, so a dropped connection fails the next query whatever the pool size.
  * See the ZONAL-versus-HA note in the status page.
+ *
+ * ## The three never reached production, until 30 Dec 2026
+ *
+ * `startup.sh` appended `connection_limit=1&pool_timeout=15` to DATABASE_URL before this code
+ * ran, and the escape hatch below keeps any URL that already names connection_limit. So the 3
+ * above was dead in production: every pool error logged from 3 Nov to 30 Dec says
+ * "connection limit: 1". On 30 Dec at 04:38 UTC (11:38 Thai time) that one connection hung and
+ * stayed hung. Cloud SQL was RUNNABLE, and no request ran longer than 61 s. Every request, sign-in
+ * included, then waited its 15 s pool timeout and failed, for an hour, until a fresh revision of
+ * the same build was started. startup.sh no longer touches the URL. Owner, 30 Dec 2026: "Yes,
+ * build the query time limit and pool of 3".
+ *
+ * ## A time limit on every query (30 Dec 2026)
+ *
+ * Nothing gave up on a query that never answered: Prisma has no `socket_timeout` by default, so a
+ * connection whose link died silently was held forever. With 120 s, such a query fails and Prisma
+ * replaces the connection, so the same fault costs about two minutes on one of three connections
+ * instead of the whole service for an hour.
+ *
+ * Why 120 is safe, measured on 30 Dec 2026:
+ *
+ *     slowest page, 23-30 Dec (successful requests)   11.6 s   /api/intelligence/overview
+ *     longest single start-up step (01663-zoy boot)   40.3 s   deal_stages + booking columns
+ *     longest request of any kind                     59.0 s   a file upload, not a query
+ *
+ * It limits how long the database may stay silent, not how long a request may take, and 120 is
+ * nearly three times (2.98x) the longest step seen. A URL that names socket_timeout itself wins,
+ * as with the pool.
  */
 function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
+  const add: string[] = [];
   // DATABASE_URL may carry its own pool settings, and then they win — the escape hatch that lets
   // the pool be changed by a secret version alone, with no deploy of this file. Kept pointing the
   // other way round now that the default is no longer 1: an override is how it goes BACK down
   // without a rollback, which is the direction worth being able to take in a hurry.
-  if (url.includes('connection_limit')) return url;
+  if (!url.includes('connection_limit')) {
+    add.push(`connection_limit=${POOL_SIZE}`, `pool_timeout=${POOL_TIMEOUT_SECONDS}`);
+  }
+  // The time limit is checked on its own, so a URL that pins the pool still gets it.
+  if (!url.includes('socket_timeout')) add.push(`socket_timeout=${QUERY_TIME_LIMIT_SECONDS}`);
+  if (!add.length) return url;
   const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}connection_limit=${POOL_SIZE}&pool_timeout=${POOL_TIMEOUT_SECONDS}`;
+  return `${url}${sep}${add.join('&')}`;
 }
 
 export { buildUrl as buildDatasourceUrl };
@@ -6486,5 +6526,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await applyCustomerPhonesMigrations(this).then(() => this.logger.log('Customer phones table ready')).catch((e) => this.logger.error(`Customer phones table: ${(e as Error).message}`));
     // Main and co-seller of an agency (owner, 2026-12-22). One column with a default; undo in the file.
     await applySellerRoleMigrations(this).then(() => this.logger.log('Agency seller role column ready')).catch((e) => this.logger.error(`Agency seller role column: ${(e as Error).message}`));
+    // Marketing Content Planner (owner, 2026-12-30, both tables approved): two new tables; the undo is in the file.
+    await applyMarketingContentMigrations(this).then(() => this.logger.log('Marketing content planner tables ready')).catch((e) => this.logger.error(`Marketing content planner tables: ${(e as Error).message}`));
   }
 }

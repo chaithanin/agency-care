@@ -24,7 +24,9 @@ import type { Prisma } from '@prisma/client';
  * seller opens a question task for the seller (agency-onboarding/onboarding-work.rules.ts); the task is
  * made from that line, so its page shows this same conversation.
  */
-export const RECORD_TYPES = ['visit_plan', 'office_visit', 'task', 'agency_onboarding'] as const;
+// A Marketing Content Planner item (owner, 2026-12-30: "easy to communicate on the design planner ...
+// with notifications alerts"): the item's people talk and tag each other on it, like on a task.
+export const RECORD_TYPES = ['visit_plan', 'office_visit', 'task', 'agency_onboarding', 'marketing_content'] as const;
 export type RecordType = (typeof RECORD_TYPES)[number];
 
 export const isRecordType = (v: unknown): v is RecordType => (RECORD_TYPES as readonly unknown[]).includes(v);
@@ -79,7 +81,8 @@ export function audienceOf(line: { authorId: string; tagged: string[]; owners: A
 /** The page of a record. An office visit has none: its chat has a page of its own. */
 export const recordPage = (type: RecordType, id: string): string | null =>
   (type === 'visit_plan' ? `/visits/${id}` : type === 'task' ? `/management/tasks/${id}`
-    : type === 'agency_onboarding' ? `/onboarding?agency=${encodeURIComponent(id)}` : null);
+    : type === 'agency_onboarding' ? `/onboarding?agency=${encodeURIComponent(id)}`
+      : type === 'marketing_content' ? `/marketing/content?item=${encodeURIComponent(id)}` : null);
 
 export const chatPage = (type: RecordType, id: string) => `/record-chat/${type}/${id}`;
 

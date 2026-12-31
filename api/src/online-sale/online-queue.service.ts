@@ -13,6 +13,7 @@ import { bangkokToday } from '../common/day-range';
 import { seenBy } from '../task/task-private.rules';
 import { respondIoHidden } from '../common/feature-flags';
 import { customerInRespondIoSql } from '../respondio/respondio-store';
+import { said } from '../customer-lead/nothing-sent.rules';
 import { NO_SELLER_SQL, ONLINE_SQL, QueueQuery, ARRIVED_SQL, SELLER_NAME_PREFIX, addedAtOf, onlineOriginOf, queueFilters, queueSql, readCounts } from './online-queue.rules';
 
 /** Copied in more than a day after the customer wrote: the list says when it was added. */
@@ -79,7 +80,8 @@ export class OnlineQueueService {
 
     const owner = new Map(owners.map((o) => [o.id, o]));
     const recordOf = (id: string, kind: string) => (campaigns.find((c) => c.customerLeadId === id && c.kind === kind)?.data ?? {}) as Record<string, unknown>;
-    const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    // a value saved as the word "null" is none (2026-12-29, customer-lead/nothing-sent.rules.ts)
+    const text = said;
     return {
       kind: f.kind, view: f.view, sort: f.sort, page: f.page, pageSize: f.pageSize,
       total: byKind[f.kind][f.view],
@@ -97,7 +99,9 @@ export class OnlineQueueService {
           ...row,
           origin: onlineOriginOf(dataSource, r.onlineChannel, ctx.showRespondIo),
           campaign: text(from.campaign) ?? text(from.ad), leadForm: text(from.leadForm),
-          project: [...(r.interestedProjects ?? [])].join(', ') || r.interestedIn || r.qualProject || text(recordOf(r.id, 'zoho_interest').project),
+          // the first that says something: an "Interested in" of "null" leaves the qualified project its place
+          project: [(r.interestedProjects ?? []).map(text).filter(Boolean).join(', '), r.interestedIn, r.qualProject, recordOf(r.id, 'zoho_interest').project]
+            .map(text).find(Boolean) ?? null,
           owners: (r.ownerIds ?? []).map((id) => ({ id, name: owner.get(id)?.name ?? null, left: owner.get(id)?.isActive === false })),
           respondIo: rio ? { stage: rio.stage, seller: assigned ? { id: assigned.id, name: assigned.name } : null } : null,
           arrivedAt,
