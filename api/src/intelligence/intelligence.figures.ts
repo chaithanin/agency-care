@@ -14,6 +14,7 @@ import {
   AGENCY_SCORE_BASIS, agencyClasses, agencyScores, completionRate, monthLabel, monthsOf, noRecentContact, purposesOf, rankOrder,
   type ParsedFilters,
 } from './intelligence.rules';
+import { dayActivityOf } from './intelligence.day-activity';
 import type {
   ActivityFact, ContactedRow, CustomerFact, FollowUpFact, FollowUpState, HoldFact, MangoFact, SaleFact, TaskFact,
 } from './intelligence.rows';
@@ -397,6 +398,7 @@ export function overviewOf(ds: Dataset): OverviewAnswer {
       byPurpose: barsOf(visits, (f) => purposesOf(f.purpose), (k) => k, { top: BAR_TOP }),
       visitedUsByProject: barsOf(visitedUs, (f) => f.projects, (k) => k, { top: BAR_TOP }),
       byDay: byDay(ds.activities.filter((f) => f.type !== 'comm'), { visits: (f) => (f.type === 'visit' ? 1 : 0), visitedUs: (f) => (f.type === 'visitedUs' ? 1 : 0) }),
+      activity: dayActivityOf(ds),
     },
     customers: {
       byAgency: barsOf(introduced, (c) => [c.agencyId], nameOfAgency, { top: BAR_TOP }),

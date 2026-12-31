@@ -417,6 +417,33 @@ describe('the list, for a manager', () => {
     expect(where.AND.some((w) => 'OR' in w)).toBe(false);
   });
 
+  it('every team request the Team Requests tab lists is in All, each under its own status (owner, 2026-12-28)', async () => {
+    // the four on Nina's Team Requests tab: two pending, one done, one cancelled
+    const task = (req: string, over: Row): Row => ({
+      id: `t-${req}`, title: req, description: null, status: 'pending', type: 'manual', tag: null, priority: 'medium',
+      dueDate: null, createdAt: ago(5), updatedAt: ago(5), doneAt: null, reason: null, createdById: 'e-boss', assignedToId: 'e-x',
+      assigneeIds: [], sourceType: 'agency_team_request', sourceId: `${req}:e-x`, isRecurring: false, agencyId: 'ag-x',
+      assignedTo: { id: 'e-x', name: 'X', userId: 'u-x' }, ...over,
+    });
+    const db = fakeDb({
+      me: null,
+      tasks: [
+        task('test', { createdAt: ago(0.1) }),
+        task('siam-royal', {}),
+        task('solid-partners', { status: 'cancelled', reason: 'Not needed' }),
+        task('agency-request-test', { status: 'done', doneAt: ago(1) }),
+      ],
+    });
+    const svc = new AgencyRequestsService(db as never, sightOf(true) as never);
+    const ids = async (status: string) => (await svc.list(BOSS, { status })).rows.filter((r) => r.kind === 'team').map((r) => r.id).sort();
+    expect(await ids('all')).toEqual(['agency-request-test', 'siam-royal', 'solid-partners', 'test']);
+    expect(await ids('open')).toEqual(['siam-royal', 'test']);
+    expect(await ids('closed')).toEqual(['agency-request-test', 'solid-partners']);
+    // open ones first in the whole list, then the closed ones
+    const all = (await svc.list(BOSS, { status: 'all' })).rows.filter((r) => r.kind === 'team');
+    expect(all.map((r) => r.open)).toEqual([true, true, false, false]);
+  });
+
   it('an agency waiting for approval is a row like any request: who sent it, Management to answer, its age', async () => {
     const db = fakeDb({
       me: null,
