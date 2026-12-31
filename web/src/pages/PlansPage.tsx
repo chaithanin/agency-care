@@ -57,6 +57,7 @@ import { REPORT_TYPES, planReportType, reportTypeByKey } from '../utils/reportTy
 import { PLAN_CATEGORIES, callOrTextOpen, countByCategory, planCategoryKey, planCategoryName } from '../utils/planCategory';
 import { textMatches } from '../utils/textMatch';
 import { usePageState } from '../hooks/usePageState';
+import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
 
 const blankPlanForm = () => ({
   agencyId: '', employeeId: '', date: todayStr(), time: '', note: '',
@@ -1136,6 +1137,7 @@ export default function PlansPage() {
                 {tk.assignedTo && <Chip size="small" variant="outlined" label={<StaffName name={tk.assignedTo.name} employeeId={tk.assignedTo.id} inline variant="inherit" size={16} />} />}
                 {tk.priority && <Chip size="small" label={tk.priority} color={statusColor(tk.priority)} />}
                 <Chip size="small" label={statusLabel(tk.status)} color={statusColor(tk.status)} />
+                <TaskQuickUpdate taskId={tk.id} title={tk.title} onChanged={loadTasks} />
                 {/* The path matches PATH.deal in api/src/task/task-origin.rules.ts, which is where
                     "where does a task open" is decided. */}
                 {tk.dealId && <Button size="small" component={Link} to={`/deals?open=${tk.dealId}`}>Open deal</Button>}

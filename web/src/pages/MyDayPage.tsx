@@ -399,7 +399,7 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
       <MyDayAppointments saleId={saleId?.id} onArrived={load} onCount={setApptCount} />
 
       {/* Management: their Tasks and Meetings - the work a person who visits no agencies actually has */}
-      {data.management && <MyDayManagement work={data.management} />}
+      {data.management && <MyDayManagement work={data.management} onChanged={() => void load()} />}
 
       <Paper id="my-day-table" sx={{ scrollMarginTop: 80 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, pb: 1 }} gap={1}>

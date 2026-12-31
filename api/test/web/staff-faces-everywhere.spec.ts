@@ -183,7 +183,8 @@ describe('every staff name carries a face (the wider net, 2026-12-26)', () => {
     expect(read('components', 'intelligence', 'IntelBlocks.tsx')).toContain('<StaffName name={b.label} employeeId={b.key} size={22} bold />');
     const charts = read('components', 'intelligence', 'IntelCharts.tsx');
     expect(charts).toContain("tick={people ? face('bottom') : axis}");
-    expect(charts).toContain("tick={people ? face('left', (v) => short(v)) : axis}");
+    // the face cuts its name to its own room itself since 2026-12-30 (chart-name-labels.spec.ts)
+    expect(charts).toContain("tick={people ? face('left') : (t) => <NameTick {...t}");
     expect(read('components', 'agency', 'AgencyActivityCharts.tsx')).toContain('<PartList title="Sellers" parts={b.sellers} money={!!info.money} people />');
     expect(read('components', 'intelligence', 'IntelFilterPanel.tsx')).toContain('<StaffName name={s.name} employeeId={s.id} size={22} />');
   });

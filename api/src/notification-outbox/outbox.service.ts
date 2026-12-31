@@ -7,6 +7,7 @@ import { LineService } from '../notification/line.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { ChannelSet, applicablePref, canManageNotifications, channelList, resolveChannels, unavailableChannels } from './channels';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { PushService, type PushExtra } from '../push/push.service';
 import { EVENT_KEYS, GROUP_LABELS, NOTIFICATION_EVENTS } from './events';
 import { UserRole } from '@prisma/client';
 
@@ -25,6 +26,8 @@ export class OutboxService {
     @Optional() private audit?: AuditService,
     // Optional for the same reason: only `live` uses it, to pop the toast at once.
     @Optional() private realtime?: RealtimeGateway,
+    // Optional for the same reason: only a message that asks for `push` uses it (sales support, 2026-12-28).
+    @Optional() private pushSvc?: PushService,
   ) {}
 
   /** The three channel ticks only - never anything else the body carried. */
@@ -47,6 +50,13 @@ export class OutboxService {
     link?: string;
     /** also pop the live balloon toast (notify:new) for a System notification — for events that need attention now */
     live?: boolean;
+    /**
+     * Also ring the person's phone (Web Push) - only where this is set, and only when the person
+     * receives the System channel for this event, because phone push belongs to In-app. The outbox
+     * has never pushed on its own: every other event stays as it was. `tag` replaces the previous
+     * push with the same tag instead of stacking one per reminder.
+     */
+    push?: PushExtra;
   }): Promise<{ deduped: boolean; channels: string[] }> {
     if (!EVENT_KEYS.has(input.eventKey)) return { deduped: false, channels: [] };
     // switched off for everyone on the Notification Center page → nothing is claimed or sent
@@ -84,6 +94,12 @@ export class OutboxService {
       }).then((n) => {
         systemSent = true;
         if (input.live) this.realtime?.emitToUser(input.targetUserId, 'notify:new', { id: n.id, title: input.title, body: input.body, type: input.eventKey, link: input.link ?? null });
+        // a failed or switched-off push never undoes the bell entry that is already written
+        if (input.push) {
+          void this.pushSvc?.sendToUser(input.targetUserId, {
+            title: input.title, body: input.body, link: input.link, tag: input.eventKey, requireInteraction: true, ...input.push,
+          }).catch(() => {});
+        }
       }).catch(() => {});
     }
     if (chosen.line && target?.employee?.lineUserId) {
@@ -104,7 +120,7 @@ export class OutboxService {
    * not undo or fail the business action that raised it. Recipients are sent to in
    * parallel; only the event key and ref are logged (no names, emails or LINE ids).
    */
-  async emit(eventKey: string, userIds: string[], msg: { refId: string; title: string; body: string; link?: string; live?: boolean }): Promise<number> {
+  async emit(eventKey: string, userIds: string[], msg: { refId: string; title: string; body: string; link?: string; live?: boolean; push?: PushExtra }): Promise<number> {
     if (!userIds.length) return 0;
     const results = await Promise.allSettled(userIds.map((targetUserId) => this.notify({ eventKey, targetUserId, ...msg })));
     const failed = results.filter((r) => r.status === 'rejected').length;

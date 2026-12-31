@@ -73,7 +73,7 @@ export async function summaryWorkbook(ds: Dataset, o: OverviewAnswer): Promise<B
   add('Holdings (now)', h.holdings.value, h.holdings.amount, FIGURE_INFO.holdings.counts);
   add('Holds expiring within 7 days', o.holdings.expiringSoon.value, null, 'Holdings and reservations whose hold-until date is today or in the next 7 days.');
   add('Holds past their hold date', o.holdings.expired.value, null, 'Holdings and reservations whose hold-until date is before today.');
-  add('Units sold (won deals)', h.sales.value, h.sales.amount, FIGURE_INFO.sales.counts);
+  add('Units sold', h.sales.value, h.sales.amount, FIGURE_INFO.sales.counts);
   add('Won deals', h.sales.deals, null, 'The won deals behind the units (a deal can be several units).');
   add('Average price per unit', h.sales.avgPrice ?? '', null, 'Sales value divided by the units of the sales (rentals left out).');
   add('Rooms sold in Mango', h.mango.value, h.mango.amount, h.mango.connected ? FIGURE_INFO.mango_sales.counts : 'Mango is not connected.');
@@ -114,12 +114,14 @@ export async function summaryWorkbook(ds: Dataset, o: OverviewAnswer): Promise<B
   sheet(wb, 'Salespeople', sellers.cols, sellers.rows);
 
   const monthCols: Col[] = [
-    { key: 'month', label: 'Month', kind: 'text' }, { key: 'units', label: 'Units sold (won deals)', kind: 'number' },
-    { key: 'deals', label: 'Won deals', kind: 'number' }, { key: 'value', label: 'Sales value (฿)', kind: 'money' },
-    { key: 'mango', label: 'Rooms sold in Mango', kind: 'number' }, { key: 'mangoValue', label: 'Mango value (฿)', kind: 'money' },
+    { key: 'month', label: 'Month', kind: 'text' }, { key: 'units', label: 'Units sold', kind: 'number' },
+    { key: 'value', label: 'Sales value (฿)', kind: 'money' },
+    { key: 'mango', label: 'Of them in Mango', kind: 'number' }, { key: 'mangoValue', label: 'Mango value (฿)', kind: 'money' },
+    { key: 'deal', label: 'Of them on the deal board only', kind: 'number' }, { key: 'dealValue', label: 'Deal board only value (฿)', kind: 'money' },
   ];
   sheet(wb, 'Sales by month', monthCols, o.sales.byMonth.map((m) => ({
-    month: m.label, units: m.value, deals: m.extra?.deals ?? 0, value: m.extra?.value ?? 0, mango: m.extra?.mango ?? 0, mangoValue: m.extra?.mangoValue ?? 0,
+    month: m.label, units: m.value, value: m.extra?.value ?? 0, mango: m.extra?.mango ?? 0, mangoValue: m.extra?.mangoValue ?? 0,
+    deal: m.extra?.deal ?? 0, dealValue: m.extra?.dealValue ?? 0,
   })));
 
   // both sides of the Holding / Reservation stage, soonest hold-until date first

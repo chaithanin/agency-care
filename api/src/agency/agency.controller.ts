@@ -13,6 +13,8 @@ import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from './agency-approv
 import { readMasterPeriod } from './master-period.rules';
 import { UNKNOWN_FIGURE, isRelationshipFigure } from './relationship-records.rules';
 import { AgencyLogoService } from './agency-logo.service';
+import { AgencyFromVisitService } from './agency-from-visit.service';
+import { CERTIFICATE_MAX_BYTES } from './agency-from-visit.rules';
 
 @Controller('agencies')
 export class AgencyController {
@@ -24,6 +26,8 @@ export class AgencyController {
     // Logos from agencies' own websites (owner, 15 Dec #6). Optional so specs that build the
     // controller with a few fakes keep working.
     @Optional() private logos?: AgencyLogoService,
+    // Add information's New Agency (2026-12-29). Optional for the same reason.
+    @Optional() private fromVisit?: AgencyFromVisitService,
   ) {}
 
   // อัพโหลดเอกสารสัญญาของ agency → เก็บใน private bucket (คืน object path ไม่ใช่ public URL)
@@ -449,6 +453,21 @@ export class AgencyController {
   @Roles('admin', 'manager', 'super_admin')
   importMaster(@CurrentUser() user: RequestUser, @Body() body: { rows: any[] }) {
     return this.service.importMaster(body.rows ?? [], user?.id);
+  }
+
+  /**
+   * Add information's New Agency (owner, 2026-12-29): the agency is made from the form - its name,
+   * phone, agent, links and company certificate - put on the list as a new agency and into the
+   * onboarding pipeline, with the visit's sales person as its seller (agency-from-visit.rules.ts).
+   * Everyone who writes visits may: that form is the salespeople's own, while `POST /agencies` (the
+   * full Add Agency form) stays with closers and up.
+   */
+  @Roles('sales')
+  @Post('from-visit')
+  @UseInterceptors(FileInterceptor('certificate', { storage: memoryStorage(), limits: { fileSize: CERTIFICATE_MAX_BYTES } }))
+  createFromVisit(@CurrentUser() user: RequestUser, @Body() body: Record<string, unknown>, @UploadedFile() certificate?: Express.Multer.File) {
+    if (!this.fromVisit) throw new BadRequestException('Adding an agency from here is not available.');
+    return this.fromVisit.create(user, body, certificate);
   }
 
   @Roles('admin', 'closer')

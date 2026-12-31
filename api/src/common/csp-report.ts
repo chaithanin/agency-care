@@ -16,7 +16,7 @@
  *   images    uploads, map tiles (tile.openstreetmap.org), LINE profile pictures, signed storage
  *             links - many hosts, so any https image
  *   connect   our API and its websocket ('self'), LIFF calls to LINE, Google Translate
- *   frames    Google Translate, LINE
+ *   frames    Google Translate, LINE, Canva (a shared design's preview, Content Planner)
  * Anything missing from this list is exactly what the reports are for.
  */
 export const CSP_REPORT_PATH = '/api/csp-report';
@@ -29,7 +29,8 @@ export const CSP_REPORT_ONLY = [
   "img-src 'self' data: blob: https:",
   "media-src 'self' data: blob: https:",
   "connect-src 'self' https://*.line.me https://*.line-scdn.net https://translate.googleapis.com",
-  "frame-src 'self' https://translate.google.com https://*.line.me",
+  // Canva: the Content Planner shows a shared design's own preview (2026-12-30)
+  "frame-src 'self' https://translate.google.com https://*.line.me https://www.canva.com",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'none'",

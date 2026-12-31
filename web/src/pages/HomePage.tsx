@@ -39,6 +39,7 @@ import { api, errMsg } from '../api/client';
 import FeedDetailDialog from '../components/FeedDetailDialog';
 import { ActivityFacts, ActivityFrom, type ActivityFact } from '../components/ActivityFacts';
 import PhotoStrip from '../components/PhotoStrip';
+import { FeedFiles, useFeedPhotos } from '../components/FeedMedia';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
@@ -192,6 +193,8 @@ export default function HomePage() {
   const [perf, setPerf] = useState<any>(null);
   const [overdue, setOverdue] = useState<any[]>([]);
   const [feed, setFeed] = useState<any[]>([]);
+  // the cards' private photos, fetched once while the page is open, and the viewer they open in
+  const feedPhotos = useFeedPhotos(feed);
   const [feedFilter, setFeedFilter] = usePageState('home.feedType', 'All', { url: 'type' });
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedError, setFeedError] = useState('');
@@ -519,7 +522,9 @@ export default function HomePage() {
                             {p.description && (
                               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, whiteSpace: 'pre-line', display: '-webkit-box', WebkitLineClamp: 5, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{p.description}</Typography>
                             )}
-                            <PhotoStrip photos={p.photos} label={p.title} size={96} wrap />
+                            <PhotoStrip photos={p.photos} label={p.title} size={96} wrap
+                              resolve={feedPhotos.resolve} onOpen={(i) => feedPhotos.open(p.id, i)} />
+                            <FeedFiles files={p.files} />
                           </Box>
                         </Stack>
                       </Paper>
@@ -587,6 +592,7 @@ export default function HomePage() {
         </Grid>
       </Grid>
       <FeedDetailDialog feedId={feedDetailId} onClose={closeFeedDetail} />
+      {feedPhotos.viewer}
       <WeekFigureDialog figure={weekFigure} onClose={closeWeek} />
 
     </Box>

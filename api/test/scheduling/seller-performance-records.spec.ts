@@ -4,6 +4,7 @@ import { join } from 'path';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { SchedulingService } from '../../src/scheduling/scheduling.service';
 import { coverageBucket, sellerPerfWhere, windowDays } from '../../src/scheduling/seller-performance.rules';
+import { physicalVisitWhere } from '../../src/common/reporting-metrics';
 
 /**
  * Seller Performance (/seller-performance), owner's feedback of 2026-12-15:
@@ -28,7 +29,8 @@ describe('the rules each figure counts by', () => {
 
   it('without an agency: the figures\' own wheres, unchanged', () => {
     const w = sellerPerfWhere(AUG);
-    expect(w.visitsDone).toEqual({ status: 'done', planDate: { gte: AUG.gte, lt: AUG.lt } });
+    // 2026-12-27 (owner: "Every keyed activity, its topic"): the visits we made, worked and keyed as a visit
+    expect(w.visitsDone).toEqual({ ...physicalVisitWhere(), planDate: { gte: AUG.gte, lt: AUG.lt } });
     expect(w.assigned).toEqual({ isActive: true });
     // agency.createdAt is a timestamp: the Bangkok instants, not the date pair
     expect(w.added).toEqual({ createdAt: { gte: AUG.instantGte, lt: AUG.instantLt }, addedById: { not: null } });
@@ -84,7 +86,7 @@ describe('the page\'s figures, narrowed to one agency', () => {
   it('every count carries the agency, and the answer says which agency and which days', async () => {
     const { s, db } = make();
     const out: any = await s.sellerPerformance('e1', undefined, undefined, '2026-08-01', '2026-08-31', [], 'ag1');
-    expect(db.visitPlan.groupBy.mock.calls[0][0].where).toMatchObject({ status: 'done', agencyId: 'ag1' });
+    expect(db.visitPlan.groupBy.mock.calls[0][0].where).toMatchObject({ ...physicalVisitWhere(), agencyId: 'ag1' });
     expect(db.agencyAssignment.groupBy.mock.calls[0][0].where).toEqual({ isActive: true, agencyId: 'ag1' });
     expect(db.agency.groupBy.mock.calls[0][0].where).toMatchObject({ id: 'ag1' });
     // first the agency's sellers, to count the agencies a person is MAIN seller of (2026-12-22), then their own
@@ -98,7 +100,7 @@ describe('the page\'s figures, narrowed to one agency', () => {
   it('CONTROL - no agency: the wheres are what they were, and no agency is looked up', async () => {
     const { s, db } = make();
     const out: any = await s.sellerPerformance('e1', 2026, 8);
-    expect(db.visitPlan.groupBy.mock.calls[0][0].where).toEqual({ status: 'done', planDate: { gte: AUG.gte, lt: AUG.lt } });
+    expect(db.visitPlan.groupBy.mock.calls[0][0].where).toEqual({ ...physicalVisitWhere(), planDate: { gte: AUG.gte, lt: AUG.lt } });
     expect(db.agencyAssignment.groupBy.mock.calls[0][0].where).toEqual({ isActive: true });
     expect(db.agency.findUnique).not.toHaveBeenCalled();
     expect(out.agency).toBeNull();
@@ -109,12 +111,12 @@ describe('the page\'s figures, narrowed to one agency', () => {
 });
 
 describe('the records behind a figure', () => {
-  it('visits: the done plans of that seller, in the window and agency of the figure', async () => {
+  it('visits: the visits that seller made (keyed as a visit), in the window and agency of the figure', async () => {
     const plan = (id: string) => ({ id, planDate: D('2026-08-05T00:00:00Z'), planTime: '10:00', status: 'done', agency: { id: 'ag1', code: 'AG1', name: 'Siam' }, employee: { id: 'e1', name: 'Anna' }, report: null });
     const { s, db } = make();
     db.visitPlan.findMany.mockResolvedValue([plan('p1'), plan('p2')]);
     const out: any = await s.sellerPerformanceRecords(boss, { employeeId: 'e1', figure: 'visits', from: '2026-08-01', to: '2026-08-31', agencyId: 'ag1' });
-    expect(db.visitPlan.findMany.mock.calls[0][0].where).toEqual({ status: 'done', planDate: { gte: AUG.gte, lt: AUG.lt }, agencyId: 'ag1', employeeId: 'e1' });
+    expect(db.visitPlan.findMany.mock.calls[0][0].where).toEqual({ ...physicalVisitWhere(), planDate: { gte: AUG.gte, lt: AUG.lt }, agencyId: 'ag1', employeeId: 'e1' });
     expect(out.rows.map((r: any) => [r.id, r.agency, r.seller])).toEqual([['p1', 'AG1 Siam', 'Anna'], ['p2', 'AG1 Siam', 'Anna']]);
     expect(out.range).toEqual({ from: '2026-08-01', to: '2026-08-31' });
   });

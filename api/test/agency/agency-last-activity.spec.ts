@@ -29,10 +29,17 @@ function matches(row: Row, where: Row | undefined): boolean {
   return Object.entries(where).every(([k, cond]) => {
     if (k === 'OR') return (cond as Row[]).some((w) => matches(row, w));
     if (k === 'AND') return (cond as Row[]).every((w) => matches(row, w));
+    // SQL NOT: never true on a NULL column (common/activity-label keyedAsWhere, 2026-12-27)
+    if (k === 'NOT' && cond && !Array.isArray(cond) && Object.keys(cond as Row).length === 1 && !['OR', 'AND', 'NOT'].includes(Object.keys(cond as Row)[0])) {
+      const [f] = Object.keys(cond as Row);
+      return row[f] !== null && row[f] !== undefined && !matches(row, cond as Row);
+    }
     const v = row[k];
     if (cond === null) return v === null || v === undefined;
     if (cond instanceof Date) return v instanceof Date && v.getTime() === cond.getTime();
     if (typeof cond === 'object' && !Array.isArray(cond)) {
+      // `equals`, case-insensitive when asked (keyedAsWhere, 2026-12-27)
+      if ('equals' in (cond as Row)) { const c = cond as Row; return v !== null && v !== undefined && (c.mode === 'insensitive' ? String(v).toLowerCase() === String(c.equals).toLowerCase() : v === c.equals); }
       const ops = Object.keys(cond);
       const OPS = ['in', 'notIn', 'not', 'gte', 'gt', 'lt', 'lte', 'is', 'isNot'];
       if (ops.length && ops.every((o) => OPS.includes(o))) {
@@ -164,11 +171,12 @@ describe('the last visit, call and text - one classification', () => {
     expect(lastActivityOf({})).toBeNull();
   });
 
-  it('the counts beside them are what they were: WE VISITED and CALLS keep their own rule', async () => {
+  it('the counts beside them follow the same topic: WE VISITED and CALLS are what was keyed in (2026-12-27)', async () => {
     const { agencies } = await service(world()).masterStats();
-    // by template alone (reporting-metrics R2): the Matrix C has none, so it is still counted as a visit there
-    expect(agencies.ag1.visitsWeMade).toBe(3);
-    expect(agencies.ag1.callsWeMade).toBe(2);
+    // the owner's "Every keyed activity, its topic": the Matrix C has no template, its action says call -
+    // so it is a call, not a visit (by template alone it was counted as a visit until 2026-12-27)
+    expect(agencies.ag1.visitsWeMade).toBe(2);
+    expect(agencies.ag1.callsWeMade).toBe(3);
     expect(agencies.ag2.callsWeMade).toBe(1);
   });
 

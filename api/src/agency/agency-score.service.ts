@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { notReportOnlyWhere } from '../common/reporting-metrics';
+import { physicalVisitWhere } from '../common/reporting-metrics';
 
 @Injectable()
 export class AgencyScoreService {
@@ -25,17 +25,16 @@ export class AgencyScoreService {
       this.prisma.visitPlan.count({
         where: {
           agencyId,
-          status: 'done',
           planDate: { gte: new Date(Date.now() - 30 * 86400000) },
-          ...notReportOnlyWhere(),
+          // visits we made, keyed as a visit (2026-12-27, the Seller Report's rule)
+          ...physicalVisitWhere(),
         },
       }),
       this.prisma.visitPlan.count({
         where: {
           agencyId,
-          status: 'done',
           planDate: { gte: new Date(Date.now() - 90 * 86400000) },
-          ...notReportOnlyWhere(),
+          ...physicalVisitWhere(),
         },
       }),
       this.prisma.visitReport

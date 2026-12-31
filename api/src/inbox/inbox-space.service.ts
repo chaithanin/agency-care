@@ -51,6 +51,17 @@ export class InboxSpaceService {
     return { scope, where: spaceWhere(scope), me: { employeeId, name: emp?.name ?? null } };
   }
 
+  /**
+   * Every chat this person may see, in either inbox (owner, 2026-12-27: a department button is one place
+   * for the chats of that department, "from our customers and agency"). Nobody sees more for it: an inbox
+   * this person may not open adds nothing, so an agency seller still sees their own agencies' chats only.
+   */
+  async everywhere(user: RequestUser, from: SpaceAccess): Promise<Prisma.InboxConversationWhereInput> {
+    const other: InboxSpace = from.scope.space === 'online' ? 'agency' : 'online';
+    const more = await this.access(user, other).catch((e) => { if (e instanceof ForbiddenException) return null; throw e; });
+    return more ? { OR: [from.where, more.where] } : from.where;
+  }
+
   /** May this person open this chat? Asked in the chat's own space; refused with the reason when not. */
   async assertChat(user: RequestUser, chat: { contactType: string; agencyId?: string | null; assigneeId?: string | null }): Promise<SpaceAccess> {
     const space = chatSpace(chat);

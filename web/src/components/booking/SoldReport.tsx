@@ -13,6 +13,7 @@ import StaffName from '../StaffName';
 import { BigTile, Empty, Fig, Grid, RowsTable, Section, num } from '../reportBlocks';
 import { CROSSHAIR, motionProps, usePrefersReducedMotion } from '../ui/chartMotion';
 import { formatDate, formatDateTime, formatMoney, formatMoneyShort } from '../../utils/format';
+import NameTick from '../NameTick';
 
 /**
  * #37 - the sales report on Booking's Sold tab, for management (the server refuses anybody else:
@@ -252,8 +253,9 @@ function Breakdown({ dim, buckets, total, hint, reduced, onOpen }: {
             <BarChart data={top} layout="vertical" margin={{ top: 0, right: 16, bottom: 0, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" horizontal={false} />
               <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={(v) => formatMoneyShort(Number(v))} />
-              <YAxis type="category" dataKey="label" width={150} tick={{ fontSize: 12 }}
-                tickFormatter={(v: string) => (v.length > 22 ? `${v.slice(0, 21)}…` : v)} />
+              {/* every name keeps to its own row or column: lines that fit, the rest cut with "…", the full name on hover (owner, 2026-12-30) */}
+              <YAxis type="category" dataKey="label" width={150} interval={0}
+                tick={(t) => <NameTick {...t} fontSize={12} shorten={dim === 'agencies'} />} />
               <ChartTooltip cursor={{ fillOpacity: 0.06 }} formatter={(v) => formatMoney(Number(v))} />
               <Bar {...motionProps(0, reduced)} dataKey="value" name="Net value" fill={VALUE} radius={[0, 3, 3, 0]} cursor="pointer"
                 onClick={(_d, i) => onOpen(dim, top[i])} />

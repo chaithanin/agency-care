@@ -23,6 +23,7 @@ import {
   mergeActivity, rowKey, stageMatches, toRow, withAgencyContact,
 } from './agency-requests.rules';
 import { agencyContactDefault } from './agency-request-types.rules';
+import { salesSupportAskedBy, salesSupportTypeName } from '../sales-support/sales-support.rules';
 
 /** The help requests this page lists: General Request Support (help-request.service.ts HELP_CATEGORIES). */
 const SUPPORT_CATEGORY = 'general_support';
@@ -503,7 +504,7 @@ export class AgencyRequestsService {
           stageLabel: progress.status === 'in_progress' && progress.total > 1 ? `${label} · ${progress.done} of ${progress.total} done` : label,
           asked: true,
           // a task keeps the sender's staff id, or a login id on older ones: either, when no record is found
-          askedBy: first.createdById ? people.get(first.createdById) ?? { name: 'Someone', userId: first.createdById, employeeId: first.createdById } : null,
+          askedBy: first.createdById ? people.get(first.createdById) ?? { name: 'Someone', userId: first.createdById, employeeId: first.createdById } : salesSupportAskedBy(first.tag, agency?.name),
           answer: { people: [...answerers.values()], group: null }, answerKeys: [],
           createdAt: first.createdAt, openedAt: first.createdAt,
           closedAt: open ? null : new Date(Math.max(...doneAts.map((d) => d.getTime()))),
@@ -516,6 +517,8 @@ export class AgencyRequestsService {
           searchText: [first.description, ...g.tasks.map((t) => t.reason)].filter(Boolean).join('\n'),
           historyIds: g.tasks.map((t) => t.id),
           details: first.description ?? null,
+          // a request an agency made in Booking says so in the Type column (sales-support.rules.ts)
+          typeName: salesSupportTypeName(first.tag),
         };
       }),
     };

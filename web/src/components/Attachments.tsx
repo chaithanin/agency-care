@@ -46,7 +46,9 @@ export type AttachEntity =
   // Materials inventory (#34, 2026-12-15): item photos, asset photos, damage photos.
   | 'posm_item'
   | 'inventory_asset'
-  | 'inventory_damage';
+  | 'inventory_damage'
+  // A Content Planner item (2026-12-30): its photos and design files.
+  | 'marketing_content';
 
 interface AttachmentRow {
   id: string;

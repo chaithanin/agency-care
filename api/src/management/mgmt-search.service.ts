@@ -10,7 +10,8 @@ import { meetingWhere } from '../meetings/meeting-search';
 import { MEETING_TYPES } from '../meetings/meeting-types';
 import { TaskBoardService } from './task-board.service';
 
-export interface MgmtSearchQuery { q?: string; from?: string; to?: string }
+/** `topic`, `kind`: the chips above the task lists (owner, 2026-12-29); they narrow the tasks only. */
+export interface MgmtSearchQuery { q?: string; from?: string; to?: string; topic?: string; kind?: string }
 
 /** The first of each kind, beside its total. Tasks, documents and meetings have a page with all of them; no page lists all the staff, so more people come at once. */
 export const SEARCH_ROWS = { tasks: 6, people: 40, documents: 6, meetings: 6 } as const;
@@ -21,7 +22,7 @@ export const SEARCH_ROWS = { tasks: 6, people: 40, documents: 6, meetings: 6 } a
  *
  * Each kind is searched by the rule of its own page, so a group and the page behind it agree:
  *
- *   tasks      task-board.service.ts     dated by the day first due
+ *   tasks      task-board.service.ts     dated by the day first due, kept to the chips picked
  *   people     their name, nickname, code, position; no date, so dates alone find nobody
  *   documents  document-search.ts        dated by the day uploaded
  *   meetings   meeting-search.ts         dated by the day held

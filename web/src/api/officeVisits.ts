@@ -285,11 +285,22 @@ export const PURPOSES = [
   { key: 'collect_receipt', label: 'Collect Receipt', emoji: '📄' },
 ] as const;
 
+/**
+ * Where a visit was, picked with one tap (owner, 2026-12-30: "Show the location of meeting example
+ * marina office or loveit showroom or agency office location. Or projects location. Pin" and "Its
+ * need to be easy not complicated and fast adding"). The same list the server accepts
+ * (api/src/office-visit/visit-place.rules.ts); Marina Office is the default. Branch is no longer
+ * offered; the visits that have it keep it.
+ */
 export const LOCATIONS = [
-  { key: 'office', label: 'Office' },
+  { key: 'office', label: 'Marina Office' },
+  { key: 'showroom', label: 'Love It Showroom' },
+  { key: 'agency', label: 'Agency office' },
   { key: 'project', label: 'Project' },
   { key: 'branch', label: 'Branch' },
 ] as const;
+/** The places a form offers: every one but the retired Branch. */
+export const PICKABLE_LOCATIONS = LOCATIONS.filter((l) => l.key !== 'branch');
 
 // purpose อาจเก็บหลายหัวข้อคั่นด้วย comma (entry type + purposes) → แสดงรวมกัน
 const ALL_PURPOSES: readonly { key: string; label: string; emoji: string }[] = [...ENTRY_TYPES, ...PURPOSES];

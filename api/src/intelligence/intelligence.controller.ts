@@ -48,6 +48,12 @@ export class IntelligenceController {
     return this.service.agencyCharts(user, q);
   }
 
+  /** Every report keyed in about one customer, newest first: `?customerId=` (the "Latest report" column, pressed). */
+  @Get('customer-reports')
+  customerReports(@CurrentUser() user: RequestUser, @Query() q: Q) {
+    return this.service.customerReports(user, q);
+  }
+
   /** The records behind one number: `?figure=&key=&skip=` and the same filters; 100 a page. */
   @Get('records')
   records(@CurrentUser() user: RequestUser, @Query() q: Q) {

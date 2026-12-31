@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Stack,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography, useMediaQuery, useTheme,
+  Alert, Box, Button, Chip, Collapse, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, Link, ListItemIcon, ListItemText, Menu, MenuItem,
+  Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
 import GridOnRoundedIcon from '@mui/icons-material/GridOnRounded';
@@ -20,11 +21,12 @@ import SearchField from '../SearchField';
 import { TableSkeleton } from '../Skeletons';
 import { toast } from '../toast';
 import { num } from '../reportBlocks';
-import { phoneCards } from '../../utils/phoneCards';
 import { StaffNames } from '../StaffName';
-import { cellText, drillFilters, isSummed, peopleOf, type Drill } from './intelModel';
+import { cellText, drillFilters, isEmptyCell, isSummed, isWideCell, leadColumn, peopleOf, type Drill } from './intelModel';
 import { THAI_PDF_NOTE, exportRecordsPdf, printRecords } from './intelExports';
 import RowActions from './RowActions';
+import TaskQuickUpdate from '../task/TaskQuickUpdate';
+import { CustomerReportsDialog, ReportCell, useReportsOpen } from './IntelReports';
 
 /**
  * The records behind a number (GET /intelligence/records): what is counted in one sentence, a search
@@ -51,7 +53,8 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
 }) {
   const nav = useNavigate();
   const theme = useTheme();
-  const phone = useMediaQuery(theme.breakpoints.down('sm'));
+  // cards up to a small tablet: at 600–900px the seven-column table (~990px) scrolled sideways (2026-12-29)
+  const phone = useMediaQuery(theme.breakpoints.down('md'));
   const q = useDebounced(search, 350);
   const filters = useMemo(() => {
     const f = drillFilters(base, drill.narrow, drill.dates);
@@ -110,15 +113,37 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
 
   const changed = useCallback(() => { setNonce((x) => x + 1); onChanged(); }, [onChanged]);
 
+  // a customer's every report, over this list; `from` keeps another list on the page from opening it too
+  const [reportsOf, setReportsOf] = useReportsOpen();
+  const from = `${embedded ? 'in' : 'box'}:${drill.figure}:${drill.key ?? ''}`;
+  const openReports = useCallback((r: IntelRow) => {
+    if (r.leadId) setReportsOf({ id: r.leadId, name: String(r.cells.customer ?? '') || 'the customer', from });
+  }, [from, setReportsOf]);
+
   const cols = answer?.columns ?? [];
   const total = answer?.total ?? 0;
   const summed = cols.filter((c) => isSummed(c.kind) && typeof answer?.totals[c.key] === 'number');
   const actions = rows.some((r) => r.agencyId || r.leadId || r.dealId || r.taskId || r.to);
   const right = (c: IntelColumn) => (isSummed(c.kind) || c.kind === 'percent' ? 'right' : 'left');
+  // Text keeps a readable width on a computer too: squeezed beside the wide number headings, an agency's
+  // name and its classes ran to five lines and made every row tall (2026-12-28). The table scrolls sideways.
+  const lead = leadColumn(cols);
+  const statusCol = taskStatusColumn(cols);
+  const textWidth = (c: IntelColumn) => (isSummed(c.kind) || c.kind === 'percent' || c.kind === 'date' || c.kind === 'report' ? undefined : c === lead ? 200 : 150);
+  // On a phone the long "how it is counted" waits behind a link: the title already says what the list is (owner, 2026-12-28).
+  const [howOpen, setHowOpen] = useState(false);
 
   return (
     <Box>
-      {!embedded && answer?.counts && <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{answer.counts}</Typography>}
+      {!embedded && answer?.counts && (phone ? (
+        <Box sx={{ mb: 1 }}>
+          <Link component="button" type="button" variant="body2" underline="hover" aria-expanded={howOpen}
+            onClick={() => setHowOpen((x) => !x)} sx={{ fontWeight: 600 }}>
+            {howOpen ? 'Hide how these are counted' : 'How these are counted'}
+          </Link>
+          <Collapse in={howOpen}><Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{answer.counts}</Typography></Collapse>
+        </Box>
+      ) : <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{answer.counts}</Typography>)}
       <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
         <SearchField value={search} onChange={(v) => { onSearch(v); onPages(1); }} placeholder="Search these records" width="min(320px, 100%)" />
         <Typography variant="body2" color="text.secondary" role="status" sx={{ flex: 1, minWidth: 140 }}>
@@ -128,6 +153,9 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
       </Stack>
       {loading && answer && <LinearProgress sx={{ mb: 0.5 }} />}
       {error && <LoadError what="the records" error={error} compact onRetry={() => setNonce((x) => x + 1)} />}
+      {answer?.reportsError && (
+        <Alert severity="warning" sx={{ mb: 1 }} action={<Button color="inherit" size="small" onClick={() => setNonce((x) => x + 1)}>Retry</Button>}>{answer.reportsError}</Alert>
+      )}
       {loading && !answer ? (
         <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
           <Table size="small"><TableBody><TableSkeleton rows={6} cols={5} /></TableBody></Table>
@@ -138,9 +166,12 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
             <Typography color="text.secondary">{search.trim() ? `No record matches “${search.trim()}”.` : 'No records behind this figure for these filters.'}</Typography>
             {search.trim() && <Button size="small" onClick={() => onSearch('')} sx={{ mt: 1 }}>Clear the search</Button>}
           </Box>
+        ) : phone ? (
+          <PhoneRecords cols={cols} rows={rows} summed={summed} totals={answer.totals} total={total}
+            onOpen={(to) => nav(to)} onReports={openReports} onChanged={changed} />
         ) : (
           <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, maxHeight: embedded ? 560 : undefined }}>
-            <Table size="small" stickyHeader={!phone} sx={(t) => ({ '& td': { verticalAlign: 'top' }, [t.breakpoints.down('sm')]: { ...phoneCards(2, Math.min(3, cols.length + 1)), '& tbody td': { ...phoneCards(2, 3)['& tbody td'], px: 1 } } })}>
+            <Table size="small" stickyHeader sx={{ '& td': { verticalAlign: 'top' } }}>
               <TableHead>
                 <TableRow>
                   <TableCell align="right" sx={{ fontWeight: 700, width: '1px' }}>No.</TableCell>
@@ -155,11 +186,19 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
                     aria-label={r.to ? `Open ${String(r.cells[cols[0]?.key] ?? 'the record')}` : undefined}>
                     <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{i + 1}</TableCell>
                     {cols.map((c, j) => (
-                      <TableCell key={c.key} align={right(c)} sx={{ fontSize: 14, fontWeight: j === 0 ? 600 : undefined, fontVariantNumeric: isSummed(c.kind) ? 'tabular-nums' : undefined, whiteSpace: isSummed(c.kind) || c.kind === 'date' ? 'nowrap' : undefined, maxWidth: 360 }}>
-                        <Cell v={r.cells[c.key]} c={c} />
+                      <TableCell key={c.key} align={right(c)} sx={{ fontSize: 14, fontWeight: j === 0 ? 600 : undefined, fontVariantNumeric: isSummed(c.kind) ? 'tabular-nums' : undefined, whiteSpace: isSummed(c.kind) || c.kind === 'date' ? 'nowrap' : undefined, minWidth: textWidth(c), maxWidth: 360 }}>
+                        {c.kind === 'report' ? <ReportCell row={r} onOpen={openReports} /> : <Cell v={r.cells[c.key]} c={c} />}
+                        {c === statusCol && besideStatus(r, statusCol) && <TaskUpdateBeside r={r} onChanged={changed} />}
                       </TableCell>
                     ))}
-                    {actions && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}><RowActions row={r} onDone={changed} /></TableCell>}
+                    {actions && (
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                        <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+                          {r.taskId && !besideStatus(r, statusCol) && <TaskQuickUpdate taskId={r.taskId} title={taskTitleOf(r)} onChanged={changed} />}
+                          <RowActions row={r} onDone={changed} />
+                        </Stack>
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
                 {summed.length > 0 && (
@@ -183,6 +222,106 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
           {more ? 'Loading…' : `Load ${num(Math.min(RECORDS_PAGE, total - rows.length))} more (${num(rows.length)} of ${num(total)})`}
         </Button>
       )}
+      <CustomerReportsDialog open={reportsOf?.from === from ? reportsOf : null} onClose={() => setReportsOf(null)} />
+    </Box>
+  );
+}
+
+
+/**
+ * The records on a phone, one card each (owner, 2026-12-28: "it is not clear what it is"). A table
+ * folded into cards had no column names, so a row read "0 2 2 2 0 0 0 ฿0 ฿0 0%". Here each card is
+ * headed by who or what it is about (with its rank when the list has one), and every value carries
+ * its column's name. Nothing is wider than the screen. Pressing the card opens the record, as a row does.
+ */
+function PhoneRecords({ cols, rows, summed, totals, total, onOpen, onReports, onChanged }: {
+  cols: IntelColumn[];
+  rows: IntelRow[];
+  summed: IntelColumn[];
+  totals: RecordsAnswer['totals'];
+  total: number;
+  onOpen: (to: string) => void;
+  onReports: (r: IntelRow) => void;
+  onChanged: () => void;
+}) {
+  const lead = leadColumn(cols);
+  const statusCol = taskStatusColumn(cols);
+  const rank = cols.find((c) => c.key === 'rank');
+  const fields = cols.filter((c) => c !== lead && c !== rank);
+  const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))', gap: 1, mt: 1 } as const;
+  return (
+    <Stack spacing={1}>
+      {rows.map((r, i) => {
+        const go = r.to;
+        const shown = fields.filter((c) => c.kind === 'report' || !isEmptyCell(r.cells[c.key]) || isSummed(c.kind) || c.kind === 'percent');
+        return (
+          <Paper key={r.id} variant="outlined" onClick={go ? () => onOpen(go) : undefined}
+            role={go ? 'link' : undefined} tabIndex={go ? 0 : undefined}
+            onKeyDown={go ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(go); } : undefined}
+            aria-label={go ? `Open ${String((lead && r.cells[lead.key]) ?? 'the record')}` : undefined}
+            sx={{ p: 1.25, borderRadius: 2, minWidth: 0, cursor: go ? 'pointer' : undefined }}>
+            <Stack direction="row" spacing={1} alignItems="flex-start">
+              <Chip size="small" label={rank && !isEmptyCell(r.cells[rank.key]) ? `#${r.cells[rank.key]}` : `${i + 1}`}
+                color={rank ? 'primary' : 'default'} variant={rank ? 'filled' : 'outlined'}
+                aria-label={rank ? `Rank ${r.cells[rank.key]}` : `Row ${i + 1}`} sx={{ fontWeight: 700, flexShrink: 0 }} />
+              <Box sx={{ flex: 1, minWidth: 0, fontSize: 16, fontWeight: 700, overflowWrap: 'anywhere' }}>
+                {lead ? <Cell v={r.cells[lead.key]} c={lead} /> : null}
+              </Box>
+              {go && <ChevronRightRoundedIcon color="action" aria-hidden sx={{ flexShrink: 0 }} />}
+            </Stack>
+            <Box sx={grid}>
+              {shown.map((c) => (
+                <Box key={c.key} sx={{ minWidth: 0, gridColumn: isWideCell(c, r.cells[c.key]) ? '1 / -1' : undefined }}>
+                  <Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.3 }}>{c.label}</Typography>
+                  <Box sx={{ fontSize: 15, fontWeight: isSummed(c.kind) || c.kind === 'percent' ? 700 : 500, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
+                    {c.kind === 'report' ? <ReportCell row={r} onOpen={onReports} /> : <Cell v={r.cells[c.key]} c={c} />}
+                    {c === statusCol && besideStatus(r, statusCol) && <TaskUpdateBeside r={r} onChanged={onChanged} />}
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+            {(r.agencyId || r.leadId || r.dealId || r.taskId || r.to) && (
+              <Box sx={{ mt: 0.75, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 0.5 }}>
+                {r.taskId && !besideStatus(r, statusCol) && <TaskQuickUpdate taskId={r.taskId} title={taskTitleOf(r)} onChanged={onChanged} />}
+                <RowActions row={r} onDone={onChanged} />
+              </Box>
+            )}
+          </Paper>
+        );
+      })}
+      {summed.length > 0 && (
+        <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2, bgcolor: 'action.hover' }}>
+          <Typography sx={{ fontWeight: 800 }}>Total of {num(total)}</Typography>
+          <Box sx={grid}>
+            {summed.map((c) => (
+              <Box key={c.key} sx={{ minWidth: 0 }}>
+                <Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.3 }}>{c.label}</Typography>
+                <Box sx={{ fontSize: 15, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{cellText(totals[c.key], c.kind)}</Box>
+              </Box>
+            ))}
+          </Box>
+        </Paper>
+      )}
+    </Stack>
+  );
+}
+
+/**
+ * Where a row's task Update button sits (owner, 2026-12-30: "add button to easily change task status
+ * from here"). A task row has it beside its own Status. Any other row that names a task (a visit, a
+ * follow-up) has it with the row's actions: that row's Status is its own, not the task's.
+ */
+export const taskStatusColumn = (cols: readonly IntelColumn[]) =>
+  cols.find((c) => c.kind === 'status' && c.key === 'state') ?? null;
+const besideStatus = (r: IntelRow, statusCol: IntelColumn | null) => r.entity === 'task' && !!r.taskId && !!statusCol;
+
+const taskTitleOf = (r: IntelRow) => String(r.cells.title ?? r.cells.action ?? r.cells.what ?? '') || null;
+
+/** The task's Update button, after the row's status in the same cell: change the status, write a report, tag somebody. */
+function TaskUpdateBeside({ r, onChanged }: { r: IntelRow; onChanged: () => void }) {
+  return (
+    <Box component="span" sx={{ display: 'inline-flex', verticalAlign: 'middle', ml: 0.75, mt: 0.25 }}>
+      <TaskQuickUpdate taskId={r.taskId!} title={taskTitleOf(r)} onChanged={onChanged} />
     </Box>
   );
 }
@@ -245,7 +384,9 @@ export function RecordsDialog({ drill, base, search, onSearch, pages, onPages, o
   const theme = useTheme();
   const phone = useMediaQuery(theme.breakpoints.down('sm'));
   return (
-    <Dialog open={!!drill} onClose={onClose} fullScreen={phone} maxWidth="lg" fullWidth aria-labelledby="mgmt-records-title">
+    // Full screen on a phone and solid there: at the dialogs' 86% the page's own text showed through the cards (2026-12-28).
+    <Dialog open={!!drill} onClose={onClose} fullScreen={phone} maxWidth="lg" fullWidth aria-labelledby="mgmt-records-title"
+      PaperProps={phone ? { sx: { bgcolor: 'background.paper', backdropFilter: 'none' } } : undefined}>
       {drill && (
         <>
           <DialogTitle id="mgmt-records-title" sx={{ pr: 6 }}>
@@ -258,7 +399,7 @@ export function RecordsDialog({ drill, base, search, onSearch, pages, onPages, o
           <DialogContent dividers>
             <RecordsView drill={drill} base={base} search={search} onSearch={onSearch} pages={pages} onPages={onPages} onChanged={onChanged} />
             <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1.25 }}>
-              Press a row to open its record; Back brings you to this list again, with the same filters.
+              Press a {phone ? 'card' : 'row'} to open its record; Back brings you to this list again, with the same filters.
             </Typography>
           </DialogContent>
         </>

@@ -208,3 +208,65 @@ export const narrowBy = {
   project: (b: Bar): IntelFilters => ({ project: b.key || b.label }),
   period: (b: Bar): IntelFilters => periodNarrow(b.key),
 };
+
+/**
+ * The column a phone card of records is headed by (owner, 2026-12-28): who or what the row is about -
+ * the agency, customer, task, project or salesperson, whichever comes first - else the first column.
+ * The agency lists start with Rank, which the card shows as a badge beside the name instead.
+ */
+const LEAD_KEYS = ['agency', 'customer', 'title', 'project', 'seller'];
+export function leadColumn<C extends { key: string; kind: string }>(cols: readonly C[]): C | undefined {
+  return cols.find((c) => LEAD_KEYS.includes(c.key) && c.kind !== 'number' && c.kind !== 'money') ?? cols[0];
+}
+
+/** Nothing in the cell: a phone card leaves the line out (a number, even 0, is always shown). */
+export const isEmptyCell = (v: unknown): boolean => v === null || v === undefined || v === '';
+
+/** A value that needs the card's whole width: a report, or text longer than a short label. */
+export const isWideCell = (c: { kind: string }, v: unknown): boolean => c.kind === 'report' || (typeof v === 'string' && v.length > 22);
+
+// ── the filters each tab shows first ─────────────────────────────────────────────────────────────
+
+/** The pickers of the filter sheet, in the order they stand when no tab says otherwise. */
+export const PICK_ORDER = [
+  'agencyId', 'sellerId', 'teamId', 'project', 'building', 'unit', 'customer',
+  'activity', 'channel', 'customerStatus', 'reservationStatus', 'saleStatus',
+] as const satisfies readonly (keyof IntelFilters)[];
+export type PickKey = (typeof PICK_ORDER)[number];
+
+/**
+ * What each tab of the Management Dashboard is searched by first (owner, 2026-12-29, asked whether the
+ * Filters sheet should change with the tab: "Yes, per tab"). The dates, the keyword and the people stay
+ * the same on every tab; each tab's own topics come first in the sheet, under "For <the tab>", and
+ * every other filter waits under "More filters", still there and still kept.
+ */
+export const TAB_TOPICS: Record<string, readonly PickKey[]> = {
+  overview: ['agencyId', 'sellerId', 'teamId', 'project'],
+  communication: ['channel', 'sellerId', 'agencyId', 'teamId'],
+  visits: ['activity', 'agencyId', 'sellerId', 'project'],
+  customers: ['customerStatus', 'project', 'customer', 'agencyId', 'sellerId'],
+  projects: ['project', 'building', 'unit', 'saleStatus'],
+  holdings: ['reservationStatus', 'project', 'building', 'unit', 'agencyId', 'sellerId'],
+  sales: ['saleStatus', 'project', 'building', 'unit', 'agencyId', 'sellerId'],
+  agencies: ['agencyId', 'activity', 'teamId', 'sellerId'],
+  sellers: ['sellerId', 'teamId', 'activity'],
+  journey: ['customerStatus', 'saleStatus', 'customer', 'project', 'agencyId'],
+  tasks: ['sellerId', 'teamId', 'agencyId'],
+};
+
+/** A tab's own filters, then the others; every picker once. No tab (or one not listed): all, in order. */
+export function tabTopics(section?: string | null): { first: readonly PickKey[]; rest: PickKey[] } {
+  const first = (section && TAB_TOPICS[section]) || PICK_ORDER;
+  return { first, rest: PICK_ORDER.filter((k) => !first.includes(k)) };
+}
+
+/** A day as "5 Dec", in Bangkok. */
+const shortDay = (d?: string) => (d ? formatDate(`${d}T00:00:00+07:00`, { day: 'numeric', month: 'short', timeZone: 'Asia/Bangkok' }) : '');
+
+/** The dates as short as they go, for the page bar on a phone: "1–31 Dec", "28 Dec – 3 Jan", "5 Dec". */
+export function shortRange(from?: string, to?: string): string {
+  if (!from || !to) return shortDay(from || to);
+  if (from === to) return shortDay(from);
+  if (from.slice(0, 7) === to.slice(0, 7)) return `${Number(from.slice(8, 10))}–${shortDay(to)}`;
+  return `${shortDay(from)} – ${shortDay(to)}`;
+}

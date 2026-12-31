@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
+import { physicalVisitWhere } from '../common/reporting-metrics';
 @Injectable()
 export class AssignmentPlannerService {
   constructor(private prisma: PrismaService) {}
@@ -168,7 +169,8 @@ export class AssignmentPlannerService {
       where: {
         employeeId,
         planDate: { gte: firstDay, lte: lastDay },
-        status: 'done',
+        // visits we made, keyed as a visit (2026-12-27, the Seller Report's rule)
+        ...physicalVisitWhere(),
       },
     });
 

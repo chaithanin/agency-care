@@ -19,6 +19,7 @@ import { confirmAction } from '../../components/confirm';
 import { useBackTo } from '../../hooks/useBackTo';
 import MeetingFormDialog, { type EmpOption, type MeetingFormValue, useEmployeeOptions } from './MeetingFormDialog';
 import { MeetingBriefing, TeamAgenda, type AgendaItem } from './MeetingAgenda';
+import TaskQuickUpdate from '../../components/task/TaskQuickUpdate';
 
 /**
  * One meeting (owner, 2026-11-30): agenda, minutes, attendees, files and action items.
@@ -214,6 +215,7 @@ export default function MeetingDetailPage() {
                 onMakeTask={() => makeTask(a)}
                 onDelete={() => removeItem(a)}
                 onSaved={setM}
+                onReload={load}
                 meetingId={m.id}
               />
             ))}
@@ -241,9 +243,11 @@ export default function MeetingDetailPage() {
   );
 }
 
-function ActionItemRow({ item: a, canManage, employees, busy, onMakeTask, onDelete, onSaved, meetingId }: {
+function ActionItemRow({ item: a, canManage, employees, busy, onMakeTask, onDelete, onSaved, onReload, meetingId }: {
   item: ActionItem; canManage: boolean; employees: EmpOption[]; busy: boolean;
   onMakeTask: () => void; onDelete: () => void; onSaved: (m: Meeting) => void; meetingId: string;
+  /** After the task's Update box changed it: the meeting reloads, with the task's new status. */
+  onReload: () => void;
 }) {
   const [edit, setEdit] = useState(false);
   const [text, setText] = useState(a.text);
@@ -295,6 +299,7 @@ function ActionItemRow({ item: a, canManage, employees, busy, onMakeTask, onDele
         {a.taskId ? (
           <Stack direction="row" spacing={1} alignItems="center">
             {status && <Chip label={status.label} sx={{ bgcolor: status.bg, color: status.color, fontWeight: 700 }} />}
+            <TaskQuickUpdate taskId={a.taskId} title={a.text} onChanged={onReload} />
             <Link component={RouterLink} to={`/management/tasks/${a.taskId}`} sx={{ fontSize: 17, fontWeight: 700 }}>
               Open task
             </Link>

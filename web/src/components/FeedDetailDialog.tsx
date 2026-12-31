@@ -20,6 +20,8 @@ interface Detail {
   from?: string | null;
   actor?: string; actorPhoto?: string | null; occurredAt?: string;
   changes?: Change[]; context?: Record<string, string>;
+  /** Fields the edit changed with no value kept: named, never printed as "— → —" (api home/feed-detail.rules.ts). */
+  changedFields?: string[];
   link?: string | null; remark?: string | null;
   photos?: string[];
 }
@@ -59,6 +61,7 @@ export default function FeedDetailDialog({ feedId, onClose, fallbackLink }: {
 
   if (!feedId) return null;
   const changes = data?.changes ?? [];
+  const changedFields = data?.changedFields ?? [];
   const context = Object.entries(data?.context ?? {});
   const openTo = data?.link || fallbackLink || null;
 
@@ -108,16 +111,33 @@ export default function FeedDetailDialog({ feedId, onClose, fallbackLink }: {
                         {c.label}
                       </Typography>
                       <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.4, flexWrap: 'wrap' }}>
-                        <Typography variant="body2" sx={{ color: 'text.disabled', textDecoration: 'line-through' }}>
-                          {c.before}
-                        </Typography>
-                        <ArrowForwardIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
-                        <Typography variant="body2" fontWeight={700}>{c.after}</Typography>
+                        {/* a field filled in for the first time is just its new value */}
+                        {c.before !== '—' && (
+                          <>
+                            <Typography variant="body2" sx={{ color: 'text.disabled', textDecoration: 'line-through', overflowWrap: 'anywhere' }}>
+                              {c.before}
+                            </Typography>
+                            <ArrowForwardIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
+                          </>
+                        )}
+                        <Typography variant="body2" fontWeight={700} sx={{ overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>{c.after}</Typography>
                       </Stack>
                     </Box>
                   ))}
                 </Stack>
               </>
+            )}
+
+            {/* changed, but the record kept no value: say which fields, not "— → —" for each */}
+            {changedFields.length > 0 && (
+              <Box sx={{ mb: 2 }}>
+                <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.75 }}>
+                  {changes.length ? 'Also updated' : 'Fields updated'}
+                </Typography>
+                <Stack direction="row" useFlexGap flexWrap="wrap" gap={0.75}>
+                  {changedFields.map((f) => <Chip key={f} size="small" variant="outlined" label={f} />)}
+                </Stack>
+              </Box>
             )}
 
             {data.remark && <Alert severity="info" sx={{ mb: 2 }}>{data.remark}</Alert>}
@@ -151,7 +171,7 @@ export default function FeedDetailDialog({ feedId, onClose, fallbackLink }: {
               </>
             )}
 
-            {changes.length === 0 && context.length === 0 && !data.remark && (
+            {changes.length === 0 && changedFields.length === 0 && context.length === 0 && !data.remark && (
               <Typography variant="body2" color="text.secondary">No further detail was recorded for this entry.</Typography>
             )}
 
