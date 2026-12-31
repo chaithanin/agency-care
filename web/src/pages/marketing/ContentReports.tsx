@@ -1,0 +1,237 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Box, Button, ButtonBase, Chip, Dialog, DialogContent, DialogTitle, IconButton, MenuItem, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
+} from '@mui/material';
+import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
+import { Link as RouterLink } from 'react-router-dom';
+import { api, errMsg } from '../../api/client';
+import EmptyState from '../../components/EmptyState';
+import LoadError from '../../components/LoadError';
+import SearchField from '../../components/SearchField';
+import { CardSkeleton } from '../../components/Skeletons';
+import StaffName from '../../components/StaffName';
+import { usePageState } from '../../hooks/usePageState';
+import { SHORT_STATUS } from './ContentDuties';
+import { STATUS_COLOR, monthRange, shortDay, todayBkk, type PersonRef, type PlannerMeta, type Status } from './contentPlanner';
+
+/**
+ * The Marketing reports (owner, 2026-12-31): "we need to have ads reports, design report, seo blog
+ * report, seo reports, video design reports - what task is done and what is pending, whom is delay
+ * ... every section need to have owner of the section ... if he delay he need to give reason".
+ * Each section: open, late, going out, posted, posted after its day, finished steps and how many late,
+ * with the reasons. Each person: their own finished steps, on time, average delay, open work. Every
+ * figure opens the items it counts. All from the planner's own records.
+ */
+
+interface Reason { stepId: string; itemId: string; step: string; userId: string; daysLate: number; reason: string | null; dueOn: string | null; at: string }
+interface SectionReport {
+  code: string | null; name: string; role: string | null; roleName: string | null; ownerId: string | null; routesToId: string | null;
+  owners: { userId: string; from: string; to: string | null }[];
+  open: string[]; late: string[]; toPost: string[]; posted: string[]; postedLate: string[];
+  steps: number; stepsLate: number; stepItems: string[]; lateStepItems: string[]; reasons: Reason[];
+}
+interface PersonReport {
+  person: PersonRef; roles: { code: string; name: string }[]; steps: number; onTime: number; late: number;
+  onTimeRate: number | null; avgDelay: number | null; open: string[]; lateNow: string[]; stepItems: string[]; lateItems: string[]; reasons: Reason[];
+}
+interface ReportItem { id: string; title: string; status: Status; statusLabel: string; section: string | null; publishDay: string | null; owner: PersonRef | null; designer: PersonRef | null }
+interface ReportResult {
+  from: string; to: string; today: string; sections: SectionReport[]; people: PersonReport[]; items: Record<string, ReportItem>;
+  who: Record<string, PersonRef>; recordedFrom: string | null;
+}
+interface Snapshot { dataFrom?: string; dataThrough?: string }
+
+type By = 'section' | 'person';
+const isBy = (v: unknown): v is By => v === 'section' || v === 'person';
+const STEP_WORD: Record<string, string> = {
+  write_copy: 'Writing', design: 'Design', send_for_approval: 'Sending for approval', fix_changes: 'Changes', approve: 'Approval', publish: 'Going out',
+};
+const longDate = (d: string | undefined) => (d ? new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
+
+/** A figure: its number and what it counts; pressing it opens those items. */
+function Num({ n, label, color, onClick }: { n: number; label: string; color?: string; onClick: () => void }) {
+  return (
+    <ButtonBase onClick={onClick} disabled={!n} aria-label={`${label}: ${n}`} sx={{ flexDirection: 'column', alignItems: 'flex-start', minWidth: 0, borderRadius: 1, px: 1, py: 0.5, '&:hover': { bgcolor: 'action.hover' } }}>
+      <Typography variant="h6" sx={{ fontWeight: 800, lineHeight: 1.1, color: n && color ? color : n ? 'text.primary' : 'text.disabled' }}>{n}</Typography>
+      <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: 11, lineHeight: 1.2, maxWidth: '100%' }}>{label}</Typography>
+    </ButtonBase>
+  );
+}
+
+function ReasonLine({ r, who, item, onOpen }: { r: Reason; who: PersonRef | undefined; item: ReportItem | undefined; onOpen: (id: string) => void }) {
+  return (
+    <ButtonBase onClick={() => onOpen(r.itemId)} sx={{ display: 'block', textAlign: 'left', width: '100%', borderRadius: 1, p: 0.75, '&:hover': { bgcolor: 'action.hover' } }}>
+      <Typography variant="body2" sx={{ fontWeight: 700 }} noWrap>
+        <Box component="span" sx={{ color: 'error.main' }}>{r.daysLate} day{r.daysLate === 1 ? '' : 's'} late</Box> · {STEP_WORD[r.step] ?? r.step} · {item?.title ?? 'An item'}
+      </Typography>
+      <Typography variant="caption" color="text.secondary" component="div">
+        {who ? `${who.name}: ` : ''}“{r.reason ?? 'No reason'}”
+      </Typography>
+    </ButtonBase>
+  );
+}
+
+export default function ReportsView({ meta, onOpen }: { meta: PlannerMeta; onOpen: (id: string) => void }) {
+  const month = monthRange(todayBkk().slice(0, 7));
+  const [by, setBy] = usePageState<By>('content.reportBy', 'section');
+  const [q, setQ] = usePageState('content.reportQ', '');
+  const [from, setFrom] = usePageState('content.reportFrom', month.from);
+  const [to, setTo] = usePageState('content.reportTo', month.to);
+  const [section, setSection] = usePageState('content.reportSection', '');
+  const [personId, setPersonId] = usePageState('content.reportPerson', '');
+  // the items behind a figure: a box you read, so a step
+  const [shown, setShown] = usePageState<{ title: string; ids: string[] } | null>('content.reportItems', null, { step: true });
+  const [data, setData] = useState<ReportResult | null>(null);
+  const [err, setErr] = useState('');
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [needle, setNeedle] = useState(q);
+  useEffect(() => { const t = setTimeout(() => setNeedle(q), 300); return () => clearTimeout(t); }, [q]);
+  useEffect(() => {
+    let live = true;
+    api.get<ReportResult>('/marketing-content/reports', { params: { from, to, q: needle || undefined, section: section || undefined, personId: personId || undefined } })
+      .then((r) => { if (live) { setData(r.data); setErr(''); } })
+      .catch((e) => { if (live) setErr(errMsg(e)); });
+    return () => { live = false; };
+  }, [from, to, needle, section, personId]);
+  // the Ads section points at the Meta Ads figures we have: a snapshot, and its own dates say which
+  useEffect(() => {
+    let live = true;
+    api.get<Snapshot>('/marketing-report/snapshot').then((r) => { if (live) setSnap(r.data); }).catch(() => { if (live) setSnap(null); });
+    return () => { live = false; };
+  }, []);
+
+  const view: By = isBy(by) ? by : 'section';
+  const people = useMemo(() => new Map([...(meta.people ?? []).map((p) => [p.id, p as PersonRef] as const), ...Object.entries(data?.who ?? {})]), [meta, data]);
+  const open = (title: string, ids: string[]) => { if (ids.length) setShown({ title, ids }); };
+  const name = (id: string | null) => (id ? people.get(id)?.name ?? 'Someone' : '');
+
+  return (
+    <Stack spacing={1.5}>
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.25} useFlexGap flexWrap="wrap" alignItems={{ md: 'center' }}>
+        <SearchField value={q} onChange={setQ} placeholder="Search titles or projects" width={260} />
+        <Stack direction="row" spacing={1}>
+          <TextField size="small" type="date" label="From" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ flex: 1, minWidth: 140 }} />
+          <TextField size="small" type="date" label="To" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ flex: 1, minWidth: 140 }} />
+        </Stack>
+        <Stack direction="row" spacing={1}>
+          <TextField select size="small" label="Section" value={section} onChange={(e) => setSection(e.target.value)} sx={{ flex: 1, minWidth: 150 }}>
+            <MenuItem value="">All sections</MenuItem>
+            {(meta.sections ?? []).map((s) => <MenuItem key={s.code} value={s.code}>{s.name}</MenuItem>)}
+            <MenuItem value="none">No type yet</MenuItem>
+          </TextField>
+          <TextField select size="small" label="Person" value={personId} onChange={(e) => setPersonId(e.target.value)} sx={{ flex: 1, minWidth: 170 }}
+            SelectProps={{ displayEmpty: true, renderValue: (v) => { const p = meta.people.find((x) => x.id === v); return p ? <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={20} /> : 'Everyone'; } }} InputLabelProps={{ shrink: true }}>
+            <MenuItem value="">Everyone</MenuItem>
+            {meta.people.map((p) => <MenuItem key={p.id} value={p.id}><StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={22} /></MenuItem>)}
+          </TextField>
+        </Stack>
+        <ToggleButtonGroup exclusive size="small" value={view} onChange={(_, v) => { if (isBy(v)) setBy(v); }} aria-label="Report by" sx={{ '& .MuiToggleButton-root': { textTransform: 'none', fontWeight: 700, px: 1.75 } }}>
+          <ToggleButton value="section">By section</ToggleButton>
+          <ToggleButton value="person">By person</ToggleButton>
+        </ToggleButtonGroup>
+      </Stack>
+      {data?.recordedFrom && (
+        <Typography variant="caption" color="text.secondary">Step times and delay reasons are kept from {longDate(data.recordedFrom)}; before that an item counts by its publish day only.</Typography>
+      )}
+      {data && !data.recordedFrom && (
+        <Typography variant="caption" color="text.secondary">Step times and delay reasons are kept from the first step pressed from now on; until then an item counts by its publish day.</Typography>
+      )}
+
+      {err && <LoadError what="the marketing reports" error={err} />}
+      {!data && !err && <CardSkeleton count={4} height={160} />}
+
+      {data && view === 'section' && (
+        <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(3, minmax(0, 1fr))' } }}>
+          {data.sections.map((s) => {
+            const owner = s.ownerId ? people.get(s.ownerId) : null;
+            return (
+              <Paper key={s.code ?? 'none'} variant="outlined" sx={{ p: 1.5, borderRadius: 2, borderColor: s.late.length ? 'error.light' : 'divider' }}>
+                <Stack direction="row" alignItems="flex-start" spacing={1}>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.3 }}>{s.name}</Typography>
+                    {s.roleName && (owner
+                      ? <StaffName name={owner.name} userId={owner.id} photoUrl={owner.photoUrl} size={22} sub={s.roleName} />
+                      : <Typography variant="caption" sx={{ color: 'warning.dark', fontWeight: 700 }}>{s.roleName}: open{s.routesToId ? ` · with ${name(s.routesToId)} for now` : ''}</Typography>)}
+                    {s.owners.length > 1 && <Typography variant="caption" color="text.secondary" display="block">In this time: {s.owners.map((o) => name(o.userId)).join(' → ')}</Typography>}
+                  </Box>
+                  {s.steps > 0 && <Chip size="small" label={`${Math.round(((s.steps - s.stepsLate) / s.steps) * 100)}% on time`} color={s.stepsLate ? 'warning' : 'success'} sx={{ fontWeight: 700 }} />}
+                </Stack>
+                <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', mt: 1, py: 0.5, borderRadius: 1.5, bgcolor: 'action.hover' }}>
+                  <Num n={s.open.length} label="Pending" onClick={() => open(`${s.name}: pending`, s.open)} />
+                  <Num n={s.late.length} label="Late now" color="error.main" onClick={() => open(`${s.name}: late now`, s.late)} />
+                  <Num n={s.toPost.length} label="To go out" onClick={() => open(`${s.name}: to go out in this time`, s.toPost)} />
+                  <Num n={s.posted.length} label="Done / posted" color="success.main" onClick={() => open(`${s.name}: done in this time`, s.posted)} />
+                  <Num n={s.postedLate.length} label="Out after its day" color="warning.dark" onClick={() => open(`${s.name}: out after its day`, s.postedLate)} />
+                  <Num n={s.stepsLate} label={`Late steps of ${s.steps}`} color="error.main" onClick={() => open(`${s.name}: items with late steps`, s.lateStepItems)} />
+                </Box>
+                {s.reasons.length > 0 && (
+                  <Box sx={{ mt: 1 }}>
+                    <Typography variant="overline" sx={{ fontWeight: 800, color: 'text.secondary', lineHeight: 1.6 }}>Why late</Typography>
+                    {s.reasons.slice(-3).reverse().map((r) => <ReasonLine key={r.stepId} r={r} who={people.get(r.userId)} item={data.items[r.itemId]} onOpen={onOpen} />)}
+                    {s.reasons.length > 3 && <Button size="small" onClick={() => open(`${s.name}: items with late steps`, s.lateStepItems)} sx={{ textTransform: 'none' }}>All {s.reasons.length} reasons</Button>}
+                  </Box>
+                )}
+                {s.code === 'ads' && (
+                  <Button component={RouterLink} to="/reports?section=marketing" size="small" endIcon={<OpenInNewRoundedIcon />} sx={{ textTransform: 'none', mt: 1, fontWeight: 700 }}>
+                    Meta Ads snapshot{snap?.dataFrom && snap?.dataThrough ? ` · ${shortDay(snap.dataFrom)} – ${longDate(snap.dataThrough)}` : ''} (not live)
+                  </Button>
+                )}
+              </Paper>
+            );
+          })}
+          {!data.sections.length && <EmptyState icon={<AssessmentRoundedIcon />} title="Nothing in this time" message="Pick other dates, or give items a type of work so they show under their section." />}
+        </Box>
+      )}
+
+      {data && view === 'person' && (
+        <Stack spacing={1}>
+          {data.people.map((p) => (
+            <Paper key={p.person.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2, borderColor: p.lateNow.length ? 'error.light' : 'divider' }}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <StaffName name={p.person.name} userId={p.person.id} photoUrl={p.person.photoUrl} size={34} bold sub={p.roles.map((r) => r.name).join(' · ') || 'On items'} />
+                </Box>
+                <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', flex: { sm: 1.6 }, py: 0.25, borderRadius: 1.5, bgcolor: 'action.hover' }}>
+                  <Num n={p.onTimeRate ?? 0} label={p.onTimeRate == null ? 'No steps yet' : '% on time'} color={p.onTimeRate != null && p.onTimeRate < 80 ? 'warning.dark' : 'success.main'} onClick={() => open(`${p.person.name}: steps done`, p.stepItems)} />
+                  <Num n={p.avgDelay ?? 0} label="Avg days late" color="error.main" onClick={() => open(`${p.person.name}: late steps`, p.lateItems)} />
+                  <Num n={p.late} label={`Late of ${p.steps}`} color="error.main" onClick={() => open(`${p.person.name}: late steps`, p.lateItems)} />
+                  <Num n={p.open.length} label="Open now" onClick={() => open(`${p.person.name}: open now`, p.open)} />
+                  <Num n={p.lateNow.length} label="Late now" color="error.main" onClick={() => open(`${p.person.name}: late now`, p.lateNow)} />
+                </Box>
+              </Stack>
+              {p.reasons.length > 0 && (
+                <Box sx={{ mt: 0.75 }}>
+                  {p.reasons.slice(-2).reverse().map((r) => <ReasonLine key={r.stepId} r={r} who={undefined} item={data.items[r.itemId]} onOpen={onOpen} />)}
+                  {p.reasons.length > 2 && <Button size="small" onClick={() => open(`${p.person.name}: late steps`, p.lateItems)} sx={{ textTransform: 'none' }}>All {p.reasons.length} reasons</Button>}
+                </Box>
+              )}
+            </Paper>
+          ))}
+          {!data.people.length && <EmptyState icon={<AssessmentRoundedIcon />} title="Nobody with work in this time" message="People in the five roles, and anyone with a finished step or open work, show here." />}
+        </Stack>
+      )}
+
+      {shown && data && (
+        <Dialog open onClose={() => setShown(null)} fullWidth maxWidth="sm" scroll="paper" aria-labelledby="report-items-title">
+          <DialogTitle id="report-items-title" sx={{ pr: 6 }}>{shown.title} · {shown.ids.length}</DialogTitle>
+          <IconButton aria-label="Close" onClick={() => setShown(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+          <DialogContent dividers sx={{ p: 1 }}>
+            {shown.ids.map((id) => data.items[id]).filter(Boolean).map((it) => (
+              <ButtonBase key={it.id} onClick={() => onOpen(it.id)} sx={{ display: 'flex', width: '100%', textAlign: 'left', gap: 1, p: 1, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 700 }} noWrap>{it.title}</Typography>
+                  <Typography variant="caption" color="text.secondary" noWrap component="div">
+                    {[it.owner?.name, it.designer && it.designer.id !== it.owner?.id ? it.designer.name : null].filter(Boolean).join(' · ')}{it.publishDay ? ` · ${shortDay(it.publishDay)}` : ''}
+                  </Typography>
+                </Box>
+                <Chip size="small" label={SHORT_STATUS[it.status] ?? it.statusLabel} sx={{ flexShrink: 0, height: 20, fontSize: 11, bgcolor: STATUS_COLOR[it.status], color: '#fff', fontWeight: 700 }} />
+              </ButtonBase>
+            ))}
+          </DialogContent>
+        </Dialog>
+      )}
+    </Stack>
+  );
+}

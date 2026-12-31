@@ -7080,6 +7080,8 @@ model MarketingContentItem {
   budgetSatang      BigInt?   @map("budget_satang")
   budgetNote        String?   @map("budget_note")
   marketingBudgetId String?   @map("marketing_budget_id") // the Ad Budget it counts toward, if any
+  /// post | design | video | seo_blog | seo | website | email | ads | report | admin (the app checks it); empty = no section yet
+  section           String?
   planId            String?   @map("plan_id") // the repeat plan that made it
   planDay           String?   @map("plan_day") // YYYY-MM-DD Bangkok: which day of the plan it is
   publishedUrl      String?   @map("published_url")
@@ -7099,6 +7101,7 @@ model MarketingContentItem {
   @@index([ownerId])
   @@index([designerId])
   @@index([approverId])
+  @@index([section, publishAt])
   @@map("marketing_content_items")
 }
 
@@ -7112,6 +7115,7 @@ model MarketingContentPlan {
   approach       String    @default("organic")
   channels       String[]  @default([])
   project        String?
+  section        String? // as on the item: the items it makes take it
   ownerId        String    @map("owner_id")
   designerId     String?   @map("designer_id")
   approverId     String?   @map("approver_id")
@@ -7133,6 +7137,41 @@ model MarketingContentPlan {
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
   @@map("marketing_content_plans")
+}
+
+/// One finished step of a content item (owner, 2026-12-31: "who is delay ... he need to give reason
+/// why its been delay"): whose step it was, who pressed it, when it was due and done, how late, and why.
+model MarketingContentStep {
+  id          String    @id @default(cuid())
+  itemId      String    @map("item_id")
+  step        String // write_copy | design | send_for_approval | fix_changes | approve | publish
+  userId      String    @map("user_id") // whose step it was: the writer, designer or approver then
+  doneById    String    @map("done_by_id") // who pressed it: that person, or a manager
+  dueOn       DateTime? @map("due_on") @db.Date
+  doneAt      DateTime  @default(now()) @map("done_at")
+  daysLate    Int       @default(0) @map("days_late")
+  delayReason String?   @map("delay_reason") // required when daysLate > 0 (a CHECK says so too)
+
+  @@index([itemId])
+  @@index([userId, doneAt])
+  @@map("marketing_content_steps")
+}
+
+/// Who holds each of the five marketing roles, and who held it before (owner, 2026-12-31: "the
+/// position for the marketing role person can be changed but the role will stay").
+model MarketingRoleHolder {
+  id        String    @id @default(cuid())
+  role      String // marketing_manager | seo_web_email | online_analyst | graphic_designer | video_creation
+  userId    String    @map("user_id")
+  fromAt    DateTime  @default(now()) @map("from_at")
+  toAt      DateTime? @map("to_at") // empty: holds it now
+  setById   String    @map("set_by_id")
+  endedById String?   @map("ended_by_id")
+
+  // one current holder per role: a partial unique index (WHERE to_at IS NULL) is made at start-up
+  // (marketing-content.migrations.ts); Prisma cannot express a partial index
+  @@index([userId])
+  @@map("marketing_role_holders")
 }
 
 /// Company Documents on the Management page (owner, 2026-11-30): Training, SOP, Target, Meeting

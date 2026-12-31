@@ -97,6 +97,9 @@ function setup() {
     marketingContentItem: table([], (a, b) => !!a.planId && a.planId === b.planId && a.planDay === b.planDay),
     marketingContentPlan: table(),
     marketingApproval: table([], (a, b) => a.subjectKind === b.subjectKind && a.subjectId === b.subjectId && a.version === b.version && a.step === b.step),
+    marketingContentStep: table(),
+    // the partial unique index: one current holder per role
+    marketingRoleHolder: table([], (a, b) => a.role === b.role && a.toAt == null && b.toAt == null),
     attachment: table(),
     user: table(USERS.map((u) => ({ ...u }))),
     employee: table(),
@@ -372,7 +375,21 @@ describe('wiring', () => {
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_content_items"/);
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_content_plans"/);
     expect(sql).toMatch(/UNIQUE INDEX IF NOT EXISTS "marketing_content_items_plan_id_plan_day_key"/);
-    expect(sql).not.toMatch(/ALTER TABLE|DROP |DELETE |UPDATE /i);
+    expect(sql).not.toMatch(/DROP |DELETE |UPDATE /i);
+    // 2026-12-31, approved: exactly two added columns, the steps table and the role holders, all additive
+    const alters = MARKETING_CONTENT_MIGRATION_STATEMENTS.filter((x) => /ALTER TABLE/i.test(x));
+    expect(alters).toEqual([
+      'ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "section" TEXT',
+      'ALTER TABLE "marketing_content_plans" ADD COLUMN IF NOT EXISTS "section" TEXT',
+    ]);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_content_steps"/);
+    expect(sql).toMatch(/CHECK \("days_late" = 0 OR "delay_reason" IS NOT NULL\)/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_role_holders"/);
+    expect(sql).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS "marketing_role_holders_one_current_uq" ON "marketing_role_holders"\("role"\) WHERE "to_at" IS NULL/);
+    expect(sql).toMatch(/'marketing_manager','seo_web_email','online_analyst','graphic_designer','video_creation'/);
+    // the first approval's section-owners table was replaced by the role holders: never made
+    expect(sql).not.toMatch(/marketing_section_owners/);
+    expect(sql).not.toMatch(/estimate_minutes/);
   });
 
   it('every notification it sends has a switch on the Notification Center page', () => {

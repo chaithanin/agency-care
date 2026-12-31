@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, ButtonBase, Chip, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography, useMediaQuery, useTheme,
+  Alert, Box, Button, Chip, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
@@ -9,14 +9,11 @@ import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ChecklistRoundedIcon from '@mui/icons-material/ChecklistRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import RepeatRoundedIcon from '@mui/icons-material/RepeatRounded';
+import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
 import PaletteRoundedIcon from '@mui/icons-material/PaletteRounded';
 import EventRoundedIcon from '@mui/icons-material/EventRounded';
 import EditNoteRoundedIcon from '@mui/icons-material/EditNoteRounded';
-import SendRoundedIcon from '@mui/icons-material/SendRounded';
-import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
-import PublishRoundedIcon from '@mui/icons-material/PublishRounded';
-import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
 import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import EmptyState from '../../components/EmptyState';
@@ -31,18 +28,23 @@ import { usePageState } from '../../hooks/usePageState';
 import { useRealtime } from '../../realtime/realtime';
 import ContentItemDialog from './ContentItemDialog';
 import ContentPlanDialog from './ContentPlanDialog';
+import DutiesView from './ContentDuties';
+import TeamView from './ContentTeam';
+import ReportsView from './ContentReports';
 import {
   BOARD, STATUS_COLOR, WEEKDAYS, baht, longDay, monthRange, shortDay, todayBkk,
-  type ContentItem, type Duty, type DutiesResult, type ListResult, type Plan, type PlannerMeta, type PersonRef, type Status, type TeamResult,
+  type ContentItem, type ListResult, type Plan, type PlannerMeta, type PersonRef, type Status,
 } from './contentPlanner';
 
-type View = 'board' | 'calendar' | 'duties' | 'team' | 'plans';
+type View = 'board' | 'calendar' | 'duties' | 'team' | 'plans' | 'reports';
 const VIEWS: { key: View; label: string; icon: ReactElement }[] = [
   { key: 'board', label: 'Board', icon: <ViewKanbanRoundedIcon fontSize="small" /> },
   { key: 'calendar', label: 'Calendar', icon: <CalendarMonthRoundedIcon fontSize="small" /> },
   { key: 'duties', label: 'My duties', icon: <ChecklistRoundedIcon fontSize="small" /> },
   { key: 'team', label: 'Team', icon: <GroupsRoundedIcon fontSize="small" /> },
   { key: 'plans', label: 'Repeat plans', icon: <RepeatRoundedIcon fontSize="small" /> },
+  // the Marketing reports (owner, 2026-12-31): each section's and each person's work, late and why
+  { key: 'reports', label: 'Reports', icon: <AssessmentRoundedIcon fontSize="small" /> },
 ];
 const isView = (v: unknown): v is View => VIEWS.some((x) => x.key === v);
 /** A row that scrolls sideways by finger, without a scroll bar under it. */
@@ -286,156 +288,6 @@ function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
   );
 }
 
-const DUTY_ICON: Record<string, ReactElement> = {
-  write_copy: <EditNoteRoundedIcon />, design: <PaletteRoundedIcon />, send_for_approval: <SendRoundedIcon />,
-  fix_changes: <ReplayRoundedIcon />, approve: <FactCheckRoundedIcon />, publish: <PublishRoundedIcon />,
-};
-
-function DutyRow({ d, onOpen }: { d: Duty; onOpen: (id: string) => void }) {
-  return (
-    <Paper variant="outlined" role="button" tabIndex={0} onClick={() => onOpen(d.itemId)} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(d.itemId); }}
-      sx={{ p: 1.25, borderRadius: 2, cursor: 'pointer', display: 'flex', gap: 1.25, alignItems: 'center', borderLeft: 4, borderLeftColor: d.overdue ? 'error.main' : d.today ? 'primary.main' : 'divider', '&:hover': { boxShadow: 2 } }}>
-      <Box sx={{ color: d.overdue ? 'error.main' : 'primary.main', display: 'flex' }}>{DUTY_ICON[d.kind] ?? <ChecklistRoundedIcon />}</Box>
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography variant="body2" sx={{ fontWeight: 800 }}>{d.label}</Typography>
-        <Typography variant="body2" color="text.secondary" noWrap>{d.title}</Typography>
-      </Box>
-      <Stack alignItems="flex-end" spacing={0.25} sx={{ flexShrink: 0 }}>
-        {d.due && <Typography variant="caption" sx={{ fontWeight: 700, color: d.overdue ? 'error.main' : 'text.primary' }}>{d.overdue ? `Late · ${shortDay(d.due)}` : d.today ? 'Today' : shortDay(d.due)}</Typography>}
-        <Chip size="small" label={SHORT_STATUS[d.status]} sx={{ height: 18, fontSize: 10, bgcolor: STATUS_COLOR[d.status], color: '#fff', fontWeight: 700 }} />
-      </Stack>
-    </Paper>
-  );
-}
-
-function Group({ title, tone: color, list, onOpen, empty }: { title: string; tone?: string; list: Duty[]; onOpen: (id: string) => void; empty?: string }) {
-  if (!list.length && !empty) return null;
-  return (
-    <Box>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.75 }}>
-        <Typography variant="overline" sx={{ fontWeight: 800, color: color ?? 'text.secondary', lineHeight: 1.6 }}>{title}</Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{list.length}</Typography>
-      </Stack>
-      <Stack spacing={1}>
-        {list.map((d) => <DutyRow key={`${d.itemId}:${d.kind}`} d={d} onOpen={onOpen} />)}
-        {!list.length && <Typography variant="body2" color="text.secondary">{empty}</Typography>}
-      </Stack>
-    </Box>
-  );
-}
-
-function DutiesView({ meta, meId, tick, onOpen, who, setWho }: {
-  meta: PlannerMeta; meId: string; tick: number; onOpen: (id: string) => void; who: string; setWho: (v: string) => void;
-}) {
-  const uid = who || meId;
-  const [data, setData] = useState<DutiesResult | null>(null);
-  const [err, setErr] = useState('');
-  useEffect(() => {
-    let live = true;
-    api.get<DutiesResult>('/marketing-content/duties', { params: { userId: uid } })
-      .then((r) => { if (live) { setData(r.data); setErr(''); } })
-      .catch((e) => { if (live) setErr(errMsg(e)); });
-    return () => { live = false; };
-  }, [uid, tick]);
-  const people = [...meta.people.filter((p) => p.team), ...meta.people.filter((p) => !p.team)];
-  const mine = uid === meId;
-  const total = data ? data.overdue.length + data.dueToday.length : 0;
-
-  return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
-        <Box sx={{ flex: 1 }}>
-          <Typography variant="h6" sx={{ fontWeight: 800 }}>{mine ? 'My duties' : 'Their duties'}{data ? ` · ${longDay(data.today)}` : ''}</Typography>
-          {data && <Typography variant="body2" color="text.secondary">{total ? `${total} to do today${data.overdue.length ? `, ${data.overdue.length} of them late` : ''}` : 'Nothing due today.'}</Typography>}
-        </Box>
-        <TextField select size="small" label="Whose duties" value={uid} onChange={(e) => setWho(e.target.value === meId ? '' : e.target.value)} sx={{ minWidth: 240 }}
-          SelectProps={{ renderValue: (v) => { const p = meta.people.find((x) => x.id === v); return p ? <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={22} /> : 'Me'; } }}>
-          {!people.some((p) => p.id === meId) && <MenuItem value={meId}>Me</MenuItem>}
-          {people.map((p) => <MenuItem key={p.id} value={p.id}><StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={24} sub={p.id === meId ? 'Me' : p.team ? 'Marketing' : 'Manager'} /></MenuItem>)}
-        </TextField>
-      </Stack>
-      {err && <LoadError what="the duties" error={err} />}
-      {!data && !err && <CardSkeleton count={3} height={64} />}
-      {data && (!data.overdue.length && !data.dueToday.length && !data.upcoming.length && !data.later.length ? (
-        <EmptyState icon={<ChecklistRoundedIcon />} title="No open duties" message="Items where this person writes, designs or approves show here, late first." />
-      ) : (
-        <>
-          <Group title="Late" tone="error.main" list={data.overdue} onOpen={onOpen} />
-          <Group title="Today" tone="primary.main" list={data.dueToday} onOpen={onOpen} empty={data.overdue.length ? undefined : 'Nothing due today.'} />
-          <Group title="Next 7 days" list={data.upcoming} onOpen={onOpen} />
-          <Group title="Later or no due day" list={data.later} onOpen={onOpen} />
-        </>
-      ))}
-    </Stack>
-  );
-}
-
-/** A figure on a person's card; pressing it opens what it counts. */
-function Stat({ n, label, color, onClick }: { n: number; label: string; color?: string; onClick: () => void }) {
-  return (
-    <ButtonBase onClick={onClick} aria-label={`${label}: ${n}`} sx={{ flexDirection: 'column', minWidth: 0, flex: 1, borderRadius: 1, py: 0.25 }}>
-      <Typography variant="h6" sx={{ fontWeight: 800, lineHeight: 1.1, color: n && color ? color : 'text.primary' }}>{n}</Typography>
-      <Typography variant="caption" color="text.secondary" noWrap sx={{ lineHeight: 1.2, display: 'block', fontSize: 11, maxWidth: '100%' }}>{label}</Typography>
-    </ButtonBase>
-  );
-}
-
-function TeamView({ month, tick, onOpen, onDuties, onBoard }: {
-  month: string; tick: number; onOpen: (id: string) => void; onDuties: (id: string) => void; onBoard: (personId: string, status: Status | '') => void;
-}) {
-  const [data, setData] = useState<TeamResult | null>(null);
-  const [err, setErr] = useState('');
-  const range = useMemo(() => monthRange(month), [month]);
-  useEffect(() => {
-    let live = true;
-    api.get<TeamResult>('/marketing-content/team', { params: range })
-      .then((r) => { if (live) { setData(r.data); setErr(''); } })
-      .catch((e) => { if (live) setErr(errMsg(e)); });
-    return () => { live = false; };
-  }, [range, tick]);
-
-  if (err) return <LoadError what="the team report" error={err} />;
-  if (!data) return <CardSkeleton count={4} height={150} />;
-  return (
-    <Stack spacing={1.5}>
-      <Typography variant="body2" color="text.secondary">
-        Each person's duties today, and their work in {MONTH_LABEL(month)}: published, on time, decided. Late first.
-      </Typography>
-      {!data.lines.length && <EmptyState icon={<GroupsRoundedIcon />} title="Nobody on the team yet" message="People with the Marketing role or in the Marketing department show here, and anyone on an item." />}
-      <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}>
-        {data.lines.map((l) => (
-          <Paper key={l.person.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2, borderColor: l.overdue ? 'error.light' : 'divider' }}>
-            <Stack direction="row" alignItems="center" spacing={1}>
-              <Box sx={{ flex: 1, minWidth: 0 }}><StaffName name={l.person.name} userId={l.person.id} photoUrl={l.person.photoUrl} size={36} bold sub={l.team ? 'Marketing' : 'On items'} /></Box>
-              <Button size="small" onClick={() => onDuties(l.person.id)} sx={{ textTransform: 'none', fontWeight: 700 }}>Duties</Button>
-            </Stack>
-            <Stack direction="row" spacing={0.5} sx={{ mt: 1.25, py: 1, borderRadius: 1.5, bgcolor: 'action.hover' }}>
-              <Stat n={l.today} label="Today" color="primary.main" onClick={() => onDuties(l.person.id)} />
-              <Stat n={l.overdue} label="Late" color="error.main" onClick={() => onDuties(l.person.id)} />
-              <Stat n={l.open} label="Open" onClick={() => onBoard(l.person.id, '')} />
-              <Stat n={l.published} label="Published" color="success.main" onClick={() => onBoard(l.person.id, 'published')} />
-              <Stat n={l.onTime} label="On time" color="success.main" onClick={() => onBoard(l.person.id, 'published')} />
-              {l.decided > 0 && <Stat n={l.decided} label="Decided" onClick={() => onBoard(l.person.id, '')} />}
-            </Stack>
-            <Stack spacing={0.5} sx={{ mt: 1 }}>
-              {l.duties.slice(0, 4).map((d) => (
-                <Stack key={`${d.itemId}:${d.kind}`} direction="row" spacing={1} alignItems="center" role="button" tabIndex={0} onClick={() => onOpen(d.itemId)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') onOpen(d.itemId); }} sx={{ cursor: 'pointer', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
-                  <Box sx={{ color: d.overdue ? 'error.main' : 'text.secondary', display: 'flex', '& svg': { fontSize: 16 } }}>{DUTY_ICON[d.kind]}</Box>
-                  <Typography variant="body2" noWrap sx={{ flex: 1, minWidth: 0 }}><b>{d.label}</b> · {d.title}</Typography>
-                  {d.due && <Typography variant="caption" sx={{ flexShrink: 0, color: d.overdue ? 'error.main' : 'text.secondary', fontWeight: d.overdue || d.today ? 700 : 400 }}>{d.today ? 'Today' : shortDay(d.due)}</Typography>}
-                </Stack>
-              ))}
-              {l.duties.length > 4 && <Typography variant="caption" color="text.secondary">+{l.duties.length - 4} more</Typography>}
-              {!l.duties.length && <Typography variant="caption" color="text.secondary">No open duties</Typography>}
-            </Stack>
-          </Paper>
-        ))}
-      </Box>
-    </Stack>
-  );
-}
-
 const repeatText = (p: Plan) => p.repeat === 'weekly'
   ? `Every ${[...p.weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => WEEKDAYS[d]).join(', ')} at ${p.time}`
   : `Every month on day ${p.monthDay} at ${p.time}`;
@@ -624,8 +476,10 @@ export default function ContentPlannerPage() {
   } else if (shownView === 'duties') {
     body = <DutiesView meta={meta} meId={meId} tick={tick} onOpen={(id) => setOpen({ id })} who={who} setWho={setWho} />;
   } else if (shownView === 'team') {
-    body = <TeamView month={month} tick={tick} onOpen={(id) => setOpen({ id })} onDuties={(id) => { setWho(id === meId ? '' : id); setView('duties'); }}
-      onBoard={(id, s) => { setPersonId(id); setStatus(s); setView('board'); }} />;
+    body = <TeamView meta={meta} month={month} tick={tick} onOpen={(id) => setOpen({ id })} onDuties={(id) => { setWho(id === meId ? '' : id); setView('duties'); }}
+      onBoard={(id, s) => { setPersonId(id); setStatus(s); setView('board'); }} onChanged={() => { loadMeta(); reload(); }} />;
+  } else if (shownView === 'reports') {
+    body = <ReportsView meta={meta} onOpen={(id) => setOpen({ id })} />;
   } else {
     body = <PlansView meta={meta} meId={meId} tick={tick} onChanged={reload} categories={categories} />;
   }

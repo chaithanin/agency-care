@@ -22,6 +22,8 @@ import {
 /** The form: what can be typed into an item. Dates as the inputs hold them (Bangkok wall clock). */
 export interface Form {
   title: string; category: string; approach: string; channels: string[]; project: string;
+  /** its type of work (owner, 2026-12-31); '' = not chosen yet */
+  section: string;
   publishAt: string; copyDueOn: string; designDueOn: string;
   ownerId: string; designerId: string; approverId: string;
   copyText: string; hashtags: string; visualGuide: string; canvaUrl: string;
@@ -30,7 +32,7 @@ export interface Form {
 
 export const formOf = (it: ContentItem | null, meId: string, seed?: Partial<Form>): Form => ({
   title: it?.title ?? '', category: it?.category ?? '', approach: it?.approach ?? 'organic', channels: it?.channels ?? [],
-  project: it?.project ?? '', publishAt: it?.publishDay && it.publishTime ? `${it.publishDay}T${it.publishTime}` : '',
+  project: it?.project ?? '', section: it?.section ?? '', publishAt: it?.publishDay && it.publishTime ? `${it.publishDay}T${it.publishTime}` : '',
   copyDueOn: it?.copyDueOn ?? '', designDueOn: it?.designDueOn ?? '',
   ownerId: it?.owner?.id ?? meId, designerId: it?.designer?.id ?? '', approverId: it?.approver?.id ?? '',
   copyText: it?.copyText ?? '', hashtags: it?.hashtags ?? '', visualGuide: it?.visualGuide ?? '', canvaUrl: it?.canvaUrl ?? '',
@@ -45,7 +47,7 @@ const CONTENT: (keyof Form)[] = ['copyText', 'hashtags', 'visualGuide', 'canvaUr
  * as the server's cleanItem: the writer and the approach are filled in for everyone, so they do not count.
  */
 export const typedAnything = (x: Form) => !!(
-  x.title.trim() || x.category || x.channels.length || x.project.trim() || x.publishAt || x.copyDueOn || x.designDueOn
+  x.title.trim() || x.category || x.section || x.channels.length || x.project.trim() || x.publishAt || x.copyDueOn || x.designDueOn
   || x.designerId || x.approverId || x.copyText.trim() || x.hashtags.trim() || x.visualGuide.trim() || x.canvaUrl.trim()
   || x.budget.trim() || x.budgetNote.trim() || x.marketingBudgetId
 );
@@ -94,7 +96,8 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
   const [loading, setLoading] = useState(!!id);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [ask, setAsk] = useState<null | { action: Action; text: string }>(null);
+  // a note, a link or (for a late step) the reason it is late, asked before the press goes through
+  const [ask, setAsk] = useState<null | { action: Action; text: string; late: number; due: string | null; reason: string }>(null);
   const [currentId, setCurrentId] = useState<string | null>(id);
 
   const load = useCallback(async (which: string) => {
@@ -121,7 +124,7 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
   const approvers = meta.people.filter((p) => p.approver && p.id !== f.ownerId);
 
   const payload = () => ({
-    ...f, project: f.project || null, publishAt: f.publishAt || null, copyDueOn: f.copyDueOn || null, designDueOn: f.designDueOn || null,
+    ...f, project: f.project || null, section: f.section || null, publishAt: f.publishAt || null, copyDueOn: f.copyDueOn || null, designDueOn: f.designDueOn || null,
     designerId: f.designerId || null, approverId: f.approverId || null, hashtags: f.hashtags || null, canvaUrl: f.canvaUrl || null,
     budget: f.budget.trim() === '' ? null : f.budget, budgetNote: f.budgetNote || null, marketingBudgetId: f.marketingBudgetId || null,
   });
@@ -146,7 +149,7 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
     onClose();
   };
 
-  const act = async (action: Action, extra: { note?: string; url?: string } = {}) => {
+  const act = async (action: Action, extra: { note?: string; url?: string; reason?: string } = {}) => {
     let it = item;
     if (it && dirtyKeys.length) it = await save();
     if (!it) return;
@@ -159,9 +162,38 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
+  // a late step moves on only with its reason (owner, 2026-12-31: "Required before it moves on")
   const press = (action: Action) => {
-    if (action === 'ask_changes' || action === 'publish') setAsk({ action, text: '' });
+    const a = item?.actions.find((x) => x.action === action);
+    const late = a?.late ?? 0;
+    if (action === 'ask_changes' || action === 'publish' || late > 0) setAsk({ action, text: '', late, due: a?.due ?? null, reason: '' });
     else void act(action);
+  };
+  // a typed item's last step says what its people do ("Send the e-mail", "Mark it done")
+  const actionLabel = (a: Action) => (a === 'publish' && item?.section ? label('publish', ACTION_LABEL.publish) : ACTION_LABEL[a]);
+  const askText = ask && (ask.action === 'ask_changes' || ask.action === 'publish');
+  const reasonShort = !!ask && ask.late > 0 && ask.reason.trim().length < 3;
+
+  // the type's steps, as its people call them; no type: every step, as before
+  const sectionInfo = meta.sections?.find((x) => x.code === f.section) ?? null;
+  const flowSteps = item?.steps ?? sectionInfo?.steps ?? null;
+  const has = (k: string) => !flowSteps || flowSteps.some((x) => x.kind === k);
+  const label = (k: string, fallback: string) => flowSteps?.find((x) => x.kind === k)?.label ?? fallback;
+  const strip = STEPS.filter((s) => s.status === 'draft' || s.status === 'published'
+    || (s.status === 'copy_ready' && has('write_copy')) || (s.status === 'design_ready' && has('design'))
+    || ((s.status === 'waiting_approval' || s.status === 'approved') && has('approve')));
+  const stripAt = (st: string) => strip.findIndex((x) => x.status === (st === 'changes_asked' ? 'waiting_approval' : st));
+  // picking a type on a new item gives it to whoever holds that role (the Marketing manager while it is open)
+  const pickSection = (code: string) => {
+    const route = meta.sections?.find((x) => x.code === code)?.routeTo;
+    setF((x) => {
+      const next = { ...x, section: code };
+      if (!item && route) {
+        if (route.as === 'write' && x.ownerId === meId && route.userId !== x.approverId) next.ownerId = route.userId;
+        if (route.as === 'design' && !x.designerId && route.userId !== x.ownerId) next.designerId = route.userId;
+      }
+      return next;
+    });
   };
 
   const step = stepIndex(status);
@@ -182,11 +214,11 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
           <>
             {item && step >= 0 && (
               <Stack direction="row" spacing={0.5} sx={{ mb: 2, pb: 0.5, overflowX: 'auto', scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } }} aria-label="Where it is">
-                {STEPS.map((s, i) => (
+                {strip.map((s, i, all) => ({ s, i, step: stripAt(status), last: i === all.length - 1 })).map(({ s, i, step, last }) => (
                   <Box key={s.status} sx={{ flex: 1, minWidth: 46, '& .MuiTypography-root': { fontSize: 11, whiteSpace: 'nowrap' } }}>
                     <Box sx={{ height: 6, borderRadius: 3, bgcolor: i <= step ? (status === 'changes_asked' && i === step ? STATUS_COLOR.changes_asked : STATUS_COLOR[s.status]) : 'action.hover' }} />
                     <Typography variant="caption" sx={{ fontWeight: i === step ? 800 : 500, color: i <= step ? 'text.primary' : 'text.disabled' }}>
-                      {status === 'changes_asked' && i === step ? 'Changes' : s.label}
+                      {status === 'changes_asked' && i === step ? 'Changes' : last && flowSteps && !has('approve') && !has('design') && !has('write_copy') ? 'Done' : s.label}
                     </Typography>
                   </Box>
                 ))}
@@ -217,7 +249,7 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
                           <Button size="medium" variant={quiet ? 'outlined' : 'contained'} color={a.action === 'cancel' ? 'inherit' : a.action === 'ask_changes' ? 'error' : a.action === 'approve' ? 'success' : 'primary'}
                             disabled={busy || !!a.missing} onClick={() => press(a.action)} startIcon={a.action === 'approve' ? <CheckCircleRoundedIcon /> : undefined}
                             sx={{ textTransform: 'none', fontWeight: 700, minHeight: 40 }}>
-                            {ACTION_LABEL[a.action]}
+                            {actionLabel(a.action)}{a.late ? ` · ${a.late} day${a.late === 1 ? '' : 's'} late` : ''}
                           </Button>
                         </span>
                       </Tooltip>
@@ -229,16 +261,25 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
             )}
 
             {ask && (
-              <Paper variant="outlined" sx={{ p: 1.5, mb: 1, borderRadius: 2, borderColor: ask.action === 'ask_changes' ? 'error.main' : 'success.main' }}>
-                <TextField autoFocus fullWidth size="small" multiline={ask.action === 'ask_changes'} minRows={2}
-                  label={ask.action === 'ask_changes' ? 'What needs to change?' : offlineOnly ? 'Link (optional for print / offline)' : 'Link to the published post'}
-                  placeholder={ask.action === 'ask_changes' ? 'e.g. Bigger price, use the sea-view photo' : 'https://www.facebook.com/...'}
-                  value={ask.text} onChange={(e) => setAsk({ ...ask, text: e.target.value })} />
+              <Paper variant="outlined" sx={{ p: 1.5, mb: 1, borderRadius: 2, borderColor: ask.action === 'ask_changes' || ask.late > 0 ? 'error.main' : 'success.main' }}>
+                {ask.late > 0 && (
+                  <TextField autoFocus fullWidth size="small" multiline minRows={2} required sx={{ mb: askText ? 1.5 : 0 }}
+                    label={`Why is it late? (${ask.late} day${ask.late === 1 ? '' : 's'}${ask.due ? `, due ${shortDay(ask.due)}` : ''})`}
+                    placeholder="e.g. Waited for the price list from the developer"
+                    helperText="Needed before it moves on: it shows in the Reports with the person and the section."
+                    value={ask.reason} onChange={(e) => setAsk({ ...ask, reason: e.target.value })} inputProps={{ maxLength: 1000 }} />
+                )}
+                {askText && (
+                  <TextField autoFocus={!ask.late} fullWidth size="small" multiline={ask.action === 'ask_changes'} minRows={2}
+                    label={ask.action === 'ask_changes' ? 'What needs to change?' : offlineOnly ? 'Link (optional for print / offline)' : f.channels.length ? 'Link to the published post' : 'Link (optional)'}
+                    placeholder={ask.action === 'ask_changes' ? 'e.g. Bigger price, use the sea-view photo' : 'https://www.facebook.com/...'}
+                    value={ask.text} onChange={(e) => setAsk({ ...ask, text: e.target.value })} />
+                )}
                 <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 1 }}>
                   <Button onClick={() => setAsk(null)} sx={{ textTransform: 'none' }}>Back</Button>
-                  <Button variant="contained" color={ask.action === 'ask_changes' ? 'error' : 'primary'} disabled={busy}
-                    onClick={() => act(ask.action, ask.action === 'ask_changes' ? { note: ask.text } : { url: ask.text })} sx={{ textTransform: 'none', fontWeight: 700 }}>
-                    {ACTION_LABEL[ask.action]}
+                  <Button variant="contained" color={ask.action === 'ask_changes' ? 'error' : 'primary'} disabled={busy || reasonShort}
+                    onClick={() => act(ask.action, { ...(ask.action === 'ask_changes' ? { note: ask.text } : ask.action === 'publish' ? { url: ask.text } : {}), ...(ask.late > 0 ? { reason: ask.reason.trim() } : {}) })} sx={{ textTransform: 'none', fontWeight: 700 }}>
+                    {actionLabel(ask.action)}
                   </Button>
                 </Stack>
               </Paper>
@@ -253,8 +294,15 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
 
             <Section title="Plan">
               <Stack spacing={1.5}>
+                {!!meta.sections?.length && (
+                  <TextField select fullWidth size="small" label="Type of work" value={f.section} onChange={(e) => pickSection(e.target.value)} disabled={locked}
+                    helperText={sectionInfo ? `Steps: ${sectionInfo.steps.map((x) => x.label).join(' → ')}` : 'Post, design, video, SEO, website, e-mail, ads, a report or admin work'}>
+                    <MenuItem value=""><em>Not chosen yet</em></MenuItem>
+                    {meta.sections.map((x) => <MenuItem key={x.code} value={x.code}>{x.name}</MenuItem>)}
+                  </TextField>
+                )}
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                  <TextField select fullWidth size="small" label="Category" value={f.category} onChange={(e) => set('category', e.target.value)} disabled={locked}>
+                  <TextField select fullWidth size="small" label={sectionInfo && !sectionInfo.needsCategory ? 'Category (optional)' : 'Category'} value={f.category} onChange={(e) => set('category', e.target.value)} disabled={locked}>
                     <MenuItem value=""><em>Not chosen yet</em></MenuItem>
                     {meta.categories.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
                   </TextField>
@@ -285,9 +333,9 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
 
             <Section title="People">
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                <PersonPick label="Writes the copy" value={f.ownerId} onChange={(v) => set('ownerId', v)} people={staff} disabled={locked} allowNone={false} />
-                <PersonPick label="Makes the design" value={f.designerId} onChange={(v) => set('designerId', v)} people={staff} disabled={locked} helper={f.designerId ? undefined : 'Nobody: the writer designs it too'} />
-                <PersonPick label="Approves it" value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers} disabled={locked} helper="A manager, an admin or the super admin" />
+                <PersonPick label={has('write_copy') ? label('write_copy', 'Writes the copy') : 'Does it'} value={f.ownerId} onChange={(v) => set('ownerId', v)} people={staff} disabled={locked} allowNone={false} />
+                {has('design') && <PersonPick label={label('design', 'Makes the design')} value={f.designerId} onChange={(v) => set('designerId', v)} people={staff} disabled={locked} helper={f.designerId ? undefined : 'Nobody: the writer designs it too'} />}
+                {has('approve') && <PersonPick label={has('design') ? 'Approves it' : label('approve', 'Approves it')} value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers} disabled={locked} helper="A manager, an admin or the super admin" />}
               </Stack>
             </Section>
 

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { CurrentUser, Roles } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { CONTENT_ROLES } from './marketing-content.rules';
@@ -20,7 +20,7 @@ export class MarketingContentController {
   constructor(private readonly svc: MarketingContentService) {}
 
   @Get('meta')
-  meta() { return this.svc.meta(); }
+  meta(@CurrentUser() me: RequestUser) { return this.svc.meta(me); }
 
   @Get('items')
   list(@CurrentUser() me: RequestUser, @Query() q: Record<string, unknown>) { return this.svc.list(me, qs(q)); }
@@ -34,15 +34,31 @@ export class MarketingContentController {
   @Patch('items/:id')
   update(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() b: unknown) { return this.svc.update(me, id, body(b)); }
 
-  /** copy_ready · design_ready · submit · approve · ask_changes (note) · publish (url) · cancel · reopen */
+  /** copy_ready · design_ready · submit · approve · ask_changes (note) · publish (url) · cancel · reopen; a late step needs `reason` */
   @Post('items/:id/:action')
   act(@CurrentUser() me: RequestUser, @Param('id') id: string, @Param('action') action: string, @Body() b: unknown) {
     const v = body(b);
-    return this.svc.act(me, id, action, { note: v.note, url: v.url });
+    return this.svc.act(me, id, action, { note: v.note, url: v.url, reason: v.reason });
   }
 
+  /** One person's duties; `window` = today · week · plan (the month) for the time view. */
   @Get('duties')
-  duties(@CurrentUser() me: RequestUser, @Query('userId') userId?: string) { return this.svc.duties(me, typeof userId === 'string' ? userId : undefined); }
+  duties(@CurrentUser() me: RequestUser, @Query() q: Record<string, unknown>) {
+    const v = qs(q);
+    return this.svc.duties(me, v.userId, v.window);
+  }
+
+  /** The Marketing reports: by section and by person, for from-to, with q · section · personId. */
+  @Get('reports')
+  reports(@CurrentUser() me: RequestUser, @Query() q: Record<string, unknown>) { return this.svc.reports(me, qs(q)); }
+
+  /** Who held each marketing role, newest first (`role` for one). */
+  @Get('roles')
+  roles(@Query('role') role?: string) { return this.svc.roleHistory(typeof role === 'string' ? role : undefined); }
+
+  /** Puts a person in a role (`userId`), or leaves it open (no userId): its open work moves with it. */
+  @Put('roles/:role')
+  setRole(@CurrentUser() me: RequestUser, @Param('role') role: string, @Body() b: unknown) { return this.svc.setRole(me, role, body(b)); }
 
   @Get('team')
   team(@CurrentUser() me: RequestUser, @Query() q: Record<string, unknown>) { return this.svc.team(me, qs(q)); }

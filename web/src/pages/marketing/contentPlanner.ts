@@ -20,7 +20,10 @@ export interface ContentItem {
   planId: string | null; publishedUrl: string | null; publishedAt: string | null;
   version: number; submittedAt: string | null; decidedAt: string | null; decidedBy: PersonRef | null; decisionNote: string | null;
   files: number; late: { copy: boolean; design: boolean; publish: boolean };
-  actions: { action: Action; missing: string | null }[];
+  /** late: how many days late the step this button finishes is today (more than 0: the reason is asked first) */
+  actions: { action: Action; missing: string | null; late?: number; due?: string | null }[];
+  /** Its type of work (owner, 2026-12-31) and that type's steps, as its people call them. */
+  section?: string | null; sectionName?: string | null; steps?: { kind: string; label: string }[];
   decisions?: { version: number; decision: 'approved' | 'rejected'; note: string | null; at: string; by: PersonRef }[];
   reapprove?: boolean;
 }
@@ -29,17 +32,37 @@ export interface PlannerMeta {
   categories: Option[]; approaches: Option[]; channels: Option[]; statuses: Option[];
   people: PlannerPerson[]; budgets: { id: string; name: string; approved: number | null }[];
   canva: { connected: boolean; note: string };
+  /** The types of work and the role slots (owner, 2026-12-31): see contentTeam.ts. */
+  sections?: SectionInfo[]; roles?: RoleInfo[]; canChangeRoles?: string[]; viewerLeads?: boolean; viewerIsManager?: boolean;
 }
+export interface SectionInfo {
+  code: string; name: string; steps: { kind: string; label: string }[]; needsCategory: boolean; role: string | null;
+  /** where its work goes now: the role's holder, or the Marketing manager while the role is open */
+  routeTo: { userId: string; as: 'design' | 'write' } | null;
+}
+export interface RoleInfo { code: string; name: string; sections: string[]; holderId: string | null }
 
 export interface ListResult { from: string; to: string; items: ContentItem[]; budget: { total: number; items: number }; more: boolean }
 
 export interface Duty { itemId: string; title: string; status: Status; kind: string; label: string; due: string | null; overdue: boolean; today: boolean }
-export interface DutiesResult { person: PersonRef | null; today: string; overdue: Duty[]; dueToday: Duty[]; upcoming: Duty[]; later: Duty[] }
+export type TimeWindow = 'today' | 'week' | 'plan';
+export interface DutiesResult {
+  person: PersonRef | null; today: string; overdue: Duty[]; dueToday: Duty[]; upcoming: Duty[]; later: Duty[];
+  /** Today / This week / This plan (owner, 2026-12-31): late first, then by due day */
+  window?: { kind: TimeWindow; today: string; from: string; to: string };
+  time?: { list: Duty[]; late: number; count: number; undated: Duty[]; busiest: { day: string; count: number }[]; days: { day: string; count: number }[] };
+  canPick?: boolean;
+}
 export interface TeamLine { person: PersonRef; team: boolean; today: number; overdue: number; open: number; published: number; onTime: number; decided: number; duties: Duty[] }
-export interface TeamResult { from: string; to: string; today: string; lines: TeamLine[]; viewerLeads: boolean }
+export interface TeamResult {
+  from: string; to: string; today: string; lines: TeamLine[]; viewerLeads: boolean;
+  /** the five role slots in order (owner, 2026-12-31), then whoever else has work */
+  roles?: { role: string; label: string; sections: Option[]; holderId: string | null; routesToId: string | null }[];
+  others?: string[]; canChangeRoles?: string[];
+}
 
 export interface Plan {
-  id: string; title: string; category: string; approach: string; channels: string[]; project: string | null;
+  id: string; title: string; category: string; approach: string; channels: string[]; project: string | null; section?: string | null;
   ownerId: string; designerId: string | null; approverId: string | null; copyText: string; visualGuide: string;
   budget: number | null; repeat: 'weekly' | 'monthly'; weekdays: number[]; monthDay: number | null; time: string;
   copyLeadDays: number; designLeadDays: number; startsOn: string; endsOn: string | null; active: boolean; madeUntil: string | null;
