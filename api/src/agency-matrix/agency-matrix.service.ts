@@ -13,7 +13,7 @@ import { NO_CALL_OR_TEXT } from '../visit/plan-category.rules';
 import { REPORT_ONLY_KEYS, REPORT_ONLY_TYPES, reportOnlyType } from '../common/report-types';
 import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { FIELD_VISIT_POSITIONS, SUPPORT_MANAGER_POSITIONS } from '../common/positions';
-import { readSellerRows } from '../assignment/agency-sellers';
+import { readSellerRows, type SellerDbRow } from '../assignment/agency-sellers';
 import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
@@ -27,6 +27,7 @@ import {
   historyMatches, historyWords, inMatrixScope, matrixTarget, unplannedActivityIds,
 } from './agency-matrix.rules';
 import { type CellBy, PARTNER_LETTERS, partnerCells, partnersByAgency } from './partner-visits.rules';
+import { type FollowTask, type RowInfo, rowStandings } from './row-standing.rules';
 
 /** One cell of the grid: a mark of its own, or a plan, appointment or task shown in its column. */
 export interface MatrixCell {
@@ -305,17 +306,24 @@ export class AgencyMatrixService {
 
     const from = new Date(dayKeys[0] + 'T00:00:00.000Z');
     const to = new Date(dayKeys[dayKeys.length - 1] + 'T00:00:00.000Z');
-    const { cells, taskAgencies } = await this.cellsFor(user, employee, from, to);
+    const { cells, taskAgencies, tasks } = await this.cellsFor(user, employee, from, to);
     // The agency's other seller's done work, on the agencies this seller looks after (2026-12-22).
     // An extra: if it cannot be read the grid still opens, with the seller's own cells.
     const partner = await this.partnerCellsFor(employeeId, agencies.map((a) => a!.id), from, to, cells).catch(() => [] as MatrixCell[]);
-    // A task given under an agency the seller does not look after still gets its row, so the task is seen.
+    // A task given under an agency the seller does not look after still gets its row, so the task is
+    // seen - after the seller's own agencies, by name, and marked as not theirs (2026-12-27).
     const listed = new Set(agencies.map((a) => a!.id));
-    for (const ag of taskAgencies) {
-      if (!listed.has(ag.id)) { agencies.push(ag as never); listed.add(ag.id); }
-    }
+    const toFollow = new Map<string, (typeof taskAgencies)[number]>();
+    for (const ag of taskAgencies) if (!listed.has(ag.id) && !toFollow.has(ag.id)) toFollow.set(ag.id, ag);
+    agencies.push(...([...toFollow.values()] as never[]));
 
     const onboarding = await this.onboardingOf(employeeId, dayKeys, agencies);
+    // an onboarding the seller runs or took part in can be at an agency that is not theirs, too
+    const ownRows = agencies.filter((a) => listed.has(a!.id));
+    const notListed = agencies.filter((a) => !listed.has(a!.id)).sort((x, y) => (x!.name || '').localeCompare(y!.name || '', 'th'));
+    agencies.splice(0, agencies.length, ...ownRows, ...notListed);
+    const onboardingIds = new Set(onboarding?.rows.map((r) => r.agencyId) ?? []);
+    const standing = await this.rowStandingsFor(employeeId, agencies.map((a) => a!.id), listed, tasks, onboardingIds);
 
     return {
       employee,
@@ -324,13 +332,37 @@ export class AgencyMatrixService {
         const dt = new Date(d + 'T00:00:00.000Z');
         return { date: d, dow: dt.getUTCDay(), dom: dt.getUTCDate() };
       }),
-      agencies,
+      agencies: agencies.map((a) => ({ ...a!, ...standing.get(a!.id) })),
       marks: partner.length ? [...cells, ...partner] : cells,
       meta: ACTIVITY_META,
       // The header's "N activities without a plan" for the days on screen. The seller's own: the
       // other seller's cells are never flagged.
       unplannedCount: cells.filter((c) => c.unplanned).length,
     };
+  }
+
+  /**
+   * Where each grid row stands for this seller: their own, as co-seller, or not on their list and
+   * there only to follow up a task (row-standing.rules.ts). Who looks after each agency is an extra:
+   * if it cannot be read, the rows still say which are the seller's own.
+   */
+  private async rowStandingsFor(
+    employeeId: string, agencyIds: string[], listed: ReadonlySet<string>, tasks: (FollowTask & { agencyId: string })[],
+    onboarding: ReadonlySet<string>,
+  ): Promise<Map<string, RowInfo>> {
+    let sellerRows: SellerDbRow[] | null = null;
+    let names = new Map<string, string>();
+    try {
+      sellerRows = await readSellerRows(this.prisma, agencyIds);
+      const ids = [...new Set(sellerRows.map((r) => r.employeeId))];
+      const people = ids.length
+        ? await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })
+        : [];
+      names = new Map(people.map((p) => [p.id, p.name]));
+    } catch {
+      sellerRows = null;
+    }
+    return rowStandings({ viewerId: employeeId, agencyIds, listed, sellerRows, names, tasks, onboarding });
   }
 
   /**
@@ -386,7 +418,7 @@ export class AgencyMatrixService {
    */
   private async cellsFor(
     user: RequestUser, employee: { id: string; userId: string | null }, from: Date, to: Date,
-  ): Promise<{ cells: MatrixCell[]; taskAgencies: { id: string; name: string; code: string; phone: string | null }[] }> {
+  ): Promise<{ cells: MatrixCell[]; taskAgencies: { id: string; name: string; code: string; phone: string | null }[]; tasks: (FollowTask & { agencyId: string })[] }> {
     const employeeId = employee.id;
     // marks ในช่วง
     const marks = await this.prisma.agencyActivityMark.findMany({
@@ -555,11 +587,14 @@ export class AgencyMatrixService {
       }))
       .catch(() => [] as never[]);
     const taskAgencies: { id: string; name: string; code: string; phone: string | null }[] = [];
+    // what each task asks, for the rows that are on the grid only because of a task (row-standing.rules.ts)
+    const taskRows: (FollowTask & { agencyId: string })[] = [];
     for (const tk of tasks) {
       if (!tk.agencyId || !tk.dueDate) continue;
       if (tk.agency) taskAgencies.push(tk.agency);
       const type = taskMatrixType(tk.tag, tk.status === 'done');
       const dstr = ymd(tk.dueDate);
+      taskRows.push({ agencyId: tk.agencyId, taskId: tk.id, title: tk.title, dueDate: dstr, customerName: tk.customerName?.trim() || null, done: tk.status === 'done' });
       // a task given for the agency on that day is work somebody planned for the seller
       plans.push({ agencyId: tk.agencyId, date: dstr, createdAt: tk.createdAt });
       const key = `${tk.agencyId}|${dstr}|${type}`;
@@ -583,7 +618,7 @@ export class AgencyMatrixService {
     const unplanned = unplannedActivityIds(activities, plans);
     for (const c of out) if (unplanned.has(c.id)) c.unplanned = true;
 
-    return { cells: out, taskAgencies };
+    return { cells: out, taskAgencies, tasks: taskRows };
   }
 
   /**
