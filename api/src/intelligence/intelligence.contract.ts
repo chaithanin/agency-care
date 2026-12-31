@@ -311,7 +311,11 @@ export interface OverviewAnswer {
     tasks: Record<TaskState, Stat>;
   };
   communication: { byChannel: Bar[]; bySeller: Bar[]; byDay: Bar[]; followUps: Record<'open' | 'done' | 'overdue', Stat> };
-  visits: { bySeller: Bar[]; byPurpose: Bar[]; visitedUsByProject: Bar[]; byDay: Bar[] };
+  visits: {
+    bySeller: Bar[]; byPurpose: Bar[]; visitedUsByProject: Bar[]; byDay: Bar[];
+    /** Visits both ways, customers brought, holds placed and units sold, day by day and by salesperson. */
+    activity: DayActivityAnswer;
+  };
   customers: { byAgency: Bar[]; bySeller: Bar[]; byStatus: Bar[]; byProject: Bar[] };
   projects: ProjectRow[];
   holdings: { byProject: Bar[]; byAgency: Bar[]; bySeller: Bar[]; expiringSoon: Stat; expired: Stat };
@@ -409,4 +413,48 @@ export interface AgencyChartsAnswer {
   charts: AgencyChart[];
   /** The agencies, projects, sellers and teams to find or filter by: the dashboard's lists. */
   choices: OverviewAnswer['choices'];
+}
+
+// ─── Sales activity day by day (the Visits tab) ──────────────────────────────────────────────────
+// Owner, 2026-12-26, a screenshot of the Visits tab's day-by-day chart: "add sale. Holding. Bring
+// customer. And show also whom assigned on this activities so we can see clearly the amount figures and
+// whom assigned in charge of this activities". Counted by intelligence.day-activity.ts.
+
+/** The parts of a day, in the order they stack: visits, agencies' visits to us, customers brought, holds placed, units sold. */
+export const DAY_PARTS = ['visits', 'visitedUs', 'customers', 'holds', 'sales'] as const;
+export type DayPart = (typeof DAY_PARTS)[number];
+
+/** The salespeople a part of a day names one by one; the rest are counted. */
+export const DAY_PEOPLE = 8;
+
+export interface DayActivity {
+  /** yyyy-mm-dd, a Bangkok day. */
+  day: string;
+  /** How many of each that day (sales: units). */
+  counts: Record<DayPart, number>;
+  /** The deal board value sold that day. */
+  salesValue: number;
+  /** Who was in charge of each part: the salespeople on its records, most first. */
+  who: Record<DayPart, ChartParts>;
+}
+
+/** One salesperson's part of the same records; `sellerId` '' for the records that name nobody. */
+export interface SellerActivityRow {
+  sellerId: string;
+  name: string;
+  team: string | null;
+  counts: Record<DayPart, number>;
+  salesValue: number;
+  /** The agencies their counted records name. */
+  agencies: number;
+}
+
+export interface DayActivityAnswer {
+  /** The days with something, oldest first. */
+  days: DayActivity[];
+  /** Most active first. A record with two salespeople counts for each, so these can add up to more than `total`. */
+  sellers: SellerActivityRow[];
+  /** Each record once. */
+  total: Record<DayPart, number>;
+  salesValue: number;
 }
