@@ -71,7 +71,7 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
             All visits
           </Button>
           <Button size="small" variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setAdding(true)}>
-            Add Visit
+            Add information
           </Button>
         </Stack>
       </Stack>
@@ -80,7 +80,7 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
         <EmptyState
           title="No visits yet"
           message="Office visits and planned agency visits both appear here once they are recorded."
-          onCreate={() => setAdding(true)} createLabel="Add Visit"
+          onCreate={() => setAdding(true)} createLabel="Add information"
         />
       ) : (
         <Paper variant="outlined" sx={{ overflowX: 'auto' }}>

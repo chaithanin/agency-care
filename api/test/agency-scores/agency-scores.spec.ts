@@ -6,7 +6,7 @@ import { AgencyService } from '../../src/agency/agency.service';
 import { AgencyScoresService } from '../../src/agency-scores/agency-scores.service';
 import { AgencyScoresController } from '../../src/agency-scores/agency-scores.controller';
 import { ROLES_KEY } from '../../src/auth/guards';
-import { callTextWhere, physicalVisitWhere } from '../../src/common/reporting-metrics';
+import { keyedCallTextWhere, physicalVisitWhere } from '../../src/common/reporting-metrics';
 import { officeVisitsOfAgencyWhere, phoneCallsWeMadeWhere } from '../../src/agency/relationship.rules';
 import { lastContactOf, masterWhere } from '../../src/agency/agency-master.rules';
 import {
@@ -50,11 +50,18 @@ function matches(row: Row, where: Row | undefined): boolean {
   return Object.entries(where).every(([k, cond]) => {
     if (k === 'OR') return (cond as Row[]).some((w) => matches(row, w));
     if (k === 'AND') return (cond as Row[]).every((w) => matches(row, w));
+    // SQL NOT: never true on a NULL column (common/activity-label keyedAsWhere, 2026-12-27)
+    if (k === 'NOT' && cond && !Array.isArray(cond) && Object.keys(cond as Row).length === 1 && !['OR', 'AND', 'NOT'].includes(Object.keys(cond as Row)[0])) {
+      const [f] = Object.keys(cond as Row);
+      return row[f] !== null && row[f] !== undefined && !matches(row, cond as Row);
+    }
     if (k === 'NOT') return Array.isArray(cond) ? !cond.some((w) => matches(row, w)) : !matches(row, cond);
     const v = row[k];
     if (cond === null) return v === null || v === undefined;
     if (cond instanceof Date) return v instanceof Date && v.getTime() === cond.getTime();
     if (typeof cond === 'object' && !Array.isArray(cond)) {
+      // `equals`, case-insensitive when asked (keyedAsWhere, 2026-12-27)
+      if ('equals' in (cond as Row)) { const c = cond as Row; return v !== null && v !== undefined && (c.mode === 'insensitive' ? String(v).toLowerCase() === String(c.equals).toLowerCase() : v === c.equals); }
       const ops = Object.keys(cond);
       const OPS = ['in', 'notIn', 'not', 'gte', 'gt', 'lt', 'lte', 'is', 'isNot'];
       if (ops.length && ops.every((o) => OPS.includes(o))) {
@@ -259,7 +266,7 @@ describe('the master figures over a period are the same conditions plus dates', 
   it('with no period the conditions are exactly the ones the list always counted with', () => {
     const w = masterWhere({ not: null });
     expect(w.visits).toEqual(physicalVisitWhere());
-    expect(w.callText).toEqual(callTextWhere());
+    expect(w.callText).toEqual(keyedCallTextWhere()); // keyed as a call or a text (2026-12-27)
     expect(w.phone).toEqual(phoneCallsWeMadeWhere({ not: null }));
     expect(w.office).toEqual(officeVisitsOfAgencyWhere({ not: null }));
     expect(w.leads).toEqual({ agencyId: { not: null } });

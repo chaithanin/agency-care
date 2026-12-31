@@ -294,6 +294,7 @@ describe('every reader of tasks', () => {
     'pr/pr-task-link.service.ts': 'the task of its own request',
     'pr/pr.service.ts': 'the task of its own request',
     'report/report.service.ts': 'counts only',
+    'sales-support/sales-support.service.ts': 'the tasks of its own request, which the system made for the people it asked and are never private; the banner lists only the caller\'s own',
     'seller-follow-up/seller-follow-up.service.ts': 'the task of its own follow-up, named after the agency the report is on',
     'task/task-private.rules.ts': 'the rule itself',
     'task-link/linked-task.service.ts': 'the task of a record, which is never private',

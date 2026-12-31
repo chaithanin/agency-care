@@ -16,6 +16,7 @@ import { CardSkeleton } from '../components/Skeletons';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatMoneyShort } from '../utils/format';
 import { CROSSHAIR, motionProps } from '../components/ui/chartMotion';
+import NameTick from '../components/NameTick';
 
 /**
  * CRM 360° Analytics — executive daily command view.
@@ -216,7 +217,7 @@ export default function Crm360Page() {
                 <BarChart data={stages} layout="vertical" margin={{ left: 8, right: 24 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={C.grid} horizontal={false} />
                   <XAxis type="number" tick={tickStyle} />
-                  <YAxis type="category" dataKey="name" width={120} tick={tickStyle} />
+                  <YAxis type="category" dataKey="name" width={120} interval={0} tick={(t) => <NameTick {...t} fontSize={tickStyle.fontSize} fill={tickStyle.fill} />} />
                   <Tooltip cursor={{ fill: 'rgba(0,0,0,0.04)' }} />
                   <Bar {...motionProps(0)} dataKey="count" radius={[0, 4, 4, 0]}>
                     {stages.map((s, i) => <Cell key={i} fill={s.won ? C.green : C.blue} />)}
@@ -262,7 +263,7 @@ export default function Crm360Page() {
               <ResponsiveContainer width="100%" height={300}>
                 <BarChart data={stages} margin={{ left: 8, right: 8, bottom: 8 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="name" tick={{ ...tickStyle, fontSize: 10 }} interval={0} angle={-15} textAnchor="end" height={54} />
+                  <XAxis dataKey="name" interval={0} angle={-15} textAnchor="end" height={54} tick={(t) => <NameTick {...t} side="bottom" fontSize={10} fill={tickStyle.fill} />} />
                   <YAxis tickFormatter={(v) => baht(Number(v))} tick={tickStyle} />
                   <Tooltip cursor={CROSSHAIR} formatter={(v) => baht(Number(v))} />
                   <Bar {...motionProps(0)} dataKey="value" fill={C.purple} radius={[4, 4, 0, 0]} />
@@ -307,7 +308,7 @@ export default function Crm360Page() {
                 <BarChart data={projectOpp} layout="vertical" margin={{ left: 8, right: 40 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={C.grid} horizontal={false} />
                   <XAxis type="number" tickFormatter={(v) => baht(Number(v))} tick={tickStyle} />
-                  <YAxis type="category" dataKey="name" width={120} tick={tickStyle} />
+                  <YAxis type="category" dataKey="name" width={120} interval={0} tick={(t) => <NameTick {...t} fontSize={tickStyle.fontSize} fill={tickStyle.fill} />} />
                   <Tooltip cursor={CROSSHAIR} formatter={(v) => baht(Number(v))} />
                   <Bar {...motionProps(0)} dataKey="value" fill={C.green} radius={[0, 4, 4, 0]}>
                     <LabelList dataKey="value" position="right" formatter={(v: any) => baht(Number(v))} style={{ fontSize: 10, fill: C.axis }} />
@@ -325,7 +326,7 @@ export default function Crm360Page() {
               <ResponsiveContainer width="100%" height={300}>
                 <BarChart data={owners} margin={{ left: 8, right: 8, bottom: 8 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="name" tick={{ ...tickStyle, fontSize: 10 }} interval={0} angle={-15} textAnchor="end" height={54} />
+                  <XAxis dataKey="name" interval={0} angle={-15} textAnchor="end" height={54} tick={(t) => <NameTick {...t} side="bottom" fontSize={10} fill={tickStyle.fill} />} />
                   <YAxis tick={tickStyle} />
                   <Tooltip cursor={CROSSHAIR} />
                   <Bar {...motionProps(0)} dataKey="customers" name="Customers" fill={C.blue} radius={[3, 3, 0, 0]} />

@@ -12,7 +12,7 @@ import {
 } from './crm360.lanes';
 import { officeVisitProgress } from '../common/office-visit-progress';
 import { OFFICE_VISIT_WRITTEN_SELECT, officeVisitWritten, shortWritten } from '../common/written-report';
-import { DRILL_WRITTEN_MAX, DrillTags, DrillVisit, TAG } from './drill.rules';
+import { DRILL_PHOTO_MAX, DRILL_WRITTEN_MAX, DrillTags, DrillVisit, TAG, officeVisitPhotoKeys } from './drill.rules';
 import {
   HOLDING_DEAL_SELECT, HOLDING_STAGE_KEYS, HoldingRow, holdingRow, holdingSummary, sortHoldingRows,
 } from '../deals/holding-bucket.rules';
@@ -157,7 +157,7 @@ export class Crm360Service {
     if (visitsInSight) ovWhere.AND = [visitsInSight];
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true, leadId: true, agencyStaffId: true, ...OFFICE_VISIT_WRITTEN_SELECT },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true, leadId: true, agencyStaffId: true, photos: true, ...OFFICE_VISIT_WRITTEN_SELECT },
       take: 5000,
     }).catch(reads.emptyOn('office visits'));
 
@@ -220,6 +220,8 @@ export class Crm360Service {
       if (!r) {
         const { names, ids } = picOf(v);
         const labels = purposeLabels(v.purpose);
+        // every photo, counted; the first few travel with the row (drill.rules.ts DRILL_PHOTO_MAX)
+        const shots = officeVisitPhotoKeys(v.photos);
         r = {
           id: v.id, date: v.visitAt, customer: v.customerName, status: v.status,
           agencyId: v.agencyId ?? null,
@@ -230,6 +232,7 @@ export class Crm360Service {
           purpose: labels.length ? labels.join(', ') : '—',
           written: shortWritten(officeVisitWritten(v), DRILL_WRITTEN_MAX),
           ...officeVisitProgress(v),
+          ...(shots.length ? { photos: shots.slice(0, DRILL_PHOTO_MAX), photoCount: shots.length } : {}),
         };
         refs.set(v.id, r);
       }

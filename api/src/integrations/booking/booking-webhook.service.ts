@@ -13,6 +13,8 @@ import {
 } from './booking-events.rules';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { DISCOUNT_RESOURCE, DiscountRequestService } from './discount-request.service';
+import { SalesSupportService } from '../../sales-support/sales-support.service';
+import { SALES_SUPPORT_EVENT, parseSalesSupport, type SalesSupportPayload } from '../../sales-support/sales-support.rules';
 import { AgencyActivityService } from './agency-activity.service';
 import {
   AGENCY_ACTIVITY_TYPES, STATUS_CHANGED, activityColumns, discountOf, discountRequestIdOf, isAgencyActivityType, parseDiscountRequest, type ActivityPayload,
@@ -69,6 +71,8 @@ export class BookingWebhookService {
     private readonly discounts: DiscountRequestService,
     private readonly activity: AgencyActivityService,
     private readonly realtime: RealtimeGateway,
+    // last and optional: the specs of the older events build this service without it
+    private readonly salesSupport?: SalesSupportService,
   ) {}
 
   /**
@@ -255,12 +259,28 @@ export class BookingWebhookService {
       return { status, agencyId, note };
     };
     if (event.status === 'processed') return { status: 'processed', agencyId: event.agencyId };
-    if (!isAgencyActivityType(event.type)) return finish('ignored', null, `unknown event type ${event.type} — stored only`);
+    if (!isAgencyActivityType(event.type) && event.type !== SALES_SUPPORT_EVENT) return finish('ignored', null, `unknown event type ${event.type} — stored only`);
 
     const payload = (event.payload ?? {}) as unknown as ActivityPayload;
     try {
       const agency = await this.matchAgency([event.agencyRef, payload?.byUser?.isAgency ? payload.byUser.name : null]);
       const agencyId = agency?.id ?? null;
+      if (event.type === SALES_SUPPORT_EVENT) {
+        // An agency asked its seller for help with a unit. Never dropped: an agency we cannot match still
+        // reaches the managers (and shows as unmatched, so somebody fixes the name and reprocesses it).
+        const parsed = parseSalesSupport(payload as unknown as SalesSupportPayload);
+        if (!parsed.ok) {
+          this.logger.warn(`booking event ${event.id}: invalid sales support request (${parsed.error}) - stored only, nobody was told`);
+          return finish('failed', agencyId, `invalid sales support request: ${parsed.error}`);
+        }
+        if (!this.salesSupport) throw new Error('sales support is not wired');
+        const res = await this.salesSupport.ingest(parsed.value, {
+          eventId: event.id, occurredAt: event.occurredAt, agency: agency ? { id: agency.id, name: agency.name } : null,
+        });
+        return agency
+          ? finish('processed', agencyId, res.taken ? 'already taken' : res.fallback ? `asked the managers (${res.fallback})` : undefined)
+          : finish('unmatched', null, `${event.agencyRef ? `no agency with code/name "${event.agencyRef}"` : 'event has no agency reference'} - the managers were asked`);
+      }
       if (event.type === 'agency.discount_requested') {
         const parsed = parseDiscountRequest(payload);
         if (!parsed.ok) {

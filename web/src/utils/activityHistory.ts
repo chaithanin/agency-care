@@ -207,6 +207,8 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/marketing\/audiences(?:\/|$)/, label: 'Audiences', entities: ['meta_audience'] },
   { re: /^\/marketing\/creatives(?:\/|$)/, label: 'Creatives', entities: ['creative_asset'] },
   { re: /^\/marketing\/results(?:\/|$)/, label: 'Results', entities: ['meta_campaign', 'capi_run'] },
+  // the Content Planner (owner, 2026-12-30): its items and its repeat plans
+  { re: /^\/marketing\/content(?:\/|$)/, label: 'Content planner', entities: ['marketing_content', 'marketing_content_plan'] },
 
   // ── No record type of their own: dashboards, reports, redirects, settings, chat ──
   // Or a module whose writes are not audited yet (see the PR's follow-up list); the drawer then
@@ -269,6 +271,8 @@ export function linkOf(entity: string, id: string | null | undefined, pipeline?:
     case 'material_requisition': return `/marketing-requisitions/${e}`;
     case 'visit_plan': return `/visits/${e}`;
     case 'ad_draft': return `/marketing/drafts/${e}`;
+    case 'marketing_content': return `/marketing/content?item=${e}`;
+    case 'marketing_content_plan': return '/marketing/content?view=plans';
     case 'agency_promotion': return `/agency-care/promotions/${e}`;
     case 'agency_discount_request': return '/agency-care/discount-requests?status=all';
     // Agency side, field work and marketing (owner, 2026-12-01): the module's list page.

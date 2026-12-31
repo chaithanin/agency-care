@@ -37,6 +37,7 @@ import { ChartKeys, NotesBox, drillOf } from '../intelligence/IntelBlocks';
 import IntelFilterPanel, { LABELS } from '../intelligence/IntelFilterPanel';
 import { RecordsDialog } from '../intelligence/IntelRecords';
 import { filtersLine, type Drill } from '../intelligence/intelModel';
+import NameTick from '../NameTick';
 
 /**
  * The charts under Top performers on Agency Report & Score (owner, 2026-12-25: "add more graph same
@@ -436,7 +437,9 @@ function ChartCard({
               <BarChart data={rows} layout="vertical" margin={{ top: 0, right: money ? (phone ? 64 : 72) : 30, bottom: 0, left: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                 <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} tickFormatter={(v) => num(Number(v))} />
-                <YAxis type="category" dataKey="name" width={phone ? 96 : 150} tick={{ fontSize: phone ? 10 : 11 }} />
+                {/* two lines at most a name, cut with "…" - recharts' own wrapping ran long names into the next bar's (owner, 2026-12-30) */}
+                <YAxis type="category" dataKey="name" width={phone ? 104 : 150} interval={0}
+                  tick={(t) => <NameTick {...t} maxWidth={phone ? 96 : 142} fontSize={phone ? 10 : 11} fill={theme.palette.text.secondary} fontFamily={String(theme.typography.fontFamily ?? '')} shorten />} />
                 <ReTip cursor={{ fill: theme.palette.action.hover }} content={<BarTip chart={chart} />} />
                 <Bar {...motionProps(0)} dataKey="value" fill={theme.palette.primary.main} radius={[0, 4, 4, 0]}
                   cursor="pointer" onClick={(_, i) => { const b = rows[i]; if (b) onBar(chart, b, dates); }}>

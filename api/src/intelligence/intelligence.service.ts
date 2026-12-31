@@ -1,9 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { RequestUser } from '../common/current-user.decorator';
 import { workedWhere } from '../common/activity-progress';
-import { CustomerSightService, leadSightWhere, type Sight } from '../common/customer-sight';
+import { CustomerSightService, NOT_YOUR_CUSTOMER, leadSightWhere, type Sight } from '../common/customer-sight';
+import { readLeadBriefs, type LeadReader } from '../common/lead-brief';
 import { bangkokToday, businessDayStart } from '../common/day-range';
 import { nextActionLabel } from '../common/next-actions';
 import { SELLING_POSITIONS } from '../common/positions';
@@ -16,7 +17,6 @@ import { dealProjectName, saleDateOf } from '../agency/agency-master.rules';
 import { ATTENDED_APPOINTMENT_STATUSES } from '../agency/relationship.rules';
 import { BOOKED_STAGES, bookedOn } from '../booking/booking-list.rules';
 import { MERGED_STAGE } from '../common/report-status-stage';
-import { isRental, rentalValueOf, salesValueOf } from '../deals/deal-kind';
 import { HOLDING_STAGE_KEYS, holdingRow, holdingSideOf } from '../deals/holding-bucket.rules';
 import { NOT_LEGACY } from '../deals/pipeline.rules';
 import { enteredBucketAt } from '../deals/holding-extras';
@@ -28,20 +28,26 @@ import { WorkLedgerService, type Ledger } from '../work-ledger/work-ledger.servi
 import { toCsv, toXlsx } from '../events/reports.service';
 import {
   CHANNEL_LABEL, CUSTOMER_STATUS_LABEL, EXPORT_LIMIT, FIGURES, RECORDS_PAGE, RESERVATION_STATUS_LABEL, TASK_STATE_LABEL,
-  type AgencyChartsAnswer, type Figure, type IntelFilters, type OverviewAnswer, type RecordsAnswer,
+  type AgencyChartsAnswer, type CustomerReportsAnswer, type Figure, type IntelFilters, type IntelRow, type OverviewAnswer, type RecordsAnswer,
 } from './intelligence.contract';
 import {
-  DIMS_OF, LEGACY_BASIS, LOST_STATUSES, NO_FACT, activityTypeOf, agencyTableNote, assertRangeLength, channelOf, customerStatusOf, customersOnce,
-  daysBetween, filterNotes, followUpStateOf, holdStatuses, isCall, isExpiringSoon, isText, journeyOf, monthStartOf, parseFilters,
-  passes, saleStatusOf, taskDaysLate, taskStateOf, weekStartOf, type ParsedFilters,
+  LEGACY_BASIS, LOST_STATUSES, NO_FACT, activityTypeOf, agencyTableNote, assertRangeLength, channelOf, customerStatusOf, customersOnce,
+  daysBetween, followUpStateOf, holdStatuses, isCall, isExpiringSoon, isText, journeyOf, monthStartOf, parseFilters,
+  saleStatusOf, taskDaysLate, taskStateOf, weekStartOf, type ParsedFilters,
 } from './intelligence.rules';
 import {
   type ActivityFact, type CustomerFact, type FollowUpFact, type HoldFact, type MangoFact, type SaleFact, type TaskFact, publicColumns, totalsOf,
 } from './intelligence.rows';
 import { OVERVIEW_AGENCY_ROWS, overviewOf, type AgencyInfo, type Dataset, type PersonInfo } from './intelligence.figures';
 import { recordsOf } from './intelligence.records';
+import { PEEK_ROWS, ReadKeeper, factCount, narrowed, type Gathered } from './intelligence.dataset';
+import { firstAgency, mergeSold, type InMango } from './intelligence.sold';
+import { soldRoomEvidence, type RoomEvidence } from './sold-agency.reads';
+import { indexMango, matchDeal } from '../integrations/mango-re/deal-match.rules';
+import { contractValueOf, isRental, rentalValueOf, salesValueOf } from '../deals/deal-kind';
 import { agencyChartsOf, chartFindOf, chartOnlyOf } from './intelligence.agency-charts';
 import { summaryWorkbook } from './intelligence.export';
+import { REPORTS_UNREAD, REPORT_TEXT_MAX, hasReportColumn, withReports } from './intelligence.reports';
 
 /** A guard on the reads summed in memory, not a working limit; the answer says when one was reached. */
 const READ_GUARD = 50_000;
@@ -54,6 +60,7 @@ type Person = Ledger['people'][number];
 
 /** Who is asking, and what they may see. */
 interface Reader {
+  user: RequestUser;
   /** Employee ids whose work and figures are in sight; null for everyone. */
   people: string[] | null;
   sight: Sight;
@@ -71,6 +78,9 @@ const words = (v: string | null | undefined) => {
 };
 const joinText = (xs: readonly (string | null | undefined)[], sep = ' · ') => xs.map((x) => (x ?? '').trim()).filter(Boolean).join(sep) || null;
 const uniq = <T>(xs: readonly (T | null | undefined)[]): T[] => [...new Set(xs.filter((x): x is T => x != null && x !== ''))];
+/** Whose read it is and of which days: a reader's sight is their account and the role they act in. */
+const readKey = (user: RequestUser, range: { from: string; to: string }) =>
+  [user.id, (user as { activeRole?: string | null }).activeRole ?? '', (user as { role?: string | null }).role ?? '', range.from, range.to].join('|');
 
 const PLAN_DETAIL = {
   id: true, communicationType: true, communicationPlatform: true, communicationPlatformOther: true, outcome: true, outcomeNote: true,
@@ -124,6 +134,8 @@ type AgencyRow = Prisma.AgencyGetPayload<{ select: typeof AGENCY_SELECT }>;
 @Injectable()
 export class IntelligenceService {
   private readonly logger = new Logger(IntelligenceService.name);
+  /** The reads of the last moments, for the boxes numbers open under the mouse. */
+  private readonly read = new ReadKeeper<Gathered<Reader>>(factCount);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -151,16 +163,65 @@ export class IntelligenceService {
     return agencyChartsOf(ds, opt);
   }
 
+  /**
+   * `peek=1`: the first PEEK_ROWS only, for the box a number opens under the mouse - from a read of
+   * the last moments when there is one (intelligence.dataset.ts ReadKeeper), never a page of a list.
+   */
   async records(user: RequestUser, raw: Record<string, unknown>): Promise<RecordsAnswer> {
     const figure = figureOf(raw.figure);
     const key = typeof raw.key === 'string' && raw.key.trim() ? raw.key.trim() : null;
-    const skip = Math.max(0, Math.floor(Number(raw.skip ?? 0)) || 0);
-    const ds = await this.collect(user, raw, { recent: figure === 'calls' && (key === 'this_week' || key === 'this_month'), texts: true });
+    const peek = raw.peek === true || raw.peek === '1' || raw.peek === 'true';
+    const skip = peek ? 0 : Math.max(0, Math.floor(Number(raw.skip ?? 0)) || 0);
+    const ds = await this.collect(user, raw, { recent: figure === 'calls' && (key === 'this_week' || key === 'this_month'), texts: !peek }, { peek });
     const list = recordsOf(ds, figure, key);
+    const page = list.rows.slice(skip, skip + (peek ? PEEK_ROWS : RECORDS_PAGE));
+    // the customers' reports are read for the rows shown only: a list can hold thousands of customers
+    const reported = hasReportColumn(list.columns) ? await this.reportsOn(user, page, REPORT_TEXT_MAX) : { rows: page };
     return {
       figure, key, title: list.title, counts: list.counts, columns: publicColumns(list.columns),
-      rows: list.rows.slice(skip, skip + RECORDS_PAGE), total: list.rows.length, skip, totals: totalsOf(list.columns, list.rows),
+      rows: reported.rows, total: list.rows.length, skip, totals: totalsOf(list.columns, list.rows),
+      ...(reported.error ? { reportsError: reported.error } : {}),
     };
+  }
+
+  /**
+   * Every report keyed in about one customer, newest first: the "Latest report" column, pressed
+   * (intelligence.reports.ts). Only for a customer in the reader's sight, as everywhere.
+   */
+  async customerReports(user: RequestUser, raw: Record<string, unknown>): Promise<CustomerReportsAnswer> {
+    const id = typeof raw.customerId === 'string' ? raw.customerId.trim() : '';
+    if (!id) throw new BadRequestException('Which customer?');
+    const lead = await this.prisma.customerLead.findUnique({ where: { id }, select: { id: true, name: true } });
+    if (!lead) throw new NotFoundException('This customer is no longer in the system.');
+    const [seenTasks, reader] = await Promise.all([seenBy(this.prisma, user.id), this.leadReaderOf(user)]);
+    const brief = (await readLeadBriefs(this.prisma, [id], { seenTasks, reader, talks: Number.MAX_SAFE_INTEGER })).get(id);
+    if (!brief || brief.restricted) throw new ForbiddenException(NOT_YOUR_CUSTOMER);
+    return { customer: { id: lead.id, name: lead.name }, reports: brief.discussed };
+  }
+
+  /** The reader of the customers' reports: the same customer sight as the rest of the page. */
+  private async leadReaderOf(user: RequestUser): Promise<LeadReader> {
+    const sight = await this.sights.sightFor(user);
+    return { everything: sight.all, sight };
+  }
+
+  /**
+   * The rows with their customers' newest reports (common/lead-brief.ts). A failed read leaves the rows
+   * as they are and says so: a list without its reports is still the list, and must not read as
+   * "nothing written".
+   */
+  private async reportsOn(user: RequestUser, rows: IntelRow[], max = Infinity): Promise<{ rows: IntelRow[]; error?: string }> {
+    const ids = [...new Set(rows.map((r) => r.leadId).filter((x): x is string => !!x))];
+    if (!ids.length) return { rows: withReports(rows, new Map(), max) };
+    try {
+      const [seenTasks, reader] = await Promise.all([seenBy(this.prisma, user.id), this.leadReaderOf(user)]);
+      // the newest one is all a row shows; `discussedTotal` still counts them all
+      const briefs = await readLeadBriefs(this.prisma, ids, { seenTasks, reader, talks: 1 });
+      return { rows: withReports(rows, briefs, max) };
+    } catch (e) {
+      this.logger.warn(`Management Dashboard: the customers' reports could not be read: ${(e as Error).message}`);
+      return { rows, error: REPORTS_UNREAD };
+    }
   }
 
   /** The rows of one figure as a file, or `figure=summary` as the management workbook. */
@@ -180,11 +241,15 @@ export class IntelligenceService {
     const list = recordsOf(ds, figure, key);
     const cols = list.columns.map((c) => ({ key: c.key, header: c.kind === 'percent' ? `${c.label} (%)` : c.label }));
     const percent = new Set(list.columns.filter((c) => c.kind === 'percent').map((c) => c.key));
-    const rows: Record<string, unknown>[] = list.rows.slice(0, EXPORT_LIMIT).map((r) => Object.fromEntries(list.columns.map((c) => {
+    // the file has every report in full, like the page has the newest
+    const inFile = list.rows.slice(0, EXPORT_LIMIT);
+    const reported = hasReportColumn(list.columns) ? await this.reportsOn(user, inFile) : { rows: inFile };
+    const rows: Record<string, unknown>[] = reported.rows.map((r) => Object.fromEntries(list.columns.map((c) => {
       const v = r.cells[c.key];
       return [c.key, percent.has(c.key) && typeof v === 'number' ? Math.round(v * 1000) / 10 : v];
     })));
     if (list.rows.length > EXPORT_LIMIT) rows.push({ [cols[0].key]: `Only the first ${EXPORT_LIMIT} of ${list.rows.length} rows are in this file.` });
+    if (reported.error) rows.push({ [cols[0].key]: reported.error });
     const name = `management-${figure}${key ? `-${key.replace(/[^a-z0-9_-]/gi, '')}` : ''}_${stamp}.${format}`;
     return format === 'csv'
       ? { body: toCsv(cols, rows), type: 'text/csv; charset=utf-8', name }
@@ -202,7 +267,7 @@ export class IntelligenceService {
     const [level, sight] = await Promise.all([this.visibility.levelFor(user), this.sights.sightFor(user)]);
     const ids = await sightIds(this.prisma, sight);
     const sellerLinks = can(user, MANAGER_REPORT_ROLES);
-    if (level === 'company' || sight.all) return { people: null, sight, ids, leadIds: null, notes: [], sellerLinks };
+    if (level === 'company' || sight.all) return { user, people: null, sight, ids, leadIds: null, notes: [], sellerLinks };
     const notes: string[] = [];
     let team: string[] = [];
     if (level === 'team') {
@@ -212,7 +277,7 @@ export class IntelligenceService {
     }
     const me = await this.visibility.employeeIdFor(user);
     const people = uniq([...team, me, ...sight.employeeIds]);
-    return { people, sight, ids, leadIds: ids.all ? null : new Set(ids.leadIds), notes, sellerLinks };
+    return { user, people, sight, ids, leadIds: ids.all ? null : new Set(ids.leadIds), notes, sellerLinks };
   }
 
   /** A salesperson or team asked for that the reader may not see is refused, never answered with less. */
@@ -232,14 +297,34 @@ export class IntelligenceService {
 
   /**
    * Everything one answer needs, read once: one ledger load for the period (and one for this week and
-   * month when the period does not cover them), and one query per kind of record.
+   * month when the period does not cover them), and one query per kind of record - then narrowed by
+   * the filters (`narrowed`, intelligence.dataset.ts).
+   *
+   * `peek` (the small box a number shows under the mouse) may use what an answer read for the same
+   * reader and dates in the last PEEK_FRESH_MS, so the box opens at once instead of reading it all again.
    */
-  async collect(user: RequestUser, raw: Partial<Record<keyof IntelFilters, unknown>>, opt: { recent: boolean; texts: boolean }): Promise<Dataset> {
+  async collect(
+    user: RequestUser, raw: Partial<Record<keyof IntelFilters, unknown>>, opt: { recent: boolean; texts: boolean }, how: { peek?: boolean } = {},
+  ): Promise<Dataset> {
     const F = parseFilters(raw);
     const range = this.ledger.rangeOf({ from: F.from, to: F.to });
     assertRangeLength(range.from, range.to);
+    const want = { recent: opt.recent, texts: opt.texts || !!F.q };
+    const kept = how.peek ? this.read.find(readKey(user, range), want) : null;
+    if (kept) {
+      const g = await kept;
+      await this.assertFilters(g.reader, F);
+      return narrowed(g, F);
+    }
     const reader = await this.readerOf(user);
     await this.assertFilters(reader, F);
+    const got = this.gather(reader, range, want);
+    this.read.keep(readKey(user, range), want, got);
+    return narrowed(await got, F);
+  }
+
+  /** The period's records before any filter: the facts, the agencies, the people and the notes. */
+  private async gather(reader: Reader, range: ReturnType<WorkLedgerService['rangeOf']>, want: { recent: boolean; texts: boolean }): Promise<Gathered<Reader>> {
     const { from, to, today, keys, instants } = range;
     const reads = new ReadTally(this.logger, 'Management Dashboard');
     const notes = [...reader.notes];
@@ -251,10 +336,10 @@ export class IntelligenceService {
     const peopleUserIds = reader.ids.all ? null : reader.ids.userIds;
     const todayStart = businessDayStart(new Date(`${today}T00:00:00.000Z`));
 
-    const [taskScope, seen] = await Promise.all([taskScopeFor(this.prisma, user, { requireEmployee: false, sights: this.sights }), seenBy(this.prisma, user.id)]);
+    const [taskScope, seen] = await Promise.all([taskScopeFor(this.prisma, reader.user, { requireEmployee: false, sights: this.sights }), seenBy(this.prisma, reader.user.id)]);
 
     const [ledger, stages, leads, dueLeads, won, holdDeals, tasks, baseAgencies, projects, lastPlans, lastCalls, lastMarks, lastOffice, lastLeadMade, lastLeadOriginal] = await Promise.all([
-      this.ledger.load({ from, to }, opt.texts || !!F.q),
+      this.ledger.load({ from, to }, want.texts),
       this.prisma.dealStage.findMany({ select: { key: true, label: true, isWon: true, isLost: true } }).catch(reads.emptyOn('the deal stages')),
       this.prisma.customerLead.findMany({
         where: inLeadSight({ OR: [{ originalCreatedAt: instants }, { originalCreatedAt: null, createdAt: instants }] }), select: LEAD_SELECT, take: READ_GUARD,
@@ -325,26 +410,43 @@ export class IntelligenceService {
     const holdsInSight = holdDeals.filter(dealInSight);
     const stageByKey = new Map(stages.map((s) => [s.key, s]));
 
+    // ── the rooms Mango sold in the period, and who else knows the buyer (intelligence.sold.ts) ──
+    const soldRooms = ledger.rooms.mangoOn ? ledger.rooms.sold : [];
+    const soldIds = new Set(soldRooms.map((r) => r.id));
+    const roomDealIds = uniq(soldRooms.map((r) => r.bookingId));
+    const mangoRows = ledger.rooms.mango.map((r) => ({ ...r, id: `${r.maincode}:${r.docno}` }));
+
     // ── the second reads: the details of the work, the customers' journeys, the rooms ──
     const allLeads = [...leads, ...dueLeads];
     // the journey is the period's customers' (the follow-up list needs none of it)
     const leadIds = uniq(leads.map((l) => l.id));
     const recentFrom = [weekStartOf(today), monthStartOf(today)].sort()[0];
-    const needRecent = opt.recent && !(from <= recentFrom && to >= today);
+    const needRecent = want.recent && !(from <= recentFrom && to >= today);
     const userIdsNeeded = uniq([...wonInSight, ...holdsInSight].flatMap((d) => [d.saleId, d.closerId]));
-    const [acts, recentLedger, journey, rooms, users] = await Promise.all([
+    const [acts, recentLedger, journey, rooms, users, roomDeals, evidence] = await Promise.all([
       this.activities(ledger, reader, today, reads),
-      needRecent ? this.ledger.load({ from: recentFrom, to: today }, !!F.q) : Promise.resolve(null),
+      needRecent ? this.ledger.load({ from: recentFrom, to: today }, want.texts) : Promise.resolve(null),
       this.journeyEvidence(leadIds, reads),
       this.roomsOf([...wonInSight, ...holdsInSight], reads),
       this.userNames(userIdsNeeded.filter((u) => !empOfUser(u)), reads),
+      roomDealIds.length
+        ? this.prisma.booking.findMany({
+          where: { id: { in: roomDealIds } }, select: { id: true, bookingNo: true, agencyId: true, agentName: true, saleId: true, closerId: true, leadId: true },
+        }).catch(reads.emptyOn('the deals on the rooms Mango sold'))
+        : [],
+      soldRooms.length
+        ? soldRoomEvidence(this.prisma, mangoRows.filter((r) => soldIds.has(r.id)), ledger.rooms.mango, { from, to }, reads)
+          .catch((e) => { reads.emptyOn('the agencies of the rooms Mango sold')(e); return new Map<string, RoomEvidence>(); })
+        : new Map<string, RoomEvidence>(),
     ]);
     const recentActs = recentLedger ? await this.activities(recentLedger, reader, today, reads) : null;
+    const roomDeal = new Map(roomDeals.map((d) => [d.id, d]));
 
     // ── agency names, for every agency any record names ──
     const referenced = uniq([
       ...acts.facts.map((f) => f.agencyId), ...allLeads.map((l) => l.agencyId), ...wonInSight.map((d) => d.agencyId), ...holdsInSight.map((d) => d.agencyId),
       ...tasks.map((t) => t.agencyId), ...ledger.items.filter((i) => i.kinds.includes('sold')).map((i) => i.agencyId),
+      ...roomDeals.map((d) => d.agencyId), ...[...evidence.values()].flatMap((e) => [e.customer?.agencyId, e.report?.agencyId]),
     ]);
     const known = new Set(baseAgencies.map((a) => a.id));
     const extraAgencies = referenced.filter((id) => !known.has(id));
@@ -361,7 +463,7 @@ export class IntelligenceService {
     const userMap = new Map(userIdsNeeded.map((u) => [u, userName(u) ?? '—'] as [string, string]));
     const agencyMap = new Map(agencyRows.map((a) => [a.id, a.name] as [string, string]));
 
-    // ── the facts, each narrowed by the filters its records can carry ──
+    // ── the facts (the filters narrow them afterwards, in `narrowed`) ──
     const named = (f: ActivityFact): ActivityFact => ({
       ...f, agencyName: agencyName(f.agencyId) ?? f.agencyName, agencyCode: agencyCode(f.agencyId),
       sellerNames: f.people.map(nameOf).filter((x): x is string => !!x),
@@ -370,9 +472,9 @@ export class IntelligenceService {
       ...f, texts: [...f.texts, f.agencyName, f.agencyCode, ...f.sellerNames, f.channel ? CHANNEL_LABEL[f.channel] : null],
     });
     const finish = (xs: ActivityFact[]) => xs.map(named).map(withTexts);
-    const activities = finish(acts.facts).filter((f) => passes(f, F, DIMS_OF[f.type]));
-    const recent = (recentActs ? finish(recentActs.facts) : activities).filter((f) => f.type === 'comm' && passes(f, F, DIMS_OF.comm));
-    const commById = new Map(finish(acts.facts).filter((f) => f.type === 'comm').map((f) => [f.id, f]));
+    const activities = finish(acts.facts);
+    const recent = (recentActs ? finish(recentActs.facts) : activities).filter((f) => f.type === 'comm');
+    const commById = new Map(activities.filter((f) => f.type === 'comm').map((f) => [f.id, f]));
     const followUps: FollowUpFact[] = acts.followUps
       .filter((fu) => commById.has(fu.activityId))
       .map((fu) => {
@@ -387,14 +489,16 @@ export class IntelligenceService {
         };
         f.texts = [f.due, f.action, f.sellerName, f.agencyName, f.from, f.channel ? CHANNEL_LABEL[f.channel] : null, origin.result];
         return f;
-      })
-      .filter((f) => passes(f, F, DIMS_OF.followUp));
+      });
 
+    // a customer bought: a won deal on them, or a room Mango sold this period that is theirs (the deal on it, or the buyer's name)
     const wonLeads = new Set(won.map((d) => d.leadId).filter((x): x is string => !!x));
+    for (const d of roomDeals) if (d.leadId) wonLeads.add(d.leadId);
+    for (const e of evidence.values()) for (const id of e.leadIds) wonLeads.add(id);
     const toCustomers = (rows: LeadRow[], withJourney: boolean) => customersOnce(rows.map((l) => ({ ...l, registeredAt: (l.originalCreatedAt ?? l.createdAt).toISOString() })))
       .map((g) => this.customerFact(g, { wonLeads, journey, stageByKey, directory, empOfUser, agencyName, withJourney }));
-    const customers = toCustomers(leads, true).filter((c) => passes(c, F, DIMS_OF.customer));
-    const followUpDue = toCustomers(dueLeads, false).filter((c) => passes(c, F, DIMS_OF.customer));
+    const customers = toCustomers(leads, true);
+    const followUpDue = toCustomers(dueLeads, false);
 
     const holds: HoldFact[] = holdsInSight.map((d) => {
       const sale = empOfUser(d.saleId);
@@ -416,10 +520,12 @@ export class IntelligenceService {
       f.texts = [f.project, f.building, f.unit, f.roomType, f.agencyName, f.sellerName, f.closerName, f.customerName, f.bookingNo,
         RESERVATION_STATUS_LABEL[f.side], f.expired ? RESERVATION_STATUS_LABEL.expired : null];
       return f;
-    }).filter((f) => passes(f, F, DIMS_OF.hold));
+    });
 
+    // ── units sold: the won deals of the period, the rooms Mango sold, then one list (intelligence.sold.ts) ──
     let undated = 0;
-    const sales: SaleFact[] = [];
+    const dealSales: SaleFact[] = [];
+    const wonById = new Map(wonInSight.map((d) => [d.id, d]));
     for (const d of wonInSight) {
       const on = saleDateOf(d);
       if (!on) { undated++; continue; }
@@ -431,32 +537,73 @@ export class IntelligenceService {
       const project = dealProjectName({ project: { name: d.projectId ? projectName.get(d.projectId) ?? null : null }, projectName: d.projectName })
         ?? unit?.project ?? d.interestedProjects?.[0] ?? null;
       const f: SaleFact = {
-        ...NO_FACT, id: d.id, date: on.date, basis: on.basis, bookingNo: d.bookingNo, project, roomType: d.roomType ?? unit?.roomType ?? null, size: unit?.size ?? null,
+        ...NO_FACT, id: d.id, source: 'deal', date: on.date, basis: on.basis, dealId: d.id, number: null, bookingNo: d.bookingNo, project,
+        roomType: d.roomType ?? unit?.roomType ?? null, size: unit?.size ?? null,
         units: d.unitCount ?? 1, value: salesValueOf(d), rentalValue: rentalValueOf(d), rental: isRental(d),
-        agencyName: d.agencyId ? agencyName(d.agencyId) : (d.agentName ?? null), sellerName: userName(d.saleId), closerName: userName(d.closerId),
+        agencyName: agencyName(d.agencyId), agentName: d.agentName?.trim() || null, agencyFrom: d.agencyId ? 'deal' : null,
+        sellerName: userName(d.saleId), closerName: userName(d.closerId),
         customerName: d.customerName, leadId: leadShown(d.leadId), stage: stageByKey.get(d.status)?.label ?? d.status, sellerId: sale,
         agencyId: d.agencyId, people: who, teams: teamsOf(who), projects: project ? [project] : [], building: d.building ?? unit?.building ?? null,
         unit: d.unit || unit?.room || null, customer: d.customerName, phone: d.customerPhone, saleStatuses: ['won'], texts: [],
       };
-      f.texts = [f.project, f.building, f.unit, f.roomType, f.agencyName, f.sellerName, f.closerName, f.customerName, f.bookingNo, f.stage, f.date];
-      if (passes(f, F, DIMS_OF.sale)) sales.push(f);
+      f.texts = [f.project, f.building, f.unit, f.roomType, f.agencyName, f.agentName, f.sellerName, f.closerName, f.customerName, f.bookingNo, f.stage, f.date];
+      dealSales.push(f);
     }
 
-    const soldRoom = new Map(ledger.rooms.sold.map((r) => [`mango:${r.id}`, r]));
-    const mango: MangoFact[] = ledger.items
-      .filter((i) => i.source === 'mango' && i.kinds.includes('sold') && soldRoom.has(i.id) && (!people ? true : inScope(i.people)))
-      .map((i) => {
-        const r = soldRoom.get(i.id)!;
-        const f: MangoFact = {
-          ...NO_FACT, id: i.id, date: i.date, project: r.project, roomType: r.type, size: r.size, value: r.value ?? 0, sellerName: i.people.map(nameOf).filter(Boolean).join(', ') || r.seller,
-          agencyName: r.agencyId ? agencyName(r.agencyId) ?? r.agency : r.agency, number: r.number, bookingId: r.bookingId,
-          agencyId: r.agencyId, people: i.people, teams: teamsOf(i.people), projects: [r.project], building: r.building, unit: r.room, customer: r.customer,
-          saleStatuses: ['won'], texts: [],
-        };
-        f.texts = [f.project, f.unit, f.roomType, f.sellerName, f.agencyName, f.customer, f.number, f.date];
-        return f;
-      })
-      .filter((f) => passes(f, F, DIMS_OF.mango));
+    const soldRoom = new Map(soldRooms.map((r) => [`mango:${r.id}`, r]));
+    const mango: MangoFact[] = [];
+    const mangoSales: SaleFact[] = [];
+    for (const i of ledger.items) {
+      if (i.source !== 'mango' || !i.kinds.includes('sold') || !soldRoom.has(i.id)) continue;
+      const r = soldRoom.get(i.id)!;
+      const deal = r.bookingId ? roomDeal.get(r.bookingId) : undefined;
+      // the room's agency is our deal's when the deal names one (or could not be read), else Booking's
+      const roomFromDeal = !!r.bookingId && (!roomDeal.has(r.bookingId) || !!deal?.agencyId);
+      const ev = evidence.get(r.id);
+      const hit = firstAgency([
+        deal?.agencyId ? { agencyId: deal.agencyId, agencyName: null, agentName: deal.agentName, from: 'deal' } : null,
+        r.agencyId || r.agency ? { agencyId: r.agencyId, agencyName: r.agency, agentName: null, from: roomFromDeal ? 'deal' : 'booking' } : null,
+        ev?.customer, ev?.report,
+      ]);
+      const agency = hit ? (hit.agencyId ? agencyName(hit.agencyId) ?? hit.agencyName : hit.agencyName) : null;
+      const who = uniq([...i.people, empOfUser(deal?.saleId), empOfUser(deal?.closerId)]);
+      if (!inScope(who)) continue;
+      const seller = i.people.map(nameOf).filter(Boolean).join(', ') || r.seller;
+      const buyer = leadShown(deal?.leadId ?? ev?.leadIds[0]);
+      const m: MangoFact = {
+        ...NO_FACT, id: i.id, date: i.date, project: r.project, roomType: r.type, size: r.size, value: r.value ?? 0, sellerName: seller,
+        agencyName: agency, agentName: hit?.agentName?.trim() || null, agencyFrom: hit?.from ?? null, number: r.number, bookingId: r.bookingId, leadId: buyer,
+        agencyId: hit?.agencyId ?? null, people: who, teams: teamsOf(who), projects: [r.project], building: r.building, unit: r.room, customer: r.customer,
+        saleStatuses: ['won'], texts: [],
+      };
+      m.texts = [m.project, m.unit, m.roomType, m.sellerName, m.agencyName, m.agentName, m.customer, m.number, m.date];
+      mango.push(m);
+      const s: SaleFact = {
+        ...NO_FACT, id: i.id, source: 'mango', date: i.date, basis: 'book', dealId: r.bookingId, number: r.number, bookingNo: deal?.bookingNo ?? null,
+        project: r.project, roomType: r.type, size: r.size != null ? String(r.size) : null, units: r.units || 1, value: r.value ?? 0, rentalValue: 0, rental: false,
+        agencyName: agency, agentName: m.agentName, agencyFrom: m.agencyFrom, sellerName: seller,
+        closerName: r.closer ?? userName(deal?.closerId), customerName: r.customer, leadId: buyer, stage: 'Sold in Mango', sellerId: i.people[0] ?? null,
+        agencyId: m.agencyId, people: who, teams: m.teams, projects: [r.project], building: r.building, unit: r.room, customer: r.customer, saleStatuses: ['won'], texts: [],
+      };
+      s.texts = [s.project, s.building, s.unit, s.roomType, s.agencyName, s.agentName, s.sellerName, s.closerName, s.customerName, s.number, s.stage, s.date];
+      mangoSales.push(s);
+    }
+    // a won deal Mango has is counted once, as Mango's room on Mango's book date, whatever the period
+    const live = ledger.rooms.mango.filter((r) => !r.cancelled);
+    const dead = ledger.rooms.mango.filter((r) => r.cancelled);
+    const liveIndex = indexMango(live);
+    const deadIndex = indexMango(dead);
+    const onRooms = new Set(roomDealIds);
+    const merged = mergeSold(mangoSales, dealSales, (s): InMango => {
+      if (!ledger.rooms.mangoOn) return 'no';
+      if (s.dealId && onRooms.has(s.dealId)) return 'yes';
+      const d = s.dealId ? wonById.get(s.dealId) : undefined;
+      if (!d) return 'no';
+      const probe = { id: d.id, bookingNo: d.bookingNo, projectName: s.project, unit: d.unit || s.unit, customerName: d.customerName, value: contractValueOf(d) };
+      if (matchDeal(probe, liveIndex, { connected: true, rows: live.length }).docno) return 'yes';
+      if (matchDeal(probe, deadIndex, { connected: true, rows: dead.length }).docno) return 'cancelled';
+      return 'no';
+    });
 
     const taskFacts: TaskFact[] = tasks.map((t) => {
       const who = uniq([t.assignedToId, ...(t.assigneeIds ?? [])]);
@@ -469,7 +616,7 @@ export class IntelligenceService {
       };
       f.texts = [f.title, ...f.assigneeNames, f.agencyName, f.customer, t.projectName, t.unitNo, f.tag, TASK_STATE_LABEL[state]];
       return f;
-    }).filter((f) => passes(f, F, DIMS_OF.task));
+    });
 
     // ── the agencies of the scorecard ──
     const lastContact = new Map<string, string>();
@@ -489,41 +636,27 @@ export class IntelligenceService {
       createdAt: day(a.originalCreatedAt ?? a.createdAt), lastContact: lastContact.get(a.id) ?? null, lastCustomer: lastCustomer.get(a.id) ?? null,
     }));
 
-    // ── the notes ──
+    // ── the notes that no filter changes ──
     if (ledger.status.incomplete || reads.incomplete) {
       notes.push(`Some records could not be read (${uniq([...ledger.status.missing, ...reads.missing]).join(', ')}): the figures that use them are short.`);
     }
-    if (!ledger.rooms.mangoOn) notes.push('Mango is not connected: the Mango sales figure is 0, and the sales are the won deals on the deal board only.');
+    if (!ledger.rooms.mangoOn) notes.push('Mango is not connected: the units sold are the won deals on the deal board only.');
     if (undated) notes.push(`${undated} won deal${undated === 1 ? ' has' : 's have'} no date at all (no sale, contract, booking or won date) and ${undated === 1 ? 'is' : 'are'} in no period.`);
-    const rentals = sales.filter((s) => s.rental);
-    if (rentals.length) {
-      notes.push(`${rentals.length} won rental deal${rentals.length === 1 ? '' : 's'} (rental value ฿${Math.round(rentals.reduce((n, s) => n + s.rentalValue, 0)).toLocaleString('en-US')}) `
-        + 'are counted in the units but add nothing to the sales value.');
-    }
-    notes.push('Holdings and reservations are what is on the deal board now: the dates do not hide them.');
-    notes.push(LEGACY_BASIS);
-    notes.push(...filterNotes(F));
-    if (agencies.length > OVERVIEW_AGENCY_ROWS) notes.push(agencyTableNote(OVERVIEW_AGENCY_ROWS, agencies.length));
 
-    // ── the pickers ──
+    // ── the pickers that no filter changes ──
     const peopleInfo: PersonInfo[] = ledger.people
       .filter((p) => !people || people.includes(p.id))
       .map((p) => ({ id: p.id, name: p.name, teamId: p.teamId, team: p.team?.name ?? null, sells: sells(p) }));
-    const worked = new Set([...activities, ...customers, ...holds, ...sales, ...taskFacts].flatMap((f) => f.people));
     const teamNames = new Map<string, string>();
     for (const p of ledger.people) if (p.teamId && p.team?.name && (!people || people.includes(p.id))) teamNames.set(p.teamId, p.team.name);
-    const projectChoices = uniq([
-      ...projects.filter((p) => p.status !== 'inactive').map((p) => p.name.trim()),
-      ...customers.flatMap((c) => c.projects), ...holds.map((h) => h.project), ...sales.map((s) => s.project), ...mango.map((m) => m.project),
-    ].filter((x) => x && x !== '—') as string[]);
-    const byLower = new Map<string, string>();
-    for (const p of projectChoices) if (!byLower.has(p.toLowerCase())) byLower.set(p.toLowerCase(), p);
 
     return {
+      reader,
       range: { from, to, today },
       sees: !people ? 'company' : people.length > 1 ? 'team' : 'self',
-      notes,
-      filters: F,
+      notesHead: notes,
+      notesTail: ['Holdings and reservations are what is on the deal board now: the dates do not hide them.', LEGACY_BASIS],
+      agencyNote: agencies.length > OVERVIEW_AGENCY_ROWS ? agencyTableNote(OVERVIEW_AGENCY_ROWS, agencies.length) : null,
       activities,
       recent,
       weekStart: weekStartOf(today),
@@ -532,7 +665,8 @@ export class IntelligenceService {
       customers,
       followUpDue,
       holds,
-      sales,
+      sales: merged.sales,
+      cancelledInMango: merged.cancelledInMango,
       mango,
       mangoConnected: ledger.rooms.mangoOn,
       tasks: taskFacts,
@@ -540,13 +674,10 @@ export class IntelligenceService {
       people: peopleInfo,
       inSight: people,
       sellerLinks: reader.sellerLinks,
-      choices: {
-        sellers: peopleInfo.filter((p) => p.sells || worked.has(p.id)).map((p) => ({ id: p.id, name: p.name, teamId: p.teamId })).sort((a, b) => a.name.localeCompare(b.name)),
-        teams: [...teamNames].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
-        projects: [...byLower.values()].sort((a, b) => a.localeCompare(b)),
-        agencies: agencyRows.filter((a) => a.status === 'active' || referenced.includes(a.id)).map((a) => ({ id: a.id, name: a.name, code: a.code }))
-          .sort((a, b) => a.name.localeCompare(b.name)),
-      },
+      projectNames: projects.filter((p) => p.status !== 'inactive').map((p) => p.name.trim()),
+      teams: [...teamNames].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
+      agencyChoices: agencyRows.filter((a) => a.status === 'active' || referenced.includes(a.id)).map((a) => ({ id: a.id, name: a.name, code: a.code }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
     };
   }
 

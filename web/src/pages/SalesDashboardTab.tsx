@@ -27,6 +27,7 @@ import { usePageState } from '../hooks/usePageState';
 import CountUp from '../components/ui/CountUp';
 import { CROSSHAIR, motionProps, usePrefersReducedMotion } from '../components/ui/chartMotion';
 import DrillDown from '../components/DrillDown';
+import NameTick from '../components/NameTick';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -489,7 +490,7 @@ export default function SalesDashboardTab() {
                 <BarChart data={callChartData} layout="vertical" margin={{ top: 0, right: 30, bottom: 0, left: 60 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                   <XAxis type="number" />
-                  <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={80} />
+                  <YAxis type="category" dataKey="name" width={80} interval={0} tick={(t) => <NameTick {...t} fontSize={11} />} />
                   <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                   <Legend />
                   <Bar {...motionProps(0, reduced)} dataKey="Actual Calls" fill="#1565c0" radius={[0, 3, 3, 0]} />
@@ -655,7 +656,7 @@ export default function SalesDashboardTab() {
                 <ResponsiveContainer width="100%" height={280}>
                   <BarChart data={(data?.agenciesWithCustomers ?? []).slice(0, 15)} margin={{ top: 8, right: 20, bottom: 60, left: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="agencyName" angle={-45} textAnchor="end" height={80} tick={{ fontSize: 10 }} />
+                    <XAxis dataKey="agencyName" angle={-45} textAnchor="end" height={80} interval={0} tick={(t) => <NameTick {...t} side="bottom" fontSize={10} shorten />} />
                     <YAxis />
                     <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                     <Bar {...motionProps(0, reduced)} dataKey="customerCount" fill="#1565c0" radius={[3, 3, 0, 0]} />
@@ -673,7 +674,7 @@ export default function SalesDashboardTab() {
                 <ResponsiveContainer width="100%" height={280}>
                   <BarChart data={sellersSorted.slice(0, 10)} margin={{ top: 8, right: 20, bottom: 60, left: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} tick={{ fontSize: 10 }} />
+                    <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} interval={0} tick={(t) => <NameTick {...t} side="bottom" fontSize={10} />} />
                     <YAxis />
                     <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} formatter={(v) => fmtBaht(v as number)} />
                     <Bar {...motionProps(0, reduced)} dataKey="closedValue" name="Closed value" fill="#2e7d32" radius={[3, 3, 0, 0]} />
@@ -724,7 +725,7 @@ export default function SalesDashboardTab() {
                   <BarChart data={data?.agentsBrought ?? []} layout="vertical" margin={{ top: 0, right: 30, bottom: 0, left: 120 }}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                     <XAxis type="number" />
-                    <YAxis type="category" dataKey="sellerName" tick={{ fontSize: 10 }} width={120} />
+                    <YAxis type="category" dataKey="sellerName" width={120} interval={0} tick={(t) => <NameTick {...t} fontSize={10} />} />
                     <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                     <Bar {...motionProps(0, reduced)} dataKey="agentCount" fill="#f57c00" radius={[0, 3, 3, 0]} />
                   </BarChart>
@@ -746,7 +747,7 @@ export default function SalesDashboardTab() {
                 <ResponsiveContainer width="100%" height={280}>
                   <BarChart data={data?.callPerformance ?? []} margin={{ top: 8, right: 20, bottom: 60, left: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="sellerName" angle={-45} textAnchor="end" height={80} tick={{ fontSize: 10 }} />
+                    <XAxis dataKey="sellerName" angle={-45} textAnchor="end" height={80} interval={0} tick={(t) => <NameTick {...t} side="bottom" fontSize={10} />} />
                     <YAxis />
                     <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                     <Legend />
@@ -767,7 +768,7 @@ export default function SalesDashboardTab() {
                 <ResponsiveContainer width="100%" height={280}>
                   <BarChart data={data?.planVsActual ?? []} margin={{ top: 8, right: 20, bottom: 60, left: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="sellerName" angle={-45} textAnchor="end" height={80} tick={{ fontSize: 10 }} />
+                    <XAxis dataKey="sellerName" angle={-45} textAnchor="end" height={80} interval={0} tick={(t) => <NameTick {...t} side="bottom" fontSize={10} />} />
                     <YAxis />
                     <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                     <Legend />

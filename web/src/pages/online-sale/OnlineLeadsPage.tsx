@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Paper, Stack,
-  Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography,
+  Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography, useMediaQuery, type Theme,
 } from '@mui/material';
 import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
 import RuleRoundedIcon from '@mui/icons-material/RuleRounded';
@@ -45,9 +45,18 @@ interface Holder { key: string; employeeId: string | null; name: string; left: b
 const POSITION_LABEL: Record<string, string> = { sales: 'Sales', closer: 'Closer', online_sale: 'Online Sale' };
 const num = (v: number | undefined) => (v === undefined ? '' : ` (${v.toLocaleString('en-US')})`);
 
+/**
+ * On a phone each lead is one card (OnlineLeadRow's PhoneLead, owner 2026-12-29), a row of its own with
+ * room around it. The loading rows still have the table's cells and are laid out by number.
+ */
+const PHONE = phoneCards(2, 6);
+const PHONE_LIST = { ...PHONE, '& tbody tr': { ...PHONE['& tbody tr'], px: 1, py: 1.5 } };
+
 export default function OnlineLeadsPage() {
   const { user } = useAuth();
   const [sp, setSp] = useSearchParams();
+  // the same width the table turns into cards at (utils/phoneCards.ts); read at once, so a phone never draws the table first
+  const phone = useMediaQuery((t: Theme) => t.breakpoints.down('sm'), { noSsr: true });
   const ask = useMemo(() => askedOf(sp), [sp]);
   const [size, setSize] = usePref<number>('online-leads.pageSize', 50);
   const [data, setData] = useState<Queue | null>(null);
@@ -185,7 +194,7 @@ export default function OnlineLeadsPage() {
 
       <Paper variant="outlined" sx={{ overflowX: 'auto', mb: 2 }}>
         {error ? <Box p={2}><LoadError what="the online leads" error={error} onRetry={load} /></Box> : (
-          <Table size="small" sx={(t) => ({ minWidth: 940, '& td': { verticalAlign: 'top' }, '& td, & th': { px: 1.25 }, [t.breakpoints.down('sm')]: phoneCards(2, 6) })}>
+          <Table size="small" sx={(t) => ({ minWidth: 940, '& td': { verticalAlign: 'top' }, '& td, & th': { px: 1.25 }, [t.breakpoints.down('sm')]: PHONE_LIST })}>
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
                 <TableCell padding="checkbox">
@@ -203,7 +212,7 @@ export default function OnlineLeadsPage() {
             <TableBody>
               {loading && <TableSkeleton cols={ROW_CELLS} />}
               {items.map((it) => (
-                <OnlineLeadRow key={it.id} it={it} query={ask.search} picked={picked.has(it.id)} onPick={() => toggle(it.id)} onContacted={() => setContactFor(it)} onHistory={() => setHistoryOf(it)} />
+                <OnlineLeadRow key={it.id} it={it} phone={phone} query={ask.search} picked={picked.has(it.id)} onPick={() => toggle(it.id)} onContacted={() => setContactFor(it)} onHistory={() => setHistoryOf(it)} />
               ))}
               {!loading && data && !items.length && (
                 <TableRow><TableCell colSpan={ROW_CELLS} sx={{ p: 0 }}>

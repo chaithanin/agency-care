@@ -9,14 +9,15 @@ import { businessToday } from '../../utils/today';
 import { AgencyTask, taskBuckets } from '../../utils/agencyProfile';
 import LoadError from '../LoadError';
 import StaffName from '../StaffName';
+import TaskQuickUpdate from '../task/TaskQuickUpdate';
 
 const STATUS_LABEL: Record<string, string> = {
   pending: 'To do', in_progress: 'In progress', waiting: 'Waiting on someone',
   submitted: 'Sent for approval', done: 'Done', overdue: 'Overdue', cancelled: 'Cancelled',
 };
 
-function Group({ title, rows, tone, onOpen }: {
-  title: string; rows: AgencyTask[]; tone?: 'error' | 'default'; onOpen: (taskId: string) => void;
+function Group({ title, rows, tone, onOpen, onChanged }: {
+  title: string; rows: AgencyTask[]; tone?: 'error' | 'default'; onOpen: (taskId: string) => void; onChanged: () => void;
 }) {
   if (!rows.length) return null;
   return (
@@ -78,7 +79,12 @@ function Group({ title, rows, tone, onOpen }: {
                     {t.createdAt ? formatDateTime(t.createdAt) : '—'}
                   </Typography>
                 </TableCell>
-                <TableCell>{STATUS_LABEL[t.status] ?? t.status}</TableCell>
+                <TableCell>
+                  <Stack direction="row" spacing={0.75} alignItems="center" useFlexGap flexWrap="wrap">
+                    <span>{STATUS_LABEL[t.status] ?? t.status}</span>
+                    <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={onChanged} />
+                  </Stack>
+                </TableCell>
                 {/* Task.assignedTo is an Employee relation - an EMPLOYEE id (task.service selects it). */}
                 <TableCell><StaffName name={t.assignedTo?.name} employeeId={(t.assignedTo as { id?: string } | null | undefined)?.id} /></TableCell>
               </TableRow>
@@ -121,10 +127,10 @@ export default function AgencyTasksTab({ agencyId }: { agencyId: string }) {
 
   return (
     <Stack spacing={3}>
-      <Group title="Past the deadline" rows={b.overdue} tone="error" onOpen={open} />
-      <Group title="Open" rows={b.open} onOpen={open} />
-      <Group title="Done" rows={b.done} onOpen={open} />
-      <Group title="Cancelled" rows={b.cancelled} onOpen={open} />
+      <Group title="Past the deadline" rows={b.overdue} tone="error" onOpen={open} onChanged={load} />
+      <Group title="Open" rows={b.open} onOpen={open} onChanged={load} />
+      <Group title="Done" rows={b.done} onOpen={open} onChanged={load} />
+      <Group title="Cancelled" rows={b.cancelled} onOpen={open} onChanged={load} />
     </Stack>
   );
 }

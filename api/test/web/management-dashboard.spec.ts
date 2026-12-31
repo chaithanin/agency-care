@@ -1,7 +1,8 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { FIGURES, FILTER_KEYS } from '../../src/intelligence/intelligence.contract';
-import { drillFilters, monthDays, narrowBy, periodNarrow } from '../../../web/src/components/intelligence/intelModel';
+import { drillFilters, isEmptyCell, isWideCell, leadColumn, monthDays, narrowBy, periodNarrow } from '../../../web/src/components/intelligence/intelModel';
+import { COLUMNS } from '../../src/intelligence/intelligence.rows';
 
 /**
  * The Management Dashboard (owner, 2026-12-24), read as source: what the owner asked of it that a
@@ -81,16 +82,17 @@ describe('the contract is the API\'s, copied - never declared a second time', ()
 describe('every figure opens the records behind it', () => {
   it('every headline tile and every measure opens its records; a zero does not', () => {
     const blocks = intel('IntelBlocks.tsx');
-    expect(blocks).toMatch(/<DrillDown onClick=\{count > 0 \? onClick : undefined\}/);
+    expect(blocks).toMatch(/const go = count > 0 \? onClick \?\? \(drill \? \(\) => open\(drill\) : undefined\) : undefined;/);
+    expect(blocks.match(/<DrillDown onClick=\{go\}/g)?.length).toBe(2);
     for (const src of SECTIONS) {
-      for (const el of [...elements(src, 'HeadTile'), ...elements(src, 'Measure')]) expect(el).toMatch(/onClick=\{/);
+      for (const el of [...elements(src, 'HeadTile'), ...elements(src, 'Measure')]) expect(el).toMatch(/(drill|onClick)=\{/);
     }
     expect(SECTIONS.join('').match(/<HeadTile\b/g)?.length).toBeGreaterThanOrEqual(15);
   });
 
   it('every ranking, donut and funnel opens the records of the bar pressed', () => {
     for (const src of SECTIONS) {
-      for (const el of elements(src, 'RankBars')) expect(el).toMatch(/onPick=\{/);
+      for (const el of elements(src, 'RankBars')) expect(el).toMatch(/(drill|onPick)=\{/);
       for (const el of elements(src, 'ShareDonut')) expect(el).toMatch(/onPick=\{/);
       for (const el of elements(src, 'JourneyFunnel')) expect(el).toMatch(/onPick=\{/);
     }
@@ -117,9 +119,11 @@ describe('every figure opens the records behind it', () => {
   });
 
   it('every number in a table opens its records', () => {
-    const cells = SECTIONS.flatMap((src) => elements(src, 'CellNumber'));
+    const cells = SECTIONS.flatMap((src) => elements(src, 'DrillCell'));
     expect(cells.length).toBeGreaterThanOrEqual(30);
-    for (const el of cells) expect(el).toMatch(/onClick=\{/);
+    for (const el of cells) expect(el).toMatch(/drill=\{/);
+    // the scorecards' numbers are all of this kind: none opens by hand
+    for (const src of SECTIONS) expect(src).not.toMatch(/<CellNumber\b/);
   });
 
   it('a bar narrows by what it is: salesperson, agency, project, day or month', () => {
@@ -266,14 +270,57 @@ describe('acting on a record from the report', () => {
   });
 });
 
-describe('the sales are counted two ways, and said so', () => {
-  it('the deal board and Mango side by side, each named, with the warning that they will not agree', () => {
+describe('units sold: one count, Mango and the won deals Mango does not have (owner, 2026-12-27)', () => {
+  it('the Sales tab says what it counts and splits it: in Mango, deal board only, no agency found', () => {
     const business = intel('sectionsBusiness.tsx');
-    expect(business).toContain('Deal board (won deals)');
-    expect(business).toContain('Mango contracts (official, no agency)');
-    expect(business).toMatch(/will not agree/);
-    expect(business).toMatch(/drillOf\('mango_sales'/);
+    expect(business).toContain('the rooms Mango sold and the won deals Mango does not have, each once');
+    expect(business).toContain('"Agency from" on each row says which');
+    expect(business).toMatch(/drillOf\('sales', 'Units sold in Mango', 'mango'\)/);
+    expect(business).toMatch(/'deal'\)/);
+    expect(business).toMatch(/drillOf\('sales', 'Units sold with no agency found', 'no_agency'\)/);
+    // no longer two counts side by side
+    expect(business).not.toMatch(/will not agree/);
   });
+
+  it('Holdings & Reservations has a Sold box, and Bought on Customers is the units sold', () => {
+    expect(intel('sectionsBusiness.tsx')).toMatch(/<HeadTile label="Sold" value=\{num\(h\.sales\.value\)\}/);
+    const activity = intel('sectionsActivity.tsx');
+    expect(activity).toMatch(/b\.key === 'customer'[\s\S]{0,200}count=\{h\.sales\.value\}/);
+    expect(activity).toMatch(/<HeadTile label="Units sold" value=\{num\(h\.sales\.value\)\}/);
+  });
+
+  it('sales by month is one stacked bar a month: in Mango and deal board only', () => {
+    const business = intel('sectionsBusiness.tsx');
+    expect(business).toMatch(/<Columns stacked label=\{`Sales by month/);
+    expect(business).toMatch(/extraOf\(b, 'mango'\)/);
+    expect(business).toMatch(/extraOf\(b, 'deal'\)/);
+  });
+});
+
+describe('a number under the mouse opens a small box of its records (owner, 2026-12-27)', () => {
+  const peek = intel('IntelPeek.tsx');
+  it('reads the first few records with peek=1, after the mouse rests, only where there is a mouse', () => {
+    expect(read('web', 'src', 'api', 'intelligence.ts')).toMatch(/peek: 1/);
+    expect(peek).toMatch(/getPeek\(drill\.figure, drill\.key, filters\)/);
+    expect(peek).toMatch(/const REST_MS = \d+;/);
+    expect(peek).toMatch(/\(hover: hover\) and \(pointer: fine\)/);
+    // the box never takes the pointer, and pressing the number opens the whole list instead
+    expect(peek).toMatch(/pointerEvents: 'none'/);
+    expect(peek).toMatch(/onClickCapture=\{leave\}/);
+  });
+
+  it('every tile, measure, ranking row and table number has it', () => {
+    const blocks = intel('IntelBlocks.tsx');
+    expect(blocks.match(/<Peek drill=\{peek\} base=\{filters\}/g)?.length).toBe(3);
+    expect(blocks).toMatch(/<Peek key=\{b\.key \|\| i\} drill=\{can && drill \? drill\(b\) : null\} base=\{filters\}>/);
+  });
+
+  it('what was saved is read again in the boxes too', () => {
+    expect(PAGE).toMatch(/const reload = useCallback\(\(\) => \{ forgetPeeks\(\); setNonce/);
+  });
+});
+
+describe('the page says who the reader sees', () => {
 
   it('the page says who the reader sees', () => {
     expect(intel('intelModel.ts')).toMatch(/company: 'Whole company', team: 'Your team', self: 'Your own work'/);
@@ -341,5 +388,127 @@ describe('on both menus, one route', () => {
     const modules = read('docs', 'module-data.js');
     expect(modules).toContain("['Management Dashboard', '/management-dashboard',");
     expect(modules).toContain("['My Dashboard', '/management-dashboard',");
+  });
+});
+
+describe('the latest report a salesperson keyed in, on every list that names a customer (owner, 2026-12-27)', () => {
+  const records = intel('IntelRecords.tsx');
+  const reports = intel('IntelReports.tsx');
+  const peek = intel('IntelPeek.tsx');
+
+  it('the records table shows it in its own cell, with the way to every report', () => {
+    expect(records).toContain("{c.kind === 'report' ? <ReportCell row={r} onOpen={openReports} /> : <Cell v={r.cells[c.key]} c={c} />}");
+    expect(reports).toContain("{r.total > 1 ? `All ${num(r.total)} reports` : 'Open the report'}");
+    // pressing it opens the reports, not the row's own page
+    expect(reports).toContain('onClick={(e) => { e.stopPropagation(); onOpen(row); }}');
+    expect(reports).toContain('Nothing written yet');
+  });
+
+  it('every report is a box over the list, and a step Back closes (back-forward skill)', () => {
+    expect(reports).toContain("usePageState<ReportsOpen | null>('intel.reportsOf', null, { step: true })");
+    expect(records).toContain('<CustomerReportsDialog open={reportsOf?.from === from ? reportsOf : null} onClose={() => setReportsOf(null)} />');
+    // read on the open value, so a box brought back by Back is read again
+    expect(reports).toContain('getCustomerReports(id, ctl.signal)');
+    expect(read('web', 'src', 'api', 'intelligence.ts')).toContain("api.get<CustomerReportsAnswer>('/intelligence/customer-reports', { params: { customerId }, signal })");
+  });
+
+  it('says so when the reports could not be read, instead of an empty column', () => {
+    expect(records).toContain('{answer?.reportsError && (');
+    expect(reports).toContain("if (r === undefined || (!r && !row.leadId)) return <Typography component=\"span\" color=\"text.disabled\">—</Typography>;");
+  });
+
+  it('the box under the mouse shows it for every customer figure, and is wider for it', () => {
+    for (const f of ['visited_us', 'customers', 'enquiries', 'journey', 'reservations', 'holdings', 'sales', 'mango_sales', 'tasks']) {
+      expect(peek).toMatch(new RegExp(`\\n  ${f}: \\[[^\\]]*'lastReport'`));
+    }
+    expect(peek).toContain("(c.kind === 'report' ? (");
+    expect(peek).toContain("width: reports ? 'min(820px, calc(100vw - 16px))'");
+  });
+
+  it('the person who wrote it is shown with their face', () => {
+    expect(reports).toContain('<StaffNames people={[{ name: r.by }]}');
+  });
+});
+
+describe('the Tasks tab adds a task from where the figures are (owner, 2026-12-28)', () => {
+  const tasks = (() => {
+    const src = intel('sectionsActivity.tsx');
+    return src.slice(src.indexOf('export function TasksSection'), src.indexOf('\n}\n', src.indexOf('export function TasksSection')));
+  })();
+
+  it('an Add task button sits in the row of figures', () => {
+    const row = tasks.slice(tasks.indexOf('<HeadRow'), tasks.indexOf('</HeadRow>'));
+    expect(row).toContain('Add task');
+    expect(row).toContain('onClick={() => { setAdded(false); setAdding(true); }}');
+  });
+
+  it('opens the shared Add task form, and the figures are read again once it is saved', () => {
+    expect(tasks).toContain('<AddTaskDialog open onClose={() => setAdding(false)} onCreated={() => { setAdded(true); reload(); }} />');
+  });
+
+  it('the form is plain state, not a step of the history (back-forward skill: forms in a box)', () => {
+    expect(tasks).toMatch(/const \[adding, setAdding\] = useState\(false\)/);
+    expect(tasks).not.toMatch(/usePageState[^;]*adding/);
+  });
+});
+
+describe('the records read clearly on a phone (owner, 2026-12-28: "it is not clear what it is")', () => {
+  const records = intel('IntelRecords.tsx');
+
+  it('a phone gets one card per record instead of a table folded without its column names', () => {
+    expect(records).toMatch(/\) : phone \? \(\s*<PhoneRecords /);
+    expect(records).not.toContain('phoneCards(');
+    // every value on a card carries its column's name
+    expect(records).toMatch(/<Typography variant="caption" color="text.secondary" component="div"[^>]*>\{c\.label\}<\/Typography>/);
+  });
+
+  it('each card is headed by who or what it is about, with the rank as a badge', () => {
+    const key = (set: keyof typeof COLUMNS) => leadColumn(COLUMNS[set])?.key;
+    expect(key('agency')).toBe('agency'); // not Rank, which led the folded table
+    expect(key('agencyContacted')).toBe('agency');
+    expect(key('customer')).toBe('customer');
+    expect(key('task')).toBe('title');
+    expect(key('seller')).toBe('seller');
+    expect(key('project')).toBe('project');
+    expect(key('communication')).toBe('agency');
+    expect(leadColumn([{ key: 'date', kind: 'date' }])?.key).toBe('date');
+    expect(leadColumn([])).toBeUndefined();
+    expect(records).toContain("`#${r.cells[rank.key]}`");
+    expect(records).toContain('const fields = cols.filter((c) => c !== lead && c !== rank);');
+  });
+
+  it('numbers are always shown, even 0; empty text is left out; long text and reports take the whole width', () => {
+    expect(isEmptyCell(0)).toBe(false);
+    expect(isEmptyCell('')).toBe(true);
+    expect(isEmptyCell(null)).toBe(true);
+    expect(isEmptyCell(undefined)).toBe(true);
+    expect(records).toMatch(/!isEmptyCell\(r\.cells\[c\.key\]\) \|\| isSummed\(c\.kind\) \|\| c\.kind === 'percent'/);
+    expect(isWideCell({ kind: 'report' }, null)).toBe(true);
+    expect(isWideCell({ kind: 'text' }, 'Top-performing, Bring the most customers')).toBe(true);
+    expect(isWideCell({ kind: 'text' }, 'C001665')).toBe(false);
+    expect(isWideCell({ kind: 'number' }, 2)).toBe(false);
+  });
+
+  it('nothing is wider than the screen, the card opens the record like a row, and the totals come last', () => {
+    expect(records).toContain("gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))'");
+    expect(records).toContain("overflowWrap: 'anywhere'");
+    expect(records).toContain('onClick={go ? () => onOpen(go) : undefined}');
+    expect(records).toContain('<RowActions row={r} onDone={onChanged} />');
+    expect(records).toContain('Total of {num(total)}');
+    // the full-screen box is solid on a phone, so the page behind does not show through the cards
+    expect(records).toContain("PaperProps={phone ? { sx: { bgcolor: 'background.paper', backdropFilter: 'none' } } : undefined}");
+  });
+
+  it('on a computer the text columns keep a readable width, so a name or its classes do not run to five lines', () => {
+    expect(records).toContain("c === lead ? 200 : 150");
+    expect(records).toContain('minWidth: textWidth(c), maxWidth: 360');
+  });
+
+  it('on a phone the long "how it is counted" waits behind a link; a computer keeps it in view', () => {
+    expect(records).toContain("{howOpen ? 'Hide how these are counted' : 'How these are counted'}");
+    expect(records).toMatch(/<Collapse in=\{howOpen\}>/);
+    expect(records).toMatch(/: <Typography variant="body2" color="text.secondary" sx=\{\{ mb: 1 \}\}>\{answer\.counts\}<\/Typography>\)\}/);
+    // the form of the toggle is the box's own state, not a step of the history
+    expect(records).toContain('const [howOpen, setHowOpen] = useState(false);');
   });
 });

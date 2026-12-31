@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { IntelligenceService } from '../../src/intelligence/intelligence.service';
 import { chartNotes } from '../../src/intelligence/intelligence.agency-charts';
 import { FILTER_NOTE, LEGACY_BASIS, agencyTableNote, isAgencyTableNote } from '../../src/intelligence/intelligence.rules';
@@ -97,6 +97,8 @@ function fakePrisma() {
     booking: { findMany: jest.fn(async (a?: { where?: Where }) => {
       const w = flat(a?.where);
       if (w.leadId) return [WON];
+      // our deals on the rooms Mango sold (intelligence.service gather)
+      if (w.id) return [WON, HOLD].filter((d) => ((w.id as { in?: string[] }).in ?? []).includes(d.id));
       const st = (w.status as { in?: string[] } | undefined)?.in ?? [];
       return [WON, HOLD].filter((d) => st.includes(d.status));
     }) },
@@ -453,5 +455,194 @@ describe('Agency Report & Score: the charts under Top performers (owner, 2026-12
     expect(us.rows[0].chat).toEqual({ type: 'office_visit', id: 'o1' });
     const tasks = await svc.records(manager, { ...PERIOD, figure: 'tasks' });
     expect(tasks.rows.every((r) => r.chat?.type === 'task' && r.chat.id === r.taskId)).toBe(true);
+  });
+});
+
+describe('units sold: Mango\'s rooms and the won deals Mango does not have (owner, 2026-12-27)', () => {
+  const mangoRow = (docno: string, over: Record<string, unknown>) => ({
+    maincode: 'P1', docno, bookNumber: null, contractNumber: null, projectName: 'Unio', unitCode: null, room: null, building: 'B', customerName: null,
+    saleName: null, bookDate: '2026-12-10', contractDate: null, transferDate: null, cancelled: false, netAmount: 3_000_000, ...over,
+  });
+  const room = (id: string, over: Record<string, unknown>) => ({ ...SOLD_ROOM, id, ...over });
+  const D3 = deal({ id: 'd3', bookingNo: 'BK-3', unit: '777', customerName: 'Mali', leadId: null, agencyId: 'a2' });
+  const D4 = deal({ id: 'd4', bookingNo: 'BK-4', projectName: 'Rich', unit: '901', customerName: 'New Buyer', leadId: null, agencyId: null, agentName: null });
+
+  function soldSetup() {
+    const s = setup();
+    const items = [...ITEMS.filter((i) => i.source !== 'mango'),
+      item('mango:P1:D1', ['sold'], ['anna'], { date: '2026-12-10', project: 'Unio', room: 'B · 320', value: 3_000_000 }),
+      item('mango:P1:D2', ['sold'], ['ben'], { date: '2026-12-12', project: 'Unio', room: 'B · 510', value: 2_500_000, agencyId: null })];
+    s.load.mockImplementation(async (q: { from?: string; to?: string }) => ({
+      from: q.from, to: q.to, today: '2026-12-24', items: items.filter((i) => i.date >= (q.from ?? '') && i.date <= (q.to ?? '9999')), people: PEOPLE,
+      personOfUser: new Map(PEOPLE.map((p) => [p.userId, p.id])),
+      rooms: {
+        mangoOn: true, mangoSyncedAt: null, booking: {}, cancelled: [], moves: [], now: [], taken: [], latest: [],
+        sold: [
+          room('P1:D1', {}),
+          // no deal of ours, and Booking names no agency: the buyer is our customer Somchai (agency a1)
+          room('P1:D2', { room: 'B · 510', roomNo: '510', value: 2_500_000, userId: 'u-ben', seller: 'Ben', customer: 'Somchai Jaidee', agencyId: null, agency: null, bookingId: null, number: 'C-2', date: '2026-12-12' }),
+        ],
+        mango: [
+          mangoRow('D1', { room: '320', customerName: 'Somchai Jaidee' }),
+          mangoRow('D2', { room: '510', customerName: 'Somchai Jaidee', bookDate: '2026-12-12', netAmount: 2_500_000 }),
+          // d3's room, cancelled in Mango
+          mangoRow('D3', { room: '777', bookNumber: 'BK-3', customerName: 'Mali', cancelled: true }),
+        ],
+      },
+      status: { incomplete: false, missing: [] },
+    }));
+    (s.prisma as unknown as { booking: { findMany: jest.Mock } }).booking.findMany.mockImplementation(async (a?: { where?: Where }) => {
+      const w = flat(a?.where);
+      const all = [WON, HOLD, D3, D4];
+      if (w.leadId) return [WON];
+      if (w.id) return all.filter((d) => ((w.id as { in?: string[] }).in ?? []).includes(d.id));
+      const st = (w.status as { in?: string[] } | undefined)?.in ?? [];
+      return all.filter((d) => st.includes(d.status));
+    });
+    return s;
+  }
+
+  it('counts every room Mango sold and the won deal Mango does not have, each once; the cancelled one is left out and said', async () => {
+    const { svc } = soldSetup();
+    const o = await svc.overview(manager, PERIOD);
+    expect(o.headline.sales).toMatchObject({ value: 3, mangoUnits: 2, dealUnits: 1, noAgency: 1 });
+    expect(o.notes.join(' ')).toMatch(/1 won deal of the period is cancelled in Mango/);
+    const dec = o.sales.byMonth.find((m) => m.key === '2026-12');
+    expect(dec).toMatchObject({ value: 3, extra: { mango: 2, deal: 1 } });
+  });
+
+  it('every row says where it is recorded and where its agency came from; the Mango room with no deal gets our customer\'s agency', async () => {
+    const { svc } = soldSetup();
+    const r = await svc.records(manager, { ...PERIOD, figure: 'sales' });
+    expect(r.total).toBe(3);
+    const byNo = new Map(r.rows.map((x) => [x.cells.number ?? x.cells.unit, x]));
+    expect(byNo.get('C-1')?.cells).toMatchObject({ source: 'Mango contract', agency: 'Siam Homes', agencyFrom: 'Our deal' });
+    expect(byNo.get('C-2')?.cells).toMatchObject({ source: 'Mango contract', agency: 'Siam Homes', agencyFrom: 'Our customer (same name)', customer: 'Somchai Jaidee' });
+    expect(byNo.get('C-2')?.agencyId).toBe('a1');
+    expect(byNo.get('901')?.cells).toMatchObject({ source: 'Deal board only' });
+    // the agency filter credits the Mango room it found the agency of
+    const a1 = await svc.records(manager, { ...PERIOD, figure: 'sales', agencyId: 'a1' });
+    expect(a1.total).toBe(2);
+    // the keys: only Mango, only the deal board, only no agency
+    expect((await svc.records(manager, { ...PERIOD, figure: 'sales', key: 'mango' })).total).toBe(2);
+    expect((await svc.records(manager, { ...PERIOD, figure: 'sales', key: 'deal' })).total).toBe(1);
+    expect((await svc.records(manager, { ...PERIOD, figure: 'sales', key: 'no_agency' })).total).toBe(1);
+  });
+
+  it('the Agency scorecard credits the agency of a Mango room found through the customer', async () => {
+    const { svc } = soldSetup();
+    const o = await svc.overview(manager, PERIOD);
+    expect(o.agencies.rows.find((x) => x.agencyId === 'a1')?.sales).toBe(2);
+  });
+
+  it('a box under the mouse (peek) answers the first rows from the page\'s read, without reading again', async () => {
+    const { svc, load } = soldSetup();
+    await svc.overview(manager, PERIOD);
+    const reads = load.mock.calls.length;
+    const p = await svc.records(manager, { ...PERIOD, figure: 'sales', peek: '1' });
+    expect(p.total).toBe(3);
+    expect(p.rows.length).toBeLessThanOrEqual(6);
+    expect(load.mock.calls.length).toBe(reads);
+    // a list a person opens always reads afresh
+    await svc.records(manager, { ...PERIOD, figure: 'sales' });
+    expect(load.mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it('NEGATIVE - a box never borrows another reader\'s read', async () => {
+    const { svc, load } = soldSetup();
+    await svc.overview(manager, PERIOD);
+    const reads = load.mock.calls.length;
+    await svc.records(seller, { ...PERIOD, figure: 'sales', peek: '1' });
+    expect(load.mock.calls.length).toBeGreaterThan(reads);
+  });
+});
+
+describe('the latest report a salesperson keyed in, on every list that names a customer (owner, 2026-12-27)', () => {
+  type Models = Record<string, Record<string, jest.Mock>>;
+  const note = (id: string, leadId: string, day: string, text: string) =>
+    ({ id, customerLeadId: leadId, kind: 'note', data: { note: text }, createdById: 'u-anna', createdAt: at(day) });
+  function reported(level: 'company' | 'team' | 'self' = 'company') {
+    const s = setup(level);
+    const p = s.prisma as unknown as Models;
+    p.customerRecord = { findMany: jest.fn(async () => [
+      note('r1', 'l1', '2026-12-03', 'Wants a 2-bed at Unio, budget 5M'),
+      note('r2', 'l1', '2026-12-05', 'Saw the show unit\nSending the price list'),
+    ]) };
+    p.user = { findMany: jest.fn(async (a?: { where?: { id?: { in?: string[] } } }) => ((a?.where?.id?.in ?? []).includes('u-anna') ? [{ id: 'u-anna', name: 'Anna' }] : [])) };
+    p.customerLead.findUnique = jest.fn(async (a: { where: { id: string } }) => LEADS.find((l) => l.id === a.where.id) ?? null);
+    return s;
+  }
+
+  it('shows the newest report on the customer\'s row: when, who, how, the words, and how many there are', async () => {
+    const { svc } = reported();
+    const r = await svc.records(manager, { ...PERIOD, figure: 'customers' });
+    const keys = r.columns.map((c) => c.key);
+    expect(keys[keys.indexOf('seller') + 1]).toBe('lastReport');
+    expect(r.columns.find((c) => c.key === 'lastReport')).toMatchObject({ label: 'Latest report', kind: 'report' });
+    const row = r.rows.find((x) => x.leadId === 'l1')!;
+    expect(row.report).toMatchObject({ how: 'Note', by: 'Anna', text: 'Saw the show unit\nSending the price list', total: 2 });
+    expect(row.cells.lastReport).toBe('5 Dec 2026 · Anna · Note: Saw the show unit / Sending the price list');
+    expect(r.reportsError).toBeUndefined();
+  });
+
+  it('a customer with nothing written says so; a row with no customer has no report', async () => {
+    const { svc } = reported();
+    const enquiries = await svc.records(manager, { ...PERIOD, figure: 'enquiries' });
+    const walkIn = enquiries.rows.find((x) => x.leadId === 'l3')!;
+    expect(walkIn.report).toBeNull();
+    expect(walkIn.cells.lastReport).toBeNull();
+    const holds = await svc.records(manager, { ...PERIOD, figure: 'reservations' });
+    expect(holds.columns.map((c) => c.key)).toContain('lastReport');
+    expect(holds.rows.every((x) => x.leadId === null && x.report === null)).toBe(true);
+  });
+
+  it('the units sold, the Mango rooms and the tasks carry their buyer\'s report too', async () => {
+    const { svc } = reported();
+    for (const figure of ['sales', 'mango_sales']) {
+      const r = await svc.records(manager, { ...PERIOD, figure });
+      expect(r.rows[0]).toMatchObject({ leadId: 'l1', report: { text: 'Saw the show unit\nSending the price list', total: 2 } });
+    }
+    const tasks = await svc.records(manager, { ...PERIOD, figure: 'tasks' });
+    expect(tasks.rows.find((x) => x.leadId === 'l1')?.report?.total).toBe(2);
+  });
+
+  it('lists about agencies have no such column, and read no reports', async () => {
+    const { svc, prisma } = reported();
+    const r = await svc.records(manager, { ...PERIOD, figure: 'communications' });
+    expect(r.columns.map((c) => c.key)).not.toContain('lastReport');
+    expect(r.rows.every((x) => x.report === undefined)).toBe(true);
+    expect((prisma as unknown as Models).customerRecord.findMany).not.toHaveBeenCalled();
+  });
+
+  it('reports that cannot be read leave the rows as they are, and say so', async () => {
+    const { svc, prisma } = reported();
+    (prisma as unknown as Models).conversationLog = { findMany: jest.fn(async () => { throw new Error('connection lost'); }) };
+    const r = await svc.records(manager, { ...PERIOD, figure: 'customers' });
+    expect(r.rows.length).toBeGreaterThan(0);
+    expect(r.rows.every((x) => x.report === undefined)).toBe(true);
+    expect(r.reportsError).toMatch(/could not be read/);
+  });
+
+  it('the file has the reports in full', async () => {
+    const { svc } = reported();
+    const f = await svc.exportFile(manager, { ...PERIOD, figure: 'customers', format: 'csv' });
+    expect(String(f.body)).toContain('Latest report');
+    expect(String(f.body)).toContain('Anna · Note: Saw the show unit / Sending the price list');
+  });
+
+  it('pressed, it lists every report on the customer, newest first', async () => {
+    const { svc } = reported();
+    const a = await svc.customerReports(manager, { customerId: 'l1' });
+    expect(a.customer).toEqual({ id: 'l1', name: 'Somchai Jaidee' });
+    expect(a.reports.map((x) => x.text)).toEqual(['Saw the show unit\nSending the price list', 'Wants a 2-bed at Unio, budget 5M']);
+    await expect(svc.customerReports(manager, {})).rejects.toThrow(BadRequestException);
+    await expect(svc.customerReports(manager, { customerId: 'nobody' })).rejects.toThrow(NotFoundException);
+  });
+
+  it('only for a customer in the reader\'s sight', async () => {
+    const { svc } = reported('self');
+    await expect(svc.customerReports(seller, { customerId: 'l1' })).resolves.toMatchObject({ customer: { id: 'l1' } });
+    // the walk-in is Ben's
+    await expect(svc.customerReports(seller, { customerId: 'l3' })).rejects.toThrow(ForbiddenException);
   });
 });

@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { isWorked, workedWhere, type ProgressPlan } from './activity-progress';
-import { REPORT_ONLY_KEYS, isReportOnlyType } from './report-types';
+import { REPORT_ONLY_KEYS } from './report-types';
+import { keyedAs, keyedAsWhere } from './activity-label';
 
 /**
  * #reporting-R2 — shared, history-preserving reporting predicates for VisitPlan-based guided activities.
@@ -15,7 +16,18 @@ import { REPORT_ONLY_KEYS, isReportOnlyType } from './report-types';
  * (common/activity-progress.ts): done, or reported, or checked in, or the call recorded. The written
  * report is a separate mark on the row, never a condition for the count.
  *
- * Locked business definitions (R2):
+ * MOVED 2026-12-27 (owner: "Every keyed activity, its topic" - each activity a seller keys in counts
+ * once, under the topic chosen when keying it, the same on every page): a VISIT WE MADE and a
+ * CALL / TEXT WE MADE are now the topic the plan was keyed in with (common/activity-label `keyedAs`:
+ * its template, else its action, else a site visit) - the work ledger's rule, so the Agency Score,
+ * the agency page, KPI and the Sale Activity report count what the Seller Report and the Management
+ * Dashboard count. Before, every worked plan that was not a `call_appointment` was a visit: a Matrix
+ * C, U, B or O tick's plan (no template, its action says what it was), a Call Follow-up, a LINE
+ * follow-up, a Visit Us or Bring Customer plan all read as a visit to the agency's office. Legacy
+ * history is kept: a plan with no template and no action is still a site visit, as it always was.
+ * `callTextWhere` / `notCallTextWhere` (the Meeting Log's two halves of one list) are unchanged.
+ *
+ * Locked business definitions (R2, the two visit / call lines superseded as above):
  *   Completed Activity        = worked                                       (any template, incl. legacy null)
  *   Call / Text               = worked AND workflowTemplate = 'call_appointment'
  *   Visit Agency (strict)     = worked AND workflowTemplate = 'routine_visit'
@@ -45,18 +57,18 @@ export const callTextWhere = () => worked({ workflowTemplate: CALL_TEXT_TEMPLATE
 export const visitAgencyWhere = () => worked({ workflowTemplate: VISIT_AGENCY_TEMPLATE });
 
 /**
- * Physical Visit (history-preserving) — worked AND NOT Call/Text, but legacy null STILL counts.
- *
- * The explicit `OR [ {notIn: [...]}, {null} ]` guarantees `workflowTemplate = NULL`
- * rows are preserved regardless of Prisma/SQL `not`-vs-NULL semantics — the exact guard the R2
- * spec requires. It expands to: workflowTemplate NOT IN ('call_appointment', ...) OR workflowTemplate IS NULL.
+ * A VISIT WE MADE - worked AND keyed as a visit (2026-12-27, see above): a Visit Agency plan, or a
+ * plan with no deciding template whose action is a visit, none or not one of the table's. Legacy
+ * null (no template, no action) STILL counts, and a report-only type never does.
  */
-export const physicalVisitWhere = () => worked({
-  OR: [
-    { workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } },
-    { workflowTemplate: null },
-  ],
-});
+export const physicalVisitWhere = () => worked(keyedAsWhere(['visit']));
+
+/**
+ * A Call / Text WE MADE (2026-12-27): worked AND keyed as a call or a LINE / text - a Call / Text plan,
+ * a Call or LINE Follow-up, a Matrix C tick's plan. What the Agency Score and the agency page count as
+ * "Calls / texts" beside the phone log. Not `callTextWhere`, which stays the Call / Text template only.
+ */
+export const keyedCallTextWhere = () => worked(keyedAsWhere(['call', 'line']));
 
 /**
  * Everything except the report-only types, whatever its status, legacy null included. For the counts
@@ -80,7 +92,7 @@ export const notCallTextWhere = () => worked({
 // The query must select `report`, `checkin` and `communicationType` as well as the status: a row
 // without them reads as "not worked" until its last step is saved. PROGRESS_SELECT lists them.
 
-type PlanLike = ProgressPlan & { workflowTemplate?: string | null };
+type PlanLike = ProgressPlan & { workflowTemplate?: string | null; actionType?: string | null };
 
 export const isCompletedActivity = (p: PlanLike) => isWorked(p);
 
@@ -89,9 +101,10 @@ export const isCallTextDone = (p: PlanLike) => isWorked(p) && p.workflowTemplate
 export const isVisitAgencyDone = (p: PlanLike) => isWorked(p) && p.workflowTemplate === VISIT_AGENCY_TEMPLATE;
 
 /**
- * Physical Visit (history-preserving), in-memory form.
- * `null !== 'call_appointment'` and `undefined !== 'call_appointment'` are both true → legacy/undefined
- * rows are kept; only call_appointment and the report-only types are excluded. Mirrors physicalVisitWhere().
+ * A visit we made, in memory: mirrors physicalVisitWhere(). The row needs its `actionType` too (a
+ * Matrix tick's plan has no template; its action says what it was).
  */
-export const isPhysicalVisitDone = (p: PlanLike) =>
-  isWorked(p) && p.workflowTemplate !== CALL_TEXT_TEMPLATE && !isReportOnlyType(p.workflowTemplate);
+export const isPhysicalVisitDone = (p: PlanLike) => isWorked(p) && keyedAs(p, ['visit']);
+
+/** A Call / Text we made, in memory: mirrors keyedCallTextWhere(). */
+export const isKeyedCallTextDone = (p: PlanLike) => isWorked(p) && keyedAs(p, ['call', 'line']);

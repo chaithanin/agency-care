@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, useTheme } from '@mui/material';
 import {
@@ -11,6 +11,8 @@ import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownR
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
 import { officeVisitsApi, OfficeVisit, purposeLabel, channelLabel, canEditOfficeVisit } from '../api/officeVisits';
+import PhotoStrip from '../components/PhotoStrip';
+import { visitsApi } from '../api/visits';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import { useAuth } from '../auth/AuthContext';
 import EditRoundedIcon from '@mui/icons-material/EditRounded';
@@ -41,7 +43,7 @@ import { statusLabel } from '../utils/status';
 import { stickyTools } from '../utils/stickyTools';
 import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
 
-// ── PIC·Purpose drill-down: report(s) behind one dashboard row (read-only slim summary, no photos) ──
+// ── PIC·Purpose drill-down: report(s) behind one dashboard row (read-only slim summary, with the visit's photos) ──
 export type PicVisitRef = {
   id: string; date: string; customer: string | null; status: string;
   agency?: string | null; agencyId?: string | null; leadId?: string | null; pic?: string; purpose?: string;
@@ -53,7 +55,57 @@ export type PicVisitRef = {
   reportState?: ReportState;
   /** Some of it is written and a part it needs is still empty. */
   unfinished?: boolean;
+  /**
+   * The visit's first photos and how many it has (api/src/crm360/drill.rules.ts DRILL_PHOTO_MAX). Owner,
+   * 2026-12-26: "we need to see and show the photos of the activities in the reporting now its not showing".
+   */
+  photos?: string[];
+  photoCount?: number;
 };
+/**
+ * A visit's photos as the strip's keys: a public url, or `path:<object path>` for a private photo
+ * (added on the Visits page), as the server's drill rows send them (api/src/crm360/drill.rules.ts).
+ */
+const visitPhotoKeys = (photos?: readonly unknown[] | null): string[] => {
+  const out: string[] = [];
+  for (const item of photos ?? []) {
+    const p = (typeof item === 'string' ? { url: item } : item) as { path?: unknown; url?: unknown } | null;
+    const path = typeof p?.path === 'string' ? p.path.trim() : '';
+    const url = typeof p?.url === 'string' ? p.url.trim() : '';
+    const key = path ? `path:${path}` : url;
+    if (key && !out.includes(key)) out.push(key);
+  }
+  return out;
+};
+/**
+ * Fetches a visit's private photos with the reader's token, once each while the drill-down is open,
+ * and lets them go when it closes (the Visits page does the same). A public url is used as it is.
+ */
+function useVisitPhotos() {
+  const kept = useRef(new Map<string, Promise<string>>());
+  useEffect(() => () => {
+    kept.current.forEach((p) => { void p.then((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u); }).catch(() => undefined); });
+    kept.current.clear();
+  }, []);
+  return useCallback((visitId: string, key: string): Promise<string> => {
+    if (!key.startsWith('path:')) return Promise.resolve(key);
+    const id = `${visitId}|${key}`;
+    let got = kept.current.get(id);
+    if (!got) {
+      got = visitsApi.photoUrl(visitId, { path: key.slice('path:'.length) });
+      got.catch(() => kept.current.delete(id)); // a failure is not kept: the next look tries again
+      kept.current.set(id, got);
+    }
+    return got;
+  }, []);
+}
+/** A visit's photos on its row or in its report, private ones fetched for it. */
+function VisitPhotos({ visitId, photos, size, limit, label }: { visitId: string; photos: string[]; size: number; limit?: number; label: string }) {
+  const fetchPhoto = useContext(VisitPhotoFetch);
+  const resolve = useCallback((key: string) => fetchPhoto(visitId, key), [fetchPhoto, visitId]);
+  return <PhotoStrip photos={photos} size={size} limit={limit} wrap label={label} resolve={resolve} />;
+}
+const VisitPhotoFetch = createContext<(visitId: string, key: string) => Promise<string>>((_, key) => Promise.resolve(key.startsWith('path:') ? '' : key));
 /** Where a search of the visits looks: every text the row shows. */
 const visitText = (v: PicVisitRef) => [
   v.customer, v.agency, v.pic, v.purpose, statusLabel(v.status), formatDate(v.date), v.written, reportMarkText(v), v.unfinished ? 'report not finished' : '',
@@ -117,7 +169,20 @@ function VisitLine({ v, selected, query, onPick }: { v: PicVisitRef; selected: b
         </Typography>
         <Box sx={{ mt: 0.5 }}><VisitMark v={v} /></Box>
       </Box>
-      <WrittenReport text={v.written} query={query} lines={4} />
+      <Box sx={{ minWidth: 0 }}>
+        <WrittenReport text={v.written} query={query} lines={4} />
+        {!!v.photos?.length && (
+          // a photo opens the viewer, not the row
+          <Box sx={{ mt: 1 }} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+            <VisitPhotos visitId={v.id} photos={v.photos} size={64} label={`${v.customer ?? 'Visit'} · ${formatDate(v.date)}`} />
+            {(v.photoCount ?? 0) > v.photos.length && (
+              <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.25 }}>
+                {v.photoCount} photos · open the report to see them all
+              </Typography>
+            )}
+          </Box>
+        )}
+      </Box>
     </Box>
   );
 }
@@ -165,6 +230,7 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
   const [editing, setEditing] = useState(false);
   // Office-visit sales are resolved through `user.findMany` on the server, so these are user ids.
   const photos = useStaffPhotos();
+  const fetchVisitPhoto = useVisitPhotos();
   useEffect(() => {
     if (!selId) { setV(null); return undefined; }
     let current = true; // a slow answer must not unfold under the next report
@@ -206,6 +272,10 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
             <SummaryRow label="Discussion Topics" value={v.note} />
             <SummaryRow label="Result" value={v.result} />
             <SummaryRow label="Next appointment" value={v.nextAction} />
+            {/* every photo of the visit (owner, 2026-12-26: "here it must to show the photo of the activities") */}
+            <SummaryRow label="Photos" value={visitPhotoKeys(v.photos).length
+              ? <VisitPhotos visitId={v.id} photos={visitPhotoKeys(v.photos)} size={96} limit={50} label={`${v.customerName ?? 'Visit'} · ${formatDate(v.visitAt)}`} />
+              : <Typography variant="body2" color="text.secondary">No photo was added to this visit.</Typography>} />
             <SummaryRow label="Status" value={statusLabel(v.status)} />
             <SummaryRow label="Recorded by" value={v.createdByName} />
             {/* go to the activity itself, to edit it, add to it or assign something on it (2026-11-26) */}
@@ -236,6 +306,7 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
   const inList = visits.length > 1 && visitView === 'list' && pg.pageRows.some((x) => x.id === selId);
 
   return (
+    <VisitPhotoFetch.Provider value={fetchVisitPhoto}>
     <Dialog open onClose={onClose} maxWidth="lg" fullWidth fullScreen={phone}>
       <DialogTitle component="div" sx={{ pr: 6 }}>
         <Typography component="h2" variant="h6" fontWeight={700}>{pic} · {purpose}</Typography>
@@ -310,6 +381,7 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
         )}
       </DialogContent>
     </Dialog>
+    </VisitPhotoFetch.Provider>
   );
 }
 

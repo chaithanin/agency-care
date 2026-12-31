@@ -21,6 +21,9 @@ import AddTaskIcon from '@mui/icons-material/AddTask';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import AddTaskDialog from '../AddTaskDialog';
+import AddAgencyDialog from '../AddAgencyDialog';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
+import { profileValue } from '../../utils/onboardingProfile';
 import { api, errMsg } from '../../api/client';
 import { usePageState } from '../../hooks/usePageState';
 import { toast } from '../toast';
@@ -413,33 +416,70 @@ function Phase1({ d, busy, act, agencyId }: {
   act: (fn: () => Promise<{ data: OnbDetail }>) => Promise<void>;
 }) {
   const profile = d.mandatory.items.filter((i) => i.group === 'A. Agency Profile');
+  // Seen and changed here (owner, 2026-12-28: "update the data and the details of the agency from here …
+  // everything is sync"): each item shows what the agency record holds, and Edit opens the agency's own
+  // Add Agency form on its own route (PATCH /agencies/:id), so the agency page, the lists and this
+  // checklist read the one record. A form box is plain state: Back leaves it (back-forward skill).
+  const canEdit = !!d.can?.editProfile;
+  const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
+  const [opening, setOpening] = useState(false);
+  const openEditor = () => {
+    setOpening(true);
+    api.get(`/agencies/${agencyId}`)
+      .then((r) => setEditing(r.data))
+      .catch((e) => toast.error(`The agency could not be opened: ${errText(e)}`))
+      .finally(() => setOpening(false));
+  };
+  const saved = () => {
+    toast.success('Agency details saved on the agency record');
+    void act(() => api.get<OnbDetail>(`/agency-onboarding/${agencyId}`));
+  };
   return (
     <>
       <Paper sx={{ p: 2, borderRadius: 3 }}>
-        <Stack direction="row" alignItems="center" spacing={1} mb={1}>
+        <Stack direction="row" alignItems="center" spacing={1} mb={1} flexWrap="wrap" useFlexGap>
           <Typography variant="subtitle1" fontWeight={800} sx={{ flex: 1 }}>Section 1 — Agency Profile</Typography>
           <Chip size="small" label={`${profile.filter((i) => i.required && i.done).length} / ${profile.filter((i) => i.required).length}`} />
+          {canEdit && (
+            <Button size="small" variant="contained" startIcon={opening ? <CircularProgress size={14} color="inherit" /> : <EditRoundedIcon />}
+              disabled={busy || opening} onClick={openEditor}>
+              Edit agency details
+            </Button>
+          )}
         </Stack>
         <Alert severity="info" sx={{ mb: 1.5 }}>
-          These are the same fields as the Add Agency form. The mandatory rules come from{' '}
-          <code>missingAgencyProfile()</code> on the API — onboarding reuses that one definition rather than
-          keeping a second list. Edit them on the agency record.
+          These are the agency&apos;s own details, the same fields as the Add Agency form.{' '}
+          {canEdit
+            ? 'Press Edit agency details (or a Missing item) to add or change them: they are saved on the agency record, so the agency page and this checklist always show the same.'
+            : 'They are kept on the agency record; the agency’s seller, agency support or a manager can change them.'}
         </Alert>
-        <Grid container spacing={1}>
-          {profile.map((i) => (
-            <Grid item xs={12} sm={6} md={4} key={i.key}>
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Chip size="small" color={!i.required ? 'default' : i.done ? 'success' : 'error'}
-                  label={!i.required ? 'n/a' : i.done ? 'OK' : 'Missing'} sx={{ minWidth: 68 }} />
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="body2" fontWeight={600} noWrap>{i.label}</Typography>
-                  {i.conditional && <Typography variant="caption" color="text.secondary">{i.conditional}</Typography>}
-                </Box>
-              </Stack>
-            </Grid>
-          ))}
+        <Grid container spacing={1.5}>
+          {profile.map((i) => {
+            const value = profileValue(i.key, d.agency, (iso) => fmtDate(iso));
+            const missing = i.required && !i.done;
+            return (
+              <Grid item xs={12} sm={6} md={4} key={i.key}>
+                <Stack direction="row" spacing={1} alignItems="flex-start">
+                  <Chip size="small" color={!i.required ? 'default' : i.done ? 'success' : 'error'}
+                    label={!i.required ? 'n/a' : i.done ? 'OK' : 'Missing'} sx={{ minWidth: 68, mt: 0.25 }}
+                    {...(missing && canEdit ? { onClick: openEditor, clickable: true } : {})} />
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="body2" fontWeight={600}>{i.label}</Typography>
+                    <Typography variant="body2" sx={{ wordBreak: 'break-word' }}
+                      color={value ? 'text.primary' : missing ? 'error.main' : 'text.secondary'}>
+                      {value ?? (missing ? 'Not filled in' : '—')}
+                    </Typography>
+                    {i.conditional && <Typography variant="caption" color="text.secondary" display="block">{i.conditional}</Typography>}
+                  </Box>
+                </Stack>
+              </Grid>
+            );
+          })}
         </Grid>
       </Paper>
+      {editing && (
+        <AddAgencyDialog open editFor={editing as never} onClose={() => setEditing(null)} onSaved={saved} />
+      )}
 
       <DocumentsPanel d={d} busy={busy} act={act} agencyId={agencyId} />
       <BankPanel d={d} busy={busy} act={act} agencyId={agencyId} />

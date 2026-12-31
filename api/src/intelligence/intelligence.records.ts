@@ -5,7 +5,7 @@
  */
 import { BadRequestException } from '@nestjs/common';
 import {
-  AGENCY_CLASS_LABEL, CHANNEL_LABEL, CUSTOMER_STATUS_LABEL, JOURNEY_LABEL, RESERVATION_STATUS_LABEL, TASK_STATE_LABEL,
+  AGENCY_CLASS_LABEL, CHANNEL_LABEL, CUSTOMER_STATUS_LABEL, JOURNEY_LABEL, RESERVATION_STATUS_LABEL, TASK_STATE_LABEL, classList,
   type Figure, type IntelRow,
 } from './intelligence.contract';
 import {
@@ -19,6 +19,10 @@ import {
   COLUMNS, FOLLOW_UP_LABEL, activityRow, agencyRow, contactedRow, customerRow, followUpRow, holdRow, mangoRow, projectRow, saleRow,
   sellerLink, sellerRow, taskRow, type ActivityFact, type Col, type HoldFact,
 } from './intelligence.rows';
+import { SOLD_SOURCE_LABEL, type SoldSource } from './intelligence.sold';
+
+const isSoldSource = (k: string): k is SoldSource => k === 'mango' || k === 'deal';
+const SOLD_KEY_LABEL: Record<SoldSource, string> = { mango: SOLD_SOURCE_LABEL.mango, deal: 'Won deals Mango does not have' };
 
 const LEDGER = 'from the work ledger, the same records Seller Report, KPI and the Manager Report count';
 
@@ -82,12 +86,13 @@ export const FIGURE_INFO: Record<Figure, { title: string; counts: string }> = {
     counts: 'Deals on the Holding / Reservation stage, holding side (and holds whose side was never chosen), as the deal board stands now: the dates '
       + 'do not hide them. Holding date: when the deal entered the stage. Price: the deal\'s price less discount, else its rooms\' list price.',
   },
-  sales: { title: 'Sales (won deals)', counts: SALES_BASIS },
+  sales: { title: 'Units sold', counts: SALES_BASIS },
   mango_sales: {
     title: 'Rooms sold in Mango',
     counts: 'Rooms sold in Mango in the period by book date, cancelled ones left out - the work ledger\'s "Sold", the rows of the Manager Report and '
-      + 'the Sold tab. Mango names no agency: the agency is that of our deal on the same room, when there is one. Credited to the salesperson Mango '
-      + 'names when that name is one of our people.',
+      + 'the Sold tab. Mango names no agency: the agency is our deal\'s on the same room, else the room\'s in Booking, else that of our customer '
+      + 'with the same name (their record, deal or office visit), else the agent in the uploaded Mango sales report - "Agency from" says which. '
+      + 'Credited to the salesperson Mango names when that name is one of our people, and to the salesperson and closer of our deal on the room.',
   },
   tasks: {
     title: 'Tasks',
@@ -158,6 +163,10 @@ function keyLabel(figure: Figure, key: string): string {
     case 'tasks':
       if (isTaskState(key)) return TASK_STATE_LABEL[key];
       break;
+    case 'sales': case 'mango_sales':
+      if (figure === 'sales' && isSoldSource(key)) return SOLD_KEY_LABEL[key];
+      if (key === 'no_agency') return 'No agency found';
+      break;
     case 'agencies':
       if (isAgencyClass(key)) return AGENCY_CLASS_LABEL[key];
       if (key === 'no_contact_30') return 'No contact in 30 days';
@@ -182,6 +191,9 @@ function keyCounts(figure: Figure, key: string | null): string | null {
     return `From ${key === 'this_week' ? 'the Monday of this week' : 'the 1st of this month'} to today, every other filter applied; the dates chosen do not change it.`;
   }
   if (figure === 'visits' && key === 'no_report') return 'Only the visits whose report was due and is still not written.';
+  if (figure === 'sales' && key === 'mango') return 'With this key: only the rooms Mango sold.';
+  if (figure === 'sales' && key === 'deal') return 'With this key: only the won deals Mango does not have.';
+  if ((figure === 'sales' || figure === 'mango_sales') && key === 'no_agency') return 'With this key: only the units no record names an agency for.';
   if (figure === 'communications' && key === 'no_report') return 'Only the calls and messages whose report was due and is still not written.';
   return null;
 }
@@ -250,8 +262,14 @@ export function recordsOf(ds: Dataset, figure: Figure, key: string | null): Reco
         && (!k || k === 'all' || (k === 'expiring' ? h.expiring : k === 'expired' ? h.expired : h.side === k)));
       return out(COLUMNS.hold, xs.sort(soonestFirst).map(holdRow));
     }
-    case 'sales': return out(COLUMNS.sale, [...ds.sales].sort((a, b) => b.date.localeCompare(a.date) || b.value - a.value).map(saleRow));
-    case 'mango_sales': return out(COLUMNS.mango, [...ds.mango].sort((a, b) => b.date.localeCompare(a.date) || b.value - a.value).map(mangoRow));
+    case 'sales': {
+      const xs = ds.sales.filter((s) => !k || (k === 'no_agency' ? !s.agencyId && !s.agencyName : s.source === k));
+      return out(COLUMNS.sale, xs.sort((a, b) => b.date.localeCompare(a.date) || b.value - a.value).map(saleRow));
+    }
+    case 'mango_sales': {
+      const xs = ds.mango.filter((m) => k !== 'no_agency' || (!m.agencyId && !m.agencyName));
+      return out(COLUMNS.mango, xs.sort((a, b) => b.date.localeCompare(a.date) || b.value - a.value).map(mangoRow));
+    }
     case 'tasks': {
       const xs = ds.tasks.filter((t) => !k || t.state === k)
         .sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999') || b.daysOverdue - a.daysOverdue || a.title.localeCompare(b.title));
@@ -259,7 +277,8 @@ export function recordsOf(ds: Dataset, figure: Figure, key: string | null): Reco
     }
     case 'agencies': {
       const all = agencyScorecard(ds);
-      const xs = k === 'no_contact_30' ? quietAgencies(ds, all) : k && isAgencyClass(k) ? all.filter((r) => r.classes.includes(k)) : all;
+      // a class's list in its own order: "Bring the most customers" from the most down, numbered 1, 2, 3 (classList)
+      const xs = k === 'no_contact_30' ? quietAgencies(ds, all) : k && isAgencyClass(k) ? classList(all, k) : all;
       return out(COLUMNS.agency, xs.map(agencyRow));
     }
     case 'sellers':

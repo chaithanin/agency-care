@@ -11,11 +11,18 @@
  *
  * ── The report ──────────────────────────────────────────────────────────────
  *
- *   What happened   required, at least 5 characters that are not spaces, at most 2000
- *   Result          required, the same
+ *   Report          required, any text that is not only spaces (was 5 characters until 2026-12-27), at most 2000
+ *
+ * One box since 2026-12-29 (owner, a phone screenshot of the dialog with "What happened" crossed out:
+ * "combine the 2 boxes together so we can write the report in 1 place"). Until then it was two,
+ * What happened and Result, both required. Both shapes are kept as they were written and read as one:
+ *
+ *   { text, at, byUserId, byName }                   written from 2026-12-29
+ *   { whatHappened, result, at, byUserId, byName }   written before, and by a page not reloaded since;
+ *                                                    read as one text, what happened over the result
  *
  * Kept in `Task.report` under `completion`, beside whatever else the report holds (the Management
- * flow keeps its work report in the same column): { whatHappened, result, at, byUserId, byName }.
+ * flow keeps its work report in the same column). No stored report is changed.
  * `reason` is still accepted on PATCH /tasks/:id as a note, but it is not the report.
  *
  * ── When a person sets Done, it goes ahead only if ───────────────────────────
@@ -57,61 +64,92 @@
  */
 import { managedIn, type EditableTask } from './task-edit.rules';
 
-/** The least of each part, counted without spaces. */
-export const COMPLETION_MIN = 5;
-/** The most of each part. */
+/**
+ * The least of the report, counted without spaces. It was 5; the owner chose "Accept any text"
+ * (2026-12-27: a report of four letters kept Done closed and read as a bug), so any letter will do.
+ * Spaces alone are still not a report, and the report is still required.
+ */
+export const COMPLETION_MIN = 1;
+/** The most of the report (and of each of the two parts of before). */
 export const COMPLETION_MAX = 2000;
 
-export const COMPLETION_REQUIRED = 'Write what happened and the result before marking this task done.';
+export const COMPLETION_REQUIRED = 'Write the report before marking this task done.';
 
-/** What the person wrote. */
-export interface CompletionInput { whatHappened: string; result: string }
+/** What the person wrote: the report, one text. */
+export interface OneReport { text: string }
+/** The two parts of before 2026-12-29, still accepted from a page that was not reloaded. */
+export interface TwoPartReport { whatHappened: string; result: string }
+export type CompletionInput = OneReport | TwoPartReport;
 
-/** What is kept on the task, under `report.completion`. */
-export interface CompletionReport extends CompletionInput {
+/** What is kept on the task, under `report.completion`: as it was written, stamped. */
+export type CompletionReport = CompletionInput & {
   /** When it was written, ISO. */
   at: string;
   byUserId: string;
   byName: string | null;
-}
+};
 
-const PARTS: [keyof CompletionInput, string][] = [['whatHappened', 'What happened'], ['result', 'Result']];
+const PARTS: [keyof TwoPartReport, string][] = [['whatHappened', 'What happened'], ['result', 'Result']];
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const filled = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
 /** Characters that are not spaces - "     ." is not a report. */
 const solid = (s: string) => s.replace(/\s/g, '').length;
 
+/** A report in the two parts of before: it has one of them, and no text of its own. */
+const twoPart = (input: Record<string, unknown>) => input.text === undefined && (input.whatHappened !== undefined || input.result !== undefined);
+
+/**
+ * The report as one text: its text, or what happened over the result. The same words twice ("Done"
+ * and "Done", as the two boxes were often filled) are said once.
+ */
+export function reportText(c: unknown): string {
+  if (!isObject(c)) return '';
+  if (!twoPart(c)) return typeof c.text === 'string' ? c.text.trim() : '';
+  const what = typeof c.whatHappened === 'string' ? c.whatHappened.trim() : '';
+  const result = typeof c.result === 'string' ? c.result.trim() : '';
+  if (!what || !result || what.toLowerCase() === result.toLowerCase()) return what || result;
+  return `${what}\n${result}`;
+}
+
 /** Why this report cannot be kept, in plain words, or null when it can. */
 export function completionProblem(input: unknown): string | null {
   if (!isObject(input)) return COMPLETION_REQUIRED;
+  if (!twoPart(input)) {
+    const text = typeof input.text === 'string' ? input.text.trim() : '';
+    if (solid(text) < COMPLETION_MIN) return COMPLETION_REQUIRED;
+    if (text.length > COMPLETION_MAX) return `The report can be at most ${COMPLETION_MAX} characters.`;
+    return null;
+  }
   for (const [key, label] of PARTS) {
     const v = input[key];
     const text = typeof v === 'string' ? v.trim() : '';
-    if (solid(text) < COMPLETION_MIN) return `Write at least ${COMPLETION_MIN} characters under "${label}".`;
+    if (solid(text) < COMPLETION_MIN) return `Write something under "${label}".`;
     if (text.length > COMPLETION_MAX) return `"${label}" can be at most ${COMPLETION_MAX} characters.`;
   }
   return null;
 }
 
-/** The report as written, trimmed; null when it would be refused. */
+/** The report as written, trimmed, in the shape it came in; null when it would be refused. */
 export function readCompletion(input: unknown): CompletionInput | null {
   if (completionProblem(input)) return null;
   const r = input as Record<string, string>;
-  return { whatHappened: r.whatHappened.trim(), result: r.result.trim() };
+  return twoPart(r) ? { whatHappened: r.whatHappened.trim(), result: r.result.trim() } : { text: r.text.trim() };
 }
 
-/** The completion report a task carries, or null. */
-export function completionOf(report: unknown): CompletionReport | null {
+/** The completion report a task carries, or null - with `text`, the report as one, whatever its shape. */
+export function completionOf(report: unknown): (CompletionReport & { text: string }) | null {
   if (!isObject(report) || !isObject(report.completion)) return null;
   const c = report.completion;
   // the same rule as when it was written: a report that would be refused now is not a report
   if (completionProblem(c)) return null;
-  return {
-    whatHappened: String(c.whatHappened), result: String(c.result),
+  const stamp = {
     at: typeof c.at === 'string' ? c.at : '', byUserId: typeof c.byUserId === 'string' ? c.byUserId : '',
     byName: typeof c.byName === 'string' ? c.byName : null,
   };
+  return twoPart(c)
+    ? { whatHappened: String(c.whatHappened), result: String(c.result), ...stamp, text: reportText(c) }
+    : { text: String(c.text), ...stamp };
 }
 
 /** The Management flow's work report: what was discussed and the visit's result (ManagementService.submit asks both). */
@@ -130,7 +168,7 @@ export function decidesRequest(task: CompletingTask): boolean {
 }
 
 /** Said when a request's task is approved through a path that carries no report. */
-export const DECIDE_WITH_REPORT = 'This task decides a request: approve it on the task page, with what happened and the result.';
+export const DECIDE_WITH_REPORT = 'This task decides a request: approve it on the task page, with its report.';
 
 /**
  * Why a person may not set this task to done with this request, or null when they may. `sent` is the
@@ -151,5 +189,6 @@ export function withCompletion(report: unknown, completion: CompletionReport): R
 
 /** The report as it is kept, stamped with who wrote it and when. */
 export function stampCompletion(input: CompletionInput, by: { id: string; name?: string | null }, at: Date = new Date()): CompletionReport {
-  return { whatHappened: input.whatHappened, result: input.result, at: at.toISOString(), byUserId: by.id, byName: by.name ?? null };
+  const written = 'text' in input ? { text: input.text } : { whatHappened: input.whatHappened, result: input.result };
+  return { ...written, at: at.toISOString(), byUserId: by.id, byName: by.name ?? null };
 }
