@@ -7073,6 +7073,7 @@ model MarketingContentItem {
   ownerId           String    @map("owner_id") // User: writes the copy and moves the item along
   designerId        String?   @map("designer_id") // User: makes the graphic
   approverId        String?   @map("approver_id") // User: picked on each item (owner, 2026-12-30), one step
+  taggedIds         String[]  @default([]) @map("tagged_ids") // Users tagged on it (owner, 2026-12-31); never its writer, designer or approver
   copyText          String    @default("") @map("copy_text")
   hashtags          String?
   visualGuide       String    @default("") @map("visual_guide") // what the graphic must show
@@ -7082,6 +7083,8 @@ model MarketingContentItem {
   marketingBudgetId String?   @map("marketing_budget_id") // the Ad Budget it counts toward, if any
   /// post | design | video | seo_blog | seo | website | email | ads | report | admin (the app checks it); empty = no section yet
   section           String?
+  /// How long its work takes, all steps, in minutes, 0-10080 (owner, 2026-12-31: "Yes, add the column"); empty = not said yet
+  estimateMinutes   Int?      @map("estimate_minutes")
   planId            String?   @map("plan_id") // the repeat plan that made it
   planDay           String?   @map("plan_day") // YYYY-MM-DD Bangkok: which day of the plan it is
   publishedUrl      String?   @map("published_url")
@@ -7102,6 +7105,7 @@ model MarketingContentItem {
   @@index([designerId])
   @@index([approverId])
   @@index([section, publishAt])
+  @@index([taggedIds], type: Gin, map: "marketing_content_items_tagged_ids_idx")
   @@map("marketing_content_items")
 }
 

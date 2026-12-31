@@ -10,6 +10,12 @@
  * (the files, chat lines and approvals of the items are rows of the shared tables, entity / record type
  * `marketing_content` and subject `content`, and can be deleted by those keys).
  *
+ * 2026-12-31: one column more on the items, approved by the owner that day ("Yes, add the column"): the
+ * people tagged on an item, with a GIN index for "items this person is tagged on" (My duties, the
+ * board's person filter). Adding it with a constant default changes no row. To undo only it:
+ *   DROP INDEX IF EXISTS "marketing_content_items_tagged_ids_idx";
+ *   ALTER TABLE "marketing_content_items" DROP COLUMN IF EXISTS "tagged_ids";
+ *
  * 2026-12-31: the Marketing reports and the role slots, each approved by the owner that day, exactly as
  * written below ("Picked per item + add storage"; then "Yes, approve marketing_role_holders", which
  * REPLACES the section-owners table of the first approval, never made):
@@ -26,6 +32,11 @@
  *   ALTER TABLE "marketing_content_items" DROP COLUMN IF EXISTS "section";
  *   ALTER TABLE "marketing_content_plans" DROP COLUMN IF EXISTS "section";
  * The app before them never reads or writes any of these, so rolling back without the undo is safe.
+ *
+ * 2026-12-31: one column more on the items, approved by the owner that day ("Yes, add the column"):
+ * how long an item's work takes, in minutes, at most a week (the CHECK), empty until someone says.
+ * No default, so no row changes. To undo only it:
+ *   ALTER TABLE "marketing_content_items" DROP COLUMN IF EXISTS "estimate_minutes";
  */
 type Exec = { $executeRawUnsafe(sql: string): Promise<unknown> };
 
@@ -96,6 +107,9 @@ export const MARKETING_CONTENT_MIGRATION_STATEMENTS: readonly string[] = [
      "created_by_id" TEXT NOT NULL,
      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
      "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+  // 2026-12-31 (owner: "Yes, add the column"): the people tagged on an item
+  `ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "tagged_ids" TEXT[] NOT NULL DEFAULT '{}'`,
+  `CREATE INDEX IF NOT EXISTS "marketing_content_items_tagged_ids_idx" ON "marketing_content_items" USING GIN ("tagged_ids")`,
   // ── 2026-12-31, approved by the owner: sections, finished steps, role holders ──
   `ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "section" TEXT`,
   `ALTER TABLE "marketing_content_plans" ADD COLUMN IF NOT EXISTS "section" TEXT`,
@@ -125,6 +139,8 @@ export const MARKETING_CONTENT_MIGRATION_STATEMENTS: readonly string[] = [
   // at most one current holder per role: no row with an empty to_at means the role is open
   `CREATE UNIQUE INDEX IF NOT EXISTS "marketing_role_holders_one_current_uq" ON "marketing_role_holders"("role") WHERE "to_at" IS NULL`,
   `CREATE INDEX IF NOT EXISTS "marketing_role_holders_user_id_idx" ON "marketing_role_holders"("user_id")`,
+  // 2026-12-31 (owner: "Yes, add the column"): how long an item's work takes, exactly as approved
+  `ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "estimate_minutes" INTEGER CHECK ("estimate_minutes" IS NULL OR "estimate_minutes" BETWEEN 0 AND 10080)`,
 ];
 
 /** Throws if a statement fails; the caller logs "ready" or the error, and goes on either way. */

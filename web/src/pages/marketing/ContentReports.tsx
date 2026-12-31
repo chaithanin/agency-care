@@ -13,8 +13,7 @@ import SearchField from '../../components/SearchField';
 import { CardSkeleton } from '../../components/Skeletons';
 import StaffName from '../../components/StaffName';
 import { usePageState } from '../../hooks/usePageState';
-import { SHORT_STATUS } from './ContentDuties';
-import { STATUS_COLOR, monthRange, shortDay, todayBkk, type PersonRef, type PlannerMeta, type Status } from './contentPlanner';
+import { SHORT_STATUS, STATUS_COLOR, monthRange, shortDay, todayBkk, type PersonRef, type PlannerMeta, type Status } from './contentPlanner';
 
 /**
  * The Marketing reports (owner, 2026-12-31): "we need to have ads reports, design report, seo blog
@@ -81,6 +80,8 @@ export default function ReportsView({ meta, onOpen }: { meta: PlannerMeta; onOpe
   const [to, setTo] = usePageState('content.reportTo', month.to);
   const [section, setSection] = usePageState('content.reportSection', '');
   const [personId, setPersonId] = usePageState('content.reportPerson', '');
+  // one channel (Email is its own since 2026-12-31: "Yes, add Email")
+  const [channel, setChannel] = usePageState('content.reportChannel', '');
   // the items behind a figure: a box you read, so a step
   const [shown, setShown] = usePageState<{ title: string; ids: string[] } | null>('content.reportItems', null, { step: true });
   const [data, setData] = useState<ReportResult | null>(null);
@@ -90,11 +91,11 @@ export default function ReportsView({ meta, onOpen }: { meta: PlannerMeta; onOpe
   useEffect(() => { const t = setTimeout(() => setNeedle(q), 300); return () => clearTimeout(t); }, [q]);
   useEffect(() => {
     let live = true;
-    api.get<ReportResult>('/marketing-content/reports', { params: { from, to, q: needle || undefined, section: section || undefined, personId: personId || undefined } })
+    api.get<ReportResult>('/marketing-content/reports', { params: { from, to, q: needle || undefined, section: section || undefined, personId: personId || undefined, channel: channel || undefined } })
       .then((r) => { if (live) { setData(r.data); setErr(''); } })
       .catch((e) => { if (live) setErr(errMsg(e)); });
     return () => { live = false; };
-  }, [from, to, needle, section, personId]);
+  }, [from, to, needle, section, personId, channel]);
   // the Ads section points at the Meta Ads figures we have: a snapshot, and its own dates say which
   useEffect(() => {
     let live = true;
@@ -127,6 +128,10 @@ export default function ReportsView({ meta, onOpen }: { meta: PlannerMeta; onOpe
             {meta.people.map((p) => <MenuItem key={p.id} value={p.id}><StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={22} /></MenuItem>)}
           </TextField>
         </Stack>
+        <TextField select size="small" label="Channel" value={channel} onChange={(e) => setChannel(e.target.value)} sx={{ minWidth: 150 }}>
+          <MenuItem value="">All channels</MenuItem>
+          {meta.channels.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
+        </TextField>
         <ToggleButtonGroup exclusive size="small" value={view} onChange={(_, v) => { if (isBy(v)) setBy(v); }} aria-label="Report by" sx={{ '& .MuiToggleButton-root': { textTransform: 'none', fontWeight: 700, px: 1.75 } }}>
           <ToggleButton value="section">By section</ToggleButton>
           <ToggleButton value="person">By person</ToggleButton>

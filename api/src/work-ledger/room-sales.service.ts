@@ -41,6 +41,9 @@ export interface RoomSales {
   findRoom: ReturnType<typeof roomFinder>;
 }
 
+/** What a Mango room's seller reads when Mango names none: the dashboard gives these one bar of their own. */
+export const NO_MANGO_SELLER = 'No seller on the record';
+
 const MOVE_STATE: Partial<Record<BookingMove['move'], RoomRowState>> = {
   held: 'on_hold', reserved: 'reserved', hold_released: 'hold_released', reservation_cancelled: 'reservation_cancelled',
 };
@@ -74,7 +77,7 @@ export class RoomSalesService {
     const userName = new Map(users.map((u) => [u.id, u.name]));
     const mangoUsers = mangoSellerUsers(mango, resolve);
     const userOf = (r: MangoSaleRow) => mangoUsers.get(sellerKeyOf(r)) ?? null;
-    const sellerOf = (r: MangoSaleRow) => userName.get(userOf(r) ?? '') || r.saleName || r.saleCode || 'No seller on the record';
+    const sellerOf = (r: MangoSaleRow) => userName.get(userOf(r) ?? '') || r.saleName || r.saleCode || NO_MANGO_SELLER;
 
     const sold = soldIn(mango, 'book', instants.gte, instants.lt);
     const cancelled = cancelledIn(mango, instants.gte, instants.lt);

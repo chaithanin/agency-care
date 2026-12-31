@@ -135,17 +135,27 @@ export function windowOf(kind: TimeWindow, now: number): { kind: TimeWindow; tod
 /**
  * A person's duties in a window: late ones first (late is late whatever the window), then by due day;
  * how many; and the busiest days, so they can plan their time. Undated duties count in the month only.
+ * With the items' times (owner, 2026-12-31: "Yes, add the column"): the minutes of it all, of each day,
+ * and how many items have no time yet, so a total is never read as more than it is.
  */
 export function timeView(duties: Duty[], w: { kind: TimeWindow; from: string; to: string }) {
   const byDue = (a: Duty, b: Duty) => (a.due ?? '9999').localeCompare(b.due ?? '9999'); // same day: as listed
   const late = duties.filter((d) => d.overdue).sort(byDue);
   const inside = duties.filter((d) => !d.overdue && !!d.due && d.due >= w.from && d.due <= w.to).sort(byDue);
   const undated = w.kind === 'plan' ? duties.filter((d) => !d.due) : [];
-  const perDay = new Map<string, number>();
-  for (const d of inside) perDay.set(d.due!, (perDay.get(d.due!) ?? 0) + 1);
-  const busiest = [...perDay.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([day, count]) => ({ day, count }));
-  const days = w.kind === 'week' ? Array.from({ length: 7 }, (_, i) => { const day = addDays(w.from, i); return { day, count: perDay.get(day) ?? 0 }; }) : [];
-  return { list: [...late, ...inside], late: late.length, count: late.length + inside.length + undated.length, undated, busiest, days };
+  const shown = [...late, ...inside, ...undated];
+  const minutesOf = (list: Duty[]) => list.reduce((n, d) => n + (d.minutes ?? 0), 0);
+  const perDay = new Map<string, Duty[]>();
+  for (const d of inside) perDay.set(d.due!, [...(perDay.get(d.due!) ?? []), d]);
+  const dayOf = (day: string) => { const l = perDay.get(day) ?? []; return { day, count: l.length, minutes: minutesOf(l) }; };
+  const busiest = [...perDay.keys()].map(dayOf).sort((a, b) => b.count - a.count || a.day.localeCompare(b.day)).slice(0, 3);
+  const days = w.kind === 'week' ? Array.from({ length: 7 }, (_, i) => dayOf(addDays(w.from, i))) : [];
+  return {
+    list: [...late, ...inside], late: late.length, count: shown.length, undated, busiest, days,
+    minutes: minutesOf(shown),
+    // the items whose time nobody has said yet: their line carries the work, with no minutes on it
+    noTime: shown.filter((d) => d.minutes === null).length,
+  };
 }
 
 // ── the Team tab: the role slots first, then whoever else has work ──────────────────────────────

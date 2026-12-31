@@ -7,13 +7,14 @@ import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 import PublishRoundedIcon from '@mui/icons-material/PublishRounded';
 import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
+import AlternateEmailRoundedIcon from '@mui/icons-material/AlternateEmailRounded';
 import { api, errMsg } from '../../api/client';
 import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
 import { CardSkeleton } from '../../components/Skeletons';
 import StaffName from '../../components/StaffName';
 import { usePageState } from '../../hooks/usePageState';
-import { STATUS_COLOR, WEEKDAYS, longDay, shortDay, type Duty, type DutiesResult, type PlannerMeta, type Status, type TimeWindow } from './contentPlanner';
+import { SHORT_STATUS, STATUS_COLOR, WEEKDAYS, hoursText, longDay, shortDay, type Duty, type DutiesResult, type PlannerMeta, type TimeWindow } from './contentPlanner';
 
 /**
  * My duties (owner, 2026-12-31): "Give them to option to see what they need to do today this week this
@@ -22,14 +23,11 @@ import { STATUS_COLOR, WEEKDAYS, longDay, shortDay, type Duty, type DutiesResult
  * days are the busiest.
  */
 
-export const SHORT_STATUS: Record<Status, string> = {
-  draft: 'Draft', copy_ready: 'Copy ready', design_ready: 'Design ready', waiting_approval: 'Waiting approval',
-  changes_asked: 'Changes asked', approved: 'Approved', published: 'Published', cancelled: 'Cancelled',
-};
-
 export const DUTY_ICON: Record<string, ReactElement> = {
   write_copy: <EditNoteRoundedIcon />, design: <PaletteRoundedIcon />, send_for_approval: <SendRoundedIcon />,
   fix_changes: <ReplayRoundedIcon />, approve: <FactCheckRoundedIcon />, publish: <PublishRoundedIcon />,
+  // an item they are tagged on (owner, 2026-12-31): the @ of a chat tag
+  tagged: <AlternateEmailRoundedIcon />,
 };
 
 export function DutyRow({ d, onOpen }: { d: Duty; onOpen: (id: string) => void }) {
@@ -44,6 +42,7 @@ export function DutyRow({ d, onOpen }: { d: Duty; onOpen: (id: string) => void }
       <Stack alignItems="flex-end" spacing={0.25} sx={{ flexShrink: 0 }}>
         <Typography variant="caption" sx={{ fontWeight: 700, color: d.overdue ? 'error.main' : 'text.primary' }}>
           {!d.due ? 'No due day' : d.overdue ? `Late · ${shortDay(d.due)}` : d.today ? 'Today' : longDay(d.due)}
+          {d.minutes ? ` · ${hoursText(d.minutes)}` : ''}
         </Typography>
         <Chip size="small" label={SHORT_STATUS[d.status]} sx={{ height: 18, fontSize: 10, bgcolor: STATUS_COLOR[d.status], color: '#fff', fontWeight: 700 }} />
       </Stack>
@@ -55,15 +54,15 @@ const WINDOW_LABEL: Record<TimeWindow, string> = { today: 'Today', week: 'This w
 const isWindow = (v: unknown): v is TimeWindow => v === 'today' || v === 'week' || v === 'plan';
 const MONTH = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-/** The week's seven days as small bars: how much is due on each, the busiest darkest. */
-function WeekBars({ days, today }: { days: { day: string; count: number }[]; today: string }) {
+/** The week's seven days as small bars: how much is due on each, the busiest darkest, and its hours under it. */
+function WeekBars({ days, today }: { days: { day: string; count: number; minutes?: number }[]; today: string }) {
   const most = Math.max(1, ...days.map((d) => d.count));
   return (
     <Stack direction="row" spacing={0.75} aria-label="Due each day this week">
       {days.map((d) => {
         const wd = WEEKDAYS[new Date(`${d.day}T00:00:00Z`).getUTCDay()];
         return (
-          <Tooltip key={d.day} title={`${longDay(d.day)}: ${d.count} due`}>
+          <Tooltip key={d.day} title={`${longDay(d.day)}: ${d.count} due${d.minutes ? `, ${hoursText(d.minutes)}` : ''}`}>
             <Box sx={{ flex: 1, minWidth: 0, textAlign: 'center' }}>
               <Box sx={{ height: 44, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', borderRadius: 1, bgcolor: 'action.hover' }}>
                 <Box sx={{ width: '100%', height: `${d.count ? Math.max(18, (d.count / most) * 100) : 0}%`, borderRadius: 1, bgcolor: d.count === most && d.count > 0 ? 'primary.dark' : 'primary.light', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -71,6 +70,7 @@ function WeekBars({ days, today }: { days: { day: string; count: number }[]; tod
                 </Box>
               </Box>
               <Typography variant="caption" sx={{ fontWeight: d.day === today ? 800 : 500, color: d.day === today ? 'primary.main' : 'text.secondary', fontSize: 11 }}>{wd}</Typography>
+              {!!d.minutes && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: 10, lineHeight: 1.2 }}>{hoursText(d.minutes).replace('≈ ', '')}</Typography>}
             </Box>
           </Tooltip>
         );
@@ -110,6 +110,8 @@ export default function DutiesView({ meta, meId, tick, onOpen, who, setWho }: {
           {t && (
             <Typography variant="body2" color="text.secondary">
               {t.count ? `${t.count} to do${t.late ? `, ${t.late} late` : ''}` : 'Nothing to do in this time.'}
+              {/* the hours of it (owner, 2026-12-31): only what has a time; the rest is said, never guessed */}
+              {t.count > 0 && !!t.minutes ? ` · ${hoursText(t.minutes)}${t.noTime ? ` (${t.noTime} without a time)` : ''}` : ''}
               {t.busiest.length > 0 && w?.kind !== 'today' ? ` · Busiest: ${t.busiest.map((b) => `${longDay(b.day)} (${b.count})`).join(', ')}` : ''}
             </Typography>
           )}
@@ -132,7 +134,7 @@ export default function DutiesView({ meta, meId, tick, onOpen, who, setWho }: {
       {t && w?.kind === 'week' && t.days.length === 7 && <WeekBars days={t.days} today={w.today} />}
       {t && (!t.list.length && !t.undated.length ? (
         <EmptyState icon={<ChecklistRoundedIcon />} title={w?.kind === 'today' ? 'Nothing due today' : 'Nothing due in this time'}
-          message="Items where this person writes, designs or approves show here: late first, then by the day they are due." />
+          message="Items where this person writes, designs, approves or is tagged show here: late first, then by the day they are due." />
       ) : (
         <Stack spacing={1}>
           {t.list.map((d) => <DutyRow key={`${d.itemId}:${d.kind}`} d={d} onOpen={onOpen} />)}

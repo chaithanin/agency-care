@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton,
+  Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton,
   InputAdornment, MenuItem, Paper, Stack, TextField, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
@@ -15,8 +15,8 @@ import StaffName from '../../components/StaffName';
 import { confirmAction } from '../../components/confirm';
 import { toast } from '../../components/toast';
 import {
-  ACTION_LABEL, GUIDE_HINT, STATUS_COLOR, STEPS, baht, shortDay, stepIndex,
-  type Action, type ContentItem, type PlannerMeta, type PlannerPerson,
+  ACTION_LABEL, GUIDE_HINT, MAX_ESTIMATE_HOURS, STATUS_COLOR, STEPS, backToDraftWarning, baht, hoursOfMinutes, minutesOfHours, needsLink, shortDay, stepIndex,
+  type Action, type ContentItem, type PersonRef, type PlannerMeta, type PlannerPerson,
 } from './contentPlanner';
 
 /** The form: what can be typed into an item. Dates as the inputs hold them (Bangkok wall clock). */
@@ -26,8 +26,12 @@ export interface Form {
   section: string;
   publishAt: string; copyDueOn: string; designDueOn: string;
   ownerId: string; designerId: string; approverId: string;
+  /** The people tagged on it, saved with the item (owner, 2026-12-31). */
+  taggedIds: string[];
   copyText: string; hashtags: string; visualGuide: string; canvaUrl: string;
   budget: string; budgetNote: string; marketingBudgetId: string;
+  /** How long its work takes, in hours as typed ("1.5"); sent in minutes (owner, 2026-12-31). */
+  estimateHours: string;
 }
 
 export const formOf = (it: ContentItem | null, meId: string, seed?: Partial<Form>): Form => ({
@@ -35,8 +39,10 @@ export const formOf = (it: ContentItem | null, meId: string, seed?: Partial<Form
   project: it?.project ?? '', section: it?.section ?? '', publishAt: it?.publishDay && it.publishTime ? `${it.publishDay}T${it.publishTime}` : '',
   copyDueOn: it?.copyDueOn ?? '', designDueOn: it?.designDueOn ?? '',
   ownerId: it?.owner?.id ?? meId, designerId: it?.designer?.id ?? '', approverId: it?.approver?.id ?? '',
+  taggedIds: (it?.tagged ?? []).map((p) => p.id),
   copyText: it?.copyText ?? '', hashtags: it?.hashtags ?? '', visualGuide: it?.visualGuide ?? '', canvaUrl: it?.canvaUrl ?? '',
   budget: it?.budget == null ? '' : String(it.budget), budgetNote: it?.budgetNote ?? '', marketingBudgetId: it?.marketingBudgetId ?? '',
+  estimateHours: hoursOfMinutes(it?.estimateMinutes),
   ...seed,
 });
 
@@ -48,8 +54,8 @@ const CONTENT: (keyof Form)[] = ['copyText', 'hashtags', 'visualGuide', 'canvaUr
  */
 export const typedAnything = (x: Form) => !!(
   x.title.trim() || x.category || x.section || x.channels.length || x.project.trim() || x.publishAt || x.copyDueOn || x.designDueOn
-  || x.designerId || x.approverId || x.copyText.trim() || x.hashtags.trim() || x.visualGuide.trim() || x.canvaUrl.trim()
-  || x.budget.trim() || x.budgetNote.trim() || x.marketingBudgetId
+  || x.designerId || x.approverId || x.taggedIds.length || x.copyText.trim() || x.hashtags.trim() || x.visualGuide.trim() || x.canvaUrl.trim()
+  || x.budget.trim() || x.budgetNote.trim() || x.marketingBudgetId || x.estimateHours.trim()
 );
 
 export function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
@@ -75,6 +81,42 @@ export function PersonPick({ label, value, onChange, people, disabled, helper, a
       {allowNone && <MenuItem value=""><em>Nobody yet</em></MenuItem>}
       {people.map((p) => (
         <MenuItem key={p.id} value={p.id}>
+          <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={24} sub={p.team ? 'Marketing' : p.approver ? 'Manager' : null} />
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+
+/**
+ * The people tagged on an item (owner, 2026-12-31: "can tag few people on 1 plan"): each hears of it
+ * like a chat @tag, sees it in their duties and may move it along. Its writer, designer and approver
+ * are on it already, so they are not offered.
+ */
+export function TagPick({ value, onChange, people, known, disabled }: {
+  value: string[]; onChange: (v: string[]) => void; people: PlannerPerson[]; known: PersonRef[]; disabled?: boolean;
+}) {
+  const who = (id: string): PersonRef | undefined => people.find((p) => p.id === id) ?? known.find((p) => p.id === id);
+  return (
+    <TextField select fullWidth size="small" label="Tag people" value={value} disabled={disabled}
+      onChange={(e) => { const v = e.target.value as unknown; onChange(typeof v === 'string' ? v.split(',') : (v as string[])); }}
+      helperText="They are told, see it in their duties, and may move it along. Up to 10."
+      InputLabelProps={{ shrink: true }}
+      SelectProps={{
+        multiple: true, displayEmpty: true,
+        renderValue: (v) => {
+          const ids = v as string[];
+          if (!ids.length) return <Typography variant="body2" color="text.secondary">Nobody tagged</Typography>;
+          return (
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+              {ids.map((id) => { const p = who(id); return p ? <StaffName key={id} name={p.name} userId={p.id} photoUrl={p.photoUrl} size={20} variant="caption" /> : null; })}
+            </Stack>
+          );
+        },
+      }}>
+      {people.map((p) => (
+        <MenuItem key={p.id} value={p.id} disabled={!value.includes(p.id) && value.length >= 10} sx={{ py: 0.25 }}>
+          <Checkbox size="small" checked={value.includes(p.id)} sx={{ p: 0.5, mr: 0.5 }} tabIndex={-1} />
           <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={24} sub={p.team ? 'Marketing' : p.approver ? 'Manager' : null} />
         </MenuItem>
       ))}
@@ -122,11 +164,15 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
   const team = meta.people.filter((p) => p.team || p.id === f.ownerId || p.id === f.designerId);
   const staff = [...team, ...meta.people.filter((p) => !team.includes(p))];
   const approvers = meta.people.filter((p) => p.approver && p.id !== f.ownerId);
+  // anyone else may be tagged: not the item's own writer, designer or approver, who are on it already
+  const taggable = staff.filter((p) => ![f.ownerId, f.designerId, f.approverId].includes(p.id));
+  const shownTags = f.taggedIds.filter((t) => ![f.ownerId, f.designerId, f.approverId].includes(t));
 
   const payload = () => ({
     ...f, project: f.project || null, section: f.section || null, publishAt: f.publishAt || null, copyDueOn: f.copyDueOn || null, designDueOn: f.designDueOn || null,
-    designerId: f.designerId || null, approverId: f.approverId || null, hashtags: f.hashtags || null, canvaUrl: f.canvaUrl || null,
+    designerId: f.designerId || null, approverId: f.approverId || null, taggedIds: shownTags, hashtags: f.hashtags || null, canvaUrl: f.canvaUrl || null,
     budget: f.budget.trim() === '' ? null : f.budget, budgetNote: f.budgetNote || null, marketingBudgetId: f.marketingBudgetId || null,
+    estimateHours: undefined, estimateMinutes: minutesOfHours(f.estimateHours),
   });
 
   const save = async (): Promise<ContentItem | null> => {
@@ -154,6 +200,8 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
     if (it && dirtyKeys.length) it = await save();
     if (!it) return;
     if (action === 'cancel' && !(await confirmAction({ title: 'Cancel this item?', message: 'It leaves the board and the reminders stop. It can be reopened later.', confirmLabel: 'Cancel item', destructive: true }))) return;
+    const undoes = action === 'to_draft' ? backToDraftWarning(it.status) : null;
+    if (undoes && !(await confirmAction({ title: 'Back to Draft?', message: undoes, confirmLabel: 'Back to Draft' }))) return;
     setBusy(true); setErr('');
     try {
       const r = await api.post<ContentItem>(`/marketing-content/items/${it.id}/${action}`, extra);
@@ -197,7 +245,9 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
   };
 
   const step = stepIndex(status);
-  const offlineOnly = f.channels.length > 0 && f.channels.every((c) => ['print', 'other'].includes(c));
+  const offlineOnly = f.channels.length > 0 && !needsLink(f.channels);
+  const hoursSent = minutesOfHours(f.estimateHours);
+  const hoursWrong = hoursSent !== null && (typeof hoursSent !== 'number' || hoursSent < 0 || hoursSent > MAX_ESTIMATE_HOURS * 60);
 
   return (
     <Dialog open onClose={() => void tryClose()} fullScreen={phone} fullWidth maxWidth="md" scroll="paper" aria-labelledby="content-item-title">
@@ -242,7 +292,7 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
                 <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>Next step</Typography>
                 <Stack direction="row" spacing={1} sx={{ mt: 0.75 }} flexWrap="wrap" useFlexGap>
                   {item.actions.map((a) => {
-                    const quiet = a.action === 'cancel' || a.action === 'ask_changes';
+                    const quiet = a.action === 'cancel' || a.action === 'ask_changes' || a.action === 'to_draft';
                     return (
                       <Tooltip key={a.action} title={a.missing ?? ''}>
                         <span>
@@ -328,6 +378,10 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
                   <TextField fullWidth size="small" type="date" label="Design due" value={f.designDueOn} onChange={(e) => set('designDueOn', e.target.value)} disabled={locked} InputLabelProps={{ shrink: true }}
                     error={!!item?.late.design} helperText={item?.late.design ? 'Late' : undefined} />
                 </Stack>
+                {/* how long the work takes (owner, 2026-12-31): My duties adds it up per day and week */}
+                <TextField size="small" type="number" label="How long (hours)" value={f.estimateHours} onChange={(e) => set('estimateHours', e.target.value)} disabled={locked}
+                  inputProps={{ min: 0, max: MAX_ESTIMATE_HOURS, step: 0.5, inputMode: 'decimal' }} sx={{ maxWidth: { sm: 280 } }}
+                  error={hoursWrong} helperText={hoursWrong ? `Between 0 and ${MAX_ESTIMATE_HOURS} hours (one week)` : 'All its steps together, roughly. For planning the day and the week'} />
               </Stack>
             </Section>
 
@@ -337,6 +391,9 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
                 {has('design') && <PersonPick label={label('design', 'Makes the design')} value={f.designerId} onChange={(v) => set('designerId', v)} people={staff} disabled={locked} helper={f.designerId ? undefined : 'Nobody: the writer designs it too'} />}
                 {has('approve') && <PersonPick label={has('design') ? 'Approves it' : label('approve', 'Approves it')} value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers} disabled={locked} helper="A manager, an admin or the super admin" />}
               </Stack>
+              <Box sx={{ mt: 1.5 }}>
+                <TagPick value={shownTags} onChange={(v) => set('taggedIds', v)} people={taggable} known={item?.tagged ?? []} disabled={status === 'cancelled'} />
+              </Box>
             </Section>
 
             <Section title="Copy">
@@ -399,9 +456,9 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
 
             {item && (
               <Section title="Chat">
-                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>Type @ to tag someone. The writer, designer and approver hear about every message.</Typography>
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>Type @ to tag someone. The writer, designer, approver and the people tagged hear about every message.</Typography>
                 <RecordChat type="marketing_content" id={item.id} maxHeight={phone ? 360 : 300}
-                  people={[item.owner, item.designer, item.approver].filter((p): p is NonNullable<typeof p> => !!p).map((p) => ({ id: p.id, name: p.name }))} />
+                  people={[item.owner, item.designer, item.approver, ...(item.tagged ?? [])].filter((p): p is NonNullable<typeof p> => !!p).map((p) => ({ id: p.id, name: p.name }))} />
               </Section>
             )}
           </>

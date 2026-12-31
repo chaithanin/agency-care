@@ -3,8 +3,15 @@ import { MarketingContentController } from '../../src/marketing-content/marketin
 import { ROLES_KEY } from '../../src/auth/guards';
 import { bangkok } from '../../src/social-center/social-plan.rules';
 import {
-  SECTIONS, actionsFrom, addDays, delayProblem, dutiesOn, flowOf, missingFor, remindersFor, stepDone, type DutyItem,
+  CHANNELS, CHANNEL_LABEL, MAX_ESTIMATE_MINUTES, ONLINE, SECTIONS, actionsFrom, addDays, cleanItem, dateColumn, decideMove, delayProblem, dutiesOf,
+  dutiesOn, estimateMinutes, flowOf, missingFor, moveOptions, movePath, nextStep, remindersFor, stepDone, stepsOfMove, taggedLineOn,
+  type DutyItem, type ItemState,
 } from '../../src/marketing-content/marketing-content.rules';
+import {
+  NO_LINK_CHANNELS, dropOutcome, hoursOfMinutes, hoursText, lateWords, minutesOfHours, needsLink,
+} from '../../../web/src/pages/marketing/contentPlanner';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import {
   MANAGER_SLOT, ROLE_SECTIONS, ROLE_SLOTS, handOver, mayChangeRole, personFigures, roleOfSection, routeFor, routeSection,
   sectionFigures, teamGroups, timeView, windowOf, type StepRow,
@@ -89,6 +96,9 @@ function setup(holders: [string, string][] = [['marketing_manager', 'freya'], ['
     // the partial unique index: one current holder per role
     marketingRoleHolder: table(holders.map(([role, userId], i) => ({ id: `h${i}`, role, userId, fromAt: T0, toAt: null, setById: 'boss', endedById: null })), (a, b) => a.role === b.role && a.toAt == null && b.toAt == null),
     attachment: table(),
+    // a card's latest chat line and change (the Board, merged in)
+    taskComment: table(),
+    auditLog: table(),
     user: table(USERS.map((u) => ({ ...u }))),
     employee: table(),
     masterData: table(),
@@ -136,16 +146,17 @@ describe('each type of work has its own short step list', () => {
   });
 
   it('the buttons follow the steps: a report skips the design, SEO and admin skip the approval', () => {
-    expect(actionsFrom('copy_ready', 'post')).toEqual(['design_ready', 'cancel']);
-    expect(actionsFrom('copy_ready', 'report')).toEqual(['submit', 'cancel']);
-    expect(actionsFrom('copy_ready', 'seo')).toEqual(['publish', 'cancel']);
+    // and back to Draft from any stage before Published (the Board)
+    expect(actionsFrom('copy_ready', 'post')).toEqual(['design_ready', 'cancel', 'to_draft']);
+    expect(actionsFrom('copy_ready', 'report')).toEqual(['submit', 'cancel', 'to_draft']);
+    expect(actionsFrom('copy_ready', 'seo')).toEqual(['publish', 'cancel', 'to_draft']);
     expect(actionsFrom('draft', 'admin')).toEqual(['publish', 'cancel']);
     expect(actionsFrom('draft', 'post')).toEqual(['copy_ready', 'cancel']);
     // NEGATIVE: a post is never published before it is approved
     expect(actionsFrom('design_ready', 'post')).not.toContain('publish');
     expect(actionsFrom('copy_ready', 'report')).not.toContain('publish');
     // a decision already asked for can still be made, whatever the type became since
-    expect(actionsFrom('waiting_approval', 'seo')).toEqual(['approve', 'ask_changes', 'cancel']);
+    expect(actionsFrom('waiting_approval', 'seo')).toEqual(['approve', 'ask_changes', 'cancel', 'to_draft']);
   });
 
   it('the duties follow the steps too, with each type\'s own words', () => {
@@ -253,7 +264,7 @@ describe('each person\'s time: today, this week, this plan', () => {
     expect(v.list.map((x) => x.itemId)).toEqual(['late', 'first', 'again', 'later']);
     expect(v.count).toBe(4);
     expect(v.late).toBe(1);
-    expect(v.busiest[0]).toEqual({ day: '2027-01-05', count: 2 });
+    expect(v.busiest[0]).toMatchObject({ day: '2027-01-05', count: 2 });
     expect(v.days.map((x) => x.count)).toEqual([0, 2, 0, 0, 1, 0, 0]);
     // the month counts the undated ones too
     expect(timeView(duties, { kind: 'plan', from: '2027-01-01', to: '2027-01-31' }).count).toBe(6);
@@ -434,5 +445,250 @@ describe('report figures', () => {
     const steps = [step('a', 'pook', 0), step('b', 'pook', 2), step('c', 'pook', 4), step('d', 'thom', 9)];
     expect(personFigures('pook', [], steps, '2027-01-08')).toMatchObject({ steps: 3, onTime: 1, late: 2, onTimeRate: 33, avgDelay: 3 });
     expect(personFigures('nok', [], steps, '2027-01-08')).toMatchObject({ steps: 0, onTimeRate: null, avgDelay: null });
+  });
+});
+
+// ── the Board merged in: each type of work's own steps, and a late step's reason on a drag ─────────
+
+const WEB = (...p: string[]) => readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', ...p), 'utf8');
+const thomActor = { id: 'thom', role: 'marketing' };
+const card = (over: Partial<ItemState> = {}): ItemState => ({
+  status: 'draft', ownerId: 'thom', designerId: null, approverId: 'boss', createdById: 'thom', taggedIds: [],
+  copyText: 'Hello', canvaUrl: 'https://www.canva.com/design/DAGabc123/edit', channels: ['facebook'],
+  title: 'Launch', category: 'project', section: 'post', ...over,
+});
+
+describe('the Board follows each type of work\'s steps', () => {
+  it('a post moves as before: Draft to Waiting for approval in one drop, never past the approver', () => {
+    expect(movePath('draft', 'waiting_approval', flowOf('post'))).toEqual({ actions: ['copy_ready', 'design_ready', 'submit'] });
+    expect(movePath('draft', 'published', flowOf('post'))).toEqual({ refused: 'It can be marked published once it is approved' });
+    // no type at all: the planner as it was
+    expect(movePath('draft', 'waiting_approval')).toEqual({ actions: ['copy_ready', 'design_ready', 'submit'] });
+  });
+
+  it('SEO work: written down, then live, in one drop; a link is asked for an online channel, none for an e-mail', () => {
+    const seo = card({ section: 'seo', approverId: null, category: '' });
+    expect(movePath('draft', 'published', flowOf('seo'))).toEqual({ actions: ['copy_ready', 'publish'] });
+    expect(decideMove(seo, 'published', thomActor, {}, true)).toMatchObject({ to: 'published', actions: ['copy_ready', 'publish'], asks: 'url' });
+    expect(decideMove(seo, 'published', thomActor)).toEqual({ refused: expect.stringMatching(/link/i) });
+    expect(decideMove(seo, 'published', thomActor, { url: 'https://www.facebook.com/p/1' })).toMatchObject({ to: 'published' });
+    expect(decideMove({ ...seo, channels: ['email'] }, 'published', thomActor)).toMatchObject({ to: 'published' });
+  });
+
+  it('a report skips the design; admin work is one step', () => {
+    expect(movePath('draft', 'waiting_approval', flowOf('report'))).toEqual({ actions: ['copy_ready', 'submit'] });
+    expect(movePath('draft', 'published', flowOf('admin'))).toEqual({ actions: ['publish'] });
+  });
+
+  it('NEGATIVE: a column the type of work has no step for is refused, saying so', () => {
+    expect(movePath('draft', 'design_ready', flowOf('seo'))).toEqual({ refused: 'SEO work has no design step' });
+    expect(movePath('copy_ready', 'waiting_approval', flowOf('seo'))).toEqual({ refused: 'SEO work has no approval step' });
+    expect(movePath('draft', 'approved', flowOf('admin'))).toEqual({ refused: 'Admin work has no approval step' });
+    expect(movePath('draft', 'copy_ready', flowOf('admin'))).toEqual({ refused: 'Admin work has no copy step' });
+    expect(movePath('copy_ready', 'design_ready', flowOf('report'))).toEqual({ refused: 'Report work has no design step' });
+    const opts = moveOptions(card({ section: 'seo' }), thomActor, 1);
+    expect(opts.find((o) => o.to === 'design_ready')).toMatchObject({ missing: 'SEO work has no design step' });
+  });
+
+  it('a person tagged on it is told the next step of its own type', () => {
+    expect(nextStep('copy_ready', flowOf('seo'))).toBe('publish');
+    expect(nextStep('copy_ready', flowOf('report'))).toBe('send_for_approval');
+    expect(nextStep('copy_ready', flowOf('post'))).toBe('design');
+    expect(nextStep('draft', flowOf('admin'))).toBe('publish');
+    expect(nextStep('published', flowOf('post'))).toBeNull();
+    const it = { id: 'i', title: 'Page', status: 'copy_ready', ownerId: 'thom', designerId: null, approverId: null, taggedIds: ['pook'], publishAt: null, copyDueOn: null, designDueOn: null, section: 'seo' };
+    expect(taggedLineOn('pook', it)).toEqual({ label: 'Tagged · waits for publishing', due: null });
+    expect(taggedLineOn('pook', { ...it, section: 'post' })).toEqual({ label: 'Tagged · waits for the design', due: null });
+  });
+});
+
+describe('a late step on a drag asks why, as its button does (owner, 2026-12-31: "Required before it moves on")', () => {
+  const lateItem = (): DutyItem & ItemState => ({
+    ...card(), id: 'i1', publishAt: null, copyDueOn: dateColumn(addDays('2027-01-10', -3)), designDueOn: dateColumn('2027-01-12'),
+  });
+
+  it('each column says how late its latest step is, so the page asks first', () => {
+    const it = lateItem();
+    const opts = moveOptions(it, thomActor, 1, { it, today: '2027-01-10' });
+    expect(opts.find((o) => o.to === 'copy_ready')).toMatchObject({ missing: null, late: 3, due: '2027-01-07' });
+    // ahead through three steps: only the copy is late; the latest is still 3 days
+    expect(opts.find((o) => o.to === 'waiting_approval')).toMatchObject({ missing: null, late: 3 });
+    expect(opts.find((o) => o.to === 'cancelled')).toMatchObject({ late: 0 });
+    const steps = stepsOfMove(['copy_ready', 'design_ready', 'submit'], ['draft', 'copy_ready', 'design_ready'], it, '2027-01-10');
+    expect(steps.done.map((d) => [d.step, d.daysLate])).toEqual([['write_copy', 3], ['design', 0], ['send_for_approval', 0]]);
+    expect(steps.latest).toMatchObject({ step: 'write_copy', daysLate: 3 });
+  });
+
+  it('the page: a late drop asks why before it goes, and sends the reason', () => {
+    expect(dropOutcome({ status: 'draft', moves: [{ to: 'copy_ready', missing: null, asks: null, late: 2, due: '2027-01-08' }] }, 'copy_ready')).toEqual({ asks: null, late: 2, due: '2027-01-08' });
+    expect(lateWords(1)).toBe('1 day late');
+    const board = WEB('pages', 'marketing', 'ContentBoard.tsx');
+    expect(board).toContain('Why is it late?');
+    expect(board).toContain('if (kind || o.late > 0) { setAsk(');
+    expect(board).toContain('...(a.late > 0 ? { reason: a.reason.trim() } : {})');
+    expect(board).toContain('disabled={reasonShort || textMissing}');
+    // the "Move to…" menu says it before the press
+    expect(board).toContain('`${lateWords(late)}: asks why`');
+  });
+
+  it('NEGATIVE: a drop ahead through a late step is refused without a reason; with one, every step is written, the reason on the late one', async () => {
+    const { svc, db } = setup();
+    const it = await svc.create(me('freya'), {
+      title: 'Late launch', section: 'post', category: 'project', ownerId: 'thom', approverId: 'boss', copyText: 'Hello',
+      canvaUrl: 'https://www.canva.com/design/DAGabc123/edit', copyDueOn: addDays(today(), -3), designDueOn: addDays(today(), 2),
+    });
+    expect((await svc.one(me('thom'), it.id)).moves.find((m: Rec) => m.to === 'waiting_approval')).toMatchObject({ missing: null, late: 3 });
+    await expect(svc.move(me('thom'), it.id, { to: 'waiting_approval' })).rejects.toThrow(/3 days late .* Say why it is late/);
+    await expect(svc.move(me('thom'), it.id, { to: 'waiting_approval', reason: 'x' })).rejects.toThrow(/Say why it is late/);
+    expect(db.marketingContentItem.rows[0].status).toBe('draft');
+    expect(db.marketingContentStep.rows).toEqual([]);
+    await svc.move(me('thom'), it.id, { to: 'waiting_approval', reason: 'The price list came late' });
+    expect(db.marketingContentItem.rows[0].status).toBe('waiting_approval');
+    expect(db.marketingContentStep.rows.map((r: Rec) => [r.step, r.daysLate, r.delayReason])).toEqual([
+      ['write_copy', 3, 'The price list came late'], ['design', 0, null], ['send_for_approval', 0, null],
+    ]);
+  });
+
+  it('NEGATIVE: one step on a drag asks the same as its button', async () => {
+    const { svc, db } = setup();
+    const it = await svc.create(me('freya'), { title: 'Late copy', section: 'post', ownerId: 'thom', copyText: 'Hello', copyDueOn: addDays(today(), -2) });
+    await expect(svc.move(me('thom'), it.id, { to: 'copy_ready' })).rejects.toThrow(/2 days late/);
+    await svc.move(me('thom'), it.id, { to: 'copy_ready', reason: 'Was on leave' });
+    expect(db.marketingContentStep.rows[0]).toMatchObject({ step: 'write_copy', daysLate: 2, delayReason: 'Was on leave' });
+  });
+
+  it('NEGATIVE: an SEO card cannot be dragged to Design ready', async () => {
+    const { svc } = setup();
+    const it = await svc.create(me('thom'), { title: 'Fix the titles', section: 'seo', ownerId: 'thom', copyText: 'List' });
+    await expect(svc.move(me('thom'), it.id, { to: 'design_ready' })).rejects.toThrow('SEO work has no design step');
+  });
+});
+
+// ── how long the work takes (owner, 2026-12-31: "Yes, add the column") ───────────────────────────
+
+describe('how long the work takes (estimate_minutes)', () => {
+  it('whole minutes up to a week; empty is "not said yet"', () => {
+    expect(MAX_ESTIMATE_MINUTES).toBe(10_080);
+    expect(estimateMinutes(90)).toEqual({ minutes: 90, problem: null });
+    expect(estimateMinutes(0)).toEqual({ minutes: 0, problem: null });
+    expect(estimateMinutes(10_080)).toEqual({ minutes: 10_080, problem: null });
+    for (const empty of [null, undefined, '']) expect(estimateMinutes(empty)).toEqual({ minutes: null, problem: null });
+  });
+
+  it('NEGATIVE: out of range, part minutes and words are refused, and the item is not saved', () => {
+    expect(estimateMinutes(-5).problem).toBe('How long is between 0 and 168 hours (one week)');
+    expect(estimateMinutes(10_081).problem).toBe('How long is between 0 and 168 hours (one week)');
+    expect(estimateMinutes(1.5).problem).toBe('How long is not a number of hours');
+    expect(estimateMinutes('abc').problem).toBe('How long is not a number of hours');
+    expect(estimateMinutes('90').problem).toBe('How long is not a number of hours');
+    for (const bad of [-5, 10_081, 1.5, 'abc']) {
+      const r = cleanItem({ title: 'Reel', ownerId: 'thom', estimateMinutes: bad }, ['project']);
+      expect(r.value).toBeNull();
+      expect(r.problems.join(' ')).toMatch(/How long/);
+    }
+  });
+
+  it('a time alone is something typed: the draft saves as Untitled', () => {
+    expect(cleanItem({ ownerId: 'thom', estimateMinutes: 60 }, ['project']).value).toMatchObject({ title: 'Untitled', estimateMinutes: 60 });
+    // an edit that does not send it keeps it
+    expect(cleanItem({ title: 'Reel' }, ['project'], { ownerId: 'thom', estimateMinutes: 45 }).value).toMatchObject({ estimateMinutes: 45 });
+  });
+
+  it('the service keeps it, says it, and clears it; NEGATIVE: a wrong one changes nothing', async () => {
+    const { svc, db } = setup();
+    const it = await svc.create(me('thom'), { title: 'Reel', ownerId: 'thom', estimateMinutes: 150 });
+    expect(it.estimateMinutes).toBe(150);
+    expect(db.marketingContentItem.rows[0].estimateMinutes).toBe(150);
+    await expect(svc.update(me('thom'), it.id, { estimateMinutes: 20_000 })).rejects.toThrow('How long is between 0 and 168 hours (one week)');
+    expect(db.marketingContentItem.rows[0].estimateMinutes).toBe(150);
+    expect((await svc.update(me('thom'), it.id, { estimateMinutes: null })).estimateMinutes).toBeNull();
+  });
+
+  it('My duties adds the hours up: once per item, never for approving or a tag', () => {
+    const base = { publishAt: null, designDueOn: null, section: 'post', taggedIds: [] as string[] };
+    const items: DutyItem[] = [
+      // Thom writes and designs it: two lines, its time once
+      { ...base, id: 'a', title: 'A', status: 'draft', ownerId: 'thom', designerId: null, approverId: 'boss', copyDueOn: dateColumn('2027-01-05'), estimateMinutes: 120 },
+      { ...base, id: 'b', title: 'B', status: 'waiting_approval', ownerId: 'pook', designerId: null, approverId: 'thom', copyDueOn: null, publishAt: new Date('2027-01-06T03:00:00Z'), estimateMinutes: 60 },
+      { ...base, id: 'c', title: 'C', status: 'draft', ownerId: 'pook', designerId: null, approverId: 'boss', copyDueOn: dateColumn('2027-01-06'), taggedIds: ['thom'], estimateMinutes: 30 },
+      { ...base, id: 'd', title: 'D', status: 'draft', ownerId: 'thom', designerId: 'pook', approverId: 'boss', copyDueOn: dateColumn('2027-01-06'), estimateMinutes: null },
+    ];
+    const duties = dutiesOf('thom', items, '2027-01-04', { tagged: true });
+    const of = (id: string) => duties.filter((d) => d.itemId === id).map((d) => [d.kind, d.minutes]);
+    expect(of('a')).toEqual([['write_copy', 120], ['design', undefined]]);
+    expect(of('b')).toEqual([['approve', undefined]]);
+    expect(of('c')).toEqual([['tagged', undefined]]);
+    expect(of('d')).toEqual([['write_copy', null]]);
+    const v = timeView(duties, { kind: 'week', from: '2027-01-04', to: '2027-01-10' });
+    expect(v.minutes).toBe(120);
+    expect(v.noTime).toBe(1);
+    // A's design has no day of its own (nor a publish day): it waits under "No due day" in the month
+    expect(v.days.find((d) => d.day === '2027-01-05')).toEqual({ day: '2027-01-05', count: 1, minutes: 120 });
+    expect(v.days.find((d) => d.day === '2027-01-06')).toEqual({ day: '2027-01-06', count: 3, minutes: 0 });
+  });
+
+  it('the duties endpoint sends the hours; the page shows them beside the counts and under the week\'s bars', async () => {
+    const { svc } = setup();
+    await svc.create(me('freya'), { title: 'Reel', ownerId: 'thom', copyDueOn: today(), estimateMinutes: 90 });
+    const d = await svc.duties(me('thom'), undefined, 'today');
+    expect(d.time).toMatchObject({ count: 1, minutes: 90, noTime: 0 });
+    const duties = WEB('pages', 'marketing', 'ContentDuties.tsx');
+    expect(duties).toContain('${hoursText(t.minutes)}${t.noTime ? ` (${t.noTime} without a time)` : \'\'}');
+    expect(duties).toContain('hoursText(d.minutes).replace(');
+  });
+
+  it('the item asks "How long (hours)" and sends minutes', () => {
+    expect(minutesOfHours('1.5')).toBe(90);
+    expect(minutesOfHours(' 2,5 ')).toBe(150);
+    expect(minutesOfHours('')).toBeNull();
+    expect(minutesOfHours('abc')).toBe('abc'); // sent as typed: the server says what is wrong
+    expect(hoursOfMinutes(90)).toBe('1.5');
+    expect(hoursOfMinutes(null)).toBe('');
+    expect(hoursText(90)).toBe('≈ 1.5 h');
+    expect(hoursText(45)).toBe('≈ 45 min');
+    const dialog = WEB('pages', 'marketing', 'ContentItemDialog.tsx');
+    expect(dialog).toContain('label="How long (hours)"');
+    expect(dialog).toContain('estimateMinutes: minutesOfHours(f.estimateHours)');
+    expect(dialog).toContain('estimateHours: hoursOfMinutes(it?.estimateMinutes)');
+  });
+
+  it('the column is in the schema, named as the approved ALTER names it', () => {
+    const schema = readFileSync(join(__dirname, '..', '..', 'prisma', 'schema.prisma'), 'utf8');
+    expect(schema).toMatch(/estimateMinutes\s+Int\?\s+@map\("estimate_minutes"\)/);
+  });
+});
+
+// ── Email as its own channel (owner, 2026-12-31: "Yes, add Email") ───────────────────────────────
+
+describe('Email is its own channel', () => {
+  it('on the list, with no link to paste when it is sent', () => {
+    expect(CHANNELS).toContain('email');
+    expect(CHANNEL_LABEL.email).toBe('Email');
+    expect(ONLINE).not.toContain('email');
+    expect(missingFor('publish', { ...card({ status: 'approved', channels: ['email'] }) })).toBeNull();
+    // NEGATIVE: an online channel beside it still needs the link
+    expect(missingFor('publish', { ...card({ status: 'approved', channels: ['email', 'facebook'] }) })).not.toBeNull();
+  });
+
+  it('the page knows the same channels have no link', () => {
+    expect([...NO_LINK_CHANNELS].sort()).toEqual(CHANNELS.filter((c) => !(ONLINE as readonly string[]).includes(c)).sort());
+    expect(needsLink(['email'])).toBe(false);
+    expect(needsLink(['email', 'line'])).toBe(true);
+    expect(WEB('pages', 'marketing', 'ContentItemDialog.tsx')).toContain('const offlineOnly = f.channels.length > 0 && !needsLink(f.channels);');
+  });
+
+  it('items, the Board filter and the reports filter by it', async () => {
+    const { svc } = setup();
+    expect((await svc.meta(me('thom'))).channels).toContainEqual({ code: 'email', name: 'Email' });
+    const mail = await svc.create(me('thom'), { title: 'January newsletter', section: 'email', ownerId: 'thom', channels: ['email'], publishAt: `${addDays(today(), 3)}T10:00` });
+    await svc.create(me('thom'), { title: 'Reel', ownerId: 'thom', channels: ['tiktok'], publishAt: `${addDays(today(), 3)}T10:00` });
+    const list = await svc.list(me('thom'), { channel: 'email', from: today(), to: addDays(today(), 10) });
+    expect(list.items.map((i: Rec) => i.id)).toEqual([mail.id]);
+    const rep = await svc.reports(me('boss', 'manager'), { from: today(), to: addDays(today(), 10), channel: 'email' });
+    expect(Object.keys(rep.items)).toEqual([mail.id]);
+    // NEGATIVE: a code not on the list filters nothing out
+    const all = await svc.reports(me('boss', 'manager'), { from: today(), to: addDays(today(), 10), channel: 'fax' });
+    expect(Object.keys(all.items).length).toBe(2);
+    expect(WEB('pages', 'marketing', 'ContentReports.tsx')).toContain('channel: channel || undefined');
   });
 });
