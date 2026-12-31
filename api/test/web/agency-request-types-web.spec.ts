@@ -65,11 +65,24 @@ describe('the helpers', () => {
 describe('the pages', () => {
   it('the All list: the type, the day opened, the details and the contact; a Type filter', () => {
     const page = WEB('pages', 'AgencyRequestsPage.tsx');
-    expect(page).toContain("const COLS = ['Type', 'Request', 'Agency', 'Opened', 'Asked by', 'Must answer', 'Age', 'Urgency', 'Stage'];");
+    // Stage beside Type since 2026-12-28: where it stands is on screen without scrolling
+    expect(page).toContain("const COLS = ['Type', 'Stage', 'Request', 'Agency', 'Opened', 'Asked by', 'Must answer', 'Age', 'Urgency'];");
     expect(page).toContain('label={requestTypeLabel(r)}');
     expect(page).toContain('{formatDate(r.createdAt)}');
     expect(page).toContain('rows = loadedRows.filter((r) => matchesTypeFilter(r, typeFilter))');
     expect(page).toMatch(/contactText\(r\) && \(/);
+  });
+
+  it('All opens on every request, open and closed, as Team Requests does (owner, 2026-12-28: "it must to show all request")', () => {
+    const page = WEB('pages', 'AgencyRequestsPage.tsx');
+    expect(page).toContain("usePageState<StatusFilter>('requestsAll.status', 'all')");
+    // the cells follow the columns: the type, then where it stands
+    const typeCell = page.indexOf('label={requestTypeLabel(r)}');
+    const stageCell = page.indexOf('label={r.stageLabel}');
+    const requestCell = page.indexOf("{r.requestNo || r.what || '—'}");
+    expect(typeCell).toBeGreaterThan(0);
+    expect(stageCell).toBeGreaterThan(typeCell);
+    expect(requestCell).toBeGreaterThan(stageCell);
   });
 
   it('only a manager is offered the Request types button - the server decides it', () => {

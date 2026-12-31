@@ -17,6 +17,8 @@ export interface TeamRequestPerson {
   overdueDays: number;
   /** Whether you may open this person's task. */
   canOpen: boolean;
+  /** Everybody on this task, by Employee id, for their faces (2026-12-28). `name` joins them. */
+  staff?: { name: string; employeeId: string }[];
 }
 
 export interface TeamRequest {
@@ -27,6 +29,8 @@ export interface TeamRequest {
   priority?: string | null;
   agency?: { id: string; name: string; code?: string | null } | null;
   askedBy?: string | null;
+  /** The Employee id of who asked, for their face (2026-12-28). */
+  askedByEmployeeId?: string | null;
   createdAt: string;
   status: TeamRequestStatus;
   /** People who finished, of the people still on it. */
