@@ -1,6 +1,6 @@
 import {
   available, budgetSatang, canvaLink, cleanItem, cleanPlan, decide, dutiesOf, editEffect, itemOfPlan, mayWorkOnContent, personLine,
-  planDays, planWindow, publishMoment, rangeOf, remindersFor, weekStart, DEFAULT_CATEGORIES,
+  planDays, planWindow, publishMoment, rangeOf, remindersFor, weekStart, DEFAULT_CATEGORIES, NOTHING_TYPED, UNTITLED,
 } from '../../src/marketing-content/marketing-content.rules';
 
 /**
@@ -11,7 +11,7 @@ const CATS = DEFAULT_CATEGORIES.map((c) => c.code);
 const who = (id: string, role = 'marketing') => ({ id, role, activeRole: role });
 const item = (over: Record<string, unknown> = {}) => ({
   status: 'draft', ownerId: 'writer', designerId: 'designer', approverId: 'boss', createdById: 'writer',
-  copyText: 'Sea view from 2.9 MB', canvaUrl: null as string | null, channels: ['facebook'], ...over,
+  copyText: 'Sea view from 2.9 MB', canvaUrl: null as string | null, channels: ['facebook'], title: 'Sea view launch', category: 'project', ...over,
 });
 const bkk = (s: string) => new Date(`${s}+07:00`).getTime();
 
@@ -31,9 +31,11 @@ describe('an item as typed', () => {
     const { value, problems } = cleanItem({ ...ok, title: ' ', category: 'nope', ownerId: '', channels: ['myspace'], copyDueOn: '2027-01-09', budget: '-1' }, CATS);
     expect(value).toBeNull();
     expect(problems).toEqual(expect.arrayContaining([
-      'Give it a title', 'Choose one of the categories', 'Choose who writes it', 'One of the channels is not on the list',
+      'Choose one of the categories', 'Choose who writes it', 'One of the channels is not on the list',
       'The copy is due after the publish day', 'The budget must be an amount in baht',
     ]));
+    // a missing title is not one of them since 2026-12-31: a draft saves part-filled, as "Untitled"
+    expect(problems).not.toContain('Give it a title');
   });
 
   it('the writer cannot be the approver (nobody approves their own copy)', () => {
@@ -264,5 +266,69 @@ describe('ranges', () => {
     const r = rangeOf(undefined, undefined, bkk('2027-01-07T12:00'));
     expect([r.from, r.to]).toEqual(['2027-01-04', '2027-01-10']);
     expect(rangeOf('2027-02-10', '2027-02-01')).toMatchObject({ from: '2027-02-01', to: '2027-02-10' });
+  });
+});
+
+// ── owner, 2026-12-31: "make item as save even if you dont fill full data" ─────────────────────────
+
+describe('a part-filled draft saves', () => {
+  it('with only a title: no category yet, no day, nobody else on it', () => {
+    const { value, problems } = cleanItem({ title: 'Idea for Songkran', ownerId: 'writer' }, CATS);
+    expect(problems).toEqual([]);
+    expect(value).toMatchObject({ title: 'Idea for Songkran', category: '', approach: 'organic', channels: [], publishAt: null, copyDueOn: null, designerId: null, approverId: null });
+  });
+
+  it('with no title but anything else typed, it is called "Untitled"', () => {
+    for (const one of [{ copyText: 'Words first' }, { category: 'project' }, { publishAt: '2027-01-05T10:00' }, { budget: '500' }, { channels: ['tiktok'] }, { visualGuide: 'Blue sky' }]) {
+      const { value, problems } = cleanItem({ ownerId: 'writer', ...one }, CATS);
+      expect(problems).toEqual([]);
+      expect(value!.title).toBe(UNTITLED);
+    }
+  });
+
+  it('NEGATIVE: a form with nothing typed is refused, in words - the writer and the approach filled in for everyone do not count', () => {
+    for (const empty of [{ ownerId: 'writer' }, { ownerId: 'writer', approach: 'organic', title: '   ', channels: [], copyText: ' ', budget: '' }]) {
+      const { value, problems } = cleanItem(empty, CATS);
+      expect(value).toBeNull();
+      expect(problems).toEqual([NOTHING_TYPED]);
+    }
+  });
+
+  it('NEGATIVE: what is typed must still be right, on a draft too', () => {
+    expect(cleanItem({ title: 'x', ownerId: 'writer', category: 'nope' }, CATS).problems).toEqual(['Choose one of the categories']);
+    expect(cleanItem({ title: 'x', ownerId: 'writer', copyDueOn: 'soon' }, CATS).problems).toEqual(['The copy due date is not a date']);
+  });
+
+  it('an edit may empty a field again: the rest of the item keeps what it had', () => {
+    const cur = { title: 'Launch', category: 'project', ownerId: 'writer', copyText: 'Words', channels: ['facebook' as const] };
+    const { value, problems } = cleanItem({ category: '' }, CATS, cur);
+    expect(problems).toEqual([]);
+    expect(value).toMatchObject({ title: 'Launch', category: '', copyText: 'Words', channels: ['facebook'] });
+  });
+
+  it('a phone that adds seconds to the publish time is fine; a time that is not one is still refused', () => {
+    const at = '2027-01-05T03:00:00.000Z';
+    expect(publishMoment('2027-01-05T10:00:00').at!.toISOString()).toBe(at);
+    expect(publishMoment('2027-01-05T10:00:00.000').at!.toISOString()).toBe(at);
+    expect(publishMoment('2027-01-05T10:00:61').problem).toBe('The publish time is not a date');
+  });
+});
+
+describe('a part-filled draft is finished before it goes for approval', () => {
+  const ready = { status: 'design_ready', canvaUrl: 'https://www.canva.com/design/DAGabc123/edit' };
+  it('NEGATIVE: "Untitled", or with no category, the approver is not sent it', () => {
+    expect(decide('submit', item({ ...ready, title: UNTITLED }), who('writer'))).toEqual({ refused: 'Give it a title first' });
+    expect(decide('submit', item({ ...ready, category: '' }), who('writer'))).toEqual({ refused: 'Choose a category first' });
+    expect(available(item({ ...ready, title: UNTITLED }), who('writer'), 0).find((a) => a.action === 'submit')?.missing).toBe('Give it a title first');
+  });
+  it('control: the same item with its title and category goes', () => {
+    expect(decide('submit', item(ready), who('writer'))).toEqual({ to: 'waiting_approval' });
+  });
+  it('a repeat plan still needs its title and its category: it makes items again and again', () => {
+    const plan = { repeat: 'weekly', weekdays: [1], time: '10:00', startsOn: '2027-01-04', ownerId: 'writer' };
+    expect(cleanPlan({ ...plan, category: 'project' }, CATS).problems).toEqual(['Give it a title']);
+    expect(cleanPlan({ ...plan, title: 'Weekly spotlight' }, CATS).problems).toEqual(['Choose a category']);
+    expect(cleanPlan({ ...plan }, CATS).problems).toEqual(['Give it a title', 'Choose a category']);
+    expect(cleanPlan({ ...plan, title: 'Weekly spotlight', category: 'project' }, CATS).problems).toEqual([]);
   });
 });

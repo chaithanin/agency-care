@@ -160,6 +160,72 @@ describe('making and editing an item', () => {
   });
 });
 
+describe('a part-filled item (owner, 2026-12-31)', () => {
+  // "make item as save even if you dont fill full data ... show in the Callander view and list plan view.
+  //  And if you click on it on the item after save it can open and you can edit the details inside"
+  const JAN = { from: '2027-01-01', to: '2027-01-31' };
+
+  it('saves with only a title: a draft, written by whoever made it, no category yet', async () => {
+    const { svc, db } = setup();
+    const it = await svc.create(me('designer'), { title: 'Songkran idea' });
+    expect(it).toMatchObject({ status: 'draft', title: 'Songkran idea', category: '', categoryName: 'No category yet', publishDay: null, owner: { id: 'designer' }, approver: null });
+    expect(db.marketingContentItem.rows).toHaveLength(1);
+  });
+
+  it('with no title it is "Untitled"; the page may send every field empty but one', async () => {
+    const { svc } = setup();
+    const it = await svc.create(me('writer'), { title: '', category: '', channels: [], project: '', publishAt: null, copyDueOn: null, designDueOn: null, designerId: null, approverId: null, copyText: 'Words before a title', hashtags: null, visualGuide: '', canvaUrl: null, budget: null, budgetNote: null, marketingBudgetId: null, approach: 'organic', ownerId: 'writer' });
+    expect(it).toMatchObject({ title: 'Untitled', copyText: 'Words before a title', status: 'draft' });
+  });
+
+  it('NEGATIVE: nothing typed at all is refused, and nothing is written', async () => {
+    const { svc, db } = setup();
+    await expect(svc.create(me('writer'), {})).rejects.toThrow('Type a title, or anything about it, before saving');
+    await expect(svc.create(me('writer'), { title: '   ', approach: 'organic', ownerId: 'writer', channels: [] })).rejects.toThrow('Type a title, or anything about it, before saving');
+    expect(db.marketingContentItem.rows).toHaveLength(0);
+  });
+
+  it('an item with no day is on the list for every month: the board and the calendar both have it', async () => {
+    const { svc } = setup();
+    const it = await svc.create(me('writer'), { title: 'Songkran idea' });
+    for (const range of [JAN, { from: '2027-04-01', to: '2027-04-30' }]) {
+      const list = await svc.list(me('writer'), range);
+      expect(list.items.map((x) => x.id)).toContain(it.id);
+    }
+    // and a person on the planner who is not on it sees it too
+    expect((await svc.list(me('boss', 'manager'), JAN)).items.map((x) => x.id)).toContain(it.id);
+  });
+
+  it('opened again it has everything as saved; an edit saves again and the rest stays', async () => {
+    const { svc, db } = setup();
+    const made = await svc.create(me('writer'), { title: 'Half done', channels: ['instagram'], publishAt: '2027-01-12T18:30', budget: '2,500', visualGuide: 'Sunset, logo bottom right' });
+    const opened = await svc.one(me('writer'), made.id);
+    expect(opened).toMatchObject({ title: 'Half done', channels: ['instagram'], publishDay: '2027-01-12', publishTime: '18:30', budget: 2500, visualGuide: 'Sunset, logo bottom right', category: '' });
+    await svc.update(me('writer'), made.id, { category: 'project', copyText: 'Now with words' });
+    const again = await svc.one(me('writer'), made.id);
+    expect(again).toMatchObject({ title: 'Half done', category: 'project', copyText: 'Now with words', publishDay: '2027-01-12', publishTime: '18:30', budget: 2500, channels: ['instagram'] });
+    // the page sends the whole form back: what did not change writes nothing
+    const writes = jest.spyOn(db.marketingContentItem, 'updateMany');
+    await svc.update(me('writer'), made.id, { title: 'Half done', category: 'project', copyText: 'Now with words', channels: ['instagram'], publishAt: '2027-01-12T18:30', budget: '2500' });
+    expect(writes).not.toHaveBeenCalled();
+    // control: one real change is written
+    await svc.update(me('writer'), made.id, { title: 'Half done, nearly' });
+    expect(writes).toHaveBeenCalledTimes(1);
+  });
+
+  it('NEGATIVE: an "Untitled" draft with no category is not sent for approval until it has both', async () => {
+    const { svc } = setup();
+    const it = await svc.create(me('writer'), { copyText: 'Words', canvaUrl: 'https://www.canva.com/design/DAGabc123/edit', approverId: 'boss' });
+    await svc.act(me('writer'), it.id, 'copy_ready', {});
+    await svc.act(me('writer'), it.id, 'design_ready', {});
+    await expect(svc.act(me('writer'), it.id, 'submit', {})).rejects.toThrow('Give it a title first');
+    await svc.update(me('writer'), it.id, { title: 'Sea view' });
+    await expect(svc.act(me('writer'), it.id, 'submit', {})).rejects.toThrow('Choose a category first');
+    await svc.update(me('writer'), it.id, { category: 'project' });
+    expect((await svc.act(me('writer'), it.id, 'submit', {})).status).toBe('waiting_approval');
+  });
+});
+
 describe('the approval', () => {
   async function waiting() {
     const s = setup();

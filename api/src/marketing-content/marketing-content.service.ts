@@ -25,6 +25,8 @@ export const CONTENT_ENTITY = 'marketing_content';
 export const SUBJECT = 'content';
 
 const PAGE = '/marketing/content';
+/** What a draft saved before anyone chose its category shows. */
+export const NO_CATEGORY = 'No category yet';
 const linkOf = (id: string) => `${PAGE}?item=${encodeURIComponent(id)}`;
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const baht = (satang: bigint | number | null | undefined) => (satang == null ? null : Number(satang) / 100);
@@ -171,10 +173,10 @@ export class MarketingContentService {
     const pub = publishDay(r.publishAt);
     const copyDue = dayOf(r.copyDueOn);
     const designDue = dayOf(r.designDueOn);
-    const state = { status: r.status, ownerId: r.ownerId, designerId: r.designerId, approverId: r.approverId, createdById: r.createdById, copyText: r.copyText, canvaUrl: r.canvaUrl, channels: r.channels };
+    const state = { status: r.status, ownerId: r.ownerId, designerId: r.designerId, approverId: r.approverId, createdById: r.createdById, copyText: r.copyText, canvaUrl: r.canvaUrl, channels: r.channels, title: r.title, category: r.category };
     const person = (id: string | null) => (id ? people.get(id) ?? { id, name: 'Unknown', photoUrl: null } : null);
     return {
-      id: r.id, title: r.title, category: r.category, categoryName: cats.get(r.category) ?? r.category,
+      id: r.id, title: r.title, category: r.category, categoryName: r.category ? cats.get(r.category) ?? r.category : NO_CATEGORY,
       approach: r.approach, approachLabel: APPROACH_LABEL[r.approach as keyof typeof APPROACH_LABEL] ?? r.approach,
       channels: r.channels, project: r.project,
       status: r.status, statusLabel: STATUS_LABEL[r.status as Status] ?? r.status,
@@ -263,7 +265,9 @@ export class MarketingContentService {
 
   async create(me: RequestUser, body: Record<string, unknown>) {
     const cats = (await this.categories()).map((c) => c.code);
-    const { value, problems } = cleanItem(body, cats);
+    // nobody picked a writer: the person making it writes it (the page fills this in too)
+    const sent = typeof body.ownerId === 'string' && body.ownerId.trim() ? body : { ...body, ownerId: me.id };
+    const { value, problems } = cleanItem(sent, cats);
     if (!value) throw new BadRequestException(problems.join('; '));
     await this.assertPeople(value);
     await this.assertBudget(value.marketingBudgetId);

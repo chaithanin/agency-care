@@ -119,7 +119,8 @@ export function publishMoment(v: unknown): { at: Date | null; problem: string | 
   if (v === null || v === undefined || v === '') return { at: null, problem: null };
   if (typeof v !== 'string') return { at: null, problem: 'The publish time is not a date' };
   const s = v.trim();
-  const local = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)$/.exec(s);
+  // a phone's picker may add seconds ("…T10:00:00" or "…T10:00:00.000"); they are dropped
+  const local = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d{1,3})?)?$/.exec(s);
   if (local) {
     if (!isDay(local[1])) return { at: null, problem: 'The publish day is not a real date' };
     return { at: new Date(`${local[1]}T${local[2]}:${local[3]}:00+07:00`), problem: null };
@@ -194,20 +195,28 @@ export type ItemValues = Partial<Omit<CleanItem, 'publishAt' | 'copyDueOn' | 'de
   publishAt?: Date | null; copyDueOn?: string | null; designDueOn?: string | null;
 };
 
+/** The title an item gets when it is saved before anyone gave it one. */
+export const UNTITLED = 'Untitled';
+export const NOTHING_TYPED = 'Type a title, or anything about it, before saving';
+
 /**
  * Everything typed into an item, checked. `cur` is the item being edited: a field not sent keeps its
  * value. Whether the people exist and may be picked is the database's question (the service asks).
+ *
+ * A draft saves part-filled (owner, 2026-12-31: "make item as save even if you dont fill full data"):
+ * any one thing typed is enough. With no title it is called "Untitled"; with no category it has none
+ * yet (''), and both are asked for before it goes for approval (missingFor). Only a form with nothing
+ * at all in it is refused. What is typed must still be right: a date that is not a date, a category
+ * not on the list, a writer who approves their own copy.
  */
 export function cleanItem(raw: unknown, categories: string[], cur: ItemValues = {}): { value: CleanItem | null; problems: string[] } {
   const r = (raw ?? {}) as Record<string, unknown>;
   const has = (k: string) => Object.prototype.hasOwnProperty.call(r, k);
   const p: string[] = [];
-  const title = has('title') ? text(r.title, 160) : cur.title ?? '';
-  if (!title) p.push('Give it a title');
+  let title = has('title') ? text(r.title, 160) : cur.title ?? '';
   const category = has('category') ? text(r.category, 60) : cur.category ?? '';
-  if (!category) p.push('Choose a category');
   // an old item keeps a category taken off the list since; a new value must be on it
-  else if (category !== cur.category && !categories.includes(category)) p.push('Choose one of the categories');
+  if (category && category !== cur.category && !categories.includes(category)) p.push('Choose one of the categories');
   const approachRaw = has('approach') ? r.approach : cur.approach ?? 'organic';
   const approach = (APPROACHES as readonly unknown[]).includes(approachRaw) ? (approachRaw as Approach) : null;
   if (!approach) p.push('Choose how it reaches people (organic, paid, influencer, print or event)');
@@ -256,6 +265,13 @@ export function cleanItem(raw: unknown, categories: string[], cur: ItemValues = 
   const budgetNote = has('budgetNote') ? optText(r.budgetNote, 500) : cur.budgetNote ?? null;
   const marketingBudgetId = has('marketingBudgetId') ? optText(r.marketingBudgetId, 40) : cur.marketingBudgetId ?? null;
 
+  if (!title) {
+    // the writer and the approach are filled in for everyone, so they are not "something typed"
+    const typed = !!category || channels.length > 0 || !!project || !!pub.at || !!copyDueOn || !!designDueOn || !!designerId || !!approverId
+      || !!copyText || !!hashtags || !!visualGuide || !!canvaUrl || budget != null || !!budgetNote || !!marketingBudgetId;
+    if (typed) title = UNTITLED;
+    else p.push(NOTHING_TYPED);
+  }
   if (p.length) return { value: null, problems: p };
   return {
     value: {
@@ -276,6 +292,8 @@ export const isAction = (v: unknown): v is Action => (ACTIONS as readonly unknow
 export interface ItemState {
   status: string; ownerId: string; designerId: string | null; approverId: string | null; createdById: string;
   copyText: string; canvaUrl: string | null; channels: string[];
+  /** A draft may be saved without them (cleanItem); the approver is never sent one without them. */
+  title: string; category: string;
 }
 
 const FROM: Record<Action, readonly Status[]> = {
@@ -328,6 +346,8 @@ export function missingFor(action: Action, item: ItemState, opts: { files?: numb
     case 'copy_ready': return copy ? null : 'Write the copy first';
     case 'design_ready': return !copy ? 'Write the copy first' : design ? null : 'Paste the Canva link or add the design file first';
     case 'submit':
+      if (!item.title.trim() || item.title === UNTITLED) return 'Give it a title first';
+      if (!item.category) return 'Choose a category first';
       if (!item.approverId) return 'Choose who approves it first';
       return !copy ? 'Write the copy first' : design ? null : 'Paste the Canva link or add the design file first';
     case 'ask_changes': return (opts.note ?? '').trim() ? null : 'Say what needs to change';
@@ -563,7 +583,10 @@ export function cleanPlan(raw: unknown, categories: string[], cur: Partial<Clean
     copyText: pick('copyText', ''), visualGuide: pick('visualGuide', ''),
     budget: has('budget') ? r.budget : cur.budgetSatang == null ? null : cur.budgetSatang / 100,
   }, categories);
-  const p = [...base.problems];
+  const p = [...base.problems.filter((x) => x !== NOTHING_TYPED)];
+  // a plan makes items again and again: unlike a draft, it needs its title and its category
+  if (!text(pick('title', ''), 160)) p.push('Give it a title');
+  if (!text(pick('category', ''), 60)) p.push('Choose a category');
   const repeat = pick('repeat', '') as string;
   if (!(REPEATS as readonly string[]).includes(repeat)) p.push('Choose weekly or monthly');
   const wdRaw = pick('weekdays', []);
