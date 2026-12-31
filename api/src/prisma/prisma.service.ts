@@ -11,6 +11,7 @@ import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journe
 import { applyCustomerPhonesMigrations } from '../customer-lead/customer-phones.migrations';
 import { applySellerRoleMigrations } from '../assignment/seller-role.migrations';
 import { applyMarketingContentMigrations } from '../marketing-content/marketing-content.migrations';
+import { applySeoRankingMigrations } from '../seo-ranking/seo-ranking.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { MATERIALS_REQUISITION_ENV, MATERIALS_REQUISITION_UP, materialsMigrationEnabled } from './materials-requisition.migration';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
@@ -6532,5 +6533,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await applySellerRoleMigrations(this).then(() => this.logger.log('Agency seller role column ready')).catch((e) => this.logger.error(`Agency seller role column: ${(e as Error).message}`));
     // Marketing Content Planner (owner, 2026-12-30, both tables approved): two new tables; the undo is in the file.
     await applyMarketingContentMigrations(this).then(() => this.logger.log('Marketing content planner tables ready')).catch((e) => this.logger.error(`Marketing content planner tables: ${(e as Error).message}`));
+    // SEO keyword ranking report (owner, 2026-12-31, both tables approved): two new tables + the 72 keywords once; the undo is in the file.
+    await applySeoRankingMigrations(this).then(() => this.logger.log('SEO ranking tables ready')).catch((e) => this.logger.error(`SEO ranking tables: ${(e as Error).message}`));
   }
 }
