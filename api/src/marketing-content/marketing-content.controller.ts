@@ -34,6 +34,13 @@ export class MarketingContentController {
   @Patch('items/:id')
   update(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() b: unknown) { return this.svc.update(me, id, body(b)); }
 
+  /** A card dragged on the Board, or moved with its "Move to" menu: { to: status, note?, url? }. */
+  @Patch('items/:id/stage')
+  move(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() b: unknown) {
+    const v = body(b);
+    return this.svc.move(me, id, { to: v.to, note: v.note, url: v.url });
+  }
+
   /** copy_ready · design_ready · submit · approve · ask_changes (note) · publish (url) · cancel · reopen */
   @Post('items/:id/:action')
   act(@CurrentUser() me: RequestUser, @Param('id') id: string, @Param('action') action: string, @Body() b: unknown) {

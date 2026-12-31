@@ -10,9 +10,10 @@ import type { RequestUser } from '../common/current-user.decorator';
 import { bangkok } from '../social-center/social-plan.rules';
 import {
   APPROACHES, APPROACH_LABEL, APPROVER_ROLES, CATEGORY_MASTER, CHANNELS, CHANNEL_LABEL, DEFAULT_CATEGORIES,
-  MARKETING_DEPARTMENT, OPEN, REMINDER_TEXT, STATUSES, STATUS_LABEL, addDays, afterAction, available, canvaLink, cleanItem, cleanPlan,
-  dateColumn, dayOf, decide, dutiesOf, editEffect, isAction, isLead, isStatus, itemOfPlan, mayWorkOnContent, personLine, planDays,
-  planWindow, publishDay, rangeOf, remindersFor, type Actor, type CleanItem, type CleanPlan, type ItemValues, type Status,
+  MARKETING_DEPARTMENT, OPEN, REMINDER_TEXT, STATUSES, STATUS_LABEL, addDays, afterAction, available, canvaLink, cardFilesOf, cleanItem, cleanPlan,
+  dateColumn, dayOf, decide, decideMove, dutiesOf, editEffect, isAction, isLead, isStatus, itemOfPlan, latestUpdate, mayWorkOnContent,
+  moveOptions, movePath, personLine, planDays, planWindow, publishDay, rangeOf, remindersFor,
+  type Actor, type CleanItem, type CleanPlan, type FileKind, type ItemValues, type KindedFile, type LatestLine, type Status,
 } from './marketing-content.rules';
 
 export const ASSIGNED_KEY = 'marketing_content_assigned';
@@ -20,11 +21,14 @@ export const APPROVAL_KEY = 'marketing_content_approval';
 export const DECIDED_KEY = 'marketing_content_decided';
 export const DUE_KEY = 'marketing_content_due';
 export const OVERDUE_KEY = 'marketing_content_overdue';
+export const TAGGED_KEY = 'marketing_content_tagged';
 /** The attachments entity, the record-chat type and the MarketingApproval subject of an item. */
 export const CONTENT_ENTITY = 'marketing_content';
 export const SUBJECT = 'content';
 
 const PAGE = '/marketing/content';
+/** One file as a card has it: never its storage path, which stays on the server. */
+type CardFile = { id: string; name: string; kind: FileKind; type: string; size: number; by: { id: string; name: string; photoUrl: string | null } | null; at: Date };
 /** What a draft saved before anyone chose its category shows. */
 export const NO_CATEGORY = 'No category yet';
 const linkOf = (id: string) => `${PAGE}?item=${encodeURIComponent(id)}`;
@@ -40,7 +44,7 @@ export interface Person { id: string; name: string; photoUrl: string | null; rol
 const valuesOf = (r: Row): ItemValues => ({
   title: r.title, category: r.category, approach: r.approach as CleanItem['approach'], channels: r.channels as CleanItem['channels'], project: r.project,
   publishAt: r.publishAt, copyDueOn: dayOf(r.copyDueOn), designDueOn: dayOf(r.designDueOn),
-  ownerId: r.ownerId, designerId: r.designerId, approverId: r.approverId, copyText: r.copyText, hashtags: r.hashtags,
+  ownerId: r.ownerId, designerId: r.designerId, approverId: r.approverId, taggedIds: r.taggedIds ?? [], copyText: r.copyText, hashtags: r.hashtags,
   visualGuide: r.visualGuide, canvaUrl: r.canvaUrl, budgetSatang: r.budgetSatang == null ? null : Number(r.budgetSatang),
   budgetNote: r.budgetNote, marketingBudgetId: r.marketingBudgetId,
 });
@@ -49,7 +53,7 @@ const valuesOf = (r: Row): ItemValues => ({
 const columnsOf = (v: CleanItem) => ({
   title: v.title, category: v.category, approach: v.approach, channels: v.channels, project: v.project,
   publishAt: v.publishAt, copyDueOn: v.copyDueOn ? dateColumn(v.copyDueOn) : null, designDueOn: v.designDueOn ? dateColumn(v.designDueOn) : null,
-  ownerId: v.ownerId, designerId: v.designerId, approverId: v.approverId, copyText: v.copyText, hashtags: v.hashtags,
+  ownerId: v.ownerId, designerId: v.designerId, approverId: v.approverId, taggedIds: v.taggedIds, copyText: v.copyText, hashtags: v.hashtags,
   visualGuide: v.visualGuide, canvaUrl: v.canvaUrl, budgetSatang: v.budgetSatang == null ? null : BigInt(v.budgetSatang),
   budgetNote: v.budgetNote, marketingBudgetId: v.marketingBudgetId,
 });
@@ -117,13 +121,14 @@ export class MarketingContentService {
     return new Map(rows.map((x) => [x.id, { id: x.id, name: x.name, photoUrl: x.photoUrl ?? x.employee?.photoUrl ?? null }]));
   }
 
-  /** The writer and designer must be active staff; the approver must also hold a manager's role. */
-  private async assertPeople(v: { ownerId: string; designerId: string | null; approverId: string | null }) {
-    const ids = [...new Set([v.ownerId, v.designerId, v.approverId].filter(Boolean) as string[])];
+  /** The writer, designer and people tagged must be active staff; the approver must also hold a manager's role. */
+  private async assertPeople(v: { ownerId: string; designerId: string | null; approverId: string | null; taggedIds?: string[] }) {
+    const ids = [...new Set([v.ownerId, v.designerId, v.approverId, ...(v.taggedIds ?? [])].filter(Boolean) as string[])];
     const rows = await this.prisma.user.findMany({ where: { id: { in: ids }, isActive: true, role: { notIn: EXTERNAL_ROLES as never } }, select: { id: true, role: true, additionalRoles: true } });
     const found = new Map(rows.map((r) => [r.id, [r.role as string, ...r.additionalRoles]]));
     if (!found.has(v.ownerId)) throw new BadRequestException('Choose an active member of staff to write it');
     if (v.designerId && !found.has(v.designerId)) throw new BadRequestException('Choose an active member of staff to design it');
+    if ((v.taggedIds ?? []).some((t) => !found.has(t))) throw new BadRequestException('Tag active members of staff only');
     if (v.approverId) {
       const roles = found.get(v.approverId);
       if (!roles) throw new BadRequestException('Choose an active approver');
@@ -169,12 +174,51 @@ export class MarketingContentService {
     return new Map(rows.map((r) => [r.entityId, r._count._all]));
   }
 
-  private view(r: Row, people: Map<string, { id: string; name: string; photoUrl: string | null }>, cats: Map<string, string>, files: number, actor: Actor, today: string) {
+  /**
+   * What each card shows besides the item itself (owner, 2026-12-31: "inside the box we can see the
+   * visual and updates", and "every file we uploaded need to show in the pipeline board"): every file
+   * on it, photos first (the first is the cover), and the newest chat line or change, with who and when.
+   * Only what describes a file is read here: the file itself is fetched by the page, with the reader's
+   * token, when its card is on screen. The lists are put in order here, whatever order the database gave.
+   */
+  private async cardExtras(ids: string[]) {
+    let files = new Map<string, KindedFile[]>();
+    const chats = new Map<string, { authorId: string; body: string; createdAt: Date }>();
+    const logs = new Map<string, { userId: string | null; action: string; metadata: unknown; createdAt: Date }>();
+    if (!ids.length) return { files, chats, logs };
+    const [rows, lines, trail] = await Promise.all([
+      this.prisma.attachment.findMany({
+        where: { entity: CONTENT_ENTITY, entityId: { in: ids } },
+        orderBy: { createdAt: 'asc' }, select: { id: true, entityId: true, name: true, contentType: true, size: true, uploadedById: true, createdAt: true },
+      }),
+      this.prisma.taskComment.findMany({
+        where: { recordType: CONTENT_ENTITY, recordId: { in: ids } },
+        orderBy: { createdAt: 'desc' }, distinct: ['recordId'], select: { recordId: true, authorId: true, body: true, createdAt: true },
+      }),
+      this.prisma.auditLog.findMany({
+        where: { entity: CONTENT_ENTITY, entityId: { in: ids } },
+        orderBy: { createdAt: 'desc' }, distinct: ['entityId'], select: { entityId: true, userId: true, action: true, metadata: true, createdAt: true },
+      }),
+    ]);
+    files = cardFilesOf(rows);
+    for (const l of lines) { if (!l.recordId) continue; const had = chats.get(l.recordId); if (!had || l.createdAt > had.createdAt) chats.set(l.recordId, l); }
+    for (const t of trail) { if (!t.entityId) continue; const had = logs.get(t.entityId); if (!had || t.createdAt > had.createdAt) logs.set(t.entityId, { ...t, action: String(t.action) }); }
+    return { files, chats, logs };
+  }
+
+  private view(
+    r: Row, people: Map<string, { id: string; name: string; photoUrl: string | null }>, cats: Map<string, string>, files: number, actor: Actor, today: string,
+    extra: { attachments: CardFile[]; update: LatestLine | null } = { attachments: [], update: null },
+  ) {
     const pub = publishDay(r.publishAt);
     const copyDue = dayOf(r.copyDueOn);
     const designDue = dayOf(r.designDueOn);
-    const state = { status: r.status, ownerId: r.ownerId, designerId: r.designerId, approverId: r.approverId, createdById: r.createdById, copyText: r.copyText, canvaUrl: r.canvaUrl, channels: r.channels, title: r.title, category: r.category };
+    const state = {
+      status: r.status, ownerId: r.ownerId, designerId: r.designerId, approverId: r.approverId, createdById: r.createdById, taggedIds: r.taggedIds ?? [],
+      copyText: r.copyText, canvaUrl: r.canvaUrl, channels: r.channels, title: r.title, category: r.category,
+    };
     const person = (id: string | null) => (id ? people.get(id) ?? { id, name: 'Unknown', photoUrl: null } : null);
+    const u = extra.update;
     return {
       id: r.id, title: r.title, category: r.category, categoryName: r.category ? cats.get(r.category) ?? r.category : NO_CATEGORY,
       approach: r.approach, approachLabel: APPROACH_LABEL[r.approach as keyof typeof APPROACH_LABEL] ?? r.approach,
@@ -182,6 +226,7 @@ export class MarketingContentService {
       status: r.status, statusLabel: STATUS_LABEL[r.status as Status] ?? r.status,
       publishAt: r.publishAt, publishDay: pub, publishTime: r.publishAt ? bangkok(r.publishAt).time : null, copyDueOn: copyDue, designDueOn: designDue,
       owner: person(r.ownerId), designer: person(r.designerId), approver: person(r.approverId), createdBy: person(r.createdById),
+      tagged: (r.taggedIds ?? []).map((t) => person(t)!),
       copyText: r.copyText, hashtags: r.hashtags, visualGuide: r.visualGuide,
       canvaUrl: r.canvaUrl, canvaEmbed: canvaLink(r.canvaUrl).embed,
       budget: baht(r.budgetSatang), budgetNote: r.budgetNote, marketingBudgetId: r.marketingBudgetId,
@@ -194,18 +239,37 @@ export class MarketingContentService {
         publish: (OPEN as readonly string[]).includes(r.status) && !!pub && pub < today,
       },
       actions: available(state, actor, files),
+      // the columns its card may be dragged to, each with the reason it may not (the page snaps it back)
+      moves: moveOptions(state, actor, files),
+      // every file on it, photos first: the first photo is the card's cover (owner, 2026-12-31)
+      attachments: extra.attachments,
+      update: u ? { kind: u.kind, text: u.text, at: u.at, by: person(u.byId) } : null,
       createdAt: r.createdAt, updatedAt: r.updatedAt,
     };
   }
 
   private async views(rows: Row[], me: RequestUser) {
-    const [people, cats, files] = await Promise.all([
-      this.names(rows.flatMap((r) => [r.ownerId, r.designerId, r.approverId, r.createdById, r.decidedById])),
+    const ids = rows.map((r) => r.id);
+    const [cats, extras] = await Promise.all([
       this.categories().then((c) => new Map(c.map((x) => [x.code, x.name]))),
-      this.fileCounts(rows.map((r) => r.id)),
+      this.cardExtras(ids),
     ]);
+    const updates = new Map(ids.map((id) => [id, latestUpdate(extras.chats.get(id), extras.logs.get(id))]));
+    const people = await this.names([
+      ...rows.flatMap((r) => [r.ownerId, r.designerId, r.approverId, r.createdById, r.decidedById, ...(r.taggedIds ?? [])]),
+      ...[...updates.values()].map((u) => u?.byId),
+      ...[...extras.files.values()].flat().map((f) => f.uploadedById),
+    ]);
+    const person = (id: string | null) => (id ? people.get(id) ?? { id, name: 'Unknown', photoUrl: null } : null);
     const today = bangkok(Date.now()).day;
-    return rows.map((r) => this.view(r, people, cats, files.get(r.id) ?? 0, this.actor(me), today));
+    return rows.map((r) => {
+      const list = extras.files.get(r.id) ?? [];
+      // the same files as the count: one read gives both, so the card never says 3 and shows 2
+      const attachments: CardFile[] = list.map((f) => ({
+        id: f.id, name: f.name || 'File', kind: f.kind, type: f.type, size: f.size ?? 0, by: person(f.uploadedById), at: f.createdAt,
+      }));
+      return this.view(r, people, cats, list.length, this.actor(me), today, { attachments, update: updates.get(r.id) ?? null });
+    });
   }
 
   /**
@@ -225,7 +289,7 @@ export class MarketingContentService {
     if (q.category) and.push({ category: str(q.category, 60) });
     if (q.approach && (APPROACHES as readonly string[]).includes(q.approach)) and.push({ approach: q.approach });
     if (q.channel && (CHANNELS as readonly string[]).includes(q.channel)) and.push({ channels: { has: q.channel } });
-    if (q.personId) { const p = str(q.personId, 40); and.push({ OR: [{ ownerId: p }, { designerId: p }, { approverId: p }] }); }
+    if (q.personId) { const p = str(q.personId, 40); and.push({ OR: [{ ownerId: p }, { designerId: p }, { approverId: p }, { taggedIds: { has: p } }] }); }
     if (q.project) and.push({ project: str(q.project, 120) });
     if (q.q) and.push({ title: { contains: str(q.q, 100), mode: 'insensitive' } });
     const rows = await this.prisma.marketingContentItem.findMany({
@@ -274,6 +338,7 @@ export class MarketingContentService {
     const row = await this.prisma.marketingContentItem.create({ data: { ...columnsOf(value), status: 'draft', createdById: me.id } });
     this.audit.log(me.id, 'create', CONTENT_ENTITY, row.id, { title: row.title, status: row.status }).catch(() => undefined);
     await this.tellAssigned(me, row, [row.ownerId, row.designerId, row.approverId]);
+    await this.tellTagged(me, row, row.taggedIds ?? []);
     this.changed(row.id);
     return this.one(me, row.id);
   }
@@ -294,7 +359,7 @@ export class MarketingContentService {
     if (!changed.length) return this.one(me, id);
     const effect = editEffect(cur.status, changed);
     if ('refused' in effect) throw new BadRequestException(effect.refused);
-    if (changed.some((f) => ['ownerId', 'designerId', 'approverId'].includes(f))) await this.assertPeople(value);
+    if (changed.some((f) => ['ownerId', 'designerId', 'approverId', 'taggedIds'].includes(f))) await this.assertPeople(value);
     if (changed.includes('marketingBudgetId')) await this.assertBudget(value.marketingBudgetId);
     const data: Record<string, unknown> = columnsOf(value);
     if (effect.to) data.status = effect.to;
@@ -304,7 +369,10 @@ export class MarketingContentService {
     if (!done.count) throw new ConflictException('Someone changed this item just now. Open it again to see the latest');
     this.audit.log(me.id, 'update', CONTENT_ENTITY, id, { title: value.title, fields: changed, ...(effect.to ? { status: { from: cur.status, to: effect.to } } : {}) }).catch(() => undefined);
     const added = [value.ownerId, value.designerId, value.approverId].filter((p) => p && ![cur.ownerId, cur.designerId, cur.approverId].includes(p));
-    await this.tellAssigned(me, await this.load(id), added);
+    const after = await this.load(id);
+    await this.tellAssigned(me, after, added);
+    // only the newly tagged hear of it: those tagged before were told then
+    await this.tellTagged(me, after, value.taggedIds.filter((t) => !(cur.taggedIds ?? []).includes(t)));
     this.changed(id);
     return { ...(await this.one(me, id)), reapprove: effect.reapprove };
   }
@@ -343,6 +411,33 @@ export class MarketingContentService {
     return this.one(me, id);
   }
 
+  /**
+   * A card dropped on another column of the Board (owner, 2026-12-31). One step is the item's own
+   * button (act). Several steps ahead (Draft → Waiting for approval) are each checked in turn first,
+   * then written together, or not at all: an item is never left half way. Refused: why, and nothing moves.
+   */
+  async move(me: RequestUser, id: string, body: { to?: unknown; note?: unknown; url?: unknown }) {
+    const to = typeof body?.to === 'string' ? body.to : '';
+    const cur = await this.load(id);
+    await this.assertMay(me, cur);
+    const path = movePath(cur.status, to);
+    if ('refused' in path) throw new BadRequestException(path.refused);
+    if (path.actions.length === 1) return this.act(me, id, path.actions[0], { note: body?.note, url: body?.url });
+    const files = (await this.fileCounts([id])).get(id) ?? 0;
+    const d = decideMove(cur, to, this.actor(me), { files });
+    if ('refused' in d) throw new BadRequestException(d.refused);
+    const now = new Date();
+    // the steps ahead never pass the approver, so no decision is written here (act writes those)
+    const data: Record<string, unknown> = { status: d.to };
+    for (const a of d.actions) Object.assign(data, afterAction(a, cur, me.id, {}, now));
+    const w = await this.prisma.marketingContentItem.updateMany({ where: { id, status: cur.status, version: cur.version }, data });
+    if (!w.count) throw new ConflictException('Someone changed this item just now. Open it again to see the latest');
+    this.audit.log(me.id, 'update', CONTENT_ENTITY, id, { title: cur.title, steps: d.actions, status: { from: cur.status, to: d.to } }).catch(() => undefined);
+    for (const a of d.actions) await this.tellAction(me, cur, a, null);
+    this.changed(id);
+    return this.one(me, id);
+  }
+
   // ── telling people ───────────────────────────────────────────────────────────────────────────
 
   private changed(id: string) {
@@ -364,8 +459,21 @@ export class MarketingContentService {
     }
   }
 
+  /** A tag rings like a chat @tag does: "Mint tagged you", the item, a bell on the phone. */
+  private async tellTagged(me: RequestUser, row: Row, to: string[]) {
+    const who = me.name || 'Somebody';
+    for (const uid of new Set(to)) {
+      if (uid === me.id) continue;
+      await this.notif.createInAppFor(TAGGED_KEY, uid, `${who} tagged you: ${row.title}`, `Content item · ${STATUS_LABEL[row.status as Status] ?? row.status}`, 'marketing', linkOf(row.id), { tag: `content-${row.id}`, ring: 'bell' })
+        .catch((e) => this.logger.warn(`${TAGGED_KEY} to ${uid}: ${(e as Error).message}`));
+    }
+  }
+
+  /** `row` is the item as it was before the action: its status is where it came from. */
   private async tellAction(me: RequestUser, row: Row, action: string, note: string | null) {
     const who = me.name || 'Somebody';
+    if (action === 'to_draft' && row.status === 'approved') await this.tell(APPROVAL_KEY, [row.approverId], me, `Back to Draft: ${row.title}`, `${who} took it back to Draft. Your approval no longer counts: it comes to you again`, linkOf(row.id));
+    if (action === 'to_draft' && row.status === 'waiting_approval') await this.tell(APPROVAL_KEY, [row.approverId], me, `No longer waiting for you: ${row.title}`, `${who} took it back to Draft before you decided`, linkOf(row.id));
     if (action === 'submit') await this.tell(APPROVAL_KEY, [row.approverId], me, `${who} needs your approval`, row.title, linkOf(row.id));
     if (action === 'approve') await this.tell(DECIDED_KEY, [row.ownerId, row.designerId], me, `Approved: ${row.title}`, `${who} approved it${note?.trim() ? `: ${note.trim().slice(0, 200)}` : ''}`, linkOf(row.id));
     if (action === 'ask_changes') await this.tell(DECIDED_KEY, [row.ownerId, row.designerId], me, `Changes asked: ${row.title}`, `${who}: ${(note ?? '').trim().slice(0, 200)}`, linkOf(row.id));
@@ -376,10 +484,11 @@ export class MarketingContentService {
   async duties(me: RequestUser, userId?: string) {
     const uid = str(userId, 40) || me.id;
     const rows = await this.prisma.marketingContentItem.findMany({
-      where: { status: { in: [...OPEN] }, OR: [{ ownerId: uid }, { designerId: uid }, { approverId: uid }] }, take: 2000,
+      where: { status: { in: [...OPEN] }, OR: [{ ownerId: uid }, { designerId: uid }, { approverId: uid }, { taggedIds: { has: uid } }] }, take: 2000,
     });
     const today = bangkok(Date.now()).day;
-    const all = dutiesOf(uid, rows, today);
+    // My duties lists the items they are tagged on too (owner, 2026-12-31)
+    const all = dutiesOf(uid, rows, today, { tagged: true });
     const person = (await this.names([uid])).get(uid) ?? null;
     return {
       person, today,

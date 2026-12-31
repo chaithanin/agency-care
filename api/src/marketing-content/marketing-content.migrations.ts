@@ -9,6 +9,12 @@
  * To undo: DROP TABLE IF EXISTS "marketing_content_items"; DROP TABLE IF EXISTS "marketing_content_plans";
  * (the files, chat lines and approvals of the items are rows of the shared tables, entity / record type
  * `marketing_content` and subject `content`, and can be deleted by those keys).
+ *
+ * 2026-12-31: one column more on the items, approved by the owner that day ("Yes, add the column"): the
+ * people tagged on an item, with a GIN index for "items this person is tagged on" (My duties, the
+ * board's person filter). Adding it with a constant default changes no row. To undo only it:
+ *   DROP INDEX IF EXISTS "marketing_content_items_tagged_ids_idx";
+ *   ALTER TABLE "marketing_content_items" DROP COLUMN IF EXISTS "tagged_ids";
  */
 type Exec = { $executeRawUnsafe(sql: string): Promise<unknown> };
 
@@ -79,6 +85,9 @@ export const MARKETING_CONTENT_MIGRATION_STATEMENTS: readonly string[] = [
      "created_by_id" TEXT NOT NULL,
      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
      "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+  // 2026-12-31 (owner: "Yes, add the column"): the people tagged on an item
+  `ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "tagged_ids" TEXT[] NOT NULL DEFAULT '{}'`,
+  `CREATE INDEX IF NOT EXISTS "marketing_content_items_tagged_ids_idx" ON "marketing_content_items" USING GIN ("tagged_ids")`,
 ];
 
 /** Throws if a statement fails; the caller logs "ready" or the error, and goes on either way. */
