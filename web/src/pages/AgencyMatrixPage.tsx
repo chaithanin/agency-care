@@ -492,7 +492,7 @@ export default function AgencyMatrixPage() {
                     </Box>
                     <RowStandingChip row={ag} />
                   </Stack>
-                  <FollowLines row={ag} />
+                  <FollowLines row={ag} onChanged={load} />
                   <OnboardingDayLine cell={onb.cells.get(`${ag.id}|${selDay.date}`)} row={onb.rows.get(ag.id)} />
                 </Box>
                 <Stack direction="row" spacing={0.6}>
@@ -613,7 +613,7 @@ export default function AgencyMatrixPage() {
                       </Box>
                       <RowStandingChip row={ag} />
                     </Stack>
-                    <FollowLines row={ag} compact />
+                    <FollowLines row={ag} compact onChanged={load} />
                     {onb.rows.get(ag.id) && <Box sx={{ mt: 0.25 }}><OnboardingRowChip row={onb.rows.get(ag.id)!} /></Box>}
                   </Box>
                   {daysSlice.map((d) => TYPES.map((t, i) => {

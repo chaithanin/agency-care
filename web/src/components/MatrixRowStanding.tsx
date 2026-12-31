@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Box, Stack, Tooltip, Typography } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import StaffName, { StaffNames } from './StaffName';
+import TaskQuickUpdate from './task/TaskQuickUpdate';
 import { formatDate } from '../utils/format';
 
 /**
@@ -12,7 +13,8 @@ import { formatDate } from '../utils/format';
  * The server marks each row (api/src/agency-matrix/row-standing.rules.ts): `own`, `co` (the seller is
  * its co-seller) or `follow` - another seller looks after it, and it is on this grid only because of
  * a task for this seller there, or an onboarding they run or took part in. A `follow` row says so,
- * who looks after it, and what to follow up; each task opens.
+ * who looks after it, and what to follow up; each task opens, and has the Update button beside it
+ * (.claude/skills/quick-task-update).
  */
 
 export type RowStanding = 'own' | 'co' | 'follow';
@@ -74,8 +76,11 @@ export function RowStandingChip({ row }: { row: StandingRow }) {
 const taskLine = (t: FollowTask) =>
   `${t.customerName ? `${t.customerName} — ` : ''}${t.title} · ${t.done ? 'done' : `due ${formatDate(t.dueDate, { day: 'numeric', month: 'short' })}`}`;
 
-/** Under a row that is not the seller's: who looks after the agency, and what to follow up there. */
-export function FollowLines({ row, compact }: { row: StandingRow; compact?: boolean }) {
+/**
+ * Under a row that is not the seller's: who looks after the agency, and what to follow up there.
+ * `onChanged`: the Matrix's reload, so a task moved in the Update box shows its new state.
+ */
+export function FollowLines({ row, compact, onChanged }: { row: StandingRow; compact?: boolean; onChanged?: () => void }) {
   const nav = useNavigate();
   const [all, setAll] = useState(false);
   if (row.standing !== 'follow') return null;
@@ -102,12 +107,15 @@ export function FollowLines({ row, compact }: { row: StandingRow; compact?: bool
             <Typography variant="caption" component="div" noWrap={compact} sx={{ fontSize: compact ? 10.5 : undefined }}>{ONBOARDING_LINE}</Typography>
           )}
           {shown.map((t) => (
-            <Typography key={t.taskId} variant="caption" component="div" noWrap={compact} title={taskLine(t)}
-              onClick={(e) => { e.stopPropagation(); nav(`/management/tasks/${t.taskId}`); }}
-              sx={{ cursor: 'pointer', color: 'primary.main', fontSize: compact ? 10.5 : undefined, '&:hover': { textDecoration: 'underline' },
-                ...(t.done ? { color: 'text.secondary', textDecoration: 'line-through' } : {}) }}>
-              {taskLine(t)}
-            </Typography>
+            <Stack key={t.taskId} direction="row" alignItems="center" spacing={0.5} sx={{ minWidth: 0, my: compact ? 0.15 : 0.25 }}>
+              <Typography variant="caption" component="div" noWrap={compact} title={taskLine(t)}
+                onClick={(e) => { e.stopPropagation(); nav(`/management/tasks/${t.taskId}`); }}
+                sx={{ flex: 1, minWidth: 0, cursor: 'pointer', color: 'primary.main', fontSize: compact ? 10.5 : undefined, '&:hover': { textDecoration: 'underline' },
+                  ...(t.done ? { color: 'text.secondary', textDecoration: 'line-through' } : {}) }}>
+                {taskLine(t)}
+              </Typography>
+              <TaskQuickUpdate taskId={t.taskId} title={t.title} variant={compact ? 'icon' : 'button'} onChanged={onChanged} />
+            </Stack>
           ))}
           {tasks.length > first && (
             <Typography variant="caption" component="button" type="button" onClick={(e) => { e.stopPropagation(); setAll(!all); }}

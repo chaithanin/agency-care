@@ -181,8 +181,8 @@ describe('the Matrix page marks the rows that are not on the seller\'s list', ()
 
   it('on the phone and on the desktop: the heading over them, the chip on each, who looks after it and what to follow', () => {
     expect(page.match(/<RowStandingChip row=\{ag\} \/>/g)).toHaveLength(2);
-    expect(page).toContain('<FollowLines row={ag} />');
-    expect(page).toContain('<FollowLines row={ag} compact />');
+    expect(page).toContain('<FollowLines row={ag} onChanged={load} />');
+    expect(page).toContain('<FollowLines row={ag} compact onChanged={load} />');
     expect(page.match(/followStartsAt\(ri\) && /g)).toHaveLength(2);
     expect(page).toContain('<FollowHeading count={shownFollow} />');
     expect(comp).toContain("export const NOT_ON_LIST = 'Not on your list';");
@@ -195,6 +195,11 @@ describe('the Matrix page marks the rows that are not on the seller\'s list', ()
   it('the office counts are the seller\'s own agencies; the others are counted apart', () => {
     expect(page).toContain('if (!isFollowRow(a)) c[officeKey(a.officeType)] += 1;');
     expect(page.match(/\{followCount > 0 && \(/g)).toHaveLength(2);
+  });
+
+  it('each task to follow up has the Update box beside it, and the Matrix reloads after it (quick-task-update)', () => {
+    expect(comp).toContain("import TaskQuickUpdate from './task/TaskQuickUpdate';");
+    expect(comp).toContain("<TaskQuickUpdate taskId={t.taskId} title={t.title} variant={compact ? 'icon' : 'button'} onChanged={onChanged} />");
   });
 
   it('the search finds the rows by these words too', () => {
