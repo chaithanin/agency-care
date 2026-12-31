@@ -18,6 +18,13 @@ describe('where a visit was (visit-place.rules)', () => {
   it('a visit with nothing else said was at Marina Office, as every visit has defaulted to', () => {
     expect(visitPlaceOf({})).toEqual({ kind: 'office', label: 'Marina Office', mapUrl: OWN_PLACE_MAP.office });
     expect(visitPlaceOf({ location: 'office' }).label).toBe('Marina Office');
+    // The owner's own Google Maps link for Marina Golden Bay (2026-12-31), share tracking dropped.
+    // Love It Showroom is in the same place, so it opens the same pin under its own name.
+    expect(OWN_PLACE_MAP.office).toBe('https://maps.app.goo.gl/EFQZZA6zUpg585B17');
+    expect(visitPlaceOf({}).mapUrl).toBe('https://maps.app.goo.gl/EFQZZA6zUpg585B17');
+    expect(visitPlaceOf({ location: 'showroom' })).toEqual({
+      kind: 'showroom', label: 'Love It Showroom', mapUrl: 'https://maps.app.goo.gl/EFQZZA6zUpg585B17',
+    });
     // the retired Branch is still one of our places, not a project or an agency
     expect(visitPlaceOf({ location: 'branch' }).kind).toBe('office');
   });
