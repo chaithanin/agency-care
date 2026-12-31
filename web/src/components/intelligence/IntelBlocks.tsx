@@ -13,7 +13,7 @@ import { CellNumber, Empty, num } from '../reportBlocks';
 import { usePrefersReducedMotion, CHART_MS } from '../ui/chartMotion';
 import { formatMoney, formatMoneyShort } from '../../utils/format';
 import type { AttentionItem, Bar, Figure, IntelFilters, OverviewAnswer, Stat } from '../../api/intelligence';
-import { SEES_LABEL, type Drill } from './intelModel';
+import { SEES_LABEL, isUnlinkedSeller, type Drill } from './intelModel';
 import { Peek } from './IntelPeek';
 
 /**
@@ -194,7 +194,8 @@ export function RankBars({ rows, onPick, drill, canPick, what, format, sub, colo
                 width: '100%', textAlign: 'left', px: 1, py: 0.6, borderRadius: 1.5,
                 '&:hover': { bgcolor: 'action.hover' }, '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main' },
               }}>
-              {people
+              {/* a bar of sales credited to nobody is Mango's name, not a person: no face (intelModel.ts) */}
+              {people && !isUnlinkedSeller(b.key)
                 ? <Box sx={{ minWidth: 0, '& .MuiTypography-root': { fontSize: 13.5 } }}><StaffName name={b.label} employeeId={b.key} size={22} bold /></Box>
                 : <Typography noWrap title={b.label} sx={{ fontSize: 13.5, fontWeight: 600 }}>{b.label}</Typography>}
               <Box sx={{ height: 14, borderRadius: '0 4px 4px 0', bgcolor: 'action.hover', overflow: 'hidden' }}>

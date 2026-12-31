@@ -18,7 +18,7 @@ import {
 import { DrillCell, HeadRow, HeadTile, Measure, Panel, RankBars, Split, drillOf, money, moneyShort, statDrill, useIntel } from './IntelBlocks';
 import { Columns } from './IntelCharts';
 import RowActions from './RowActions';
-import { CLASS_TONE, DEAL_BOARD_COLOR, MANGO_COLOR, SERIES, amountOf, extraOf, monthLabel, narrowBy, pct, type Drill } from './intelModel';
+import { CLASS_TONE, DEAL_BOARD_COLOR, MANGO_COLOR, SERIES, amountOf, extraOf, isUnlinkedSeller, monthLabel, narrowBy, pct, type Drill } from './intelModel';
 
 /**
  * Projects, Holdings & Reservations, Sales, Agencies and Salespeople. Units sold are one count
@@ -264,6 +264,14 @@ export function SalesSection() {
           <Panel title="By salesperson">
             <RankBars people rows={data.sales.bySeller} what="units sold" sub={sub} color="#7C3AED" empty="No salesperson sold a unit."
               drill={(b) => drillOf('sales', `Units sold · ${b.label}`, null, narrowBy.seller(b))} />
+            {/* a bar under Mango's own name is a sale credited to nobody (api intelligence.figures.ts `soldBySeller`) */}
+            {data.sales.bySeller.some((b) => isUnlinkedSeller(b.key) && b.value > 0) && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                A name marked “not linked” or “no staff profile” is Mango’s seller name, counted under nobody.
+                Link it to its person in{' '}
+                <Link component={RouterLink} to="/settings/seller-mapping" underline="hover">Settings › Imported seller names</Link>.
+              </Typography>
+            )}
           </Panel>
         </Box>
       </Section>

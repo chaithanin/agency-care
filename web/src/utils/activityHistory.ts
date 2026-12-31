@@ -209,6 +209,8 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/marketing\/results(?:\/|$)/, label: 'Results', entities: ['meta_campaign', 'capi_run'] },
   // the Content Planner (owner, 2026-12-30): its items and its repeat plans
   { re: /^\/marketing\/content(?:\/|$)/, label: 'Content planner', entities: ['marketing_content', 'marketing_content_plan'] },
+  // the SEO keyword ranking report (owner, 2026-12-31): its keyword edits are not audited, so "All activity"
+  { re: /^\/marketing\/seo-ranking(?:\/|$)/, label: 'SEO ranking', entities: NONE },
 
   // ── No record type of their own: dashboards, reports, redirects, settings, chat ──
   // Or a module whose writes are not audited yet (see the PR's follow-up list); the drawer then

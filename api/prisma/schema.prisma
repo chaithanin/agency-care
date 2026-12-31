@@ -7137,6 +7137,42 @@ model MarketingContentPlan {
   @@map("marketing_content_plans")
 }
 
+/// SEO keyword ranking report (owner, 2026-12-31): the keywords followed in Google Search for a site,
+/// in report order. Starts with the 72 of the owner's file; the marketing team adds and removes them.
+/// Approved by the owner on 2026-12-31. To undo: DROP TABLE (src/seo-ranking/seo-ranking.migrations.ts).
+model SeoKeyword {
+  id        String   @id @default(cuid())
+  site      String
+  keyword   String // as Google stores queries: lower case, single spaces
+  sortOrder Int      @map("sort_order")
+  addedById String?  @map("added_by_id") // empty for the 72 from the owner's file
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([site, keyword])
+  @@map("seo_keywords")
+}
+
+/// One week of the SEO report: Search Console's figures for every keyword over the week (Monday-Sunday)
+/// and the week before, compared. One row per site per week; fetching the week again replaces it.
+/// Approved by the owner on 2026-12-31. To undo: DROP TABLE (src/seo-ranking/seo-ranking.migrations.ts).
+model SeoRankingWeek {
+  id           String   @id @default(cuid())
+  site         String
+  weekFrom     DateTime @map("week_from") @db.Date // the 7 days of "Current Position"
+  weekTo       DateTime @map("week_to") @db.Date
+  prevFrom     DateTime @map("prev_from") @db.Date // the 7 days before: "Initial Ranking"
+  prevTo       DateTime @map("prev_to") @db.Date
+  status       String // ready | failed
+  error        String? // why it failed, e.g. not connected to Search Console
+  rows         Json     @default("[]") // per keyword: its URL rows (positions, impressions, clicks)
+  keywordCount Int      @default(0) @map("keyword_count")
+  ranAt        DateTime @default(now()) @map("ran_at")
+  runById      String?  @map("run_by_id") // empty = the daily check; else who pressed "Fetch again"
+
+  @@unique([site, weekTo])
+  @@map("seo_ranking_weeks")
+}
+
 /// Company Documents on the Management page (owner, 2026-11-30): Training, SOP, Target, Meeting
 /// minutes, Others. The files themselves are shared attachments (entity `company_document`).
 /// Everybody reads; management writes (common/mgmt-records-access.ts). Deleting is a SOFT delete:

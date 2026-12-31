@@ -74,6 +74,7 @@ import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import EditCalendarRoundedIcon from '@mui/icons-material/EditCalendarRounded';
+import TravelExploreRoundedIcon from '@mui/icons-material/TravelExploreRounded';
 import PushBanner from './PushBanner';
 import TopScrollbars from './TopScrollbars';
 import NavigationMemory from './NavigationMemory';
@@ -338,6 +339,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const seesPlanner = can(user, CONTENT_PLANNER_ROLES);
   const marketingSection: NavEntry[] = [
     ...(seesPlanner ? [{ to: '/marketing/content', label: 'Content Planner', icon: <EditCalendarRoundedIcon sx={{ color: '#7B1FA2' }} /> }] : []),
+    // SEO keyword ranking (owner, 2026-12-31): the same people as the Content Planner
+    ...(seesPlanner ? [{ to: '/marketing/seo-ranking', label: 'SEO Ranking', icon: <TravelExploreRoundedIcon sx={{ color: '#0F9D58' }} /> }] : []),
     ...(seesMarketing ? marketingItems : []),
   ];
 
