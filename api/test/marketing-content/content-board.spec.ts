@@ -90,7 +90,7 @@ describe('back to Draft (owner, 2026-12-31: "Allow dragging back to Draft")', ()
       // pressed some other way, the action itself refuses too
       expect(decide('to_draft', pub, a)).toEqual({ refused: 'An item that is Published cannot be moved back to Draft' });
     }
-    expect(moveOptions(pub, writer, 1).find((o) => o.to === 'draft')).toEqual({ to: 'draft', missing: 'Published content stays published: it cannot go back to Draft', asks: null });
+    expect(moveOptions(pub, writer, 1).find((o) => o.to === 'draft')).toEqual({ to: 'draft', missing: 'Published content stays published: it cannot go back to Draft', asks: null, late: 0, due: null });
   });
 
   it('NEGATIVE: a teammate who is not on the item cannot take it back', () => {
@@ -184,7 +184,7 @@ describe('people tagged on an item (owner, 2026-12-31: "can tag few people on 1 
 
 describe('a drop is checked as the buttons are', () => {
   it('a finished draft goes to Waiting for approval in one drop', () => {
-    expect(decideMove(item(), 'waiting_approval', writer, { files: 0 })).toEqual({ to: 'waiting_approval', actions: ['copy_ready', 'design_ready', 'submit'], asks: null });
+    expect(decideMove(item(), 'waiting_approval', writer, { files: 0 })).toEqual({ to: 'waiting_approval', actions: ['copy_ready', 'design_ready', 'submit'], froms: ['draft', 'copy_ready', 'design_ready'], asks: null });
   });
 
   it('NEGATIVE: it stops at the first step still missing something, with that step\'s reason', () => {
@@ -209,7 +209,7 @@ describe('a drop is checked as the buttons are', () => {
 
   it('asking for changes asks for the note, publishing for the link: asked on the drop, still required on the server', () => {
     const waiting = item({ status: 'waiting_approval' });
-    expect(decideMove(waiting, 'changes_asked', boss, {}, true)).toEqual({ to: 'changes_asked', actions: ['ask_changes'], asks: 'note' });
+    expect(decideMove(waiting, 'changes_asked', boss, {}, true)).toEqual({ to: 'changes_asked', actions: ['ask_changes'], froms: ['waiting_approval'], asks: 'note' });
     expect(decideMove(waiting, 'changes_asked', boss)).toEqual({ refused: 'Say what needs to change' });
     expect(decideMove(waiting, 'changes_asked', boss, { note: 'Bigger price' })).toMatchObject({ to: 'changes_asked' });
     const approved = item({ status: 'approved' });
@@ -223,9 +223,9 @@ describe('a drop is checked as the buttons are', () => {
     const opts = moveOptions(item({ canvaUrl: null }), writer, 0);
     const by = Object.fromEntries(opts.map((o) => [o.to, o]));
     expect(Object.keys(by)).toEqual(['copy_ready', 'design_ready', 'waiting_approval', 'changes_asked', 'approved', 'published', 'cancelled']);
-    expect(by.copy_ready).toEqual({ to: 'copy_ready', missing: null, asks: null });
+    expect(by.copy_ready).toEqual({ to: 'copy_ready', missing: null, asks: null, late: 0, due: null });
     expect(by.design_ready.missing).toBe('Paste the Canva link or add the design file first');
-    expect(by.cancelled).toEqual({ to: 'cancelled', missing: null, asks: 'confirm' });
+    expect(by.cancelled).toEqual({ to: 'cancelled', missing: null, asks: 'confirm', late: 0, due: null });
   });
 });
 
@@ -260,7 +260,7 @@ describe('the page: what a card shows and a drop does', () => {
   }) as unknown as ContentItem;
 
   it('a drop on a column it may not go to is refused with the server\'s reason; one it may, made', () => {
-    expect(dropOutcome(card(), 'copy_ready')).toEqual({ asks: null });
+    expect(dropOutcome(card(), 'copy_ready')).toEqual({ asks: null, late: 0, due: null });
     expect(dropOutcome(card(), 'design_ready')).toEqual({ refused: 'Paste the Canva link or add the design file first' });
     // NEGATIVE: a column the server did not list is refused too, never let through
     expect(dropOutcome(card(), 'published')).toEqual({ refused: 'It cannot go there' });
@@ -334,7 +334,8 @@ describe('the Board, read as source', () => {
     expect(dialog).toContain("const undoes = action === 'to_draft' ? backToDraftWarning(it.status) : null;");
     // the people tagged are in the chat's @ list too
     expect(dialog).toContain('[item.owner, item.designer, item.approver, ...(item.tagged ?? [])]');
-    expect(page).toContain('tagged: <AlternateEmailRoundedIcon />');
+    // My duties has its own file since the reports
+    expect(WEB('src', 'pages', 'marketing', 'ContentDuties.tsx')).toContain('tagged: <AlternateEmailRoundedIcon />');
   });
 
   it('on a phone: hold to drag, and a one-tap "Move to…" with each column\'s reason', () => {

@@ -22,7 +22,7 @@ import { confirmAction } from '../../components/confirm';
 import { toast } from '../../components/toast';
 import { FileRows, FileViewer, ItemCover, ItemFiles } from './ContentFiles';
 import {
-  SHORT_STATUS, STATUS_COLOR, anyLate, backToDraftWarning, baht, cardMedia, dropOutcome, longDay, needsLink, seeMoreRows, shortDay, whenShort,
+  MIN_DELAY_REASON, SHORT_STATUS, STATUS_COLOR, anyLate, backToDraftWarning, baht, cardMedia, dropOutcome, lateWords, longDay, needsLink, seeMoreRows, shortDay, whenShort,
   type ContentItem, type PersonRef, type Status,
 } from './contentPlanner';
 
@@ -84,11 +84,13 @@ function TaggedFaces({ people }: { people: PersonRef[] }) {
 }
 
 /** What "Move to…" says under a column it may go to, when the drop asks something first. */
-function asksLine(it: ContentItem, to: Status, asks: string | null): string | null {
-  if (asks === 'note') return 'Asks what needs to change';
-  if (asks === 'url') return 'Asks for the link to the post';
+function asksLine(it: ContentItem, to: Status, asks: string | null, late = 0): string | null {
+  // a late step asks why first (owner, 2026-12-31: "Required before it moves on"), as its button does
+  const why = late > 0 ? `${lateWords(late)}: asks why` : null;
+  if (asks === 'note') return why ? `${why}, and what needs to change` : 'Asks what needs to change';
+  if (asks === 'url') return why ? `${why}, and the link to the post` : 'Asks for the link to the post';
   if (asks === 'confirm') return to === 'draft' ? `Asks first: ${it.status === 'approved' ? 'it needs approving again' : 'the approval request is taken back'}` : 'Asks first';
-  return null;
+  return why;
 }
 
 /** What is inside a card. "See more" opens the rest of it in place; pressing the card opens the item. */
@@ -192,13 +194,14 @@ function ItemCard({ it, channels, columns, onMoveTo, onView }: {
           const o = dropOutcome(it, s);
           const why = o && 'refused' in o ? o.refused : null;
           const asks = o && 'asks' in o ? o.asks : null;
+          const late = o && 'late' in o ? o.late : 0;
           return (
             <MenuItem key={s} disabled={!!why} onClick={() => { setMenu(null); onMoveTo(it, s); }}
               sx={{ alignItems: 'flex-start', whiteSpace: 'normal', maxWidth: 320, '&.Mui-disabled': { opacity: 1 } }}>
               <ListItemIcon sx={{ minWidth: 22, mt: 0.9 }}><Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: STATUS_COLOR[s], opacity: why ? 0.4 : 1 }} /></ListItemIcon>
               <ListItemText primary={SHORT_STATUS[s]} primaryTypographyProps={{ fontWeight: 700, color: why ? 'text.disabled' : 'text.primary' }}
-                secondary={why ?? asksLine(it, s, asks)}
-                secondaryTypographyProps={{ variant: 'caption', color: why ? 'text.secondary' : 'primary.main' }} />
+                secondary={why ?? asksLine(it, s, asks, late)}
+                secondaryTypographyProps={{ variant: 'caption', color: why ? 'text.secondary' : late > 0 ? 'error.main' : 'primary.main' }} />
             </MenuItem>
           );
         })}
@@ -207,7 +210,8 @@ function ItemCard({ it, channels, columns, onMoveTo, onView }: {
   );
 }
 
-type Asking = { it: ContentItem; to: Status; kind: 'note' | 'url'; text: string };
+/** A drop that asks first: what needs to change, the link, and (a late step) why it is late. */
+type Asking = { it: ContentItem; to: Status; kind: 'note' | 'url' | null; text: string; late: number; due: string | null; reason: string };
 
 /**
  * The Board as a pipeline (owner, 2026-12-31: "similar to pipline that we can drag it to next step
@@ -232,7 +236,7 @@ export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, o
   const viewed = filesOf ? items.find((i) => i.id === filesOf.id) ?? null : null;
   const jump = (s: Status) => document.getElementById(`content-col-${s}`)?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
 
-  const commit = async (it: ContentItem, to: Status, extra: { note?: string; url?: string }) => {
+  const commit = async (it: ContentItem, to: Status, extra: { note?: string; url?: string; reason?: string }) => {
     onLocal({ ...it, status: to, statusLabel: SHORT_STATUS[to] });
     try {
       const r = await api.patch<ContentItem>(`/marketing-content/items/${it.id}/stage`, { to, ...extra });
@@ -255,7 +259,8 @@ export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, o
       if (yes) void commit(it, to, {});
       return;
     }
-    if (o.asks === 'note' || o.asks === 'url') { setAsk({ it, to, kind: o.asks, text: '' }); return; }
+    const kind = o.asks === 'note' || o.asks === 'url' ? o.asks : null;
+    if (kind || o.late > 0) { setAsk({ it, to, kind, text: '', late: o.late, due: o.due, reason: '' }); return; }
     void commit(it, to, {});
   };
 
@@ -342,25 +347,45 @@ export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, o
         <FileViewer key={viewed.id} title={viewed.title} files={cardMedia(viewed.attachments).order} start={filesOf.at} onClose={() => setFilesOf(null)} />
       )}
 
-      {ask && (
-        <Dialog open onClose={() => setAsk(null)} fullWidth maxWidth="xs" aria-labelledby="content-move-ask">
-          <DialogTitle id="content-move-ask" sx={{ pb: 1 }}>{ask.kind === 'note' ? 'Ask for changes' : 'Mark published'}</DialogTitle>
-          <DialogContent>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{ask.it.title}</Typography>
-            <TextField autoFocus fullWidth size="small" multiline={ask.kind === 'note'} minRows={2} value={ask.text} onChange={(e) => setAsk({ ...ask, text: e.target.value })}
-              label={ask.kind === 'note' ? 'What needs to change?' : needsLink(ask.it.channels) ? 'Link to the published post' : 'Link (optional for print / offline)'}
-              placeholder={ask.kind === 'note' ? 'e.g. Bigger price, use the sea-view photo' : 'https://www.facebook.com/...'} />
-          </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 2 }}>
-            <Button onClick={() => setAsk(null)} sx={{ textTransform: 'none' }}>Back</Button>
-            <Button variant="contained" color={ask.kind === 'note' ? 'error' : 'primary'} sx={{ textTransform: 'none', fontWeight: 700 }}
-              disabled={ask.kind === 'note' ? !ask.text.trim() : needsLink(ask.it.channels) && !ask.text.trim()}
-              onClick={() => { const a = ask; setAsk(null); void commit(a.it, a.to, a.kind === 'note' ? { note: a.text } : { url: a.text.trim() }); }}>
-              {ask.kind === 'note' ? 'Ask for changes' : 'Mark published'}
-            </Button>
-          </DialogActions>
-        </Dialog>
-      )}
+      {ask && (() => {
+        const reasonShort = ask.late > 0 && ask.reason.trim().length < MIN_DELAY_REASON;
+        const textMissing = ask.kind === 'note' ? !ask.text.trim() : ask.kind === 'url' ? needsLink(ask.it.channels) && !ask.text.trim() : false;
+        const verb = ask.kind === 'note' ? 'Ask for changes' : ask.kind === 'url' ? 'Mark published' : `Move to ${SHORT_STATUS[ask.to]}`;
+        return (
+          <Dialog open onClose={() => setAsk(null)} fullWidth maxWidth="xs" aria-labelledby="content-move-ask">
+            <DialogTitle id="content-move-ask" sx={{ pb: 1 }}>{verb}</DialogTitle>
+            <DialogContent>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{ask.it.title}</Typography>
+              {ask.late > 0 && (
+                <TextField autoFocus fullWidth size="small" multiline minRows={2} required sx={{ mb: ask.kind ? 1.5 : 0 }} inputProps={{ maxLength: 1000 }}
+                  label={`Why is it late? (${lateWords(ask.late)}${ask.due ? `, due ${shortDay(ask.due)}` : ''})`}
+                  helperText="Asked before a late step moves on. Kept with the step for the reports."
+                  value={ask.reason} onChange={(e) => setAsk({ ...ask, reason: e.target.value })} />
+              )}
+              {ask.kind && (
+                <TextField autoFocus={!ask.late} fullWidth size="small" multiline={ask.kind === 'note'} minRows={2} value={ask.text} onChange={(e) => setAsk({ ...ask, text: e.target.value })}
+                  label={ask.kind === 'note' ? 'What needs to change?' : needsLink(ask.it.channels) ? 'Link to the published post' : 'Link (optional for print / offline)'}
+                  placeholder={ask.kind === 'note' ? 'e.g. Bigger price, use the sea-view photo' : 'https://www.facebook.com/...'} />
+              )}
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2 }}>
+              <Button onClick={() => setAsk(null)} sx={{ textTransform: 'none' }}>Back</Button>
+              <Button variant="contained" color={ask.kind === 'note' ? 'error' : 'primary'} sx={{ textTransform: 'none', fontWeight: 700 }}
+                disabled={reasonShort || textMissing}
+                onClick={() => {
+                  const a = ask;
+                  setAsk(null);
+                  void commit(a.it, a.to, {
+                    ...(a.kind === 'note' ? { note: a.text } : a.kind === 'url' ? { url: a.text.trim() } : {}),
+                    ...(a.late > 0 ? { reason: a.reason.trim() } : {}),
+                  });
+                }}>
+                {verb}
+              </Button>
+            </DialogActions>
+          </Dialog>
+        );
+      })()}
     </>
   );
 }

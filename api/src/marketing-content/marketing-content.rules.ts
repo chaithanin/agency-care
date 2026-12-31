@@ -75,10 +75,11 @@ export const APPROACH_LABEL: Record<Approach, string> = {
   organic: 'Organic', paid: 'Paid / boosted', influencer: 'Influencer', offline: 'Print / offline', event: 'Event',
 };
 
-export const CHANNELS = ['facebook', 'instagram', 'tiktok', 'line', 'youtube', 'website', 'print', 'other'] as const;
+// Email (owner, 2026-12-31: "Yes, add Email"): its own channel; a sent e-mail has no link to paste
+export const CHANNELS = ['facebook', 'instagram', 'tiktok', 'line', 'youtube', 'website', 'email', 'print', 'other'] as const;
 export type Channel = (typeof CHANNELS)[number];
 export const CHANNEL_LABEL: Record<Channel, string> = {
-  facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok', line: 'LINE', youtube: 'YouTube', website: 'Website', print: 'Print', other: 'Other',
+  facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok', line: 'LINE', youtube: 'YouTube', website: 'Website', email: 'Email', print: 'Print', other: 'Other',
 };
 /** A channel where the published piece has a link to paste. */
 export const ONLINE: readonly Channel[] = ['facebook', 'instagram', 'tiktok', 'line', 'youtube', 'website'];
@@ -175,6 +176,20 @@ export function publishedLinkProblem(raw: unknown): string | null {
 // ── money ────────────────────────────────────────────────────────────────────────────────────────
 
 /** Baht as typed → satang. Empty is "no budget"; 0 is allowed (a free post that says so). */
+/** At most a week of work on one item: 7 × 24 hours, in minutes (the column's CHECK says the same). */
+export const MAX_ESTIMATE_MINUTES = 10_080;
+
+/**
+ * How long the work on an item takes, all its steps, in whole minutes (owner, 2026-12-31: "Yes, add
+ * the column"), so a person sees the hours of their day and week. Empty is "not said yet".
+ */
+export function estimateMinutes(v: unknown): { minutes: number | null; problem: string | null } {
+  if (v === null || v === undefined || v === '') return { minutes: null, problem: null };
+  if (typeof v !== 'number' || !Number.isInteger(v)) return { minutes: null, problem: 'How long is not a number of hours' };
+  if (v < 0 || v > MAX_ESTIMATE_MINUTES) return { minutes: null, problem: 'How long is between 0 and 168 hours (one week)' };
+  return { minutes: v, problem: null };
+}
+
 export function budgetSatang(v: unknown): { satang: number | null; problem: string | null } {
   if (v === null || v === undefined || v === '') return { satang: null, problem: null };
   const n = typeof v === 'string' ? Number(v.replace(/,/g, '').trim()) : typeof v === 'number' ? v : NaN;
@@ -190,12 +205,16 @@ const optText = (v: unknown, max: number) => text(v, max) || null;
 
 export interface CleanItem {
   title: string; category: string; approach: Approach; channels: Channel[]; project: string | null;
+  /** What kind of work it is (owner, 2026-12-31); null until someone picks one. */
+  section: Section | null;
   publishAt: Date | null; copyDueOn: string | null; designDueOn: string | null;
   ownerId: string; designerId: string | null; approverId: string | null;
   /** Others on it (owner, 2026-12-31: "can tag few people on 1 plan"): never its writer, designer or approver. */
   taggedIds: string[];
   copyText: string; hashtags: string | null; visualGuide: string; canvaUrl: string | null;
   budgetSatang: number | null; budgetNote: string | null; marketingBudgetId: string | null;
+  /** How long its work takes, in minutes (owner, 2026-12-31); null until someone says. */
+  estimateMinutes: number | null;
 }
 
 /** The current item's values, for an edit that sends only what changed. */
@@ -232,6 +251,13 @@ export function cleanItem(raw: unknown, categories: string[], cur: ItemValues = 
   const channels = Array.isArray(chRaw) ? [...new Set(chRaw.filter((c): c is Channel => (CHANNELS as readonly unknown[]).includes(c)))] : [];
   if (!Array.isArray(chRaw) || channels.length !== new Set(chRaw).size) p.push('One of the channels is not on the list');
   const project = has('project') ? optText(r.project, 120) : cur.project ?? null;
+  let section: Section | null = cur.section ?? null;
+  if (has('section')) {
+    const v = r.section;
+    if (v === null || v === undefined || v === '') section = null;
+    else if (isSection(v)) section = v;
+    else p.push('Choose one of the types of work');
+  }
 
   const pub = has('publishAt') ? publishMoment(r.publishAt) : { at: cur.publishAt ?? null, problem: null };
   if (pub.problem) p.push(pub.problem);
@@ -282,20 +308,27 @@ export function cleanItem(raw: unknown, categories: string[], cur: ItemValues = 
   }
   const budgetNote = has('budgetNote') ? optText(r.budgetNote, 500) : cur.budgetNote ?? null;
   const marketingBudgetId = has('marketingBudgetId') ? optText(r.marketingBudgetId, 40) : cur.marketingBudgetId ?? null;
+  let estimate = cur.estimateMinutes ?? null;
+  if (has('estimateMinutes')) {
+    const e = estimateMinutes(r.estimateMinutes);
+    if (e.problem) p.push(e.problem);
+    estimate = e.minutes;
+  }
 
   if (!title) {
     // the writer and the approach are filled in for everyone, so they are not "something typed"
-    const typed = !!category || channels.length > 0 || !!project || !!pub.at || !!copyDueOn || !!designDueOn || !!designerId || !!approverId
-      || taggedIds.length > 0 || !!copyText || !!hashtags || !!visualGuide || !!canvaUrl || budget != null || !!budgetNote || !!marketingBudgetId;
+    const typed = !!category || !!section || channels.length > 0 || !!project || !!pub.at || !!copyDueOn || !!designDueOn || !!designerId || !!approverId
+      || taggedIds.length > 0 || !!copyText || !!hashtags || !!visualGuide || !!canvaUrl || budget != null || !!budgetNote || !!marketingBudgetId
+      || estimate != null;
     if (typed) title = UNTITLED;
     else p.push(NOTHING_TYPED);
   }
   if (p.length) return { value: null, problems: p };
   return {
     value: {
-      title, category, approach: approach!, channels, project, publishAt: pub.at, copyDueOn, designDueOn,
+      title, category, approach: approach!, channels, project, section, publishAt: pub.at, copyDueOn, designDueOn,
       ownerId, designerId, approverId, taggedIds, copyText, hashtags, visualGuide, canvaUrl,
-      budgetSatang: budget, budgetNote, marketingBudgetId,
+      budgetSatang: budget, budgetNote, marketingBudgetId, estimateMinutes: estimate,
     },
     problems: [],
   };
@@ -314,22 +347,34 @@ export interface ItemState {
   copyText: string; canvaUrl: string | null; channels: string[];
   /** A draft may be saved without them (cleanItem); the approver is never sent one without them. */
   title: string; category: string;
+  /** Its type of work: which steps it has (flowOf). Empty: every step, as before types existed. */
+  section?: string | null;
 }
 
 /** Every stage before Published that a card may be taken back to Draft from (owner, 2026-12-31). */
 const BEFORE_PUBLISHED: readonly Status[] = ['copy_ready', 'design_ready', 'waiting_approval', 'changes_asked', 'approved'];
 
-const FROM: Record<Action, readonly Status[]> = {
-  copy_ready: ['draft', 'changes_asked'],
-  design_ready: ['copy_ready', 'changes_asked'],
-  submit: ['design_ready', 'changes_asked'],
-  approve: ['waiting_approval'],
-  ask_changes: ['waiting_approval'],
-  publish: ['approved'],
-  cancel: ['draft', 'copy_ready', 'design_ready', 'waiting_approval', 'changes_asked', 'approved'],
-  reopen: ['cancelled'],
-  to_draft: BEFORE_PUBLISHED,
-};
+/**
+ * Where each action may be pressed from, by the item's steps. With every step (no type, or a post) it is
+ * the planner as it was: draft → copy ready → design ready → waiting approval → approved → published.
+ * A type without a design step goes from copy ready straight on; one without approval is done
+ * ("published") from the status its last step leaves it in. A decision already asked for can still be
+ * made, and an approved item still published, whatever its type became since. Any stage before
+ * Published may go back to Draft.
+ */
+export function fromOf(action: Action, f: Flow): readonly Status[] {
+  switch (action) {
+    case 'copy_ready': return flowHas(f, 'write_copy') ? ['draft', 'changes_asked'] : [];
+    case 'design_ready': return flowHas(f, 'design') ? [flowHas(f, 'write_copy') ? 'copy_ready' : 'draft', 'changes_asked'] : [];
+    case 'submit': return flowHas(f, 'approve') ? [readyStatus(f), 'changes_asked'] : [];
+    case 'approve':
+    case 'ask_changes': return ['waiting_approval'];
+    case 'publish': return flowHas(f, 'approve') ? ['approved'] : ['approved', readyStatus(f)];
+    case 'cancel': return ['draft', 'copy_ready', 'design_ready', 'waiting_approval', 'changes_asked', 'approved'];
+    case 'reopen': return ['cancelled'];
+    case 'to_draft': return BEFORE_PUBLISHED;
+  }
+}
 const TO: Record<Action, Status> = {
   copy_ready: 'copy_ready', design_ready: 'design_ready', submit: 'waiting_approval', approve: 'approved',
   ask_changes: 'changes_asked', publish: 'published', cancel: 'cancelled', reopen: 'draft', to_draft: 'draft',
@@ -370,16 +415,20 @@ export function mayAct(action: Action, item: ItemState, actor: Actor): string | 
 
 /** What the item still lacks for an action: the copy, a design, an approver, a note, a link. */
 export function missingFor(action: Action, item: ItemState, opts: { files?: number; note?: string | null; url?: string | null } = {}): string | null {
+  const f = flowOf(item.section);
   const design = !!item.canvaUrl || (opts.files ?? 0) > 0;
-  const copy = !!item.copyText.trim();
+  const copy = !!item.copyText.trim() || !flowHas(f, 'write_copy');
+  const writeFirst = `${f.labels.write_copy} first`;
+  const designFirst = 'Paste the Canva link or add the design file first';
+  const designed = design || !flowHas(f, 'design');
   switch (action) {
-    case 'copy_ready': return copy ? null : 'Write the copy first';
-    case 'design_ready': return !copy ? 'Write the copy first' : design ? null : 'Paste the Canva link or add the design file first';
+    case 'copy_ready': return copy ? null : writeFirst;
+    case 'design_ready': return !copy ? writeFirst : design ? null : designFirst;
     case 'submit':
       if (!item.title.trim() || item.title === UNTITLED) return 'Give it a title first';
-      if (!item.category) return 'Choose a category first';
+      if (!item.category && f.needsCategory) return 'Choose a category first';
       if (!item.approverId) return 'Choose who approves it first';
-      return !copy ? 'Write the copy first' : design ? null : 'Paste the Canva link or add the design file first';
+      return !copy ? writeFirst : designed ? null : designFirst;
     case 'ask_changes': return (opts.note ?? '').trim() ? null : 'Say what needs to change';
     case 'publish': return item.channels.some((c) => (ONLINE as readonly string[]).includes(c)) ? publishedLinkProblem(opts.url) : null;
     default: return null;
@@ -387,7 +436,10 @@ export function missingFor(action: Action, item: ItemState, opts: { files?: numb
 }
 
 /** The actions open from this status. */
-export const actionsFrom = (status: string): Action[] => ACTIONS.filter((a) => (FROM[a] as readonly string[]).includes(status));
+export const actionsFrom = (status: string, section?: string | null): Action[] => {
+  const f = flowOf(section);
+  return ACTIONS.filter((a) => (fromOf(a, f) as readonly string[]).includes(status));
+};
 
 /**
  * Whether this person may do this to this item now, and what it becomes. `files` is how many photos
@@ -397,7 +449,7 @@ export function decide(
   action: Action, item: ItemState, actor: Actor, opts: { files?: number; note?: string | null; url?: string | null } = {},
 ): { to: Status } | { refused: string } {
   const status = item.status as Status;
-  if (!(FROM[action] as readonly string[]).includes(status)) {
+  if (!(fromOf(action, flowOf(item.section)) as readonly string[]).includes(status)) {
     return { refused: `An item that is ${STATUS_LABEL[status] ?? status} cannot be ${VERB[action]}` };
   }
   const who = mayAct(action, item, actor);
@@ -413,7 +465,7 @@ export function decide(
  * are asked when the button is pressed, so they are not counted as missing here.
  */
 export function available(item: ItemState, actor: Actor, files: number): { action: Action; missing: string | null }[] {
-  return actionsFrom(item.status)
+  return actionsFrom(item.status, item.section)
     .filter((a) => !mayAct(a, item, actor))
     .map((a) => ({ action: a, missing: a === 'ask_changes' || a === 'publish' ? null : missingFor(a, item, { files }) }));
 }
@@ -455,30 +507,47 @@ export function afterAction(
  * rules (decide), so a drag can do nothing a button could not:
  *
  *   - one step: the action that goes from its column to that one (Copy ready, Approve, Mark published...);
- *   - ahead through the making of it, Draft → Copy ready → Design ready → Waiting for approval, each step
- *     in turn, stopping at the first one still missing something (a drop on Waiting for approval sends it);
+ *   - ahead through the making of it, each of its own steps in turn, stopping at the first one still
+ *     missing something: Draft → Copy ready → Design ready → Waiting for approval for most work (a drop
+ *     on Waiting for approval sends it). A type of work without a step skips its column (SEO work has no
+ *     design, a report no design, admin work only "done"), and one without approval goes on to Published;
  *   - never past the approver: only they approve it or ask for changes, from Waiting for approval;
  *   - back only to Draft (owner, 2026-12-31: "Allow dragging back to Draft"), from any stage before
  *     Published, by anyone on the item or a manager; an approval already given no longer counts
  *     (afterAction). Published stays published. Any other step back is made in the item: an approved
  *     one whose copy or design changes goes back to Design ready by itself (editEffect).
  */
-const MAKING: readonly Status[] = ['draft', 'copy_ready', 'design_ready', 'waiting_approval'];
-const MAKING_STEP: Record<string, Action> = { draft: 'copy_ready', copy_ready: 'design_ready', design_ready: 'submit' };
+const MAKING_STEP: Partial<Record<Status, DutyKind>> = { copy_ready: 'write_copy', design_ready: 'design', waiting_approval: 'approve', changes_asked: 'approve', approved: 'approve' };
+const STEP_WORD: Partial<Record<DutyKind, string>> = { write_copy: 'copy', design: 'design', approve: 'approval' };
 
-export function movePath(from: string, to: string): { actions: Action[] } | { refused: string } {
+/** The columns an item of this type passes through while it is made: to its approver, or (with none) to done. */
+function makingOf(f: Flow): Status[] {
+  const out: Status[] = ['draft'];
+  if (flowHas(f, 'write_copy')) out.push('copy_ready');
+  if (flowHas(f, 'design')) out.push('design_ready');
+  out.push(flowHas(f, 'approve') ? 'waiting_approval' : 'published');
+  return out;
+}
+
+/** The one action that takes an item of this type from one column to another, if there is one. */
+const stepBetween = (from: string, to: Status, f: Flow) => ACTIONS.find((a) => (fromOf(a, f) as readonly string[]).includes(from) && TO[a] === to);
+
+export function movePath(from: string, to: string, f: Flow = flowOf(null)): { actions: Action[] } | { refused: string } {
   if (!isStatus(to)) return { refused: 'Choose a column to move it to' };
   if (from === to) return { refused: `It is already in ${STATUS_LABEL[to]}` };
-  const one = ACTIONS.find((a) => (FROM[a] as readonly string[]).includes(from) && TO[a] === to);
+  const step = MAKING_STEP[to];
+  if (step && !flowHas(f, step)) return { refused: `${f.section ? `${SECTION_LABEL[f.section]} work` : 'This item'} has no ${STEP_WORD[step]} step` };
+  const one = stepBetween(from, to, f);
   if (one) return { actions: [one] };
-  const i = MAKING.indexOf(from as Status);
-  const j = MAKING.indexOf(to);
-  if (i >= 0 && j > i) return { actions: MAKING.slice(i, j).map((s) => MAKING_STEP[s]) };
+  const making = makingOf(f);
+  const i = making.indexOf(from as Status);
+  const j = making.indexOf(to);
+  if (i >= 0 && j > i) return { actions: making.slice(i, j).map((s, k) => stepBetween(s, making[i + k + 1], f)!) };
   if (from === 'published') return { refused: to === 'draft' ? 'Published content stays published: it cannot go back to Draft' : 'Published content stays published' };
   if (from === 'cancelled') return { refused: 'It is cancelled: reopen it first (it goes back to Draft)' };
   if (to === 'approved') return { refused: 'Only its approver approves it, once it is waiting for approval: send it for approval first' };
   if (to === 'changes_asked') return { refused: 'Only its approver asks for changes, once it is waiting for approval' };
-  if (to === 'published') return { refused: 'It can be marked published once it is approved' };
+  if (to === 'published') return { refused: flowHas(f, 'approve') ? 'It can be marked published once it is approved' : 'It can be marked done once its own steps are done' };
   if (from === 'waiting_approval') return { refused: 'It is waiting for its approver: they approve it or ask for changes. Or take it back to Draft' };
   if (from === 'approved') return { refused: 'It is approved. Change its copy or design in the item, and it goes back to Design ready by itself' };
   return { refused: 'Cards move forward, or back to Draft. To change what it says, open it and edit it' };
@@ -495,11 +564,13 @@ export type MoveAsk = 'note' | 'url' | 'confirm' | null;
 export function decideMove(
   item: ItemState, to: string, actor: Actor,
   opts: { files?: number; note?: string | null; url?: string | null } = {}, asking = false,
-): { to: Status; actions: Action[]; asks: MoveAsk } | { refused: string } {
-  const path = movePath(item.status, to);
+): { to: Status; actions: Action[]; froms: Status[]; asks: MoveAsk } | { refused: string } {
+  const path = movePath(item.status, to, flowOf(item.section));
   if ('refused' in path) return path;
   let state = item;
+  const froms: Status[] = [];
   for (const a of path.actions) {
+    froms.push(state.status as Status);
     const asked = asking && (a === 'ask_changes' || a === 'publish');
     const d = asked
       ? (() => { const who = mayAct(a, state, actor); return who ? { refused: who } : { to: TO[a] }; })()
@@ -511,14 +582,34 @@ export function decideMove(
   // back to Draft asks first only when it undoes something the approver has: their approval, or the request
   const undoes = last === 'to_draft' && (item.status === 'approved' || item.status === 'waiting_approval');
   const asks: MoveAsk = last === 'ask_changes' ? 'note' : last === 'publish' ? 'url' : last === 'cancel' || undoes ? 'confirm' : null;
-  return { to: state.status as Status, actions: path.actions, asks };
+  return { to: state.status as Status, actions: path.actions, froms, asks };
 }
 
-/** Every column a card could go to from where it is, each allowed or with the reason it is not. */
-export function moveOptions(item: ItemState, actor: Actor, files: number): { to: Status; missing: string | null; asks: MoveAsk }[] {
+/**
+ * The steps a move finishes (each from the column it leaves), and the latest of them today: a late step
+ * moves on only with a reason (owner, 2026-12-31: "Required before it moves on"), the same on a drag
+ * as on a button. One reason covers every late step of one move, and is kept on each step's row.
+ */
+export function stepsOfMove(actions: Action[], froms: readonly string[], it: DutyItem, today: string) {
+  const done = actions.map((a, i) => stepDone(a, { ...it, status: froms[i] ?? it.status }, today))
+    .filter((d): d is NonNullable<ReturnType<typeof stepDone>> => !!d);
+  const latest = done.reduce<(typeof done)[number] | null>((w, d) => (d.daysLate > (w?.daysLate ?? 0) ? d : w), null);
+  return { done, latest };
+}
+
+/**
+ * Every column a card could go to from where it is, each allowed or with the reason it is not. With
+ * the item's days (`dated`), each allowed one says how late its latest step is today, so the page asks
+ * for the reason before it moves.
+ */
+export function moveOptions(
+  item: ItemState, actor: Actor, files: number, dated?: { it: DutyItem; today: string },
+): { to: Status; missing: string | null; asks: MoveAsk; late: number; due: string | null }[] {
   return STATUSES.filter((s) => s !== item.status).map((s) => {
     const d = decideMove(item, s, actor, { files }, true);
-    return 'refused' in d ? { to: s, missing: d.refused, asks: null } : { to: s, missing: null, asks: d.asks };
+    if ('refused' in d) return { to: s, missing: d.refused, asks: null, late: 0, due: null };
+    const latest = dated ? stepsOfMove(d.actions, d.froms, dated.it, dated.today).latest : null;
+    return { to: s, missing: null, asks: d.asks, late: latest?.daysLate ?? 0, due: latest?.due ?? null };
   });
 }
 
@@ -598,60 +689,202 @@ export const DUTY_LABEL: Record<DutyKind, string> = {
   fix_changes: 'Make the changes asked', approve: 'Approve or ask for changes', publish: 'Publish it',
 };
 
+// ── types of work (owner, 2026-12-31) ────────────────────────────────────────────────────────────
+//
+//   "every one need to be able to add for him plans" · "Any work, with a type": Post, Design, Video,
+//   SEO blog, Website, Email, Ads, Report, Admin - each with a short step list, approval kept where it
+//   makes sense. The type is the item's `section` (approved that day), the same codes the reports and
+//   the role slots use.
+
+export const SECTIONS = ['post', 'design', 'video', 'seo_blog', 'seo', 'website', 'email', 'ads', 'report', 'admin'] as const;
+export type Section = (typeof SECTIONS)[number];
+export const SECTION_LABEL: Record<Section, string> = {
+  post: 'Post', design: 'Design', video: 'Video', seo_blog: 'SEO blog', seo: 'SEO', website: 'Website',
+  email: 'Email', ads: 'Ads', report: 'Report', admin: 'Admin',
+};
+export const isSection = (v: unknown): v is Section => (SECTIONS as readonly unknown[]).includes(v);
+
+/** The steps of an item, in order, and what each is called for its type. */
+export interface Flow { section: Section | null; steps: readonly DutyKind[]; labels: Record<DutyKind, string>; needsCategory: boolean }
+
+const EVERY_STEP: readonly DutyKind[] = ['write_copy', 'design', 'send_for_approval', 'approve', 'publish'];
+const FLOW_STEPS: Record<Section, readonly DutyKind[]> = {
+  post: EVERY_STEP, design: EVERY_STEP, video: EVERY_STEP, seo_blog: EVERY_STEP, website: EVERY_STEP, email: EVERY_STEP, ads: EVERY_STEP,
+  // SEO work is changes to our own site: written down, then made live; nobody signs it off
+  seo: ['write_copy', 'publish'],
+  // a report has no design, and a manager checks it before it is shared
+  report: ['write_copy', 'send_for_approval', 'approve', 'publish'],
+  // admin work is one step: done
+  admin: ['publish'],
+};
+const FLOW_LABELS: Record<Section, Partial<Record<DutyKind, string>>> = {
+  post: {},
+  design: { write_copy: 'Write the brief', design: 'Make the design', publish: 'Hand it over' },
+  video: { write_copy: 'Write the script', design: 'Shoot and edit the video', publish: 'Publish the video' },
+  seo_blog: { write_copy: 'Write the article', design: 'Add the pictures', publish: 'Publish it on the website' },
+  seo: { write_copy: 'Write down the changes', publish: 'Make the changes live' },
+  website: { write_copy: 'Write the page text', design: 'Make the page design', publish: 'Put it live' },
+  email: { write_copy: 'Write the e-mail', design: 'Make the e-mail layout', publish: 'Send the e-mail' },
+  ads: { write_copy: 'Write the ad text', design: 'Make the ad visual', publish: 'Start the ad' },
+  report: { write_copy: 'Gather the figures', send_for_approval: 'Send it for checking', approve: 'Check the report', publish: 'Share the report' },
+  admin: { publish: 'Mark it done' },
+};
+/** Content categories (Project promotion, Sales offer...) are asked for content; not for SEO, reports and admin. */
+const NO_CATEGORY_NEEDED: readonly Section[] = ['seo', 'report', 'admin'];
+
+export function flowOf(section: unknown): Flow {
+  const s = isSection(section) ? section : null;
+  return {
+    section: s,
+    steps: s ? FLOW_STEPS[s] : EVERY_STEP,
+    labels: { ...DUTY_LABEL, ...(s ? FLOW_LABELS[s] : {}) },
+    needsCategory: !s || !NO_CATEGORY_NEEDED.includes(s),
+  };
+}
+export const flowHas = (f: Flow, k: DutyKind) => f.steps.includes(k);
+/** The status an item waits in once its own steps are done: for its approval, or (with none) to be done. */
+export const readyStatus = (f: Flow): Status => (flowHas(f, 'design') ? 'design_ready' : flowHas(f, 'write_copy') ? 'copy_ready' : 'draft');
+
+// ── a finished step, and its delay reason (owner, 2026-12-31: "Required before it moves on") ─────
+
+const daysBetween = (later: string, earlier: string) => Math.round((Date.parse(`${later}T00:00:00Z`) - Date.parse(`${earlier}T00:00:00Z`)) / 86_400_000);
+
+/**
+ * The step an action finishes, whose it was, when it was due and how many days late it is today. An
+ * action out of "Changes asked" finishes the changes; cancelling and reopening finish nothing.
+ */
+export function stepDone(action: Action, it: DutyItem, today: string): { step: DutyKind; userId: string; due: string | null; daysLate: number } | null {
+  const designer = it.designerId ?? it.ownerId;
+  let step: DutyKind;
+  let userId: string | null;
+  if (it.status === 'changes_asked' && (action === 'copy_ready' || action === 'design_ready' || action === 'submit' || action === 'publish')) {
+    step = 'fix_changes'; userId = action === 'design_ready' ? designer : it.ownerId;
+  } else {
+    switch (action) {
+      case 'copy_ready': step = 'write_copy'; userId = it.ownerId; break;
+      case 'design_ready': step = 'design'; userId = designer; break;
+      case 'submit': step = 'send_for_approval'; userId = it.ownerId; break;
+      case 'approve': case 'ask_changes': step = 'approve'; userId = it.approverId; break;
+      case 'publish': step = 'publish'; userId = it.ownerId; break;
+      default: return null;
+    }
+  }
+  if (!userId) return null;
+  const due = dueFor(step, it);
+  return { step, userId, due, daysLate: due && today > due ? daysBetween(today, due) : 0 };
+}
+
+export const MIN_DELAY_REASON = 3;
+/** A late step moves on only with a reason (the steps table's CHECK says the same). */
+export function delayProblem(done: { daysLate: number; due: string | null } | null, reason: unknown): string | null {
+  if (!done || done.daysLate <= 0) return null;
+  const r = typeof reason === 'string' ? reason.trim() : '';
+  if (r.length >= MIN_DELAY_REASON) return null;
+  return `It is ${done.daysLate} day${done.daysLate === 1 ? '' : 's'} late (due ${done.due}). Say why it is late before it moves on`;
+}
+
 export interface DutyItem {
   id: string; title: string; status: string; ownerId: string; designerId: string | null; approverId: string | null;
   taggedIds?: string[] | null;
   publishAt: Date | null; copyDueOn: Date | null; designDueOn: Date | null;
+  /** Its type of work (flowOf); empty: every step. */
+  section?: string | null;
+  /** How long its work takes, in minutes; null: not said. */
+  estimateMinutes?: number | null;
 }
 /** A line of someone's duties: one of their own, or an item they are tagged on ('tagged'). */
 export type DutyLineKind = DutyKind | 'tagged';
-export interface Duty { itemId: string; title: string; status: string; kind: DutyLineKind; label: string; due: string | null; overdue: boolean; today: boolean }
+export interface Duty {
+  itemId: string; title: string; status: string; kind: DutyLineKind; label: string; due: string | null; overdue: boolean; today: boolean;
+  /**
+   * The item's time (estimate_minutes), on the one line of theirs that carries the work: their first
+   * line on it that is not approving (a writer who designs it too counts it once). null: not said yet.
+   * Absent on their other lines, on an approval and on a tagged line: those add no hours.
+   */
+  minutes?: number | null;
+}
 
-/** What the item waits for at each stage, said to the people tagged on it. */
-const WAITS_FOR: Record<string, string> = {
-  draft: 'the copy', copy_ready: 'the design', design_ready: 'sending for approval', waiting_approval: 'the approver',
-  changes_asked: 'the changes asked', approved: 'publishing',
+/** What the item waits for, said to the people tagged on it: its next step. */
+const WAITS_FOR: Record<DutyKind, string> = {
+  write_copy: 'the copy', design: 'the design', send_for_approval: 'sending for approval', approve: 'the approver',
+  fix_changes: 'the changes asked', publish: 'publishing',
 };
+const STEP_ORDER: readonly DutyKind[] = ['write_copy', 'design', 'send_for_approval', 'approve', 'publish'];
+/** The step done to reach each column (none for Draft); what comes after it is what the item waits for. */
+const REACHED_BY: Partial<Record<Status, DutyKind>> = { copy_ready: 'write_copy', design_ready: 'design' };
+
+/** The step an open item waits for next, by its own steps; null once it is no longer open. */
+export function nextStep(status: string, f: Flow): DutyKind | null {
+  switch (status) {
+    case 'waiting_approval': return 'approve';
+    case 'changes_asked': return 'fix_changes';
+    case 'approved': return 'publish';
+    case 'draft': case 'copy_ready': case 'design_ready': {
+      const after = REACHED_BY[status as Status];
+      const from = after ? STEP_ORDER.indexOf(after) : -1;
+      return f.steps.find((k) => STEP_ORDER.indexOf(k) > from) ?? null;
+    }
+    default: return null;
+  }
+}
 
 /**
  * An item someone is tagged on, as a line of their duties (owner, 2026-12-31: "show the item in their
  * My duties"): what it waits for now, due when that step is. Not when they have a duty of their own on it.
  */
 export function taggedLineOn(userId: string, it: DutyItem): { label: string; due: string | null } | null {
-  if (!(it.taggedIds ?? []).includes(userId) || !WAITS_FOR[it.status]) return null;
+  if (!(it.taggedIds ?? []).includes(userId)) return null;
+  const next = nextStep(it.status, flowOf(it.section));
+  if (!next) return null;
+  return { label: `Tagged · waits for ${WAITS_FOR[next]}`, due: dueFor(next, it) };
+}
+
+/**
+ * When a step is due: the copy by its copy day, the design by its design day (each the publish day when
+ * not set), sending for approval by the design day (the publish day for a type with no design), the rest
+ * by the publish day. The duties and a finished step's lateness both read it, so they always agree.
+ */
+export function dueFor(kind: DutyKind, it: DutyItem): string | null {
   const pub = publishDay(it.publishAt);
-  const due = it.status === 'draft' ? dayOf(it.copyDueOn) ?? pub
-    : it.status === 'copy_ready' || it.status === 'design_ready' ? dayOf(it.designDueOn) ?? pub
-      : pub;
-  return { label: `Tagged · waits for ${WAITS_FOR[it.status]}`, due };
+  switch (kind) {
+    case 'write_copy': return dayOf(it.copyDueOn) ?? pub;
+    case 'design': return dayOf(it.designDueOn) ?? pub;
+    case 'send_for_approval': return flowHas(flowOf(it.section), 'design') ? dayOf(it.designDueOn) ?? pub : pub;
+    default: return pub;
+  }
 }
 
 /** One person's duties on one item (a person can hold two: write it and design it). */
 export function dutiesOn(userId: string, it: DutyItem): { kind: DutyKind; due: string | null }[] {
-  const pub = publishDay(it.publishAt);
-  const copyDue = dayOf(it.copyDueOn) ?? pub;
-  const designDue = dayOf(it.designDueOn) ?? pub;
+  const f = flowOf(it.section);
+  const write = flowHas(f, 'write_copy');
+  const design = flowHas(f, 'design');
   const designer = it.designerId ?? it.ownerId; // no designer: the writer makes it too
   const out: { kind: DutyKind; due: string | null }[] = [];
+  const push = (kind: DutyKind) => out.push({ kind, due: dueFor(kind, it) });
+  // the item's last own step is done: it goes for approval, or (a type with none) it is done
+  const ready = () => { if (it.ownerId === userId) push(flowHas(f, 'approve') ? 'send_for_approval' : 'publish'); };
   switch (it.status) {
     case 'draft':
-      if (it.ownerId === userId) out.push({ kind: 'write_copy', due: copyDue });
-      if (designer === userId) out.push({ kind: 'design', due: designDue });
+      if (write && it.ownerId === userId) push('write_copy');
+      if (design && designer === userId) push('design');
+      if (!write && !design) ready();
       break;
     case 'copy_ready':
-      if (designer === userId) out.push({ kind: 'design', due: designDue });
+      if (!design) ready();
+      else if (designer === userId) push('design');
       break;
     case 'design_ready':
-      if (it.ownerId === userId) out.push({ kind: 'send_for_approval', due: designDue });
+      ready();
       break;
     case 'changes_asked':
-      if (it.ownerId === userId || designer === userId) out.push({ kind: 'fix_changes', due: pub });
+      if (it.ownerId === userId || designer === userId) push('fix_changes');
       break;
     case 'waiting_approval':
-      if (it.approverId === userId) out.push({ kind: 'approve', due: pub });
+      if (it.approverId === userId) push('approve');
       break;
     case 'approved':
-      if (it.ownerId === userId) out.push({ kind: 'publish', due: pub });
+      if (it.ownerId === userId) push('publish');
       break;
   }
   return out;
@@ -669,7 +902,13 @@ export function dutiesOf(userId: string, items: DutyItem[], today: string, opts:
   });
   for (const it of items) {
     const own = dutiesOn(userId, it);
-    for (const d of own) out.push(line(it, d.kind, DUTY_LABEL[d.kind], d.due));
+    const labels = flowOf(it.section).labels;
+    let timed = false;
+    for (const d of own) {
+      const l = line(it, d.kind, labels[d.kind], d.due);
+      if (!timed && d.kind !== 'approve') { l.minutes = it.estimateMinutes ?? null; timed = true; }
+      out.push(l);
+    }
     const t = opts.tagged && !own.length ? taggedLineOn(userId, it) : null;
     if (t) out.push(line(it, 'tagged', t.label, t.due));
   }
@@ -724,14 +963,16 @@ export function remindersFor(it: ReminderItem, now: number): { kind: ReminderKin
   };
   const copyDue = dayOf(it.copyDueOn);
   const designDue = dayOf(it.designDueOn);
-  const copyPending = ['draft', 'changes_asked'].includes(it.status);
-  const designPending = ['draft', 'copy_ready', 'changes_asked'].includes(it.status);
+  const f = flowOf(it.section);
+  const copyPending = flowHas(f, 'write_copy') && ['draft', 'changes_asked'].includes(it.status);
+  const designPending = flowHas(f, 'design') && ['draft', 'copy_ready', 'changes_asked'].includes(it.status);
   if (copyPending && copyDue === tomorrow) add('copy_tomorrow', it.ownerId);
   if (copyPending && copyDue === today) add('copy_today', it.ownerId);
   if (designPending && designDue === tomorrow) add('design_tomorrow', it.designerId ?? it.ownerId);
   if (designPending && designDue === today) add('design_today', it.designerId ?? it.ownerId);
   if (it.status === 'waiting_approval' && it.submittedAt && now - it.submittedAt.getTime() >= 24 * 3_600_000) add('approval_waiting', it.approverId);
-  if (it.status === 'approved' && publishDay(it.publishAt) === today) add('publish_today', it.ownerId);
+  const goesOut = it.status === 'approved' || (!flowHas(f, 'approve') && it.status === readyStatus(f));
+  if (goesOut && publishDay(it.publishAt) === today) add('publish_today', it.ownerId);
   return out;
 }
 
@@ -756,7 +997,7 @@ export interface PlanShape {
 }
 
 export interface CleanPlan {
-  title: string; category: string; approach: Approach; channels: Channel[]; project: string | null;
+  title: string; category: string; approach: Approach; channels: Channel[]; project: string | null; section: Section | null;
   ownerId: string; designerId: string | null; approverId: string | null; copyText: string; visualGuide: string; budgetSatang: number | null;
   repeat: Repeat; weekdays: number[]; monthDay: number | null; time: string; copyLeadDays: number; designLeadDays: number;
   startsOn: string; endsOn: string | null; active: boolean;
@@ -769,14 +1010,14 @@ export function cleanPlan(raw: unknown, categories: string[], cur: Partial<Clean
   // the item's own fields, checked by the item's rules (with no dates: a plan has none of its own)
   const base = cleanItem({
     title: pick('title', ''), category: pick('category', ''), approach: pick('approach', 'organic'), channels: pick('channels', []),
-    project: pick('project', null), ownerId: pick('ownerId', ''), designerId: pick('designerId', null), approverId: pick('approverId', null),
+    project: pick('project', null), section: pick('section', null), ownerId: pick('ownerId', ''), designerId: pick('designerId', null), approverId: pick('approverId', null),
     copyText: pick('copyText', ''), visualGuide: pick('visualGuide', ''),
     budget: has('budget') ? r.budget : cur.budgetSatang == null ? null : cur.budgetSatang / 100,
   }, categories);
   const p = [...base.problems.filter((x) => x !== NOTHING_TYPED)];
   // a plan makes items again and again: unlike a draft, it needs its title and its category
   if (!text(pick('title', ''), 160)) p.push('Give it a title');
-  if (!text(pick('category', ''), 60)) p.push('Choose a category');
+  if (!text(pick('category', ''), 60) && flowOf(pick('section', null)).needsCategory) p.push('Choose a category');
   const repeat = pick('repeat', '') as string;
   if (!(REPEATS as readonly string[]).includes(repeat)) p.push('Choose weekly or monthly');
   const wdRaw = pick('weekdays', []);
@@ -806,7 +1047,7 @@ export function cleanPlan(raw: unknown, categories: string[], cur: Partial<Clean
   const b = base.value;
   return {
     value: {
-      title: b.title, category: b.category, approach: b.approach, channels: b.channels, project: b.project,
+      title: b.title, category: b.category, approach: b.approach, channels: b.channels, project: b.project, section: b.section,
       ownerId: b.ownerId, designerId: b.designerId, approverId: b.approverId, copyText: b.copyText, visualGuide: b.visualGuide, budgetSatang: b.budgetSatang,
       repeat: repeat as Repeat, weekdays: repeat === 'weekly' ? weekdays : [], monthDay: repeat === 'monthly' ? monthDay : null, time,
       copyLeadDays, designLeadDays, startsOn, endsOn, active,
@@ -858,7 +1099,7 @@ export function itemOfPlan(plan: CleanPlan & { id: string }, day: string, today?
   const designDue = notBefore(addDays(day, -plan.designLeadDays));
   return {
     title: `${plan.title} · ${SHORT(day)}`.slice(0, 160),
-    category: plan.category, approach: plan.approach, channels: plan.channels, project: plan.project,
+    category: plan.category, approach: plan.approach, channels: plan.channels, project: plan.project, section: plan.section,
     status: 'draft' as Status,
     publishAt: new Date(`${day}T${plan.time}:00+07:00`),
     copyDueOn: dateColumn(copyDue), designDueOn: dateColumn(designDue),

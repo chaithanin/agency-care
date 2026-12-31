@@ -11,7 +11,11 @@ export type Status = 'draft' | 'copy_ready' | 'design_ready' | 'waiting_approval
 export type Action = 'copy_ready' | 'design_ready' | 'submit' | 'approve' | 'ask_changes' | 'publish' | 'cancel' | 'reopen' | 'to_draft';
 /** What a drop asks before it is made: what needs to change, the link to the post, or a yes to cancel. */
 export type MoveAsk = 'note' | 'url' | 'confirm' | null;
-export interface Move { to: Status; missing: string | null; asks: MoveAsk }
+export interface Move {
+  to: Status; missing: string | null; asks: MoveAsk;
+  /** How late the latest step of this move is today (more than 0: the reason is asked first, as on a button), and when it was due. */
+  late?: number; due?: string | null;
+}
 
 /** What a card shows of a file: a photo is a picture, a video or PDF opens in place, anything else is a chip. */
 export type FileKind = 'image' | 'video' | 'pdf' | 'file';
@@ -27,10 +31,15 @@ export interface ContentItem {
   tagged: PersonRef[];
   copyText: string; hashtags: string | null; visualGuide: string; canvaUrl: string | null; canvaEmbed: string | null;
   budget: number | null; budgetNote: string | null; marketingBudgetId: string | null;
+  /** How long its work takes, all steps, in minutes (owner, 2026-12-31); null: not said yet. Optional: an older server sends none. */
+  estimateMinutes?: number | null;
   planId: string | null; publishedUrl: string | null; publishedAt: string | null;
   version: number; submittedAt: string | null; decidedAt: string | null; decidedBy: PersonRef | null; decisionNote: string | null;
   files: number; late: { copy: boolean; design: boolean; publish: boolean };
-  actions: { action: Action; missing: string | null }[];
+  /** late: how many days late the step this button finishes is today (more than 0: the reason is asked first) */
+  actions: { action: Action; missing: string | null; late?: number; due?: string | null }[];
+  /** Its type of work (owner, 2026-12-31) and that type's steps, as its people call them. */
+  section?: string | null; sectionName?: string | null; steps?: { kind: string; label: string }[];
   /** The columns its card may be dragged to, each with the reason it may not (the server's moveOptions). */
   moves: Move[];
   /**
@@ -49,17 +58,46 @@ export interface PlannerMeta {
   categories: Option[]; approaches: Option[]; channels: Option[]; statuses: Option[];
   people: PlannerPerson[]; budgets: { id: string; name: string; approved: number | null }[];
   canva: { connected: boolean; note: string };
+  /** The types of work and the role slots (owner, 2026-12-31): see contentTeam.ts. */
+  sections?: SectionInfo[]; roles?: RoleInfo[]; canChangeRoles?: string[]; viewerLeads?: boolean; viewerIsManager?: boolean;
 }
+export interface SectionInfo {
+  code: string; name: string; steps: { kind: string; label: string }[]; needsCategory: boolean; role: string | null;
+  /** where its work goes now: the role's holder, or the Marketing manager while the role is open */
+  routeTo: { userId: string; as: 'design' | 'write' } | null;
+}
+export interface RoleInfo { code: string; name: string; sections: string[]; holderId: string | null }
 
 export interface ListResult { from: string; to: string; items: ContentItem[]; budget: { total: number; items: number }; more: boolean }
 
-export interface Duty { itemId: string; title: string; status: Status; kind: string; label: string; due: string | null; overdue: boolean; today: boolean }
-export interface DutiesResult { person: PersonRef | null; today: string; overdue: Duty[]; dueToday: Duty[]; upcoming: Duty[]; later: Duty[] }
+export interface Duty {
+  itemId: string; title: string; status: Status; kind: string; label: string; due: string | null; overdue: boolean; today: boolean;
+  /** The item's time, on the one line of theirs that carries its work; null: not said yet; absent: no hours on this line. */
+  minutes?: number | null;
+}
+export type TimeWindow = 'today' | 'week' | 'plan';
+export interface DutiesResult {
+  person: PersonRef | null; today: string; overdue: Duty[]; dueToday: Duty[]; upcoming: Duty[]; later: Duty[];
+  /** Today / This week / This plan (owner, 2026-12-31): late first, then by due day */
+  window?: { kind: TimeWindow; today: string; from: string; to: string };
+  time?: {
+    list: Duty[]; late: number; count: number; undated: Duty[];
+    busiest: { day: string; count: number; minutes?: number }[]; days: { day: string; count: number; minutes?: number }[];
+    /** The minutes of it all, and how many items have no time yet (so a total is never read as more than it is). */
+    minutes?: number; noTime?: number;
+  };
+  canPick?: boolean;
+}
 export interface TeamLine { person: PersonRef; team: boolean; today: number; overdue: number; open: number; published: number; onTime: number; decided: number; duties: Duty[] }
-export interface TeamResult { from: string; to: string; today: string; lines: TeamLine[]; viewerLeads: boolean }
+export interface TeamResult {
+  from: string; to: string; today: string; lines: TeamLine[]; viewerLeads: boolean;
+  /** the five role slots in order (owner, 2026-12-31), then whoever else has work */
+  roles?: { role: string; label: string; sections: Option[]; holderId: string | null; routesToId: string | null }[];
+  others?: string[]; canChangeRoles?: string[];
+}
 
 export interface Plan {
-  id: string; title: string; category: string; approach: string; channels: string[]; project: string | null;
+  id: string; title: string; category: string; approach: string; channels: string[]; project: string | null; section?: string | null;
   ownerId: string; designerId: string | null; approverId: string | null; copyText: string; visualGuide: string;
   budget: number | null; repeat: 'weekly' | 'monthly'; weekdays: number[]; monthDay: number | null; time: string;
   copyLeadDays: number; designLeadDays: number; startsOn: string; endsOn: string | null; active: boolean; madeUntil: string | null;
@@ -135,15 +173,44 @@ export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
  * for something first, or made. Nothing is decided here: the server's rules said which columns it
  * may go to (`moves`), and the server checks again when it is moved.
  */
-export function dropOutcome(it: Pick<ContentItem, 'status' | 'moves'>, to: string): { refused: string } | { asks: MoveAsk } | null {
+export function dropOutcome(
+  it: Pick<ContentItem, 'status' | 'moves'>, to: string,
+): { refused: string } | { asks: MoveAsk; late: number; due: string | null } | null {
   if (to === it.status) return null;
   const m = it.moves.find((x) => x.to === to);
   if (!m) return { refused: 'It cannot go there' };
-  return m.missing ? { refused: m.missing } : { asks: m.asks };
+  return m.missing ? { refused: m.missing } : { asks: m.asks, late: m.late ?? 0, due: m.due ?? null };
 }
 
+// ── how long the work takes (owner, 2026-12-31: "Yes, add the column") ───────────────────────────
+
+/** The longest one item's work may be: a week, in hours (the server's MAX_ESTIMATE_MINUTES). */
+export const MAX_ESTIMATE_HOURS = 168;
+/** "1.5" hours → 90 minutes; empty → null. Anything else goes as typed, for the server to say what is wrong. */
+export function minutesOfHours(hours: string): number | string | null {
+  const t = hours.trim().replace(',', '.');
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? Math.round(n * 60) : t;
+}
+/** 90 minutes → "1.5" for the field; null → "". */
+export const hoursOfMinutes = (m: number | null | undefined) => (m == null ? '' : String(Math.round((m / 60) * 100) / 100));
+/** "≈ 2.5 h", "≈ 45 min": time to plan with, rounded to the half hour (to 5 minutes under an hour). */
+export function hoursText(minutes: number): string {
+  if (minutes < 60) return `≈ ${Math.max(5, Math.round(minutes / 5) * 5)} min`;
+  const h = Math.round(minutes / 30) / 2;
+  return `≈ ${h} h`;
+}
+
+/** The fewest letters a delay reason has (the server's MIN_DELAY_REASON). */
+export const MIN_DELAY_REASON = 3;
+/** "2 days late" */
+export const lateWords = (days: number) => `${days} day${days === 1 ? '' : 's'} late`;
+
+/** The channels whose published piece has no link to paste: every other one has (the server's ONLINE). */
+export const NO_LINK_CHANNELS: readonly string[] = ['print', 'other', 'email'];
 /** A publish link is needed when it goes out on a channel with a link (the server's ONLINE). */
-export const needsLink = (channels: string[]) => channels.some((c) => !['print', 'other'].includes(c));
+export const needsLink = (channels: string[]) => channels.some((c) => !NO_LINK_CHANNELS.includes(c));
 
 /** "09:12" today, "Yesterday", or "31 Dec": when the card's latest update happened, Bangkok time. */
 export function whenShort(iso: string, today = todayBkk()): string {

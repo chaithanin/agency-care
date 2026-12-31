@@ -99,6 +99,9 @@ function setup() {
     marketingContentItem: table([], (a, b) => !!a.planId && a.planId === b.planId && a.planDay === b.planDay),
     marketingContentPlan: table(),
     marketingApproval: table([], (a, b) => a.subjectKind === b.subjectKind && a.subjectId === b.subjectId && a.version === b.version && a.step === b.step),
+    marketingContentStep: table(),
+    // the partial unique index: one current holder per role
+    marketingRoleHolder: table([], (a, b) => a.role === b.role && a.toAt == null && b.toAt == null),
     attachment: table(),
     // the card's latest update: the item's chat lines and its audit trail
     taskComment: table(),
@@ -372,17 +375,32 @@ describe('duties and the team', () => {
 });
 
 describe('wiring', () => {
-  it('two new tables and the approved tagged column, nothing else changed; one item per day of a plan', () => {
+  it('the approved tables and columns only, nothing else changed; one item per day of a plan', () => {
     const sql = MARKETING_CONTENT_MIGRATION_STATEMENTS.join('\n');
-    // the one column added since (owner, 2026-12-31: "Yes, add the column"), with its GIN index; no other ALTER
-    expect(sql).toMatch(/ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "tagged_ids" TEXT\[\] NOT NULL DEFAULT '\{\}'/);
+    // the columns added since, each approved by the owner on 2026-12-31, and nothing else altered:
+    // the people tagged ("Yes, add the column", with its GIN index), the type of work (`section`) and
+    // how long the work takes (estimate_minutes)
     expect(sql).toMatch(/CREATE INDEX IF NOT EXISTS "marketing_content_items_tagged_ids_idx" ON "marketing_content_items" USING GIN \("tagged_ids"\)/);
     const alters = MARKETING_CONTENT_MIGRATION_STATEMENTS.filter((x) => /ALTER TABLE/i.test(x));
-    expect(alters).toEqual([`ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "tagged_ids" TEXT[] NOT NULL DEFAULT '{}'`]);
+    expect(alters).toEqual([
+      `ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "tagged_ids" TEXT[] NOT NULL DEFAULT '{}'`,
+      'ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "section" TEXT',
+      'ALTER TABLE "marketing_content_plans" ADD COLUMN IF NOT EXISTS "section" TEXT',
+      // how long an item's work takes (owner, 2026-12-31: "Yes, add the column"), exactly as approved
+      'ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "estimate_minutes" INTEGER CHECK ("estimate_minutes" IS NULL OR "estimate_minutes" BETWEEN 0 AND 10080)',
+    ]);
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_content_items"/);
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_content_plans"/);
     expect(sql).toMatch(/UNIQUE INDEX IF NOT EXISTS "marketing_content_items_plan_id_plan_day_key"/);
-    expect(sql.replace(alters[0], '')).not.toMatch(/ALTER TABLE|DROP |DELETE |UPDATE /i);
+    expect(sql).not.toMatch(/DROP |DELETE |UPDATE /i);
+    // 2026-12-31, approved: the steps table and the role holders, all additive
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_content_steps"/);
+    expect(sql).toMatch(/CHECK \("days_late" = 0 OR "delay_reason" IS NOT NULL\)/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_role_holders"/);
+    expect(sql).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS "marketing_role_holders_one_current_uq" ON "marketing_role_holders"\("role"\) WHERE "to_at" IS NULL/);
+    expect(sql).toMatch(/'marketing_manager','seo_web_email','online_analyst','graphic_designer','video_creation'/);
+    // the first approval's section-owners table was replaced by the role holders: never made
+    expect(sql).not.toMatch(/marketing_section_owners/);
   });
 
   it('every notification it sends has a switch on the Notification Center page', () => {
