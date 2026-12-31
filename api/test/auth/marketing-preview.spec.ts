@@ -79,13 +79,16 @@ describe('the web follows the same list', () => {
   it('every Marketing page route is wrapped, so an old link explains instead of failing', () => {
     const app = WEB('App.tsx');
     const routes = [...app.matchAll(/<Route path="(\/social[^"]*|\/marketing\/[^"]+|\/settings\/integrations\/social)" element=\{([^}]*)\}/g)];
-    expect(routes.filter(([, path]) => path !== '/marketing/content').length).toBeGreaterThanOrEqual(11);
-    // The Content Planner is the owner's one exception (2026-12-30: marketing staff and managers), with
-    // its own wrapper; every other Marketing page is still the system administrator's alone.
+    // The owner's exceptions, for marketing staff and managers, each with its own wrapper: the Content
+    // Planner (2026-12-30) and the SEO ranking report (2026-12-31). Every other Marketing page is still
+    // the system administrator's alone.
+    const OWN: Record<string, RegExp> = { '/marketing/content': /<ContentPlannerOnly>/, '/marketing/seo-ranking': /<SeoRankingOnly>/ };
+    expect(routes.filter(([, path]) => !OWN[path]).length).toBeGreaterThanOrEqual(11);
     for (const [, path, el] of routes) {
-      expect(`${path} ${el}`).toMatch(path === '/marketing/content' ? /<ContentPlannerOnly>/ : /<MarketingOnly>/);
+      expect(`${path} ${el}`).toMatch(OWN[path] ?? /<MarketingOnly>/);
     }
     expect(routes.filter(([, , el]) => el.includes('<ContentPlannerOnly>')).map(([, path]) => path)).toEqual(['/marketing/content']);
+    expect(routes.filter(([, , el]) => el.includes('<SeoRankingOnly>')).map(([, path]) => path)).toEqual(['/marketing/seo-ranking']);
   });
   it("the Content Planner's wrapper reads its own list, and asks the server about anyone else", () => {
     const access = WEB('auth', 'marketingAccess.tsx');
