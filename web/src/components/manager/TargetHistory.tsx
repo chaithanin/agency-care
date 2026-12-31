@@ -22,16 +22,17 @@ import { TARGETS, TargetCell, type TargetFig } from './SellerTargets';
  */
 
 type Record3 = { months: number; met: number; average: number | null };
+/** The month's five target figures (owner, 2026-12-27), keyed as TARGETS. */
 interface HistoryMonth {
   period: string; from: string; to: string; asOf: string; current: boolean; onList: boolean;
-  visits: TargetFig; calls: TargetFig; sales: TargetFig & { units: number };
+  visits: TargetFig; visitedUs: TargetFig; customers: TargetFig; sales: TargetFig & { units: number }; calls: TargetFig;
 }
 export interface TargetHistoryData {
   person: { employeeId: string; name: string; code: string | null; position: string | null; team: string | null; photoUrl: string | null };
   range: { from: string; to: string; today: string };
   earlier: string; later: string | null;
   months: HistoryMonth[];
-  record: { visits: Record3; calls: Record3; sales: Record3 };
+  record: Record<(typeof TARGETS)[number]['key'], Record3>;
   incomplete: boolean; missing: string[];
 }
 
