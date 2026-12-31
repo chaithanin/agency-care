@@ -110,6 +110,8 @@ const KEPT: Kept[] = [
   { file: 'office-visit/old-customer.rules.ts', snippet: 'madam|dr|khun', why: 'strips Thai name titles (นาย / นาง / นางสาว / คุณ) from a customer name before matching it' },
   // Online follow-up (2026-12-09, 53.jpg): a customer's location is typed in Thai as often as in English.
   { file: 'deals/online-follow-up.rules.ts', snippet: 'pattaya|bangkok', why: 'matches Pattaya and Bangkok written in Thai in a customer location typed by staff, as data' },
+  // SEO ranking report (owner, 2026-12-31): the Thai keywords of the owner's file are Google search queries, asked of Search Console as written.
+  { file: 'seo-ranking/seo-ranking.rules.ts', snippet: 'ที่พัก พัทยา', why: "the owner's 34 Thai SEO keywords (search queries, seeded once into seo_keywords), matched against Google's data" },
 ];
 
 export interface ThaiLiteral { line: number; text: string }
