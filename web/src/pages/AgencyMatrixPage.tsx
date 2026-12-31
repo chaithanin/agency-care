@@ -23,6 +23,7 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import StaffName from '../components/StaffName';
+import { FollowHeading, FollowLines, NOT_ON_LIST, RowStandingChip, type StandingRow, isFollowRow, standingSearchText } from '../components/MatrixRowStanding';
 import { ListSkeleton } from '../components/Skeletons';
 import { OFFICE_PURPOSES } from '../constants/purposes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -57,7 +58,8 @@ const TIP: Record<ActType, string> = {
 };
 const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
-interface Agency { id: string; code: string; name: string; phone: string | null; latitude: number | null; longitude: number | null; isFocus?: boolean; gradeRelationship?: string | null; officeType?: string | null }
+// standing / sellers / follow: whose agency the row is (2026-12-27, components/MatrixRowStanding.tsx)
+interface Agency extends StandingRow { id: string; code: string; name: string; phone: string | null; latitude: number | null; longitude: number | null; isFocus?: boolean; gradeRelationship?: string | null; officeType?: string | null }
 
 // ประเภทสำนักงานของ agency — โชว์ต่อท้ายเบอร์ + สรุปรวมบนหัวตาราง
 const OFFICE_META: Record<string, { label: string; color: string }> = {
@@ -252,7 +254,7 @@ export default function AgencyMatrixPage() {
       const mks = byAgency.get(ag.id) ?? [];
       if (onlyUnplanned && !mks.some((m) => m.unplanned)) return false;
       return textMatches([
-        ag.name, ag.code, ag.phone, OFFICE_META[officeKey(ag.officeType)].label,
+        ag.name, ag.code, ag.phone, OFFICE_META[officeKey(ag.officeType)].label, ...standingSearchText(ag),
         ...mks.flatMap((m) => [m.note, m.customerName, m.purpose, m.reason, ...(m.tags ?? []).map((t) => TAG_LABEL[t] ?? t)]),
       ], query);
     });
@@ -262,11 +264,16 @@ export default function AgencyMatrixPage() {
   const filtering = !!query.trim() || onlyUnplanned;
 
   // สรุปว่า agency ในตารางนี้เป็นสำนักงานแบบไหนบ้าง — โชว์ในช่องว่างใต้หัว "Agency"
+  // The seller's own agencies only; the rows that are not on their list are counted apart (2026-12-27).
   const officeSummary = useMemo(() => {
     const c: Record<string, number> = { physical_office: 0, booth: 0, non_physical: 0, none: 0 };
-    for (const a of data?.agencies ?? []) c[officeKey(a.officeType)] += 1;
+    for (const a of data?.agencies ?? []) if (!isFollowRow(a)) c[officeKey(a.officeType)] += 1;
     return c;
   }, [data]);
+  const followCount = useMemo(() => (data?.agencies ?? []).filter(isFollowRow).length, [data]);
+  const shownFollow = useMemo(() => shownAgencies.filter(isFollowRow).length, [shownAgencies]);
+  /** The first row on screen that is not on the seller's list: the heading goes over it. */
+  const followStartsAt = (ri: number) => isFollowRow(shownAgencies[ri]) && (ri === 0 || !isFollowRow(shownAgencies[ri - 1]));
 
   // ─── mobile view: pick a day → agency list ───
   const isMobile = useMediaQuery('(max-width:600px)');
@@ -456,12 +463,22 @@ export default function AgencyMatrixPage() {
                 <Typography variant="caption" fontWeight={800}>{officeSummary[k]}</Typography>
               </Box>
             ))}
+            {followCount > 0 && (
+              <Box title="Agencies another seller looks after, here to follow up a task" sx={{
+                display: 'flex', alignItems: 'center', gap: 0.4, px: 0.8, py: 0.3, borderRadius: 1, border: '1px solid #FCD34D', bgcolor: '#FEF3C7',
+              }}>
+                <Typography variant="caption" fontWeight={700} sx={{ color: '#B45309' }}>{NOT_ON_LIST}</Typography>
+                <Typography variant="caption" fontWeight={800} sx={{ color: '#B45309' }}>{followCount}</Typography>
+              </Box>
+            )}
           </Stack>
 
           {/* agency list for the selected day */}
           <Stack spacing={1}>
             {shownAgencies.map((ag, ri) => (
-              <Paper key={ag.id} variant="outlined" sx={{ p: 1.2, borderRadius: 2 }}>
+              <Fragment key={ag.id}>
+              {followStartsAt(ri) && <FollowHeading count={shownFollow} />}
+              <Paper variant="outlined" sx={{ p: 1.2, borderRadius: 2, ...(isFollowRow(ag) ? { borderColor: '#FCD34D', bgcolor: '#FFFBEB' } : {}) }}>
                 <Box minWidth={0} mb={0.9}>
                   <Typography variant="body2" fontWeight={700} noWrap sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
                     onClick={() => setInfoAgencyId(ag.id)}>{ri + 1}. {ag.name}{ag.isFocus ? ' ⭐' : ''}</Typography>
@@ -473,7 +490,9 @@ export default function AgencyMatrixPage() {
                     }}>
                       {OFFICE_META[officeKey(ag.officeType)].label}
                     </Box>
+                    <RowStandingChip row={ag} />
                   </Stack>
+                  <FollowLines row={ag} />
                   <OnboardingDayLine cell={onb.cells.get(`${ag.id}|${selDay.date}`)} row={onb.rows.get(ag.id)} />
                 </Box>
                 <Stack direction="row" spacing={0.6}>
@@ -493,6 +512,7 @@ export default function AgencyMatrixPage() {
                   })}
                 </Stack>
               </Paper>
+              </Fragment>
             ))}
             {data.agencies.length > 0 && shownAgencies.length === 0 && (
               <EmptyState title="No agency matches" message="Nothing on these days matches the search. Try History for older days."
@@ -544,6 +564,14 @@ export default function AgencyMatrixPage() {
                         </Box>
                       </Tooltip>
                     ))}
+                    {followCount > 0 && (
+                      <Tooltip title={`${NOT_ON_LIST}: ${followCount} agency(s) another seller looks after, here to follow up a task`}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.35, px: 0.6, py: '1px', borderRadius: 0.7, border: '1px solid #FCD34D', bgcolor: '#FEF3C7' }}>
+                          <Box component="span" sx={{ fontSize: 9.5, fontWeight: 700, color: '#B45309' }}>{NOT_ON_LIST}</Box>
+                          <Box component="span" sx={{ fontSize: 10, fontWeight: 800, color: '#B45309' }}>{followCount}</Box>
+                        </Box>
+                      </Tooltip>
+                    )}
                   </Stack>
                 </Box>
                 {daysSlice.map((d) => TYPES.map((t, i) => (
@@ -556,8 +584,16 @@ export default function AgencyMatrixPage() {
             </thead>
             <tbody>
               {shownAgencies.map((ag, ri) => (
-                <Box component="tr" key={ag.id} sx={{ '&:hover td': { bgcolor: 'action.hover' } }}>
-                  <Box component="td" sx={{ ...stickyCell, left: 0 }}>
+                <Fragment key={ag.id}>
+                {followStartsAt(ri) && (
+                  <Box component="tr">
+                    <Box component="td" colSpan={1 + daysSlice.length * TYPES.length} sx={{ p: 0, borderTop: '2px solid #FCD34D', bgcolor: '#FFFBEB' }}>
+                      <Box sx={{ position: 'sticky', left: 0, display: 'inline-block', px: 1.5 }}><FollowHeading count={shownFollow} /></Box>
+                    </Box>
+                  </Box>
+                )}
+                <Box component="tr" sx={{ '&:hover td': { bgcolor: 'action.hover' } }}>
+                  <Box component="td" sx={{ ...stickyCell, left: 0, ...(isFollowRow(ag) ? { bgcolor: '#FFFBEB' } : {}) }}>
                     {/* คลิกชื่อ = เปิดข้อมูล agency (ดู/แก้ไข) — ไม่ไปชนกับการคลิกช่องในตาราง */}
                     <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 200, cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
                       onClick={() => setInfoAgencyId(ag.id)}>
@@ -575,7 +611,9 @@ export default function AgencyMatrixPage() {
                       }}>
                         {OFFICE_META[officeKey(ag.officeType)].label}
                       </Box>
+                      <RowStandingChip row={ag} />
                     </Stack>
+                    <FollowLines row={ag} compact />
                     {onb.rows.get(ag.id) && <Box sx={{ mt: 0.25 }}><OnboardingRowChip row={onb.rows.get(ag.id)!} /></Box>}
                   </Box>
                   {daysSlice.map((d) => TYPES.map((t, i) => {
@@ -598,6 +636,7 @@ export default function AgencyMatrixPage() {
                     );
                   }))}
                 </Box>
+                </Fragment>
               ))}
               {data.agencies.length > 0 && shownAgencies.length === 0 && (
                 <Box component="tr"><Box component="td" colSpan={1 + daysSlice.length * TYPES.length} sx={{ p: 0 }}>
