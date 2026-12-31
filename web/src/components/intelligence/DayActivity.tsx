@@ -1,10 +1,10 @@
 import { useMemo } from 'react';
 import { Box, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography, Paper, useTheme, type Theme } from '@mui/material';
-import { CellNumber, Empty, num } from '../reportBlocks';
+import { Empty, num } from '../reportBlocks';
 import StaffName from '../StaffName';
 import { formatMoney } from '../../utils/format';
 import { DAY_PARTS, type Bar, type ChartParts, type DayActivity, type DayActivityAnswer, type DayPart, type IntelFilters, type SellerActivityRow } from '../../api/intelligence';
-import { Panel, drillOf, money, useIntel } from './IntelBlocks';
+import { DrillCell, Panel, drillOf, money, useIntel } from './IntelBlocks';
 import { Columns, type Series } from './IntelCharts';
 import { SERIES, dayLabel, extraOf, narrowBy } from './intelModel';
 import type { Drill } from './intelModel';
@@ -123,15 +123,14 @@ const head = (label: string, align?: 'right', hint?: string) => (
 
 /** The same records, a row per salesperson; every number opens its records narrowed to that person. */
 export function SellerActivityTable({ activity }: { activity: DayActivityAnswer }) {
-  const { open } = useIntel();
   const colors = usePartColors();
   const rows = activity.sellers;
   if (!rows.length) return <Empty>Nobody has a visit, customer, hold or sale on these dates.</Empty>;
-  const go = (p: DayPart, r: SellerActivityRow) => () => {
+  const drillFor = (p: DayPart, r: SellerActivityRow) => {
     const narrow: IntelFilters = { sellerId: r.sellerId };
-    open(drillOf(DAY_PART_INFO[p].figure, `${DAY_PART_INFO[p].what} · ${r.name}`, DAY_PART_INFO[p].key, narrow));
+    return drillOf(DAY_PART_INFO[p].figure, `${DAY_PART_INFO[p].what} · ${r.name}`, DAY_PART_INFO[p].key, narrow);
   };
-  const goAll = (p: DayPart) => () => open(drillOf(DAY_PART_INFO[p].figure, DAY_PART_INFO[p].what, DAY_PART_INFO[p].key));
+  const drillAll = (p: DayPart) => drillOf(DAY_PART_INFO[p].figure, DAY_PART_INFO[p].what, DAY_PART_INFO[p].key);
   const inRows = (p: DayPart) => rows.reduce((n, r) => n + r.counts[p], 0);
   const shared = rows.some((r) => r.sellerId) && DAY_PARTS.some((p) => inRows(p) > activity.total[p]);
   // a salesperson sees their own people named; their colleagues' records still count in the total
@@ -164,11 +163,11 @@ export function SellerActivityTable({ activity }: { activity: DayActivityAnswer 
                 <TableCell>Total, each record once</TableCell>
                 {DAY_PARTS.map((p) => (
                   <TableCell key={p} align="right">
-                    <CellNumber n={activity.total[p]} label={`every record of ${DAY_PART_INFO[p].what.toLowerCase()}`} onClick={goAll(p)} />
+                    <DrillCell n={activity.total[p]} label={`every record of ${DAY_PART_INFO[p].what.toLowerCase()}`} drill={drillAll(p)} />
                   </TableCell>
                 ))}
                 <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                  <CellNumber n={activity.salesValue} label="every unit sold" onClick={goAll('sales')}>{money(activity.salesValue)}</CellNumber>
+                  <DrillCell n={activity.salesValue} label="every unit sold" drill={drillAll('sales')}>{money(activity.salesValue)}</DrillCell>
                 </TableCell>
                 <TableCell />
               </TableRow>
@@ -182,11 +181,11 @@ export function SellerActivityTable({ activity }: { activity: DayActivityAnswer 
                   {DAY_PARTS.map((p) => (
                     <TableCell key={p} align="right">
                       {/* the records that name nobody cannot be narrowed to a person: the number alone */}
-                      {r.sellerId ? <CellNumber n={r.counts[p]} label={`${DAY_PART_INFO[p].what.toLowerCase()} of ${r.name}`} onClick={go(p, r)} /> : num(r.counts[p])}
+                      {r.sellerId ? <DrillCell n={r.counts[p]} label={`${DAY_PART_INFO[p].what.toLowerCase()} of ${r.name}`} drill={drillFor(p, r)} /> : num(r.counts[p])}
                     </TableCell>
                   ))}
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    {r.sellerId ? <CellNumber n={r.salesValue} label={`units sold by ${r.name}`} onClick={go('sales', r)}>{money(r.salesValue)}</CellNumber> : money(r.salesValue)}
+                    {r.sellerId ? <DrillCell n={r.salesValue} label={`units sold by ${r.name}`} drill={drillFor('sales', r)}>{money(r.salesValue)}</DrillCell> : money(r.salesValue)}
                   </TableCell>
                   <TableCell align="right">{num(r.agencies)}</TableCell>
                 </TableRow>

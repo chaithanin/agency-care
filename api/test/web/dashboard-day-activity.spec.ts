@@ -46,7 +46,9 @@ describe('the Visits tab shows the five parts and who was in charge', () => {
   it('the table: a face a salesperson, every number opens its records, the rows that name nobody do not pretend to', () => {
     expect(DAY).toContain('<StaffName name={r.name} employeeId={r.sellerId} size={24} bold sub={r.team} />');
     expect(DAY).toContain('const narrow: IntelFilters = { sellerId: r.sellerId };');
-    expect(DAY).toContain("{r.sellerId ? <CellNumber n={r.counts[p]}");
+    expect(DAY).toContain("{r.sellerId ? <DrillCell n={r.counts[p]}");
+    expect(DAY).toContain('drill={drillFor(p, r)}');
+    expect(DAY).not.toMatch(/<CellNumber\b/);
     expect(DAY).toContain('Total, each record once');
     expect(DAY).toContain('counts for each of them, so the rows can add up to more than the total');
     expect(DAY).toContain('Records made only by colleagues outside your view count in the total and on the chart');

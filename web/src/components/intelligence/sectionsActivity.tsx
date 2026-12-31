@@ -141,7 +141,7 @@ export function CommunicationSection() {
 }
 
 export function VisitsSection() {
-  const { data, open } = useIntel();
+  const { data } = useIntel();
   const theme = useTheme();
   const h = data.headline;
   const v = data.visits;
