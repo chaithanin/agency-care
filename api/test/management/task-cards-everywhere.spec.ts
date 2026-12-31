@@ -51,6 +51,27 @@ describe('the lists that had no buttons get them from the board', () => {
     expect(board.quickFor).toHaveBeenCalledWith(user, [{ id: 't1' }]);
   });
 
+  it('one task carries its buttons too, for the Update box any list opens (owner, 2026-12-30)', async () => {
+    const svc = { get: async () => ({ id: 't9', title: 'Call customer: Mr. Tong', status: 'pending' }) };
+    const extrasWithDates = { add: async <R>(rows: R[]) => rows.map((r) => ({ ...r, firstDue: '2026-12-11', lastWritten: null })) };
+    const c = new ManagementController(svc as never, extrasWithDates as never, board as never);
+    expect(await c.get(user, 't9')).toEqual({
+      id: 't9', title: 'Call customer: Mr. Tong', status: 'pending', quick: ['done'], canComment: true, canAttach: true,
+      firstDue: '2026-12-11', lastWritten: null,
+    });
+    expect(board.quickFor).toHaveBeenCalledWith(user, [{ id: 't9', title: 'Call customer: Mr. Tong', status: 'pending' }]);
+  });
+
+  it('NEGATIVE: a task the board cannot read keeps no buttons, and the read still answers', async () => {
+    const svc = { get: async () => ({ id: 't10', title: 'Private', status: 'pending' }) };
+    const none = { quickFor: async () => [] };
+    const c = new ManagementController(svc as never, extras as never, none as never);
+    const got = await c.get(user, 't10') as Record<string, unknown>;
+    expect(got.id).toBe('t10');
+    expect(got.quick).toBeUndefined();
+    expect(got.canComment).toBeUndefined();
+  });
+
   it("Sellers' tasks: the same rows, the same total", async () => {
     const svc = { list: async () => ({ total: 7, rows: [{ id: 't3' }] }) };
     const c = new StaffTasksController(svc as never, board as never);

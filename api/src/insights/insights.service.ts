@@ -6,6 +6,7 @@ import { bangkokToday, businessDay, businessDayStart } from '../common/day-range
 import { isTaskOverdue } from '../task/task-overdue.rules';
 import { seenBy } from '../task/task-private.rules';
 
+import { physicalVisitWhere } from '../common/reporting-metrics';
 const DAY = 86400000;
 
 /**
@@ -86,7 +87,8 @@ export class InsightsService {
       }),
       this.prisma.visitPlan.groupBy({
         by: ['employeeId'],
-        where: { status: 'done', planDate: { gte: monthKey, lt: monthKeyEnd } },
+        // visits we made, keyed as a visit (2026-12-27, the Seller Report's rule)
+        where: { planDate: { gte: monthKey, lt: monthKeyEnd }, ...physicalVisitWhere() },
         _count: { _all: true },
       }),
     ]);
@@ -144,9 +146,9 @@ export class InsightsService {
         select: { id: true, title: true, tag: true, dueDate: true, status: true, carryCount: true, agency: { select: { name: true } } },
         orderBy: { dueDate: 'asc' }, take: 100,
       }),
-      this.prisma.visitPlan.count({ where: { employeeId, status: 'done', planDate: { gte: todayKey, lt: tomorrowKey } } }),
-      this.prisma.visitPlan.count({ where: { employeeId, status: 'done', planDate: { gte: weekKey, lt: tomorrowKey } } }),
-      this.prisma.visitPlan.count({ where: { employeeId, status: 'done', planDate: { gte: monthKey, lt: monthKeyEnd } } }),
+      this.prisma.visitPlan.count({ where: { employeeId, planDate: { gte: todayKey, lt: tomorrowKey }, ...physicalVisitWhere() } }),
+      this.prisma.visitPlan.count({ where: { employeeId, planDate: { gte: weekKey, lt: tomorrowKey }, ...physicalVisitWhere() } }),
+      this.prisma.visitPlan.count({ where: { employeeId, planDate: { gte: monthKey, lt: monthKeyEnd }, ...physicalVisitWhere() } }),
     ]);
 
     const mine = leads.filter((l) => this.ownsLead(l, emp.id, emp.name));

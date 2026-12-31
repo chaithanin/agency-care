@@ -202,8 +202,10 @@ describe('Seller Performance split by kind of activity (owner, 2026-11-30)', () 
       expect(src).toMatch(/not yet marked call or text/);
       expect(table).toMatch(/sellerExtras\(s\)/);
       expect(table).toMatch(/overflowX: 'auto'/);
-      expect(table).toMatch(/minWidth: \d+/);
-      expect(table).toMatch(/colSpan=\{SELLER_COLUMNS\.length \+ 3\}/);
+      expect(table).toMatch(/minWidth: (showSold \? \d+ : )?\d+/);
+      // + Salesperson, Agency, Status, and Sold (owner, 2026-12-28) and Holding (owner, 2026-12-30) when
+      // the account may see units sold
+      expect(table).toMatch(/colSpan=\{SELLER_COLUMNS\.length \+ \(showSold \? 5 : 3\)\}/);
     });
   });
 });

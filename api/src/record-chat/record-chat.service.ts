@@ -24,6 +24,7 @@ import {
 import { auditTitle } from '../task/task-private.rules';
 import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 import { conversationOfPlan, conversationOfTask, recordsOf } from './conversation';
+import { MARKETING_DEPARTMENT, mayWorkOnContent } from '../marketing-content/marketing-content.rules';
 import {
   Conversation, MAX_TAGS, PAGE, RecordType, audienceOf, chatPage, isRecordType, keptAs, linesOf, preview, recordPage, tagsOf, textProblem,
 } from './record-chat.rules';
@@ -99,7 +100,32 @@ export class RecordChatService {
     if (!isRecordType(type)) throw new BadRequestException('There is no chat for this kind of record');
     if (type === 'visit_plan') return this.activity(id);
     if (type === 'agency_onboarding') return this.onboarding(id);
+    if (type === 'marketing_content') return this.marketingContent(id);
     return type === 'office_visit' ? this.officeVisit(id) : this.task(id);
+  }
+
+  /**
+   * A Content Planner item (owner, 2026-12-30). Read and written by the planner's people and whoever is
+   * on the item (marketing-content.rules.ts mayWorkOnContent); its writer, designer, approver and maker
+   * hear about every line.
+   */
+  private async marketingContent(id: string): Promise<ChatRecord> {
+    const it = await this.prisma.marketingContentItem.findUnique({
+      where: { id }, select: { id: true, title: true, status: true, ownerId: true, designerId: true, approverId: true, createdById: true, publishAt: true },
+    });
+    if (!it) throw new NotFoundException('Content item not found');
+    return {
+      type: 'marketing_content', id, title: it.title,
+      subtitle: ['Content', it.publishAt && `goes out ${day(it.publishAt)}`].filter(Boolean).join(' · '),
+      root: { type: 'marketing_content', id }, owners: [it.ownerId, it.designerId, it.approverId, it.createdById],
+      agencyId: null, visitPlanId: null, auditTitle: it.title,
+      mayOpen: async (who) => {
+        if (mayWorkOnContent({ id: who.id, role: who.role, activeRole: who.role }, it)) return true;
+        if (!who.employeeId) return false;
+        const inDept = await this.prisma.employee.count({ where: { id: who.employeeId, department: { code: MARKETING_DEPARTMENT } } });
+        return inDept > 0;
+      },
+    };
   }
 
   /** An onboarding, by its agency id. Read and written by whoever may open it: the shared seller sight. */
@@ -243,7 +269,7 @@ export class RecordChatService {
       ids.length ? this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [],
       this.tasks.tasksOfMessages(user, RECORD_MESSAGE_SOURCE, rows.map((r) => r.id)),
       // the state of the work itself is for those who may open it; a tag gives the chat only
-      place.how === 'tagged' || rec.type === 'agency_onboarding' ? null : this.followUps.forRecord(rec.type, rec.id),
+      place.how === 'tagged' || rec.type === 'agency_onboarding' || rec.type === 'marketing_content' ? null : this.followUps.forRecord(rec.type, rec.id),
     ]);
     const nameOf = (uid: string) => names.find((n) => n.id === uid)?.name ?? null;
     const waiting = await this.waiting(rec, user.id, rows);

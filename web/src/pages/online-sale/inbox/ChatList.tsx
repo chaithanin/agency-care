@@ -18,6 +18,7 @@ import { CONTACTS, DEPARTMENTS, STAGES, dayLabel, departmentLabel, listTime, sta
 import ChannelAvatar from './ChannelAvatar';
 import DayField from './DayField';
 import LabelMenu from './LabelMenu';
+import TaskQuickUpdate from '../../../components/task/TaskQuickUpdate';
 
 /**
  * The filters of the list. Each is a word in the address, and the server reads the same words.
@@ -32,7 +33,9 @@ export default function ChatList({ space, setup, data, error, onRetry, params, o
 }) {
   const get = (k: string) => params.get(k) ?? '';
   const [search, setSearch] = useState(get('search'));
-  const active = PANEL_KEYS.filter((k) => get(k)).length;
+  // the Agency Inbox shows its department on the buttons above (2026-12-27), so the panel leaves it out there
+  const buttons = space === 'agency';
+  const active = PANEL_KEYS.filter((k) => get(k) && !(buttons && (k === 'department' || k === 'section'))).length;
   const [panel, setPanel] = useState(active > 0);
   const [labelsOf, setLabelsOf] = useState<{ chat: ChatItem; anchor: HTMLElement } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -86,15 +89,15 @@ export default function ChatList({ space, setup, data, error, onRetry, params, o
             <MenuItem value="">Every stage</MenuItem>
             {STAGES.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
           </TextField>
-          <TextField {...field} select label="Label" value={setup.labels.includes(get('label')) ? get('label') : ''} onChange={(e) => onFilter({ label: e.target.value })}>
+          <TextField {...field} select label="Label" value={setup.labels.includes(get('label')) ? get('label') : ''} onChange={(e) => onFilter({ label: e.target.value })} sx={{ gridColumn: buttons ? '1 / -1' : undefined }}>
             <MenuItem value="">Every label</MenuItem>
             {setup.labels.map((l) => <MenuItem key={l} value={l}>{l}</MenuItem>)}
           </TextField>
-          <TextField {...field} select label="Department" value={departmentLabel(department) ? department : ''} onChange={(e) => onFilter({ department: e.target.value, section: '' })}
+          {!buttons && <TextField {...field} select label="Department" value={departmentLabel(department) ? department : ''} onChange={(e) => onFilter({ department: e.target.value, section: '' })}
             helperText={department ? 'Put in it by a manager, or on a LINE account of that section' : undefined} sx={{ gridColumn: space === 'online' ? '1 / -1' : undefined }}>
             <MenuItem value="">Every department</MenuItem>
             {DEPARTMENTS.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
-          </TextField>
+          </TextField>}
           <DayField size="small" fullWidth label="Messages from" value={get('from')} inputProps={{ max: get('to') || undefined }} onDay={(from) => onFilter({ from })} />
           <DayField size="small" fullWidth label="Messages to" value={get('to')} inputProps={{ min: get('from') || undefined }} onDay={(to) => onFilter({ to })} />
         </Box>
@@ -154,7 +157,12 @@ function Row({ chat: c, open, onOpen, onLabels }: { chat: ChatItem; open: boolea
         {c.tasks.slice(0, 1).map((t) => {
           const label = `Task: ${t.title}, ${statusLabel(t.status)}${c.taskCount > 1 ? ` (+${c.taskCount - 1})` : ''}`;
           return t.canOpen
-            ? <Chip key={t.id} {...small} icon={<TaskAltRoundedIcon />} label={label} component={RouterLink} to={`/management/tasks/${t.id}`} clickable />
+            ? (
+              <Box key={t.id} component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                <Chip {...small} icon={<TaskAltRoundedIcon />} label={label} component={RouterLink} to={`/management/tasks/${t.id}`} clickable />
+                <TaskQuickUpdate taskId={t.id} title={t.title} variant="icon" />
+              </Box>
+            )
             : <Chip key={t.id} {...small} icon={<TaskAltRoundedIcon />} label={label} />;
         })}
         <Tooltip title="Labels">

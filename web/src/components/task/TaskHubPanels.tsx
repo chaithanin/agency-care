@@ -150,7 +150,7 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
   const [form, setForm] = useState({ title: '', description: '', dueDate: '', dueTime: '', priority: 'medium', customerName: '', visibility: 'managers' as TaskVisibility });
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState('');
-  // Done asks for the completion report: what happened and the result (owner, 2026-12-24)
+  // Done asks for the completion report (owner, 2026-12-24; one box since 2026-12-29)
   const [doneOpen, setDoneOpen] = useState(false);
   const next = t.nextStatuses ?? [];
 

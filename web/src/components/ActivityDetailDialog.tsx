@@ -112,7 +112,7 @@ export default function ActivityDetailDialog({ activityId, onClose, onChanged }:
               </Box>
             )}
             {checkin.contactName && <Typography variant="body2" sx={{ mt: 1 }}>👤 {checkin.contactName}</Typography>}
-            {/* a task marked done: what happened and the result (owner, 2026-12-24) */}
+            {/* a task marked done: its report (owner, 2026-12-24; one text since 2026-12-29) */}
             {kind === 'task' && <CompletionReportView report={data.report} sx={{ mt: 2 }} />}
 
             {/* Activity Summary timeline */}

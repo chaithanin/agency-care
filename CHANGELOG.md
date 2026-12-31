@@ -5,6 +5,16 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agencies can ask for sales support from Booking, and it rings
+
+- An agency user presses **Request sales support** on a unit in Booking (a customer wants to buy, needs a bigger discount, or something else). Agency Care makes a task for **the agency's seller and their manager**, shows it on **Agency Requests** as a Team request with a red **Sales support** badge, and rings.
+- **Take inquiry** (banner, or just start the task): the first person to start, finish or cancel any of the tasks takes it for everybody, and the reminders stop. Until then both the seller and the manager are reminded **every 5 minutes** (up to 24 hours).
+- The banner and the telephone ring are in the web app on every page; **Enable sound / Mute** is remembered per device. **Phone push** works as soon as the VAPID keys are set (steps in `docs/SALES_SUPPORT_REQUESTS.md`); it was off before.
+- An agency Agency Care cannot match, or one with no seller or no manager, still reaches the company managers: a request is never dropped.
+- **Notification Center:** two new rows under Integrations, *Agency Asked for Sales Support* (in-app, phone, LINE) and *Sales Support Still Waiting* (in-app, phone).
+- **Schema:** none. **Deploy Agency Care before Booking PR #155.**
+- For developers: `api/src/sales-support/`; the outbox can now ring the phone for a message that asks for `push` (only these two events do); `TaskService.startMine`.
+
 ## Unreleased — Two people look after one agency: a main seller and a co-seller
 
 - The owner asked for it (22 Dec 2026) and chose a **main seller** plus a **co-seller**, not two equal sellers. The agency form now has **Main seller** and **Co-seller** in place of Assigned Seller, saved together in one step.

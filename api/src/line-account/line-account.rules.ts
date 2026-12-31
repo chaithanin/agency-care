@@ -10,11 +10,15 @@ import { createHmac, timingSafeEqual } from 'crypto';
  * they are. Every account connected on Settings, LINE accounts, is `line:<its id>`.
  */
 
-export const LINE_SECTIONS = ['sales', 'rental', 'juristic', 'accounting', 'it', 'hr', 'online', 'other'] as const;
+// After-sales support and Purchasing added 2026-12-27 (owner: the Agency Inbox's department buttons - "sales
+// agency, After sales support, rental, Company communication (it, purchasing, hr, all company groups), Juristic,
+// online"). Added at the end of their group, never renamed: a stored section keeps its meaning.
+export const LINE_SECTIONS = ['sales', 'after_sales', 'rental', 'juristic', 'accounting', 'it', 'purchasing', 'hr', 'online', 'other'] as const;
 export type LineSection = (typeof LINE_SECTIONS)[number];
 export const isLineSection = (v: unknown): v is LineSection => LINE_SECTIONS.includes(v as LineSection);
 export const SECTION_LABEL: Record<LineSection, string> = {
-  sales: 'Sales', rental: 'Rental', juristic: 'Juristic', accounting: 'Accounting', it: 'IT', hr: 'HR', online: 'Online', other: 'Other',
+  sales: 'Sales', after_sales: 'After-sales support', rental: 'Rental', juristic: 'Juristic', accounting: 'Accounting', it: 'IT',
+  purchasing: 'Purchasing', hr: 'HR', online: 'Online', other: 'Other',
 };
 
 /** The Inbox account of the main LINE account, as it has been since 2026-12-08. */

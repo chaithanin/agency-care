@@ -11,6 +11,7 @@ import FaceTick, { FACE_ROOM } from '../FaceTick';
 import { staffPhotoFor, useStaffPhotos } from '../../hooks/useStaffPhotos';
 import { ChartKeys } from './IntelBlocks';
 import { pct, share } from './intelModel';
+import NameTick from '../NameTick';
 
 /**
  * The charts of the Management Dashboard, drawn with the app's one chart motion (ui/chartMotion) and
@@ -28,8 +29,6 @@ export interface Series {
   onPick: (b: Bar) => void;
   money?: boolean;
 }
-
-const short = (s: string, n = 22) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /**
  * Columns over time (vertical), a comparison by name (horizontal), stacked or side by side, or an
@@ -108,7 +107,7 @@ export function Columns({ rows, series, label, horizontal = false, stacked = fal
                 ? <XAxis type="number" allowDecimals={false} tick={axis} tickFormatter={(v) => tickFmt(Number(v))} />
                 : <XAxis dataKey="name" tick={people ? face('bottom') : axis} interval={people ? 0 : 'preserveStartEnd'} minTickGap={8} height={people ? 30 + FACE_ROOM : undefined} />}
               {horizontal
-                ? <YAxis type="category" dataKey="name" width={people ? 150 + FACE_ROOM : 150} tick={people ? face('left', (v) => short(v)) : axis} tickFormatter={(v) => short(String(v))} interval={0} />
+                ? <YAxis type="category" dataKey="name" width={people ? 150 + FACE_ROOM : 150} tick={people ? face('left') : (t) => <NameTick {...t} fontSize={axis.fontSize} fill={axis.fill} />} interval={0} />
                 : <YAxis allowDecimals={false} tick={axis} tickFormatter={(v) => tickFmt(Number(v))} />}
               {tipFor ? (
                 <ReTip cursor={{ fill: theme.palette.action.hover }} wrapperStyle={{ zIndex: 5, outline: 'none' }}

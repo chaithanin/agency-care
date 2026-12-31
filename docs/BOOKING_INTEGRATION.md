@@ -170,3 +170,10 @@ API (สิทธิ์ดู = admin / closer / manager / super_admin หรื
 | GET | `/api/agency-care/activity/monthly?month=YYYY-MM&agencyId=&q=&format=csv` | รายงานรายเดือน (CSV มี BOM) |
 
 ตาราง `agency_discount_requests`: `request_id` (unique), `event_id`, `agency_id`, `agency_ref`, `agency_user_name`, `quotation_no`, `project`, `room_code`, `quota`, `standard_price`, `requested_discount`, `customer_name`, `requested_at`, `status` (`pending | approved | adjusted | rejected`), `approved_discount`, `decision_reason`, `decided_by_id`, `decided_by_name`, `decided_at`, `used_quotation_no`, `decision_event_id`, `delivery_status`, `delivery_attempts`, `delivery_next_at`, `delivery_error`, `delivered_at` — migration `api/prisma/migrations/20261219090000_agency_discount_requests` (และ inline ใน `PrismaService`)
+
+## 9. Sales support request (`agency.sales_support_requested`)
+
+An agency user pressing **Request sales support** on a unit in Booking sends this event on the same webhook (same
+URL, HMAC, skew and idempotency). Agency Care makes a task for the agency's seller and their manager, shows it on
+Agency Requests, rings, and reminds every 5 minutes until somebody takes it. Contract, rules, phone-push setup and
+deployment order (Agency Care first, then Booking): [SALES_SUPPORT_REQUESTS.md](SALES_SUPPORT_REQUESTS.md).

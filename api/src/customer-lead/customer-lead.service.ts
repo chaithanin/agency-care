@@ -30,6 +30,7 @@ import { CustomerSightService, NOT_YOUR_CUSTOMER, agencySightWhere, leadInSight,
 import { READS_EVERYTHING, readAssigned, readLeadBriefs, type LeadAssigned, type LeadBrief, type LeadReader } from '../common/lead-brief';
 import { respondIoHidden } from '../common/feature-flags';
 import { recordDetails } from './record-details.rules';
+import { recordDataAsSent, withoutNothingSent } from './nothing-sent.rules';
 import { readLastContacts } from '../online-sale/last-contact';
 import { seenBy } from '../task/task-private.rules';
 import { readLeadGaps } from './lead-details.reader';
@@ -1170,6 +1171,8 @@ export class CustomerLeadService {
    */
   async update(id: string, dto: any, user?: EditUser, assign?: { rule: string; reason?: string | null }) {
     await this.assertLeadAccess(id, user);
+    // a field sent as the word "null" stays as it was (nothing-sent.rules.ts), before anything reads it
+    dto = withoutNothingSent(dto ?? {});
     const userId = user?.id;
     // Reassignment tracking — capture the Sales/Closer assignment before the update so we can log
     // a clean before→after (with names) if it changes.
@@ -1380,6 +1383,8 @@ export class CustomerLeadService {
   async createRecord(customerLeadId: string, userId: string, dto: { kind: string; data?: any; status?: string; dueDate?: string }, user?: EditUser) {
     await this.assertCustomerRecordAccess(customerLeadId, user);
     if (dto.kind === 'conversation') await this.assertCanModifyRecord(user);
+    // without the fields sent as "null", and respond.io's Details without "Buyer type: null." (nothing-sent.rules.ts)
+    dto = { ...dto, data: recordDataAsSent(dto.data) };
     // Follow-up date is optional for conversation minutes (free-text). If present, it feeds the lead.
     const followUp = dto.data?.followUpDate || dto.dueDate;
     const rec = await this.prisma.customerRecord.create({
@@ -1663,7 +1668,8 @@ export class CustomerLeadService {
     'marketingConsent', 'marketingConsentAt', 'marketingConsentById',
   ];
   private clean(dto: any) {
-    const d: any = { ...dto };
+    // a field sent as the word "null" is not saved (respond.io's AI Agent, 2026-12-29: nothing-sent.rules.ts)
+    const d: any = { ...withoutNothingSent(dto ?? {}) };
     for (const k of CustomerLeadService.PROTECTED_FIELDS) delete d[k];
     for (const k of ['nextFollowUpAt', 'lastContactedAt']) if (d[k]) d[k] = new Date(d[k]);
     return d;

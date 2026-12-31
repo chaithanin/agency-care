@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Checkbox, Chip, Stack, TableCell, TableRow, Typography } from '@mui/material';
 import StaffName from '../../components/StaffName';
@@ -5,7 +6,8 @@ import WrittenReport from '../../components/WrittenReport';
 import { formatDate, formatDateTime } from '../../utils/format';
 import { NextStep } from '../../components/LeadBriefView';
 import { assignedText, type LeadBrief } from '../../utils/leadBrief';
-import { howLong, originLabel } from './onlineLeads';
+import { shown, withoutEmptyFields } from '../../utils/shownValue';
+import { howLong, leadLines, originLabel } from './onlineLeads';
 
 interface Entry { at: string; how: string; by: string | null; text: string | null }
 export interface LeadItem {
@@ -34,6 +36,37 @@ export const ROW_CELLS = 7;
 /** On two lines when it must: a chip that cannot break made the table wider than a laptop's screen. */
 const WRAPS = { height: 'auto', mt: 0.25, '& .MuiChip-label': { whiteSpace: 'normal', py: 0.25 } } as const;
 
+type Lines = ReturnType<typeof leadLines>;
+
+/** The customer's name, opening their page. */
+function NameLink({ it }: { it: LeadItem }) {
+  return (
+    <Typography component={RouterLink} to={`/customers/${it.id}`} variant="body1" fontWeight={700}
+      sx={{ color: 'inherit', textDecoration: 'none', overflowWrap: 'anywhere', '&:hover': { textDecoration: 'underline' } }}>{it.name}</Typography>
+  );
+}
+
+/** How to reach the customer and what they asked about. A line whose value says nothing is left out. */
+function CustomerFacts({ lines }: { lines: Lines }) {
+  return (
+    <Box>
+      <Typography variant="body2" color={lines.reach ? 'text.primary' : 'text.secondary'} sx={{ overflowWrap: 'anywhere' }}>{lines.reach || 'No phone or e-mail'}</Typography>
+      {lines.project && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>Interested in {lines.project}</Typography>}
+      {lines.nationality && <Typography variant="body2" color="text.secondary">{lines.nationality}</Typography>}
+    </Box>
+  );
+}
+
+/** The source, campaign and form the lead came by, and its stage in respond.io. */
+function FromLines({ lines }: { lines: Lines }) {
+  return (
+    <>
+      {lines.from && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere', mt: 0.25 }}>{lines.from}</Typography>}
+      {lines.stage && <Typography variant="body2" sx={{ overflowWrap: 'anywhere', mt: 0.25 }}>respond.io stage: <b>{lines.stage}</b></Typography>}
+    </>
+  );
+}
+
 /** The first-answer state of a record, as a chip. One without a target (history) has none. */
 function AnswerChip({ it }: { it: LeadItem }) {
   if (it.firstContactedAt) return <Chip size="small" color="success" variant="outlined" sx={WRAPS} label={`Answered ${formatDateTime(it.firstContactedAt)}`} />;
@@ -43,14 +76,27 @@ function AnswerChip({ it }: { it: LeadItem }) {
     : <Chip size="small" color="warning" variant="outlined" sx={WRAPS} label={`Answer by ${formatDateTime(it.responseDueAt)}`} />;
 }
 
+/** When the customer arrived, when the record was added if long after, and the first answer. */
+function Arrival({ it }: { it: LeadItem }) {
+  return (
+    <>
+      <Typography variant="body2" noWrap>{formatDateTime(it.arrivedAt)}</Typography>
+      {it.addedAt && <Typography variant="body2" color="text.secondary">Added here {formatDate(it.addedAt)}</Typography>}
+      <AnswerChip it={it} />
+    </>
+  );
+}
+
 function Sellers({ it }: { it: LeadItem }) {
   const there = it.respondIo?.seller;
-  const here = it.owners.length > 0 || !!it.ownerName?.trim();
+  // a name of "null" is nobody's
+  const typed = shown(it.ownerName);
+  const here = it.owners.length > 0 || !!typed;
   return (
     <Stack gap={0.5} alignItems="flex-start">
       {it.owners.map((o) => <StaffName key={o.id} employeeId={o.id} name={o.name ?? 'Unknown seller'} size={28} sub={o.left ? 'Has left' : undefined} />)}
       {/* an old record can hold only the name: the face is found when exactly one person has it */}
-      {!it.owners.length && here && <StaffName name={it.ownerName!} size={28} sub="Name on the record only" />}
+      {!it.owners.length && typed && <StaffName name={typed} size={28} sub="Name on the record only" />}
       {there && <StaffName employeeId={there.id} name={there.name} size={28} sub={here ? 'In respond.io' : 'In respond.io, not assigned here'} />}
       {!here && !there && <Chip size="small" variant="outlined" color="warning" label="No seller yet" />}
       <Assignment it={it} />
@@ -97,71 +143,138 @@ function JourneyChips({ it }: { it: LeadItem }) {
   );
 }
 
-/** When and how the customer was last contacted, and the words of the last contact or report. */
-function LastContact({ it, query }: { it: LeadItem; query: string }) {
+/** The contacts counted, when and how the customer was last contacted, and the words of the last contact or report. */
+function Contacts({ it, query }: { it: LeadItem; query: string }) {
   const l = it.last;
-  // not read is not "never contacted"; the notice above the list says what is missing
-  if (!l) return <Typography variant="body2" color="text.secondary">Could not be read</Typography>;
-  const same = l.words && l.contact && l.words.at === l.contact.at;
+  const same = l?.words && l.contact && l.words.at === l.contact.at;
   return (
     <>
       <JourneyChips it={it} />
-      <Typography variant="body2" color={l.contact ? 'text.primary' : 'text.secondary'}>
-        {l.contact ? <><b>{l.contact.how}</b> · {formatDateTime(l.contact.at)}{l.contact.by ? ` · ${l.contact.by}` : ''}</> : 'Not contacted yet'}
-      </Typography>
-      {l.words && !same && <Typography variant="body2" color="text.secondary">{l.words.how} · {formatDateTime(l.words.at)}{l.words.by ? ` · ${l.words.by}` : ''}</Typography>}
-      {(l.words || l.contact) && <WrittenReport text={l.words?.text} query={query} fontSize={16} lines={3} />}
-      {l.found && (
+      {/* not read is not "never contacted"; the notice above the list says what is missing */}
+      {!l ? <Typography variant="body2" color="text.secondary">Could not be read</Typography> : (
         <>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Found in: {l.found.how} · {formatDateTime(l.found.at)}{l.found.by ? ` · ${l.found.by}` : ''}</Typography>
-          <WrittenReport text={l.found.text} query={query} fontSize={16} lines={3} />
+          <Typography variant="body2" color={l.contact ? 'text.primary' : 'text.secondary'}>
+            {l.contact ? <><b>{l.contact.how}</b> · {formatDateTime(l.contact.at)}{l.contact.by ? ` · ${l.contact.by}` : ''}</> : 'Not contacted yet'}
+          </Typography>
+          {l.words && !same && <Typography variant="body2" color="text.secondary">{l.words.how} · {formatDateTime(l.words.at)}{l.words.by ? ` · ${l.words.by}` : ''}</Typography>}
+          {/* "Buyer type: null." from respond.io's AI Agent says only that nothing was known */}
+          {(l.words || l.contact) && <WrittenReport text={withoutEmptyFields(l.words?.text)} query={query} fontSize={16} lines={3} />}
+          {l.found && (
+            <>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Found in: {l.found.how} · {formatDateTime(l.found.at)}{l.found.by ? ` · ${l.found.by}` : ''}</Typography>
+              <WrittenReport text={withoutEmptyFields(l.found.text)} query={query} fontSize={16} lines={3} />
+            </>
+          )}
         </>
-      )}
-      {it.next !== undefined ? (
-        // the next step on the calendar: a task, an appointment, a visit's next plan, a deal's or the customer's follow-up
-        <Box sx={{ mt: 0.5 }}>
-          <Typography variant="body2" color="text.secondary" fontWeight={700}>Next plan</Typography>
-          <NextStep next={it.next} />
-        </Box>
-      ) : it.nextFollowUpAt && (
-        <Typography variant="body2" fontWeight={600} color={new Date(it.nextFollowUpAt).getTime() < Date.now() ? 'error.main' : 'text.primary'} sx={{ mt: 0.25 }}>
-          Next follow-up {formatDateTime(it.nextFollowUpAt)}
-        </Typography>
       )}
     </>
   );
 }
 
-export default function OnlineLeadRow({ it, query, picked, onPick, onContacted, onHistory }: {
+/**
+ * The next step on the calendar: a task, an appointment, a visit's next plan, a deal's or the customer's
+ * follow-up. Where the brief was not read, the follow-up date on the record.
+ */
+function NextPlan({ it, label }: { it: LeadItem; label: ReactNode }) {
+  if (it.next !== undefined) return <Box>{label}<NextStep next={it.next} /></Box>;
+  if (!it.nextFollowUpAt) return null;
+  return (
+    <Typography variant="body2" fontWeight={600} color={new Date(it.nextFollowUpAt).getTime() < Date.now() ? 'error.main' : 'text.primary'}>
+      Next follow-up {formatDateTime(it.nextFollowUpAt)}
+    </Typography>
+  );
+}
+
+/** A part's name on the phone card, written as the table's headings are. */
+function PartLabel({ children }: { children: ReactNode }) {
+  return (
+    <Typography variant="caption" component="div" color="text.secondary" fontWeight={700} sx={{ textTransform: 'uppercase', letterSpacing: '0.04em', lineHeight: 1.6 }}>
+      {children}
+    </Typography>
+  );
+}
+
+/** The arrival and the seller side by side on a band of their own; one under the other on a narrower screen. */
+const STATUS_BAND = {
+  display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', columnGap: 1.5, rowGap: 1,
+  p: 1.25, borderRadius: 2, bgcolor: 'action.hover',
+} as const;
+
+interface RowProps {
   it: LeadItem; query: string; picked: boolean; onPick: () => void; onContacted: () => void; onHistory: () => void;
-}) {
-  const reach = [it.phone || it.mobile, it.email].filter(Boolean).join(' · ');
-  const from = [...new Set([it.source, it.campaign, it.leadForm].filter(Boolean))].join(' · ');
+}
+
+/**
+ * One lead on a phone, a card read from top to bottom (owner, 2026-12-29, with a phone screenshot of this
+ * list: "Please fix this page also to be visual better understanding more smart view"). The table's
+ * cells, laid out by number on a phone (utils/phoneCards.ts), scattered a lead over the screen: the tick
+ * box and the source floated at the right, the buttons sat between the seller and the talk. The card
+ * has the same parts as the row, in the order they are read:
+ *
+ *   who        the tick box, the name, where they came from (the chip, the source, the stage)
+ *   reach      the phone or e-mail, the project, the nationality
+ *   status     when they arrived and the first answer, beside the seller or the wait for one
+ *   talk       the contacts counted, the appointment, the last contact and its words
+ *   plan       the next step on the calendar
+ *   actions    Contacted and History, side by side
+ */
+function PhoneLead({ it, query, picked, onPick, onContacted, onHistory }: RowProps) {
+  const lines = leadLines(it);
+  return (
+    <Stack gap={1.25}>
+      <Stack direction="row" alignItems="flex-start" gap={0.75}>
+        <Checkbox size="small" checked={picked} onChange={onPick} inputProps={{ 'aria-label': `Select ${it.name}` }} sx={{ p: 0.25, ml: -0.25 }} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <NameLink it={it} />
+          <FromLines lines={lines} />
+        </Box>
+        <Chip size="small" label={originLabel(it.origin)} sx={{ ...WRAPS, mt: 0, maxWidth: '45%', flexShrink: 0 }} />
+      </Stack>
+      <CustomerFacts lines={lines} />
+      <Box sx={STATUS_BAND}>
+        <Box sx={{ minWidth: 0 }}><PartLabel>Arrived</PartLabel><Arrival it={it} /></Box>
+        <Box sx={{ minWidth: 0 }}><PartLabel>Seller</PartLabel><Sellers it={it} /></Box>
+      </Box>
+      <Box sx={{ minWidth: 0 }}><Contacts it={it} query={query} /></Box>
+      <NextPlan it={it} label={<PartLabel>Next plan</PartLabel>} />
+      <Stack direction="row" gap={1}>
+        <Button fullWidth variant="outlined" onClick={onContacted} aria-label={`Record a contact with ${it.name}`}>Contacted</Button>
+        <Button fullWidth onClick={onHistory} aria-label={`History of ${it.name}`}>History</Button>
+      </Stack>
+    </Stack>
+  );
+}
+
+/** A lead of the list: the table's seven cells, or on a phone (`phone`) one card over the whole row. */
+export default function OnlineLeadRow(props: RowProps & { phone?: boolean }) {
+  const { it, query, picked, onPick, onContacted, onHistory, phone = false } = props;
+  if (phone) {
+    return (
+      <TableRow selected={picked}>
+        <TableCell colSpan={ROW_CELLS}><PhoneLead {...props} /></TableCell>
+      </TableRow>
+    );
+  }
+  const lines = leadLines(it);
   return (
     <TableRow hover selected={picked}>
       <TableCell padding="checkbox"><Checkbox size="small" checked={picked} onChange={onPick} inputProps={{ 'aria-label': `Select ${it.name}` }} /></TableCell>
       <TableCell sx={{ minWidth: 160, maxWidth: 240 }}>
-        <Typography component={RouterLink} to={`/customers/${it.id}`} variant="body1" fontWeight={700}
-          sx={{ color: 'inherit', textDecoration: 'none', overflowWrap: 'anywhere', '&:hover': { textDecoration: 'underline' } }}>{it.name}</Typography>
-        <Typography variant="body2" color={reach ? 'text.primary' : 'text.secondary'} sx={{ overflowWrap: 'anywhere' }}>{reach || 'No phone or e-mail'}</Typography>
-        {it.project && <Typography variant="body2" color="text.secondary">Interested in {it.project}</Typography>}
-        {it.nationality && <Typography variant="body2" color="text.secondary">{it.nationality}</Typography>}
+        <NameLink it={it} />
+        <CustomerFacts lines={lines} />
       </TableCell>
       <TableCell sx={{ maxWidth: 180 }}>
         <Chip size="small" label={originLabel(it.origin)} />
-        {from && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere', mt: 0.25 }}>{from}</Typography>}
-        {it.respondIo?.stage && <Typography variant="body2" sx={{ overflowWrap: 'anywhere', mt: 0.25 }}>respond.io stage: <b>{it.respondIo.stage}</b></Typography>}
+        <FromLines lines={lines} />
       </TableCell>
-      <TableCell>
-        <Typography variant="body2" noWrap>
-          {/* a phone shows cards without the table's head */}
-          <Box component="span" sx={{ display: { sm: 'none' } }}>Arrived </Box>{formatDateTime(it.arrivedAt)}
-        </Typography>
-        {it.addedAt && <Typography variant="body2" color="text.secondary">Added here {formatDate(it.addedAt)}</Typography>}
-        <AnswerChip it={it} />
-      </TableCell>
+      <TableCell><Arrival it={it} /></TableCell>
       <TableCell sx={{ minWidth: 130 }}><Sellers it={it} /></TableCell>
-      <TableCell sx={{ width: '32%', minWidth: 220 }}><LastContact it={it} query={query} /></TableCell>
+      <TableCell sx={{ width: '32%', minWidth: 220 }}>
+        <Contacts it={it} query={query} />
+        <Box sx={{ mt: 0.5 }}>
+          <NextPlan it={it} label={<Typography variant="body2" color="text.secondary" fontWeight={700}>Next plan</Typography>} />
+        </Box>
+      </TableCell>
       <TableCell align="right">
         <Stack gap={0.75} alignItems="flex-end">
           <Button size="small" variant="outlined" onClick={onContacted} aria-label={`Record a contact with ${it.name}`}>Contacted</Button>

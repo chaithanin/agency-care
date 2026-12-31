@@ -49,7 +49,7 @@ export default function AgencyLastVisitCard({ agencyId }: { agencyId: string }) 
         <Typography variant="subtitle2" fontWeight={700}>Last Visit</Typography>
         <Chip size="small" variant="outlined" label="computed · not editable" />
         <Box sx={{ flexGrow: 1 }} />
-        <Button size="small" startIcon={<AddRoundedIcon />} onClick={() => setAdding(true)}>Add Visit</Button>
+        <Button size="small" startIcon={<AddRoundedIcon />} onClick={() => setAdding(true)}>Add information</Button>
       </Stack>
 
       {loading ? (

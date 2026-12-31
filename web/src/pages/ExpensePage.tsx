@@ -25,6 +25,7 @@ import StaffName from '../components/StaffName';
 import { activeDot, AreaGradient, CROSSHAIR, motionProps } from '../components/ui/chartMotion';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import { usePageState } from '../hooks/usePageState';
+import NameTick from '../components/NameTick';
 
 const CATEGORIES = ['fuel','food','accommodation','other'];
 const CAT_LABELS: Record<string,string> = { fuel:'Fuel', food:'Food', accommodation:'Accommodation', other:'Other' };
@@ -419,7 +420,7 @@ export default function ExpensePage() {
                 <BarChart data={byCategory} layout="vertical" margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#EEF3F8" />
                   <XAxis type="number" tickFormatter={(v) => `THB ${(v / 1000).toFixed(0)}k`} tick={{ fontSize: 11 }} />
-                  <YAxis type="category" dataKey="category" tick={{ fontSize: 11 }} width={90} />
+                  <YAxis type="category" dataKey="category" width={90} interval={0} tick={(t) => <NameTick {...t} fontSize={11} />} />
                   <ReTooltip formatter={(v: any) => `THB ${Number(v).toLocaleString()}`} />
                   <Bar {...motionProps(0)} dataKey="amount" radius={[0, 4, 4, 0]}>
                     {byCategory.map((_, i) => <Cell key={i} fill={['#4F46E5', '#0ea5e9', '#16a34a', '#f59e0b', '#dc2626', '#8b5cf6'][i % 6]} />)}

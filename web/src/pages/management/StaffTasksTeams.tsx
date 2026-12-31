@@ -2,6 +2,7 @@ import { Box, Paper, Typography } from '@mui/material';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts';
 import { motionProps } from '../../components/ui/chartMotion';
 import { BIG } from './mgmt';
+import NameTick from '../../components/NameTick';
 
 export interface TeamTasks { teamId: string | null; name: string; people: number; total: number; pending: number; overdue: number; completed: number }
 
@@ -27,7 +28,7 @@ export default function StaffTasksTeams({ teams, days }: { teams: TeamTasks[]; d
           <BarChart data={rows} layout="vertical" margin={{ top: 0, right: 24, bottom: 0, left: 8 }}>
             <CartesianGrid strokeDasharray="3 3" horizontal={false} />
             <XAxis type="number" allowDecimals={false} tick={{ fontSize: 12 }} />
-            <YAxis type="category" dataKey="name" width={150} tick={{ fontSize: 13 }} />
+            <YAxis type="category" dataKey="name" width={150} interval={0} tick={(t) => <NameTick {...t} fontSize={13} />} />
             <RTooltip />
             <Legend />
             <Bar {...motionProps(0)} dataKey="completed" name="Completed" stackId="t" fill={COLOUR.completed} />

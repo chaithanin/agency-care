@@ -8,12 +8,16 @@
  * api/test/intelligence/contract-in-step.spec.ts keeps the two the same.
  *
  * Owner's choices (2026-12-24):
- *   - sales: won deals on the deal board throughout, and the Mango contract total beside them,
- *     labelled - the two do not agree and the page says so;
+ *   - sales: (2026-12-27, replacing "the two side by side, never added") ONE count of units sold -
+ *     every room Mango sold plus every won deal Mango does not have, each unit once, the agency of a
+ *     Mango room found in our records in a stated order (intelligence.sold.ts);
  *   - a won deal with no sale date is dated by the day it was marked won (stageChangedAt), here and
  *     on Agency Report & Score;
  *   - who sees what: management the whole company, a team leader their team, a salesperson their own
- *     (common/work-visibility.ts and common/customer-sight.ts, the rules every report already uses).
+ *     (common/work-visibility.ts and common/customer-sight.ts, the rules every report already uses);
+ *   - (2026-12-27) every list that names a customer shows the newest report a salesperson keyed in
+ *     about that customer - when, who, how, the words - and how many there are; pressing it lists them
+ *     all, newest first. The reports are every kind the customer's history holds (intelligence.reports.ts).
  */
 
 // ─── the filters ────────────────────────────────────────────────────────────────────────────────
@@ -114,7 +118,7 @@ export const FIGURES = [
   'enquiries',          // customers registered in the period (each once), agency or not
   'reservations',       // on the board now, reservation side (key = ReservationStatus to narrow)
   'holdings',           // on the board now, holding side (key = ReservationStatus to narrow)
-  'sales',              // won deals on the deal board, by sale date
+  'sales',              // every unit sold: Mango's rooms and the won deals Mango does not have (intelligence.sold.ts)
   'mango_sales',        // rooms sold in Mango, by book date, without the cancelled ones
   'tasks',              // key = TaskState
   'journey',            // key = JourneyStep
@@ -129,7 +133,8 @@ export type Figure = (typeof FIGURES)[number];
  * page draws with each one's photo (owner, 2026-12-26: "every time when there is seller name there will
  * also be his profile picture"); an export writes the names as text.
  */
-export type ColumnKind = 'text' | 'date' | 'datetime' | 'number' | 'money' | 'percent' | 'status' | 'person';
+/** `report`: the customer's latest report, from the row's `report` (the cell holds the same in one line). */
+export type ColumnKind = 'text' | 'date' | 'datetime' | 'number' | 'money' | 'percent' | 'status' | 'person' | 'report';
 export interface IntelColumn { key: string; label: string; kind: ColumnKind }
 
 /** What a row is, so the page offers the right actions on it. */
@@ -154,6 +159,27 @@ export interface IntelRow {
   taskId: string | null;
   /** The chat on the record (components/RecordChat.tsx), when it has one; null for the others. */
   chat: RecordChatRef | null;
+  /**
+   * The newest report a salesperson keyed in about the row's customer, on the lists that have the
+   * "Latest report" column (2026-12-27); absent on the others, null when nothing is written yet.
+   */
+  report?: RowReport | null;
+}
+
+/**
+ * One thing a salesperson wrote about a customer: a note, a call's summary, an office visit, a
+ * meeting report, a deal follow-up... (common/lead-brief.ts, what the Manager Report shows as
+ * "what was discussed"). `at` is ISO; `how` says where it was keyed in.
+ */
+export interface CustomerTalk { at: string; how: string; by: string | null; text: string }
+
+/** The newest of them, and how many there are in all (2026-12-27, owner: "Latest + all on press"). */
+export interface RowReport extends CustomerTalk { total: number }
+
+/** GET /intelligence/customer-reports?customerId= - every report on one customer, newest first. */
+export interface CustomerReportsAnswer {
+  customer: { id: string; name: string };
+  reports: CustomerTalk[];
 }
 
 /**
@@ -176,6 +202,8 @@ export interface RecordsAnswer {
   skip: number;
   /** Totals of the money / number columns over ALL matching rows, by column key. */
   totals: Record<string, number>;
+  /** Set when the "Latest report" column could not be read: the rows are there, their reports are not. */
+  reportsError?: string;
 }
 
 export const RECORDS_PAGE = 100;
@@ -220,6 +248,32 @@ export interface AgencyScoreRow {
   score: number; rank: number; classes: AgencyClass[];
 }
 
+/**
+ * What each "top" class is picked by. Its list runs from the highest of that down, and an agency's #
+ * there is its place in the list (owner, 2026-12-29, the "Agencies: Bring the most customers" box on a
+ * phone: "you can see from the higher rankings upper order list and running order going down as you
+ * slide down so the higher is showing in the top list"). The other classes keep the scorecard's own
+ * rank order and rank.
+ */
+export const CLASS_MEASURE: Partial<Record<AgencyClass, 'score' | 'customers' | 'salesValue'>> = {
+  top: 'score', most_customers: 'customers', highest_value: 'salesValue',
+};
+
+/** The order of a class's list: the highest of its measure first, then the scorecard's rank. */
+export function classListOrder(cls: string | null | undefined) {
+  const f = cls ? CLASS_MEASURE[cls as AgencyClass] : undefined;
+  return (a: AgencyScoreRow, b: AgencyScoreRow) => (f ? b[f] - a[f] : 0) || a.rank - b.rank;
+}
+
+/**
+ * The agencies of one class, in its order. In a "top" class each carries its place in that list as
+ * its rank (1, 2, 3 going down); in the others, and with no class, the scorecard's rank.
+ */
+export function classList<T extends AgencyScoreRow>(rows: readonly T[], cls: string | null | undefined): T[] {
+  const xs = (cls ? rows.filter((r) => r.classes.includes(cls as AgencyClass)) : [...rows]).sort(classListOrder(cls));
+  return cls && CLASS_MEASURE[cls as AgencyClass] ? xs.map((r, i) => ({ ...r, rank: i + 1 })) : xs;
+}
+
 export interface SellerScoreRow {
   sellerId: string; name: string; team: string | null;
   agenciesAssigned: number; agenciesContacted: number; calls: number; texts: number; visits: number; visitedUs: number;
@@ -249,7 +303,8 @@ export interface OverviewAnswer {
     callsThisWeek: Stat; callsThisMonth: Stat;
     visits: Stat; visitedUs: Stat; customers: Stat; enquiries: Stat;
     reservations: Stat & { amount: number }; holdings: Stat & { amount: number };
-    sales: Stat & { deals: number; amount: number; avgPrice: number | null };
+    /** Every unit sold (intelligence.sold.ts): `mangoUnits` + `dealUnits` = value; `noAgency` of them have no agency found. */
+    sales: Stat & { deals: number; amount: number; avgPrice: number | null; mangoUnits: number; dealUnits: number; noAgency: number };
     mango: Stat & { amount: number; connected: boolean };
     /** Customers registered in the period who bought, of all registered: 0-1, null when none. */
     conversion: { rate: number | null; customers: number; bought: number };
@@ -293,7 +348,7 @@ export const AGENCY_CHARTS = [
   'visited_us',           // the agency at our office or showroom
   'customers',            // customers the agency brought
   'customers_by_project', // the same customers, a bar per project they asked about
-  'sales',                // units sold (won deals), a bar per agency
+  'sales',                // units sold (intelligence.sold.ts), a bar per agency
   'sales_by_project',     // units sold, a bar per project
   'holdings',             // holding and reservation on the board now, a bar per agency
   'holdings_by_project',  // the same, a bar per project

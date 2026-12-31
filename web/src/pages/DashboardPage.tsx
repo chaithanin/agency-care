@@ -31,7 +31,14 @@ import { businessDaysAgo, businessToday } from '../utils/today';
 import HoldFollowUpDialog, { DEADLINE_COLOR, deadlineText, type HoldDealInfo, type HoldSummary } from '../components/holding/HoldFollowUpDialog';
 import CountUp from '../components/ui/CountUp';
 import { usePageState } from '../hooks/usePageState';
+import { getOverview } from '../api/intelligence';
+import { RecordsDialog } from '../components/intelligence/IntelRecords';
+import type { Drill } from '../components/intelligence/intelModel';
+import { homeSalesFilters, homeSalesFrom, isNotForThisAccount, type HomeSales } from '../utils/homeSales';
 import { useOnChange } from '../hooks/useOnChange';
+
+/** Where Seller Performance and Who's Working Today sit side by side: below it, one under the other. */
+const SIDE_BY_SIDE = '@media (min-width: 1760px)';
 
 /** How the counting numbers on this page read. They take the raw value, not a formatted string. */
 const int = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -277,6 +284,33 @@ export default function DashboardPage() {
     ]).finally(() => setLoading(false));
   }, [from, to, team, seller, reloadKey]); // eslint-disable-line
 
+  // Sold units and reservations (owner, 2026-12-28): the Management Dashboard's own figures for these
+  // dates, team and salesperson (utils/homeSales.ts). Read beside the overview, so a slow answer never
+  // holds the rest of the page; an account that may not open that dashboard simply does not get them.
+  const salesBase = useMemo(() => homeSalesFilters({ from, to, team, seller }), [from, to, team, seller]);
+  const [sales, setSales] = useState<{ data: HomeSales | null; loading: boolean; error: string; hidden: boolean }>({ data: null, loading: true, error: '', hidden: false });
+  const [salesAgain, setSalesAgain] = useState(0);
+  useEffect(() => {
+    const ac = new AbortController();
+    setSales((o) => ({ ...o, loading: true, error: '' }));
+    getOverview(salesBase, ac.signal)
+      .then((a) => setSales({ data: homeSalesFrom(a), loading: false, error: '', hidden: false }))
+      .catch((e) => {
+        if (ac.signal.aborted) return;
+        setSales({ data: null, loading: false, error: isNotForThisAccount(e) ? '' : errMsg(e), hidden: isNotForThisAccount(e) });
+      });
+    return () => ac.abort();
+  }, [salesBase, reloadKey, salesAgain]);
+  // the units or reservations behind a tile or a salesperson's Sold, in the Management Dashboard's records box
+  const [salesDrill, setSalesDrill] = usePageState<Drill | null>('dashboard.salesDrill', null, { step: true });
+  const [salesQ, setSalesQ] = usePageState('dashboard.salesDrillQ', '');
+  const [salesPages, setSalesPages] = usePageState('dashboard.salesDrillPages', 1);
+  const [salesNarrowing, setSalesNarrowing] = usePageState('dashboard.salesNarrowing', '');
+  const openSales = (d: Drill, narrowing = '') => { setSalesQ(''); setSalesPages(1); setSalesNarrowing(narrowing); setSalesDrill(d); };
+  const soldOf = (id: string) => sales.data?.bySeller[id] ?? 0;
+  const holdingOf = (id: string) => sales.data?.holdingBySeller[id] ?? 0;
+  const showSold = !sales.hidden;
+
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const matchWords = (hay: string) => words.every((w) => hay.toLowerCase().includes(w));
   const sellersFiltered = useMemo(() => (ov?.sellers ?? []).filter((s) => !words.length || matchWords(`${s.name} ${s.code} ${s.position}`)), [ov, search]); // eslint-disable-line
@@ -454,6 +488,53 @@ export default function DashboardPage() {
             </Grid>
           </Grid>
 
+          {/* Reservation (live) · Sold (the dates) - owner, 2026-12-28; the Management Dashboard's numbers */}
+          {showSold && (
+            <Grid container spacing={2} mb={1} mt={0}>
+              <Grid item xs={6}>
+                <DrillDown label="Show the reservations" onClick={sales.data ? () => openSales({ figure: 'reservations', key: null, title: 'Reservations on the board now', narrow: {} }) : undefined}>
+                  <Card variant="outlined" sx={{ borderTop: '3px solid #0284c7', height: '100%' }}>
+                    <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
+                      <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
+                      <Typography variant="h4" fontWeight={800} sx={{ color: '#0284c7', lineHeight: 1.1 }}>
+                        {sales.data ? <CountUp value={sales.data.reservations} format={int} index={3} /> : '…'}
+                      </Typography>
+                      <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Reservation</Typography>
+                      <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>deals in the Reservation stage now</Typography>
+                      {!!sales.data?.reservationAmount && (
+                        <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>{formatMoney(sales.data.reservationAmount)}</Typography>
+                      )}
+                    </CardContent>
+                  </Card>
+                </DrillDown>
+              </Grid>
+              <Grid item xs={6}>
+                <DrillDown label="Show the units sold" onClick={sales.data ? () => openSales({ figure: 'sales', key: null, title: 'Units sold', narrow: {} }) : undefined}>
+                  <Card variant="outlined" sx={{ borderTop: '3px solid #7c3aed', height: '100%' }}>
+                    <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
+                      <Typography variant="body2" color="text.secondary" sx={{ fontSize: 13, mb: 0.25 }}>{rangeWords === 'today' ? `Today, ${fmtDate(from)}` : rangeWords}</Typography>
+                      <Typography variant="h4" fontWeight={800} sx={{ color: '#7c3aed', lineHeight: 1.1 }}>
+                        {sales.data ? <CountUp value={sales.data.sold} format={int} index={4} /> : '…'}
+                      </Typography>
+                      <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Sold</Typography>
+                      <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>units sold in these dates</Typography>
+                      {sales.data && sales.data.sold > 0 && (
+                        <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>
+                          Mango {int(sales.data.mango)} · Deal board {int(sales.data.deals)}{sales.data.amount > 0 ? ` · ${formatMoney(sales.data.amount)}` : ''}
+                        </Typography>
+                      )}
+                    </CardContent>
+                  </Card>
+                </DrillDown>
+              </Grid>
+              {sales.error && (
+                <Grid item xs={12}>
+                  <LoadError what="the units sold and reservations" error={sales.error} compact onRetry={() => setSalesAgain((n) => n + 1)} />
+                </Grid>
+              )}
+            </Grid>
+          )}
+
           {/* Daily Activity Compliance — live; three clickable boxes */}
           {dpc && (
             <Paper sx={{ p: 2, mb: 2 }}>
@@ -553,8 +634,13 @@ export default function DashboardPage() {
           </Paper>
 
           {/* Seller table + attendance (boxes 6 / 7) */}
-          {/* minmax(0, ...): the seller table scrolls in its own box; with a plain 1fr it made the whole page wider than a phone */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: '2fr 1fr' }, gap: 2 }}>
+          {/* minmax(0, ...): the seller table scrolls in its own box; with a plain 1fr it made the whole page wider than a phone.
+              Side by side only from 1760px, and minmax there too (owner, 2026-12-28, "fix the sideways scroll"): with
+              '2fr 1fr' from lg the table's own width (about 910px with the Sold column) pushed Who's Working Today past
+              the edge and the whole page scrolled sideways on 1280-1500px screens. 1760px is where two thirds of the
+              page holds the whole table, so the common 1366 / 1440 / 1536 / 1600 laptops put the attendance box under
+              it and see every column; minmax keeps the page from widening whatever the names make the table. */}
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', [SIDE_BY_SIDE]: { gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)' }, gap: 2 }}>
             <Paper sx={{ p: 2 }}>
               <Stack direction="row" alignItems="center" gap={1} mb={1}>
                 <Groups fontSize="small" color="primary" />
@@ -564,17 +650,28 @@ export default function DashboardPage() {
                 Done / planned · {rangeWords} · done = made; a missing report is marked in the list · click a number to see what it counts
               </Typography>
               <Box sx={{ maxHeight: 340, overflowY: 'auto', overflowX: 'auto' }}>
-                <Table size="small" stickyHeader sx={{ minWidth: 760 }}>
+                <Table size="small" stickyHeader sx={{ minWidth: showSold ? 920 : 760 }}>
                   <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover', whiteSpace: 'nowrap' } }}>
                     <TableCell>Salesperson</TableCell><TableCell align="center">Agency</TableCell>
                     {SELLER_COLUMNS.map((c) => (
                       <TableCell key={c.key} align="center"><Tooltip title={c.hint}><span>{c.label}</span></Tooltip></TableCell>
                     ))}
+                    {showSold && (
+                      <TableCell align="center">
+                        <Tooltip title="Units sold in these dates, counted like the Management Dashboard. A sale counts for its salesperson and its closer."><span>Sold</span></Tooltip>
+                      </TableCell>
+                    )}
+                    {/* Holding (owner, 2026-12-30): units on hold on the deal board now, which Sold never counts */}
+                    {showSold && (
+                      <TableCell align="center">
+                        <Tooltip title="Deals on the Holding side of the Holding / Reservation stage now, counted like the Management Dashboard. The dates do not hide them. A deal counts for its salesperson and its closer."><span>Holding</span></Tooltip>
+                      </TableCell>
+                    )}
                     <TableCell align="center">Status</TableCell>
                   </TableRow></TableHead>
                   <TableBody>
                     {sellersFiltered.length === 0 ? (
-                      <TableRow><TableCell colSpan={SELLER_COLUMNS.length + 3} sx={{ p: 0 }}>
+                      <TableRow><TableCell colSpan={SELLER_COLUMNS.length + (showSold ? 5 : 3)} sx={{ p: 0 }}>
                         {words.length
                           ? <EmptyState title="No matching salespeople" message="Try different search words, or clear the search." />
                           : <EmptyState title="No salespeople yet" message="Salespeople in the selected team appear here." />}
@@ -613,6 +710,22 @@ export default function DashboardPage() {
                               onClick={(s.split?.[c.key]?.planned ?? 0) > 0 ? () => openSellerPlans(s, c.key, c.label) : undefined} />
                           </TableCell>
                         ))}
+                        {showSold && (
+                          <TableCell align="center">
+                            {!sales.data ? <Typography component="span" color="text.disabled">…</Typography> : (
+                              <DrillFigure text={int(soldOf(s.id))} label={`units ${s.name} sold`}
+                                onClick={soldOf(s.id) > 0 ? () => openSales({ figure: 'sales', key: null, title: `Units sold · ${s.name}`, narrow: { sellerId: s.id } }, s.name) : undefined} />
+                            )}
+                          </TableCell>
+                        )}
+                        {showSold && (
+                          <TableCell align="center">
+                            {!sales.data ? <Typography component="span" color="text.disabled">…</Typography> : (
+                              <DrillFigure text={int(holdingOf(s.id))} label={`deals ${s.name} has on Holding`}
+                                onClick={holdingOf(s.id) > 0 ? () => openSales({ figure: 'holdings', key: null, title: `Holding · ${s.name}`, narrow: { sellerId: s.id } }, s.name) : undefined} />
+                            )}
+                          </TableCell>
+                        )}
                         <TableCell align="center">
                           {s.status === 'off'
                             ? <Chip size="small" color="error" icon={<DoNotDisturbOn />} label={s.offReason || 'off'} />
@@ -829,6 +942,10 @@ export default function DashboardPage() {
         </DialogContent>
       </Dialog>
       <HoldFollowUpDialog deal={holdFollow} onClose={() => setHoldFollow(null)} onChanged={() => void loadHolding()} />
+
+      {/* ── Units sold / reservations: the Management Dashboard's records box (owner, 2026-12-28) ── */}
+      <RecordsDialog drill={salesDrill} base={salesBase} search={salesQ} onSearch={setSalesQ} pages={salesPages} onPages={setSalesPages}
+        narrowing={salesNarrowing} onClose={() => setSalesDrill(null)} onChanged={() => setSalesAgain((n) => n + 1)} />
     </Box>
   );
 }

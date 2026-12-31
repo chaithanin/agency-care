@@ -39,10 +39,40 @@ export interface DrillVisit {
   reportState: ReportState;
   /** Some of the report is written and a part it needs is still empty. */
   unfinished: boolean;
+  /**
+   * The visit's first photos, for the row (owner, 2026-12-26, a screenshot of these reports: "we need to
+   * see and show the photos of the activities in the reporting now its not showing"). Each is a public
+   * url, or `path:<object path>` for a private photo the page fetches with the reader's token through
+   * `GET /visit-records/:visitId/photo` (the key web/src/utils/visitPhotos.ts photoKey gives it). Left
+   * out when the visit has none; the visit itself, opened, shows every one.
+   */
+  photos?: string[];
+  /** How many photos the visit has, all of them; with `photos`. */
+  photoCount?: number;
 }
 
 /** An all-time range carries thousands of visits in one response; the visit itself has the full text. */
 export const DRILL_WRITTEN_MAX = 1000;
+/** The photos a row carries, for the same reason: the rest are counted, and the opened visit has them all. */
+export const DRILL_PHOTO_MAX = 4;
+
+/**
+ * An office visit's photos as keys, each once. The form stores `{ url }` (public); "Add photo" on the
+ * Visits page stores `{ path }` (private, 2026-12-12), and a path wins over a url on the same entry,
+ * as it does on the Visits page. A blank entry is a half-finished upload and is skipped.
+ */
+export function officeVisitPhotoKeys(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    const p = (typeof item === 'string' ? { url: item } : item) as { path?: unknown; url?: unknown } | null;
+    const path = typeof p?.path === 'string' ? p.path.trim() : '';
+    const url = typeof p?.url === 'string' ? p.url.trim() : '';
+    const key = path ? `path:${path}` : url;
+    if (key && !out.includes(key)) out.push(key);
+  }
+  return out;
+}
 
 export interface DrillPayload {
   visits: DrillVisit[];

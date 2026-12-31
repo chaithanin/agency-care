@@ -154,6 +154,9 @@ describe('the service uses it, rather than keeping its own copy', () => {
     // is what keeps the row populated, and this is the thing that proves the ?? branch is live.
     const VW = readFileSync(repo('api', 'src', 'visit', 'visit-workflow.service.ts'), 'utf8');
     expect(VW).toContain("{ changes: ['checklist'], checklist: clean }");
-    expect(HOME).toContain('after?.[f] ?? meta?.[f]');
+    // the rows are built in feed-detail.rules.ts since 2026-12-27, with the row's metadata as `top`
+    const RULES = readFileSync(repo('api', 'src', 'home', 'feed-detail.rules.ts'), 'utf8');
+    expect(RULES).toContain('after?.[f] ?? top?.[f]');
+    expect(HOME).toMatch(/splitAuditChanges\(\s*fields, before, after, meta,/);
   });
 });

@@ -70,7 +70,7 @@ export class MemoryDb {
 
   constructor(seed: Record<string, Row[]> = {}) {
     const tables = new Set([...Object.keys(RELATIONS), ...Object.keys(UNIQUE), ...Object.keys(DEFAULTS), ...Object.keys(seed),
-      'agency', 'inboxTaskLink', 'inboxPipeline', 'lineContactRole', 'customerRecord', 'metaAsset', 'attachment']);
+      'agency', 'inboxTaskLink', 'inboxPipeline', 'lineContactRole', 'customerRecord', 'metaAsset', 'attachment', 'inboxAccountDepartment']);
     for (const t of tables) { this.rows[t] = []; this[t] = this.model(t); }
     for (const [t, rows] of Object.entries(seed)) for (const r of rows) this.insert(t, r);
   }

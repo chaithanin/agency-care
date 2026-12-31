@@ -102,8 +102,9 @@ export function describeTaskEvent(
     const parts = changes.map((f) => {
       const label = FIELD_WORDS[f] ?? f.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
       if (f === 'description') return 'Edited the description';
-      // the completion report written with a Done (task/task-completion.rules.ts): its result
-      if (f === 'completion') return `Wrote the completion report - result: ${shown(f, after[f])}`;
+      // the completion report written with a Done (task/task-completion.rules.ts): what it says. A line
+      // of before 2026-12-29 kept only its result, which reads the same way.
+      if (f === 'completion') return `Wrote the completion report: ${shown(f, after[f])}`;
       if (f === 'assignedToId') {
         const to = people.get(String(after[f] ?? ''));
         return to ? `Gave it to ${to}` : 'Changed the responsible person';

@@ -305,7 +305,12 @@ export function salesTotals(xs: readonly SaleFact[]) {
   const units = unitsOf(xs);
   const amount = sumMoney(xs.map((s) => s.value));
   const saleUnits = unitsOf(xs.filter((s) => !s.rental));
-  return { units, deals: xs.length, amount, avgPrice: saleUnits ? round2(amount / saleUnits) : null, rentals: xs.filter((s) => s.rental).length, rentalValue: sumMoney(xs.map((s) => s.rentalValue)) };
+  return {
+    units, deals: xs.length, amount, avgPrice: saleUnits ? round2(amount / saleUnits) : null, rentals: xs.filter((s) => s.rental).length, rentalValue: sumMoney(xs.map((s) => s.rentalValue)),
+    // where the units are recorded, and how many no record names an agency for (intelligence.sold.ts)
+    mangoUnits: unitsOf(xs.filter((s) => s.source === 'mango')), dealUnits: unitsOf(xs.filter((s) => s.source === 'deal')),
+    noAgency: unitsOf(xs.filter((s) => !s.agencyId && !s.agencyName)),
+  };
 }
 
 export function overviewOf(ds: Dataset): OverviewAnswer {
@@ -373,7 +378,10 @@ export function overviewOf(ds: Dataset): OverviewAnswer {
       enquiries: stat(ds.customers.length, 'enquiries'),
       reservations: { ...stat(reservations.length, 'reservations'), amount: sumMoney(reservations.map((h) => h.value)) },
       holdings: { ...stat(holdings.length, 'holdings'), amount: sumMoney(holdings.map((h) => h.value)) },
-      sales: { ...stat(sale.units, 'sales'), deals: sale.deals, amount: sale.amount, avgPrice: sale.avgPrice },
+      sales: {
+        ...stat(sale.units, 'sales'), deals: sale.deals, amount: sale.amount, avgPrice: sale.avgPrice,
+        mangoUnits: sale.mangoUnits, dealUnits: sale.dealUnits, noAgency: sale.noAgency,
+      },
       mango: { ...stat(ds.mango.length, 'mango_sales'), amount: sumMoney(ds.mango.map((m) => m.value)), connected: ds.mangoConnected },
       conversion: { rate: ds.customers.length ? Math.round((bought / ds.customers.length) * 1000) / 1000 : null, customers: ds.customers.length, bought },
       tasks,
@@ -407,12 +415,17 @@ export function overviewOf(ds: Dataset): OverviewAnswer {
       expired: stat(expired.length, 'holdings', 'expired'),
     },
     sales: {
+      // every unit sold each month; `mango` and `deal` split it by where it is recorded, with their values
       byMonth: months.map((m) => {
         const here = ds.sales.filter((s) => monthOf(s.date) === m);
-        const mango = ds.mango.filter((x) => monthOf(x.date) === m);
+        const mango = here.filter((s) => s.source === 'mango');
+        const deal = here.filter((s) => s.source === 'deal');
         return {
           key: m, label: monthLabel(m), value: unitsOf(here),
-          extra: { value: sumMoney(here.map((s) => s.value)), deals: here.length, mango: mango.length, mangoValue: sumMoney(mango.map((x) => x.value)) },
+          extra: {
+            value: sumMoney(here.map((s) => s.value)), deals: here.length, mango: unitsOf(mango), mangoValue: sumMoney(mango.map((x) => x.value)),
+            deal: unitsOf(deal), dealValue: sumMoney(deal.map((x) => x.value)),
+          },
         };
       }),
       byProject: barsOf(ds.sales, (s) => [s.project], (k) => k, { value: (s) => s.units, extra: saleExtra, top: BAR_TOP }),

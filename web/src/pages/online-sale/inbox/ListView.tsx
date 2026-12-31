@@ -8,6 +8,7 @@ import { FOLLOW_UPS, STATES, arrives, respondIoNote, spaceParams, withoutTab, ty
 import { ChannelIcon } from './ChannelAvatar';
 import ChatList, { FILTER_KEYS } from './ChatList';
 import ChatPane from './ChatPane';
+import DepartmentBar from './DepartmentBar';
 import { useInboxRefresh } from './useInboxRefresh';
 
 /**
@@ -81,6 +82,10 @@ export default function ListView({ space, setup, onSetupChanged }: { space: Inbo
     <Box>
       {showFilters && (
         <>
+          {/* the Agency Inbox's department buttons (owner, 2026-12-27): All, or one department's chats */}
+          {space === 'agency' && (
+            <DepartmentBar value={sp.get('department') || sp.get('section') || ''} counts={data?.counts.departments} onPick={(d) => set({ department: d, section: '' })} />
+          )}
           <Tabs value={picked ? channel : ''} onChange={(_, v) => set({ channel: v })} variant="scrollable" scrollButtons="auto" aria-label="Channel"
             sx={{ minHeight: 40, mb: 1, '& .MuiTab-root': { minHeight: 40, textTransform: 'none', fontWeight: 700, px: 1.5, gap: 0.75 } }}>
             <Tab value="" label={`All${n(data?.counts.channels.all ?? (data ? 0 : undefined))}`} />

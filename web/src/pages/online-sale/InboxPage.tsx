@@ -9,6 +9,7 @@ import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import EventNoteRoundedIcon from '@mui/icons-material/EventNoteRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
+import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../../auth/roleAccess';
@@ -18,6 +19,7 @@ import ListView from './inbox/ListView';
 import PipelineView from './inbox/PipelineView';
 import FollowUpCalendar from './inbox/FollowUpCalendar';
 import InboxHistoryDialog from './inbox/InboxHistoryDialog';
+import AccountDepartmentsDialog from './inbox/AccountDepartmentsDialog';
 
 /**
  * Online Sale → Unified Inbox (owner, 2026-12-08, from their own document). Every chat with customers
@@ -45,6 +47,9 @@ export default function InboxPage({ space = 'online' }: { space?: InboxSpace }) 
   const [error, setError] = useState('');
   // Activity History is a step of the history: Back from a chat opened in it comes back to it
   const [history, setHistory] = usePageState('inbox.history', false, { step: true });
+  // Account departments (2026-12-27): managers give our accounts a department; the list is read again after
+  const [accounts, setAccounts] = usePageState('inbox.accounts', false, { step: true });
+  const [listKey, setListKey] = useState(0);
 
   const loadSetup = useCallback(() => {
     setError('');
@@ -70,14 +75,17 @@ export default function InboxPage({ space = 'online' }: { space?: InboxSpace }) 
         <Button size="small" variant="outlined" startIcon={<HistoryRoundedIcon />} onClick={() => setHistory(true)}>Activity History</Button>
         {/* the LINE accounts whose chats come here (2026-12-10): managers connect them */}
         {can(user, ADMIN_ROLES) && <Button size="small" variant="outlined" startIcon={<SettingsRoundedIcon />} component={RouterLink} to="/settings/integrations/line">LINE accounts</Button>}
+        {/* the department of each of our accounts, for the department buttons (owner, 2026-12-27) */}
+        {space === 'agency' && setup?.setsDepartment && <Button size="small" variant="outlined" startIcon={<AccountTreeRoundedIcon />} onClick={() => setAccounts(true)}>Account departments</Button>}
       </Stack>
 
       {error && <LoadError what="the inbox" error={error} onRetry={loadSetup} />}
       {!setup && !error && <Skeleton variant="rounded" height={480} aria-label="Loading the inbox" />}
-      {setup && view === 'list' && <ListView space={space} setup={setup} onSetupChanged={loadSetup} />}
+      {setup && view === 'list' && <ListView key={listKey} space={space} setup={setup} onSetupChanged={loadSetup} />}
       {setup && view === 'pipeline' && <PipelineView space={space} onOpenChat={openChat} />}
       {setup && view === 'calendar' && <FollowUpCalendar space={space} onOpenChat={openChat} />}
       {history && <InboxHistoryDialog space={space} onClose={() => setHistory(false)} />}
+      {accounts && <AccountDepartmentsDialog onClose={() => setAccounts(false)} onChanged={() => setListKey((k) => k + 1)} />}
     </Box>
   );
 }

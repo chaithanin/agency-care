@@ -6,6 +6,7 @@ import WrittenReport from '../../components/WrittenReport';
 import LoadError from '../../components/LoadError';
 import { ListSkeleton } from '../../components/Skeletons';
 import { formatDateTime } from '../../utils/format';
+import { withoutEmptyFields } from '../../utils/shownValue';
 
 /** One entry of the customer's story, as `GET /online-sale/leads/:id/history` sends it (api lead-journey.ts). */
 interface Entry { at: string; how: string; by: string | null; text: string | null; kind: 'contact' | 'note' | 'chat' | 'appointment' | 'assigned' | 'arrived' }
@@ -59,7 +60,8 @@ export default function LeadHistoryDialog({ lead, onClose }: { lead: { id: strin
                     </Box>
                     <Box sx={{ minWidth: 0 }}>
                       <Typography variant="body1" fontWeight={700}>{e.how}{e.by ? <Typography component="span" variant="body2" color="text.secondary"> · {e.by}</Typography> : null}</Typography>
-                      {e.text && <WrittenReport text={e.text} fontSize={15} lines={4} />}
+                      {/* without the "Buyer type: null." respond.io's AI Agent leaves in a note (2026-12-29) */}
+                      {withoutEmptyFields(e.text) && <WrittenReport text={withoutEmptyFields(e.text)} fontSize={15} lines={4} />}
                     </Box>
                   </Box>
                 ))}

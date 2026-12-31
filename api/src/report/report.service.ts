@@ -9,8 +9,9 @@ import { bangkokToday, businessDayStart, businessInstants, dayRangeFilter, endOf
 import { overdueTaskWhere } from '../task/task-overdue.rules';
 import { AGENCY_FILES_OMIT } from '../common/agency-bulk-omit';
 import {
-  physicalVisitWhere, isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, CALL_TEXT_TEMPLATE,
+  physicalVisitWhere, isPhysicalVisitDone, isKeyedCallTextDone, isVisitAgencyDone,
 } from '../common/reporting-metrics';
+import { keyedAs } from '../common/activity-label';
 import { reportOnlyType } from '../common/report-types';
 import { OFFICE_VISIT_WRITTEN_SELECT, PLAN_WRITTEN_SELECT, officeVisitWritten, planWritten, withoutSystemTags } from '../common/written-report';
 import {
@@ -307,10 +308,13 @@ export class ReportService {
         // #reporting-R2 — physical "Visited Successfully" excludes Call/Text (call_appointment); legacy
         // workflowTemplate=NULL is preserved. Call/Text is tallied separately and NEVER enters the
         // physical visitedSuccessfully / agencyClosed split. `completed`/Completion % are untouched.
-        if (p.workflowTemplate === CALL_TEXT_TEMPLATE) {
+        // 2026-12-27: by the topic it was keyed in with (common/activity-label `keyedAs`), as the Seller
+        // Report counts it - a Matrix C tick's plan or a LINE follow-up is a call / text, a Visit Us or
+        // event plan is not a visit. A report type without a visit (2026-12-08) is neither.
+        if (keyedAs(p, ['call', 'line'])) {
           row.callText++;
-        } else if (!reportOnlyType(p.workflowTemplate)) {
-          // a report type without a visit (2026-12-08) is neither: it is in its own column below
+        } else if (keyedAs(p, ['visit'])) {
+          // "Visit Agency" stays the strict lens: plans made with the Visit Agency template
           if (isVisitAgencyDone(p)) row.visitAgency++;
           if (p.outcome === 'agency_closed') row.agencyClosed++;
           else row.visitedSuccessfully++;
@@ -1283,7 +1287,7 @@ export class ReportService {
       // (Call/Text carved out, legacy null preserved). Call/Text gets its own separate count and does
       // NOT touch the visit target/score. The Task.tag-based `calls` stream below is left untouched.
       const physical = isPhysicalVisitDone(p);
-      const callText = isCallTextDone(p);
+      const callText = isKeyedCallTextDone(p);
       const brought = p.report?.visitType === 'agency_brings_client';
       if (physical) companyPlans.visits.add(p.id);
       if (callText) companyPlans.callText.add(p.id);

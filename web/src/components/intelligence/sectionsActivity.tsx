@@ -1,5 +1,7 @@
-import { useMemo } from 'react';
-import { Box, Typography, useTheme } from '@mui/material';
+import { useMemo, useState } from 'react';
+import { Alert, Box, Button, Typography, useTheme } from '@mui/material';
+import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
+import AddTaskDialog from '../AddTaskDialog';
 import { Section, Grid, num } from '../reportBlocks';
 import { presetRange } from '../dateRangePresets';
 import { usePageState } from '../../hooks/usePageState';
@@ -34,40 +36,39 @@ export function OverviewSection() {
     <>
       <HeadRow min={168}>
         <HeadTile label="Agencies contacted" value={num(h.agenciesContacted.value)} count={h.agenciesContacted.value} color={p.primary.main}
-          sub="a call, a text or a visit" onClick={() => open(statDrill(h.agenciesContacted, 'Agencies contacted'))} />
+          sub="a call, a text or a visit" drill={statDrill(h.agenciesContacted, 'Agencies contacted')} />
         <HeadTile label="Communications" value={num(h.communications.value)} count={h.communications.value} color="#7C3AED"
-          sub={`${num(h.calls.value)} calls · ${num(h.texts.value)} texts`} onClick={() => open(statDrill(h.communications, 'Communications'))} />
+          sub={`${num(h.calls.value)} calls · ${num(h.texts.value)} texts`} drill={statDrill(h.communications, 'Communications')} />
         <HeadTile label="Visits to agencies" value={num(h.visits.value)} count={h.visits.value} color={p.primary.main}
-          onClick={() => open(statDrill(h.visits, 'Our team visited agencies'))} />
+          drill={statDrill(h.visits, 'Our team visited agencies')} />
         <HeadTile label="Agencies visited our showroom" value={num(h.visitedUs.value)} count={h.visitedUs.value} color={p.info.main}
-          onClick={() => open(statDrill(h.visitedUs, 'Agencies visited our office / showroom'))} />
+          drill={statDrill(h.visitedUs, 'Agencies visited our office / showroom')} />
         <HeadTile label="Customers from agencies" value={num(h.customers.value)} count={h.customers.value} color={p.success.main}
-          sub={`${num(h.enquiries.value)} enquiries in all`} onClick={() => open(statDrill(h.customers, 'Customers introduced by agencies'))} />
+          sub={`${num(h.enquiries.value)} enquiries in all`} drill={statDrill(h.customers, 'Customers introduced by agencies')} />
         <HeadTile label="Reservations" value={num(h.reservations.value)} count={h.reservations.value} color={SERIES[0]}
-          sub={moneyShort(h.reservations.amount)} onClick={() => open(statDrill(h.reservations, 'Reservations on the board'))} />
+          sub={moneyShort(h.reservations.amount)} drill={statDrill(h.reservations, 'Reservations on the board')} />
         <HeadTile label="Holdings" value={num(h.holdings.value)} count={h.holdings.value} color={p.warning.main}
-          sub={moneyShort(h.holdings.amount)} onClick={() => open(statDrill(h.holdings, 'Holdings on the board'))} />
-        <HeadTile label="Units sold · deal board" value={num(h.sales.value)} count={h.sales.value} color={p.success.main}
-          sub={`${moneyShort(h.sales.amount)} · ${num(h.sales.deals)} won deal${h.sales.deals === 1 ? '' : 's'}`} onClick={() => open(statDrill(h.sales, 'Units sold - Deal board (won deals)'))} />
-        <HeadTile label="Units sold · Mango contracts" value={h.mango.connected ? num(h.mango.value) : '—'} count={h.mango.connected ? h.mango.value : 0} color={SERIES[1]}
-          sub={h.mango.connected ? `${moneyShort(h.mango.amount)} · official, no agency` : 'Mango is not connected'} onClick={() => open(statDrill(h.mango, 'Units sold - Mango contracts (official, no agency)'))} />
+          sub={moneyShort(h.holdings.amount)} drill={statDrill(h.holdings, 'Holdings on the board')} />
+        <HeadTile label="Units sold" value={num(h.sales.value)} count={h.sales.value} color={p.success.main}
+          sub={h.mango.connected ? `${moneyShort(h.sales.amount)} · ${num(h.sales.mangoUnits)} in Mango · ${num(h.sales.dealUnits)} deal board only` : `${moneyShort(h.sales.amount)} · Mango is not connected`}
+          drill={statDrill(h.sales, 'Units sold')} />
         <HeadTile label="Conversion" value={pct(h.conversion.rate)} count={h.conversion.bought} color={p.success.main}
           sub={`${num(h.conversion.bought)} of ${num(h.conversion.customers)} registered bought`}
-          onClick={() => open(drillOf('enquiries', 'Customers registered who bought', null, { customerStatus: 'customer' }))} />
+          drill={drillOf('enquiries', 'Customers registered who bought', null, { customerStatus: 'customer' })} />
         <HeadTile label="Overdue tasks" value={num(h.tasks.overdue.value)} count={h.tasks.overdue.value} color={p.error.main}
-          sub={`${num(h.tasks.pending.value)} pending · ${num(h.tasks.in_progress.value)} in progress`} onClick={() => open(statDrill(h.tasks.overdue, 'Overdue tasks'))} />
+          sub={`${num(h.tasks.pending.value)} pending · ${num(h.tasks.in_progress.value)} in progress`} drill={statDrill(h.tasks.overdue, 'Overdue tasks')} />
       </HeadRow>
 
-      <Section title="Top performers" hint="The agencies that sold the most units on the deal board for these filters, and how the agencies fall into their classes.">
+      <Section title="Top performers" hint="The agencies that sold the most units for these filters, and how the agencies fall into their classes.">
         <Split cols="2fr 1fr">
-          <Panel title="Agencies by units sold" hint="Deal board (won deals). Press a bar for its sales.">
+          <Panel title="Agencies by units sold" hint="Mango's rooms and the won deals Mango does not have. Press a bar for its sales.">
             <RankBars rows={data.sales.byAgency} what="units sold" sub={(b) => moneyShort(amountOf(b))} empty="No agency sold a unit for these filters."
-              onPick={(b) => open(drillOf('sales', `Units sold · ${b.label}`, null, narrowBy.agency(b)))} />
+              drill={(b) => drillOf('sales', `Units sold · ${b.label}`, null, narrowBy.agency(b))} />
           </Panel>
           <Panel title="Agencies by class" hint="Press a bar for the agencies in it.">
             <RankBars rows={data.agencies.classes.map((b) => ({ ...b, label: AGENCY_CLASS_LABEL[clsOf(b)] ?? b.label }))} what="agencies" color={p.info.main}
               empty="No agency is in a class yet."
-              onPick={(b) => open(drillOf('agencies', `Agencies: ${b.label}`, clsOf(b)))} />
+              drill={(b) => drillOf('agencies', `Agencies: ${b.label}`, clsOf(b))} />
           </Panel>
         </Split>
       </Section>
@@ -99,14 +100,14 @@ export function CommunicationSection() {
       <Section title="Communication with agencies" hint="Every call and message with an agency: reported by a salesperson, or in the phone log. A call in both is counted once.">
         <Box sx={{ mb: 2.5 }}>
           <Grid min={150}>
-            <Measure label="Communications" count={h.communications.value} tone="#7C3AED" onClick={() => open(statDrill(h.communications, 'Communications'))} />
-            <Measure label="Phone calls" count={h.calls.value} tone={theme.palette.primary.main} onClick={() => open(statDrill(h.calls, 'Phone calls'))} />
-            <Measure label="Messages" count={h.texts.value} onClick={() => open(statDrill(h.texts, 'Messages'))} />
+            <Measure label="Communications" count={h.communications.value} tone="#7C3AED" drill={statDrill(h.communications, 'Communications')} />
+            <Measure label="Phone calls" count={h.calls.value} tone={theme.palette.primary.main} drill={statDrill(h.calls, 'Phone calls')} />
+            <Measure label="Messages" count={h.texts.value} drill={statDrill(h.texts, 'Messages')} />
             <Measure label="Calls this week" count={h.callsThisWeek.value} sub="Monday to Sunday"
-              onClick={() => open({ ...statDrill(h.callsThisWeek, 'Calls this week', week), dates: 'own' })} />
+              drill={{ ...statDrill(h.callsThisWeek, 'Calls this week', week), dates: 'own' }} />
             <Measure label="Calls this month" count={h.callsThisMonth.value}
-              onClick={() => open({ ...statDrill(h.callsThisMonth, 'Calls this month', month), dates: 'own' })} />
-            <Measure label="Agencies contacted" count={h.agenciesContacted.value} tone={theme.palette.success.main} onClick={() => open(statDrill(h.agenciesContacted, 'Agencies contacted'))} />
+              drill={{ ...statDrill(h.callsThisMonth, 'Calls this month', month), dates: 'own' }} />
+            <Measure label="Agencies contacted" count={h.agenciesContacted.value} tone={theme.palette.success.main} drill={statDrill(h.agenciesContacted, 'Agencies contacted')} />
           </Grid>
         </Box>
         <Split cols="1fr 1fr">
@@ -116,7 +117,7 @@ export function CommunicationSection() {
           </Panel>
           <Panel title="By salesperson">
             <RankBars people rows={c.bySeller} what="communications" empty="Nobody communicated with an agency for these filters." color="#7C3AED"
-              onPick={(b) => open(drillOf('communications', `Communications · ${b.label}`, null, narrowBy.seller(b)))} />
+              drill={(b) => drillOf('communications', `Communications · ${b.label}`, null, narrowBy.seller(b))} />
           </Panel>
         </Split>
         <Panel title="Day by day" hint="Calls and messages, a day a bar. Press a part of a bar for those records.">
@@ -130,9 +131,9 @@ export function CommunicationSection() {
 
       <Section title="Follow-ups" hint="The follow-ups the communications asked for: still open, done, and past their date.">
         <Grid min={150}>
-          <Measure label="Open" count={c.followUps.open.value} tone={theme.palette.info.main} onClick={() => open(statDrill(c.followUps.open, 'Follow-ups still open'))} />
-          <Measure label="Done" count={c.followUps.done.value} tone={theme.palette.success.main} onClick={() => open(statDrill(c.followUps.done, 'Follow-ups done'))} />
-          <Measure label="Overdue" count={c.followUps.overdue.value} tone={theme.palette.error.main} onClick={() => open(statDrill(c.followUps.overdue, 'Follow-ups past their date'))} />
+          <Measure label="Open" count={c.followUps.open.value} tone={theme.palette.info.main} drill={statDrill(c.followUps.open, 'Follow-ups still open')} />
+          <Measure label="Done" count={c.followUps.done.value} tone={theme.palette.success.main} drill={statDrill(c.followUps.done, 'Follow-ups done')} />
+          <Measure label="Overdue" count={c.followUps.overdue.value} tone={theme.palette.error.main} drill={statDrill(c.followUps.overdue, 'Follow-ups past their date')} />
         </Grid>
       </Section>
     </>
@@ -149,19 +150,19 @@ export function VisitsSection() {
       <Section title="Our team visited agencies" hint="Visits our salespeople made to an agency's office: checked in, reported or finished. One visit recorded in two places is counted once.">
         <Box sx={{ mb: 2.5 }}>
           <Grid min={160}>
-            <Measure label="Visits to agencies" count={h.visits.value} tone={theme.palette.primary.main} onClick={() => open(statDrill(h.visits, 'Our team visited agencies'))} />
-            <Measure label="Agencies contacted" count={h.agenciesContacted.value} onClick={() => open(statDrill(h.agenciesContacted, 'Agencies contacted'))} />
+            <Measure label="Visits to agencies" count={h.visits.value} tone={theme.palette.primary.main} drill={statDrill(h.visits, 'Our team visited agencies')} />
+            <Measure label="Agencies contacted" count={h.agenciesContacted.value} drill={statDrill(h.agenciesContacted, 'Agencies contacted')} />
           </Grid>
         </Box>
         <Split cols="1fr 1fr">
           <Panel title="By salesperson">
             <RankBars people rows={v.bySeller} what="visits" empty="No visit to an agency for these filters."
-              onPick={(b) => open(drillOf('visits', `Visits · ${b.label}`, null, narrowBy.seller(b)))} />
+              drill={(b) => drillOf('visits', `Visits · ${b.label}`, null, narrowBy.seller(b))} />
           </Panel>
           <Panel title="By purpose" hint="What the visit was for, as the salesperson reported it.">
             {/* the records key purpose:<purpose> lists exactly the visits of this bar, "Not stated" included */}
             <RankBars rows={v.byPurpose} what="visits" empty="No purpose reported for these visits." color={SERIES[2]}
-              onPick={(b) => open(drillOf('visits', `Visits · ${b.label}`, `purpose:${b.key}`))} />
+              drill={(b) => drillOf('visits', `Visits · ${b.label}`, `purpose:${b.key}`)} />
           </Panel>
         </Split>
         {/* visits both ways, customers brought, holds placed and units sold, and who was in charge (owner, 2026-12-26) */}
@@ -171,11 +172,11 @@ export function VisitsSection() {
       <Section title="Agencies visited our office / showroom" hint="Office visits by an agency and showroom appointments that took place; each visit once.">
         <Split cols="1fr 2fr">
           <Grid min={160}>
-            <Measure label="Agency visits to us" count={h.visitedUs.value} tone={theme.palette.info.main} onClick={() => open(statDrill(h.visitedUs, 'Agencies visited our office / showroom'))} />
+            <Measure label="Agency visits to us" count={h.visitedUs.value} tone={theme.palette.info.main} drill={statDrill(h.visitedUs, 'Agencies visited our office / showroom')} />
           </Grid>
           <Panel title="By project they came for">
             <RankBars rows={v.visitedUsByProject} what="showroom visits" empty="No agency visited the showroom for these filters." color={theme.palette.info.main}
-              onPick={(b) => open(drillOf('visited_us', `Showroom visits · ${b.label}`, null, narrowBy.project(b)))} />
+              drill={(b) => drillOf('visited_us', `Showroom visits · ${b.label}`, null, narrowBy.project(b))} />
           </Panel>
         </Split>
       </Section>
@@ -184,7 +185,7 @@ export function VisitsSection() {
 }
 
 export function CustomersSection() {
-  const { data, open } = useIntel();
+  const { data } = useIntel();
   const theme = useTheme();
   const h = data.headline;
   const c = data.customers;
@@ -192,29 +193,32 @@ export function CustomersSection() {
     <Section title="Customers" hint="Customers agencies introduced, each counted once however many times they came, and every customer registered in the period.">
       <Box sx={{ mb: 2.5 }}>
         <Grid min={150}>
-          <Measure label="Introduced by agencies" count={h.customers.value} tone={theme.palette.success.main} onClick={() => open(statDrill(h.customers, 'Customers introduced by agencies'))} />
-          <Measure label="Enquiries (registered)" count={h.enquiries.value} onClick={() => open(statDrill(h.enquiries, 'Customers registered'))} />
+          <Measure label="Introduced by agencies" count={h.customers.value} tone={theme.palette.success.main} drill={statDrill(h.customers, 'Customers introduced by agencies')} />
+          <Measure label="Enquiries (registered)" count={h.enquiries.value} drill={statDrill(h.enquiries, 'Customers registered')} />
           <Measure label="Conversion" value={pct(h.conversion.rate)} count={h.conversion.bought} sub={`${num(h.conversion.bought)} of ${num(h.conversion.customers)} bought`}
-            onClick={() => open(drillOf('enquiries', 'Customers registered who bought', null, { customerStatus: 'customer' }))} />
-          {c.byStatus.map((b) => (
-            <Measure key={b.key} label={CUSTOMER_STATUS_LABEL[b.key as CustomerStatus] ?? b.label} count={b.value}
-              onClick={() => open(drillOf('customers', `Customers · ${CUSTOMER_STATUS_LABEL[b.key as CustomerStatus] ?? b.label}`, b.key))} />
+            drill={drillOf('enquiries', 'Customers registered who bought', null, { customerStatus: 'customer' })} />
+          {c.byStatus.map((b) => (b.key === 'customer'
+            // owner, 2026-12-27: Bought is the units sold, as on the Sales tab - not the customers whose status says bought
+            ? <Measure key={b.key} label={CUSTOMER_STATUS_LABEL.customer} count={h.sales.value} tone={theme.palette.success.main} sub="units sold, as on Sales"
+                drill={statDrill(h.sales, 'Units sold')} />
+            : <Measure key={b.key} label={CUSTOMER_STATUS_LABEL[b.key as CustomerStatus] ?? b.label} count={b.value}
+                drill={drillOf('customers', `Customers · ${CUSTOMER_STATUS_LABEL[b.key as CustomerStatus] ?? b.label}`, b.key)} />
           ))}
         </Grid>
       </Box>
       <Split cols="1fr 1fr">
         <Panel title="By agency" hint="Which agencies brought the most customers.">
           <RankBars rows={c.byAgency} what="customers" color={theme.palette.success.main} empty="No agency introduced a customer for these filters."
-            onPick={(b) => open(drillOf('customers', `Customers · ${b.label}`, null, narrowBy.agency(b)))} />
+            drill={(b) => drillOf('customers', `Customers · ${b.label}`, null, narrowBy.agency(b))} />
         </Panel>
         <Panel title="By salesperson">
           <RankBars people rows={c.bySeller} what="customers" color={theme.palette.success.main} empty="No customer for these filters."
-            onPick={(b) => open(drillOf('customers', `Customers · ${b.label}`, null, narrowBy.seller(b)))} />
+            drill={(b) => drillOf('customers', `Customers · ${b.label}`, null, narrowBy.seller(b))} />
         </Panel>
       </Split>
       <Panel title="By project of interest">
         <RankBars rows={c.byProject} what="customers" empty="No customer named a project for these filters."
-          onPick={(b) => open(drillOf('customers', `Customers · ${b.label}`, null, narrowBy.project(b)))} />
+          drill={(b) => drillOf('customers', `Customers · ${b.label}`, null, narrowBy.project(b))} />
       </Panel>
     </Section>
   );
@@ -248,6 +252,10 @@ export function TasksSection() {
   const [state, setState] = usePageState<TaskState>('mgmt.taskState', 'overdue');
   const [q, setQ] = usePageState('mgmt.taskQ', '');
   const [pages, setPages] = usePageState('mgmt.taskPages', 1);
+  // Add a task from here (owner, 2026-12-28: "add task from here also"). The shared Add task form, as
+  // on the agency, the customer and the deal. A form box is plain state: Back leaves it, it is not a step.
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState(false);
   const done = t.completed.value;
   const due = t.completed.value + t.pending.value + t.overdue.value + t.in_progress.value;
   const colour = (s: TaskState) => (TASK_COLOR[s] === 'grey' ? theme.palette.text.disabled : theme.palette[TASK_COLOR[s]].main);
@@ -259,10 +267,23 @@ export function TasksSection() {
           <HeadTile key={s} label={TASK_STATE_LABEL[s]} value={num(t[s].value)} count={t[s].value} color={colour(s)} active={state === s}
             onClick={() => pick(s)} />
         ))}
+        <Button variant="outlined" startIcon={<AddTaskRoundedIcon />} onClick={() => { setAdded(false); setAdding(true); }}
+          sx={{
+            minHeight: 96, borderRadius: 2, borderStyle: 'dashed', borderWidth: 2, fontSize: 16, fontWeight: 700,
+            '&:hover': { borderStyle: 'dashed', borderWidth: 2 },
+          }}>
+          Add task
+        </Button>
       </HeadRow>
+      {added && (
+        <Alert severity="success" onClose={() => setAdded(false)} sx={{ mb: 1.5 }}>
+          Task added. It counts here once it is due in the period you are looking at.
+        </Alert>
+      )}
       <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>{TASK_STATE_LABEL[state]} tasks</Typography>
       <RecordsView embedded drill={statDrill(t[state], `${TASK_STATE_LABEL[state]} tasks`)} base={filters} search={q} onSearch={setQ}
         pages={pages} onPages={setPages} onChanged={reload} />
+      {adding && <AddTaskDialog open onClose={() => setAdding(false)} onCreated={() => { setAdded(true); reload(); }} />}
     </Section>
   );
 }

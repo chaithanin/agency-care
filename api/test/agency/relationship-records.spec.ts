@@ -26,10 +26,17 @@ function matches(row: Row, where: Row | undefined): boolean {
   return Object.entries(where).every(([k, cond]) => {
     if (k === 'OR') return (cond as Row[]).some((w) => matches(row, w));
     if (k === 'AND') return (cond as Row[]).every((w) => matches(row, w));
+    // SQL NOT: never true on a NULL column (common/activity-label keyedAsWhere, 2026-12-27)
+    if (k === 'NOT' && cond && !Array.isArray(cond) && Object.keys(cond as Row).length === 1 && !['OR', 'AND', 'NOT'].includes(Object.keys(cond as Row)[0])) {
+      const [f] = Object.keys(cond as Row);
+      return row[f] !== null && row[f] !== undefined && !matches(row, cond as Row);
+    }
     const v = row[k];
     if (cond === null) return v === null || v === undefined;
     if (cond instanceof Date) return v instanceof Date && v.getTime() === cond.getTime();
     if (typeof cond === 'object' && !Array.isArray(cond)) {
+      // `equals`, case-insensitive when asked (keyedAsWhere, 2026-12-27)
+      if ('equals' in (cond as Row)) { const c = cond as Row; return v !== null && v !== undefined && (c.mode === 'insensitive' ? String(v).toLowerCase() === String(c.equals).toLowerCase() : v === c.equals); }
       const ops = Object.keys(cond);
       const OPS = ['in', 'notIn', 'not', 'gte', 'gt', 'lt', 'lte', 'isNot'];
       if (ops.length && ops.every((o) => OPS.includes(o))) {

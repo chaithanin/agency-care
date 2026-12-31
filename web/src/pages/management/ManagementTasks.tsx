@@ -8,7 +8,8 @@ import AssignTaskWizard from './AssignTaskWizard';
 import { BIG } from './mgmt';
 import EmptyState from '../../components/EmptyState';
 import { businessToday } from '../../utils/today';
-import { useMgmtSearch } from './MgmtSearchBar';
+import { ChipCounts, useMgmtSearch } from './MgmtSearchBar';
+import { picksParams, type PickCounts } from './mgmtSearch';
 import StaffTasks from './StaffTasks';
 import { CalendarView, ListView, PipelineView, type Params, type ViewProps } from './TaskBoardViews';
 import DepartmentSelect from '../../components/DepartmentSelect';
@@ -31,9 +32,9 @@ const VIEWS = [
 
 /**
  * All tasks, as a list, a calendar or a pipeline (owner, 2026-12-08). What is chosen - the words and
- * dates of the search, the filter, the people, the view, the month, the page - lives in the address,
- * so Back from a task returns to it. The server finds, counts and cuts (task-board.service.ts); the
- * three views are the same search.
+ * dates of the search, the chips (topic, kind; owner, 2026-12-29), the filter, the people, the view,
+ * the month, the page - lives in the address, so Back from a task returns to it. The server finds,
+ * counts and cuts (task-board.service.ts); the three views are the same search.
  */
 export default function ManagementTasks() {
   const { sp, search, on, set } = useMgmtSearch();
@@ -47,21 +48,24 @@ export default function ManagementTasks() {
   const department = sp.get('department') ?? '';
   const [open, setOpen] = useState(false);
   const [assigned, setAssigned] = useState(0);
+  // how many tasks each chip would show: from the view's answer, or from Sellers' tasks
+  const [chipCounts, setChipCounts] = useState<PickCounts | null>(null);
 
   const params: Params = {
     filter, ...(search.q ? { q: search.q } : {}), ...(search.from ? { from: search.from } : {}), ...(search.to ? { to: search.to } : {}),
     ...(employee ? { employeeId: employee } : {}), ...(picked.length ? { people: picked.join(',') } : {}),
     ...(department ? { department } : {}),
+    ...picksParams(search),
   };
   const narrowed = on || filter !== 'all' || !!employee || picked.length > 0 || !!department;
   const shared: ViewProps = {
-    base: '/management/board', params, reload: assigned, picked, onPick: (ids) => set({ people: ids.join(',') }),
+    base: '/management/board', params, reload: assigned, picked, onPick: (ids) => set({ people: ids.join(',') }), onCounts: setChipCounts,
     empty: (
       <Paper>
         {narrowed
           ? (
             <EmptyState title="No matching tasks" message="Nothing matches this filter or search.">
-              <Button variant="outlined" sx={{ textTransform: 'none', fontWeight: 700 }} onClick={() => set({ q: null, from: null, to: null, filter: null, employee: null, who: null, people: null, department: null })}>Show all tasks</Button>
+              <Button variant="outlined" sx={{ textTransform: 'none', fontWeight: 700 }} onClick={() => set({ q: null, from: null, to: null, topic: null, kind: null, filter: null, employee: null, who: null, people: null, department: null })}>Show all tasks</Button>
             </EmptyState>
           )
           : <EmptyState title="No tasks yet" message="Assign a task to someone on your team to get started." createLabel="Assign a new task" onCreate={() => setOpen(true)} />}
@@ -77,7 +81,7 @@ export default function ManagementTasks() {
         <Button variant="contained" onClick={() => setOpen(true)} sx={{ ...bigBtn, px: 4, fontSize: 20 }}>+ Assign a new task</Button>
       </Stack>
 
-      <MgmtNav />
+      <ChipCounts.Provider value={chipCounts}><MgmtNav /></ChipCounts.Provider>
 
       {/* Sellers' tasks is a table of people, with no calendar of its own: a view pressed there goes to all tasks */}
       <ToggleButtonGroup exclusive value={filter === 'sellers' ? null : view} aria-label="Show the tasks as" sx={{ mb: 2, width: { xs: '100%', sm: 'auto' } }}
@@ -97,7 +101,7 @@ export default function ManagementTasks() {
         </Stack>
       </Box>
 
-      {filter === 'sellers' ? <StaffTasks key={assigned} /> : (<>
+      {filter === 'sellers' ? <StaffTasks key={assigned} onCounts={setChipCounts} /> : (<>
         <Box sx={{ mb: 2 }}>
           <DepartmentSelect value={department} onChange={(d) => set({ department: d || null, page: null })} minWidth={240} />
         </Box>
