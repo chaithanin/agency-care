@@ -75,7 +75,8 @@ export function PageBar({ onSearch, onMenu, menuPaths }: { onSearch: () => void;
   if (!inBar || !slot) return null;
   const ownSearch = slot.searches > 0;
   return (
-    <Box ref={box} role="toolbar" aria-label="Search, filters and add"
+    // the whole bar is controls (search, dates, filters, + Add, tabs): out of page translation, see theme/noTranslate.ts
+    <Box ref={box} role="toolbar" aria-label="Search, filters and add" translate="no" className="notranslate"
       sx={{
         position: 'sticky', top: 0, zIndex: (t) => t.zIndex.appBar - 1, bgcolor: 'background.default',
         mx: -2, px: 1, py: 0.75, mb: 1.5, borderBottom: 1, borderColor: 'divider',
