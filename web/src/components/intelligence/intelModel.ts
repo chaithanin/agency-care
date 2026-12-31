@@ -113,12 +113,26 @@ type Labels = {
   reservationStatus: Record<ReservationStatus, string>; saleStatus: Record<SaleStatus, string>;
 };
 
+/**
+ * A "By salesperson" bar of sales credited to nobody is keyed `unlinked:` and Mango's name, normalized
+ * (api intelligence.rules.ts `unlinkedSellerOf`): it is a name, not a person, so it has no face and no
+ * profile, and in words it reads as the name it is.
+ */
+export const UNLINKED_SELLER_PREFIX = 'unlinked:';
+export const isUnlinkedSeller = (key: string | null | undefined) => !!key && key.startsWith(UNLINKED_SELLER_PREFIX);
+export function unlinkedSellerText(key: string): string | null {
+  if (!isUnlinkedSeller(key)) return null;
+  const name = key.slice(UNLINKED_SELLER_PREFIX.length);
+  if (!name || name === '-') return 'No seller in Mango';
+  return `${name.replace(/(^|\s)\S/g, (c) => c.toUpperCase())} (not linked)`;
+}
+
 /** A filter's value in words: the agency's name for its id, the labels of a list. */
 export function filterValueText(k: keyof IntelFilters, v: string, choices: Choices | null, labels: Labels): string {
   const words = (map: Record<string, string>) => listOf(v).map((x) => map[x] ?? x).join(', ');
   switch (k) {
     case 'agencyId': return choices?.agencies.find((a) => a.id === v)?.name ?? v;
-    case 'sellerId': return choices?.sellers.find((s) => s.id === v)?.name ?? v;
+    case 'sellerId': return choices?.sellers.find((s) => s.id === v)?.name ?? unlinkedSellerText(v) ?? v;
     case 'teamId': return choices?.teams.find((t) => t.id === v)?.name ?? v;
     case 'activity': return words(Object.fromEntries(ACTIVITY_KINDS.map((a) => [a.key, a.label])));
     case 'channel': return words(labels.channel);
