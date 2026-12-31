@@ -4,6 +4,7 @@
  * it to know what was counted). Pure.
  */
 import { BadRequestException } from '@nestjs/common';
+import { holdPlacedOn } from './intelligence.day-activity';
 import {
   AGENCY_CLASS_LABEL, CHANNEL_LABEL, CUSTOMER_STATUS_LABEL, JOURNEY_LABEL, RESERVATION_STATUS_LABEL, TASK_STATE_LABEL,
   type Figure, type IntelRow,
@@ -154,6 +155,7 @@ function keyLabel(figure: Figure, key: string): string {
       if (isReservationStatus(key)) return RESERVATION_STATUS_LABEL[key];
       if (key === 'expiring') return 'Expiring within 7 days';
       if (figure === 'holdings' && key === 'all') return 'Holding and reservation';
+      if (figure === 'holdings' && key === 'placed') return 'Placed on these dates';
       break;
     case 'tasks':
       if (isTaskState(key)) return TASK_STATE_LABEL[key];
@@ -170,6 +172,9 @@ function keyLabel(figure: Figure, key: string): string {
 /** The extra words a key adds to the definition, when it changes what is listed. */
 function keyCounts(figure: Figure, key: string | null): string | null {
   if (figure === 'holdings' && key === 'all') return 'With this key both sides are listed: holdings and reservations.';
+  if (figure === 'holdings' && key === 'placed') {
+    return 'With this key both sides are listed - holdings and reservations on the board now - that were placed on these dates (a reservation on its reservation day, a hold on the day it was held), as the Visits tab counts them day by day.';
+  }
   if (figure === 'holdings' && (key === 'expiring' || key === 'expired')) {
     return 'With this key both sides are listed - holdings and reservations - whose hold-until date is '
       + (key === 'expired' ? 'before today.' : 'today or in the next 7 days.');
@@ -244,10 +249,12 @@ export function recordsOf(ds: Dataset, figure: Figure, key: string | null): Reco
       return out(COLUMNS.customer, xs.map(customerRow));
     }
     case 'reservations': case 'holdings': {
-      const bothSides = figure === 'holdings' && (k === 'all' || k === 'expired' || k === 'expiring' || k === 'reservation');
+      const bothSides = figure === 'holdings' && (k === 'all' || k === 'expired' || k === 'expiring' || k === 'reservation' || k === 'placed');
       const side = (h: HoldFact) => (bothSides ? true : figure === 'reservations' ? h.side === 'reservation' : h.side !== 'reservation');
+      // `placed`: the holds the Visits tab counts on these dates (intelligence.day-activity.ts)
+      const placed = (h: HoldFact) => { const d = holdPlacedOn(h); return !!d && d >= ds.range.from && d <= ds.range.to; };
       const xs = ds.holds.filter((h) => side(h)
-        && (!k || k === 'all' || (k === 'expiring' ? h.expiring : k === 'expired' ? h.expired : h.side === k)));
+        && (!k || k === 'all' || (k === 'expiring' ? h.expiring : k === 'expired' ? h.expired : k === 'placed' ? placed(h) : h.side === k)));
       return out(COLUMNS.hold, xs.sort(soonestFirst).map(holdRow));
     }
     case 'sales': return out(COLUMNS.sale, [...ds.sales].sort((a, b) => b.date.localeCompare(a.date) || b.value - a.value).map(saleRow));

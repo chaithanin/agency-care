@@ -22,7 +22,7 @@ const INTEL_DIR = join(ROOT, 'web', 'src', 'components', 'intelligence');
 const INTEL = readdirSync(INTEL_DIR).filter((f) => /\.tsx?$/.test(f)).map((f) => ({ name: f, src: read('web', 'src', 'components', 'intelligence', f) }));
 const intel = (name: string) => INTEL.find((f) => f.name === name)!.src;
 const PAGE = read('web', 'src', 'pages', 'ManagementDashboardPage.tsx');
-const SECTIONS = [intel('sectionsActivity.tsx'), intel('sectionsBusiness.tsx')];
+const SECTIONS = [intel('sectionsActivity.tsx'), intel('sectionsBusiness.tsx'), intel('DayActivity.tsx')];
 const ALL = [PAGE, ...INTEL.map((f) => f.src)];
 
 /** Each `<Tag ...` up to the next `<`: the element's own props (arrow functions hold `>`, never `<`). */
