@@ -89,7 +89,7 @@ function ItemCard({ it, channels, onClick }: { it: ContentItem; channels: Map<st
         transition: 'box-shadow .15s', '&:hover': { boxShadow: 3 }, '&:focus-visible': { outline: 2, outlineColor: 'primary.main' },
       }}>
       <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 0.5 }}>
-        <Chip size="small" label={it.categoryName} sx={{ height: 20, fontSize: 11, fontWeight: 700 }} />
+        <Chip size="small" label={it.categoryName} variant={it.category ? 'filled' : 'outlined'} sx={{ height: 20, fontSize: 11, fontWeight: it.category ? 700 : 500 }} />
         {it.approach !== 'organic' && <Chip size="small" variant="outlined" label={it.approachLabel} sx={{ height: 20, fontSize: 11 }} />}
         {it.planId && <Tooltip title="From a repeat plan"><RepeatRoundedIcon sx={{ fontSize: 16, color: 'text.secondary' }} /></Tooltip>}
         <Box sx={{ flex: 1 }} />
@@ -197,6 +197,9 @@ function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
     for (const e of all) if (e.date && e.date >= from && e.date <= to) m.set(e.date, [...(m.get(e.date) ?? []), e]);
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [all, from, to]);
+  // saved before anyone chose the day it goes out: on no day of any month, so they are listed above
+  // the calendar, never lost (owner, 2026-12-31: a part-filled item must show in the Calendar view)
+  const undated = useMemo(() => items.filter((i) => !i.publishDay && i.status !== 'cancelled' && i.status !== 'published'), [items]);
   const today = todayBkk();
   const KIND_ICON = { publish: <EventRoundedIcon sx={{ fontSize: 16 }} />, copy: <EditNoteRoundedIcon sx={{ fontSize: 16 }} />, design: <PaletteRoundedIcon sx={{ fontSize: 16 }} /> };
 
@@ -212,7 +215,7 @@ function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
           <Stack spacing={0.5} sx={{ mt: 1 }}>
             {spend.by.map(([cat, n]) => (
               <Stack key={cat} direction="row" alignItems="center" spacing={1}>
-                <Typography variant="caption" sx={{ width: 110, flexShrink: 0 }} noWrap>{categories.get(cat) ?? cat}</Typography>
+                <Typography variant="caption" sx={{ width: 110, flexShrink: 0 }} noWrap>{cat ? categories.get(cat) ?? cat : 'No category yet'}</Typography>
                 <Box sx={{ flex: 1, height: 8, borderRadius: 4, bgcolor: 'action.hover', overflow: 'hidden' }}>
                   <Box sx={{ width: `${Math.max(4, (n / spend.total) * 100)}%`, height: '100%', bgcolor: 'secondary.main', borderRadius: 4 }} />
                 </Box>
@@ -229,6 +232,26 @@ function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
           icon={<EditNoteRoundedIcon />} sx={{ fontWeight: 700 }} />
         <Typography variant="caption" color="text.secondary">{showDue ? 'Due days on the calendar' : 'Due days in the list below'}</Typography>
       </Stack>
+
+      {undated.length > 0 && (
+        <Paper variant="outlined" component="section" aria-label={`No day yet: ${undated.length}`} sx={{ p: 1.25, borderRadius: 2, borderStyle: 'dashed' }}>
+          <Stack direction="row" alignItems="baseline" spacing={1}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>No day yet</Typography>
+            <Typography variant="caption" color="text.secondary">{undated.length} · open one to give it the day it goes out</Typography>
+          </Stack>
+          <Stack spacing={0.5} sx={{ mt: 0.5 }}>
+            {undated.map((it) => (
+              <Stack key={it.id} direction="row" spacing={1} alignItems="center" role="button" tabIndex={0} aria-label={`${it.title}, ${it.statusLabel}`}
+                onClick={() => onOpen(it.id)} onKeyDown={(k) => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); onOpen(it.id); } }}
+                sx={{ cursor: 'pointer', py: 0.5, px: 0.5, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
+                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: STATUS_COLOR[it.status], flexShrink: 0 }} />
+                <Typography variant="body2" sx={{ flex: 1, minWidth: 0, fontWeight: 700 }} noWrap>{it.title}</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{it.statusLabel}{it.copyDueOn ? ` · copy ${shortDay(it.copyDueOn)}` : ''}</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </Paper>
+      )}
 
       <MonthCalendar month={month} onMonthChange={setMonth} items={entries} perDay={phone ? 2 : 3} dense={phone} todayLabel="Today"
         onItemClick={(c) => onOpen(c.id.slice(2))}
@@ -522,6 +545,8 @@ export default function ContentPlannerPage() {
   const changed = (it: ContentItem) => {
     setList((l) => (l ? { ...l, items: l.items.some((x) => x.id === it.id) ? l.items.map((x) => (x.id === it.id ? it : x)) : [...l.items, it] } : l));
     setTick((t) => t + 1);
+    // a new item, just saved, is from now on that item: Back and a reload open it again, filled in
+    if (open && open.id === null) setOpenHere({ id: it.id });
   };
 
   const channels = useMemo(() => new Map((meta?.channels ?? []).map((c) => [c.code, c.name])), [meta]);

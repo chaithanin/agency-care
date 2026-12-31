@@ -20,7 +20,7 @@ import {
 } from './contentPlanner';
 
 /** The form: what can be typed into an item. Dates as the inputs hold them (Bangkok wall clock). */
-interface Form {
+export interface Form {
   title: string; category: string; approach: string; channels: string[]; project: string;
   publishAt: string; copyDueOn: string; designDueOn: string;
   ownerId: string; designerId: string; approverId: string;
@@ -28,7 +28,7 @@ interface Form {
   budget: string; budgetNote: string; marketingBudgetId: string;
 }
 
-const formOf = (it: ContentItem | null, meId: string, seed?: Partial<Form>): Form => ({
+export const formOf = (it: ContentItem | null, meId: string, seed?: Partial<Form>): Form => ({
   title: it?.title ?? '', category: it?.category ?? '', approach: it?.approach ?? 'organic', channels: it?.channels ?? [],
   project: it?.project ?? '', publishAt: it?.publishDay && it.publishTime ? `${it.publishDay}T${it.publishTime}` : '',
   copyDueOn: it?.copyDueOn ?? '', designDueOn: it?.designDueOn ?? '',
@@ -39,6 +39,16 @@ const formOf = (it: ContentItem | null, meId: string, seed?: Partial<Form>): For
 });
 
 const CONTENT: (keyof Form)[] = ['copyText', 'hashtags', 'visualGuide', 'canvaUrl'];
+
+/**
+ * Has anything been typed? A draft saves with any one thing in it (owner, 2026-12-31), the same rule
+ * as the server's cleanItem: the writer and the approach are filled in for everyone, so they do not count.
+ */
+export const typedAnything = (x: Form) => !!(
+  x.title.trim() || x.category || x.channels.length || x.project.trim() || x.publishAt || x.copyDueOn || x.designDueOn
+  || x.designerId || x.approverId || x.copyText.trim() || x.hashtags.trim() || x.visualGuide.trim() || x.canvaUrl.trim()
+  || x.budget.trim() || x.budgetNote.trim() || x.marketingBudgetId
+);
 
 export function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
@@ -99,7 +109,8 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
   const base = useMemo(() => formOf(item, meId, item ? undefined : seed), [item, meId, seed]);
   const dirtyKeys = (Object.keys(f) as (keyof Form)[]).filter((k) => JSON.stringify(f[k]) !== JSON.stringify(base[k]));
-  const dirty = !item || dirtyKeys.length > 0;
+  /** saved: nothing to save · unsaved: something to save · empty: a new form with nothing in it yet */
+  const saveState: 'saved' | 'unsaved' | 'empty' = item ? (dirtyKeys.length ? 'unsaved' : 'saved') : typedAnything(f) ? 'unsaved' : 'empty';
   const status = item?.status ?? 'draft';
   const locked = status === 'published' || status === 'cancelled';
   const contentLocked = locked || status === 'waiting_approval';
@@ -124,9 +135,15 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
         : await api.post<ContentItem>('/marketing-content/items', payload());
       setItem(r.data); setF(formOf(r.data, meId)); setCurrentId(r.data.id);
       onChanged(r.data);
-      toast.success(item ? 'Saved' : 'Content item made');
+      toast.success('Saved');
       return r.data;
     } catch (e) { setErr(errMsg(e)); return null; } finally { setBusy(false); }
+  };
+
+  // what was typed is never lost by a stray tap outside the dialog or on Close
+  const tryClose = async () => {
+    if (saveState === 'unsaved' && !(await confirmAction({ title: 'Close without saving?', message: 'What you typed since the last save is lost. Save keeps it, even if the item is not finished.', confirmLabel: 'Close without saving', destructive: true }))) return;
+    onClose();
   };
 
   const act = async (action: Action, extra: { note?: string; url?: string } = {}) => {
@@ -151,14 +168,14 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
   const offlineOnly = f.channels.length > 0 && f.channels.every((c) => ['print', 'other'].includes(c));
 
   return (
-    <Dialog open onClose={onClose} fullScreen={phone} fullWidth maxWidth="md" scroll="paper" aria-labelledby="content-item-title">
+    <Dialog open onClose={() => void tryClose()} fullScreen={phone} fullWidth maxWidth="md" scroll="paper" aria-labelledby="content-item-title">
       <DialogTitle id="content-item-title" sx={{ pr: 6, pb: 1 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
           <Typography component="span" variant="h6" sx={{ fontWeight: 800 }}>{item ? 'Content item' : 'New content item'}</Typography>
           {item && <Chip size="small" label={item.statusLabel} sx={{ bgcolor: STATUS_COLOR[item.status], color: '#fff', fontWeight: 700 }} />}
           {item?.planId && <Chip size="small" variant="outlined" icon={<ReplayRoundedIcon />} label="Repeat plan" />}
         </Stack>
-        <IconButton aria-label="Close" onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+        <IconButton aria-label="Close" onClick={() => void tryClose()} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
       </DialogTitle>
       <DialogContent dividers sx={{ px: { xs: 2, md: 3 } }}>
         {loading ? <Box sx={{ py: 6, textAlign: 'center' }}><CircularProgress /></Box> : (
@@ -230,13 +247,15 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
             {err && <Alert severity="error" sx={{ my: 1 }} onClose={() => setErr('')}>{err}</Alert>}
             {reapprove && <Alert severity="info" sx={{ my: 1 }}>Saving this change to the copy or design takes it back to Design ready: it needs approval again.</Alert>}
 
-            <TextField fullWidth label="Title" value={f.title} onChange={(e) => set('title', e.target.value)} disabled={locked} required
-              placeholder="e.g. Sea-view 2 bed promotion · January" sx={{ mt: 1 }} inputProps={{ maxLength: 160 }} />
+            <TextField fullWidth label="Title" value={f.title} onChange={(e) => set('title', e.target.value)} disabled={locked}
+              placeholder="e.g. Sea-view 2 bed promotion · January" sx={{ mt: 1 }} inputProps={{ maxLength: 160 }}
+              helperText={!item ? 'Fill in what you have now and Save. The rest can be added later.' : undefined} />
 
             <Section title="Plan">
               <Stack spacing={1.5}>
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                  <TextField select fullWidth size="small" label="Category" value={f.category} onChange={(e) => set('category', e.target.value)} disabled={locked} required>
+                  <TextField select fullWidth size="small" label="Category" value={f.category} onChange={(e) => set('category', e.target.value)} disabled={locked}>
+                    <MenuItem value=""><em>Not chosen yet</em></MenuItem>
                     {meta.categories.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
                   </TextField>
                   <TextField select fullWidth size="small" label="Approach" value={f.approach} onChange={(e) => set('approach', e.target.value)} disabled={locked}>
@@ -342,11 +361,29 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
       </DialogContent>
       <Divider />
       <DialogActions sx={{ px: 2, py: 1.25 }}>
-        {item && <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>Made by {item.createdBy?.name ?? 'someone'}</Typography>}
-        <Button onClick={onClose} sx={{ textTransform: 'none' }}>{dirty && item ? 'Close without saving' : 'Close'}</Button>
+        {/*
+          What the footer says changes as the item is saved. Each wording is its own keyed element, swapped
+          whole: a phone that translates the page wraps text in its own tags, and a text node React
+          changed in place left the old words beside the new ones ("Make itemSave", 2026-12-31).
+        */}
+        <Box sx={{ flex: 1, minWidth: 0 }} aria-live="polite">
+          {saveState === 'saved' ? (
+            <Typography key="saved" variant="caption" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'success.main', fontWeight: 700 }}>
+              <CheckCircleRoundedIcon sx={{ fontSize: 16 }} />Saved{item?.createdBy ? ` · made by ${item.createdBy.name}` : ''}
+            </Typography>
+          ) : saveState === 'unsaved' ? (
+            <Typography key="unsaved" variant="caption" sx={{ color: 'warning.main', fontWeight: 700 }}>Not saved yet</Typography>
+          ) : (
+            <Typography key="empty" variant="caption" color="text.secondary">Type a title or anything to save</Typography>
+          )}
+        </Box>
+        <Button onClick={() => void tryClose()} sx={{ textTransform: 'none' }}>Close</Button>
         {(!item || (!locked || status === 'published')) && (
-          <Button variant="contained" onClick={() => void save()} disabled={busy || loading || (item ? !dirtyKeys.length : !f.title.trim() || !f.category)} sx={{ textTransform: 'none', fontWeight: 700, minWidth: 110 }}>
-            {busy ? <CircularProgress size={20} color="inherit" /> : item ? 'Save' : 'Make item'}
+          // one Save, always called Save: the label never changes under a translating browser
+          <Button variant="contained" onClick={() => void save()} disabled={busy || loading || saveState !== 'unsaved'}
+            startIcon={busy ? <CircularProgress size={16} color="inherit" /> : undefined}
+            className="notranslate" translate="no" sx={{ textTransform: 'none', fontWeight: 700, minWidth: 96 }}>
+            Save
           </Button>
         )}
       </DialogActions>
