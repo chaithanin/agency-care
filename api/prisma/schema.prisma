@@ -7073,6 +7073,7 @@ model MarketingContentItem {
   ownerId           String    @map("owner_id") // User: writes the copy and moves the item along
   designerId        String?   @map("designer_id") // User: makes the graphic
   approverId        String?   @map("approver_id") // User: picked on each item (owner, 2026-12-30), one step
+  taggedIds         String[]  @default([]) @map("tagged_ids") // Users tagged on it (owner, 2026-12-31); never its writer, designer or approver
   copyText          String    @default("") @map("copy_text")
   hashtags          String?
   visualGuide       String    @default("") @map("visual_guide") // what the graphic must show
@@ -7099,6 +7100,7 @@ model MarketingContentItem {
   @@index([ownerId])
   @@index([designerId])
   @@index([approverId])
+  @@index([taggedIds], type: Gin, map: "marketing_content_items_tagged_ids_idx")
   @@map("marketing_content_items")
 }
 

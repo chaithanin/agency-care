@@ -1,0 +1,366 @@
+import { useState, type MouseEvent } from 'react';
+import { DragDropContext, Draggable, Droppable, type DragStart, type DropResult } from 'react-beautiful-dnd';
+import {
+  Box, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, ListItemIcon, ListItemText, Menu, MenuItem,
+  Paper, Stack, TextField, Tooltip, Typography,
+} from '@mui/material';
+import { alpha } from '@mui/material/styles';
+import AlternateEmailRoundedIcon from '@mui/icons-material/AlternateEmailRounded';
+import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
+import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
+import EventRoundedIcon from '@mui/icons-material/EventRounded';
+import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
+import PaletteRoundedIcon from '@mui/icons-material/PaletteRounded';
+import RepeatRoundedIcon from '@mui/icons-material/RepeatRounded';
+import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
+import { api, errMsg } from '../../api/client';
+import { usePageState } from '../../hooks/usePageState';
+import StaffName from '../../components/StaffName';
+import { confirmAction } from '../../components/confirm';
+import { toast } from '../../components/toast';
+import { FileRows, FileViewer, ItemCover, ItemFiles } from './ContentFiles';
+import {
+  SHORT_STATUS, STATUS_COLOR, anyLate, backToDraftWarning, baht, cardMedia, dropOutcome, longDay, needsLink, seeMoreRows, shortDay, whenShort,
+  type ContentItem, type PersonRef, type Status,
+} from './contentPlanner';
+
+/** A row that scrolls sideways by finger, without a scroll bar under it. */
+const SWIPE = { overflowX: 'auto', scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } } as const;
+/** A button inside a card: it does its own thing, and does not open the item too. */
+const own = (fn: (e: MouseEvent<HTMLElement>) => void) => (e: MouseEvent<HTMLElement>) => { e.stopPropagation(); fn(e); };
+
+/** One line on a card: what this item needs next, and whether that is late. */
+function nextLine(it: ContentItem): { text: string; late: boolean } | null {
+  switch (it.status) {
+    case 'draft': return { text: it.copyDueOn ? `Copy due ${shortDay(it.copyDueOn)}` : 'Copy: no due day yet', late: it.late.copy };
+    case 'copy_ready': return { text: it.designDueOn ? `Design due ${shortDay(it.designDueOn)}` : 'Design: no due day yet', late: it.late.design };
+    case 'design_ready': return { text: it.approver ? 'Ready to send for approval' : 'Choose who approves it', late: it.late.publish };
+    case 'waiting_approval': return { text: 'Waiting for the approver', late: it.late.publish };
+    case 'changes_asked': return { text: 'Changes asked: see the note', late: it.late.copy || it.late.design || it.late.publish };
+    case 'approved': return { text: it.publishDay ? 'Approved: ready to go out' : 'Approved: choose the day it goes out', late: it.late.publish };
+    default: return null;
+  }
+}
+
+export function Face({ p, title }: { p: PersonRef | null; title: string }) {
+  if (!p) return null;
+  return <StaffName dense name={p.name} userId={p.id} photoUrl={p.photoUrl} size={24} title={title} />;
+}
+
+/** The newest chat line or change on the item, who and when. */
+function LatestUpdate({ u }: { u: NonNullable<ContentItem['update']> }) {
+  return (
+    <Box sx={{ mt: 0.75, px: 0.75, py: 0.5, borderRadius: 1.5, bgcolor: 'action.hover', display: 'flex', gap: 0.5, alignItems: 'flex-start' }}>
+      <Box sx={{ color: 'text.secondary', display: 'flex', pt: 0.25 }}>
+        {u.kind === 'chat' ? <ChatBubbleOutlineRoundedIcon sx={{ fontSize: 14 }} /> : <HistoryRoundedIcon sx={{ fontSize: 14 }} />}
+      </Box>
+      <Typography variant="caption" component="div" sx={{ flex: 1, minWidth: 0, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>
+        {u.by && <StaffName inline bold name={u.by.name} userId={u.by.id} photoUrl={u.by.photoUrl} size={16} variant="caption" />}
+        {u.by ? (u.kind === 'chat' ? ': ' : ' ') : ''}{u.text}
+      </Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{whenShort(u.at)}</Typography>
+    </Box>
+  );
+}
+
+const PEOPLE = (it: ContentItem): [string, PersonRef | null][] => [
+  ['Writes the copy', it.owner], ['Makes the design', it.designer ?? it.owner], ['Approves it', it.approver],
+];
+
+/** The people tagged on a card (owner, 2026-12-31): their faces after the item's own people, three and "+n". */
+function TaggedFaces({ people }: { people: PersonRef[] }) {
+  if (!people.length) return null;
+  const more = people.length - 3;
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.25} aria-label={`Tagged: ${people.map((p) => p.name).join(', ')}`}
+      sx={{ pl: 0.5, ml: 0.25, borderLeft: 1, borderColor: 'divider' }}>
+      <AlternateEmailRoundedIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
+      {people.slice(0, 3).map((p) => <Face key={p.id} p={p} title="Tagged" />)}
+      {more > 0 && <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>+{more}</Typography>}
+    </Stack>
+  );
+}
+
+/** What "Move to…" says under a column it may go to, when the drop asks something first. */
+function asksLine(it: ContentItem, to: Status, asks: string | null): string | null {
+  if (asks === 'note') return 'Asks what needs to change';
+  if (asks === 'url') return 'Asks for the link to the post';
+  if (asks === 'confirm') return to === 'draft' ? `Asks first: ${it.status === 'approved' ? 'it needs approving again' : 'the approval request is taken back'}` : 'Asks first';
+  return null;
+}
+
+/** What is inside a card. "See more" opens the rest of it in place; pressing the card opens the item. */
+function ItemCard({ it, channels, columns, onMoveTo, onView }: {
+  it: ContentItem; channels: Map<string, string>; columns: Status[]; onMoveTo: (it: ContentItem, to: Status) => void;
+  /** Opens the item's files full size, at this one (owner, 2026-12-31: every uploaded file shows on the card). */
+  onView: (it: ContentItem, index: number) => void;
+}) {
+  const [more, setMore] = useState(false);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const next = nextLine(it);
+  const late = anyLate(it);
+  const rows = more ? seeMoreRows(it, (c) => channels.get(c) ?? c) : [];
+  const targets = columns.filter((s) => s !== it.status);
+  return (
+    <>
+      <ItemCover it={it} onView={(i) => onView(it, i)} />
+      <ItemFiles it={it} onView={(i) => onView(it, i)} />
+      <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 0.5 }}>
+        <Chip size="small" label={it.categoryName} variant={it.category ? 'filled' : 'outlined'} sx={{ height: 20, fontSize: 11, fontWeight: it.category ? 700 : 500 }} />
+        {it.approach !== 'organic' && <Chip size="small" variant="outlined" label={it.approachLabel} sx={{ height: 20, fontSize: 11 }} />}
+        {it.planId && <Tooltip title="From a repeat plan"><RepeatRoundedIcon sx={{ fontSize: 16, color: 'text.secondary' }} /></Tooltip>}
+        <Box sx={{ flex: 1 }} />
+        {late && <Chip size="small" color="error" label="Late" sx={{ height: 20, fontSize: 11, fontWeight: 800 }} />}
+      </Stack>
+      <Typography variant="body2" sx={{ fontWeight: 700, lineHeight: 1.3, overflowWrap: 'anywhere' }}>{it.title}</Typography>
+      {(it.project || it.channels.length > 0) && (
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.25 }}>
+          {[it.project, it.channels.map((c) => channels.get(c) ?? c).join(' · ')].filter(Boolean).join(' · ')}
+        </Typography>
+      )}
+      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.75 }}>
+        <EventRoundedIcon sx={{ fontSize: 15 }} color={it.late.publish && it.status !== 'published' ? 'error' : 'action'} />
+        <Typography variant="caption" sx={{ fontWeight: 700 }} color={it.late.publish && it.status !== 'published' ? 'error' : 'text.primary'}>
+          {it.publishDay ? `${longDay(it.publishDay)}${it.publishTime ? ` · ${it.publishTime}` : ''}` : 'No day to go out yet'}
+        </Typography>
+      </Stack>
+      {next && <Typography variant="caption" display="block" sx={{ color: next.late ? 'error.main' : 'text.secondary', fontWeight: next.late ? 700 : 400 }}>{next.text}</Typography>}
+      {/* keyed by when: a newer update is a new element, swapped whole, so a translating phone never runs the two together */}
+      {it.update && <LatestUpdate key={it.update.at} u={it.update} />}
+      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 1 }}>
+        <Face p={it.owner} title="Writes the copy" />
+        {it.designer && it.designer.id !== it.owner?.id && <Face p={it.designer} title="Makes the design" />}
+        <Face p={it.approver} title="Approves it" />
+        <TaggedFaces people={it.tagged ?? []} />
+        <Box sx={{ flex: 1 }} />
+        {it.files > 0 && (
+          <Tooltip title={`${it.files} photo${it.files === 1 ? '' : 's'} / file${it.files === 1 ? '' : 's'}`}>
+            <Stack direction="row" alignItems="center" sx={{ color: 'text.secondary' }}><AttachFileRoundedIcon sx={{ fontSize: 15 }} /><Typography variant="caption">{it.files}</Typography></Stack>
+          </Tooltip>
+        )}
+        {it.canvaUrl && <Tooltip title="Has a Canva design"><PaletteRoundedIcon sx={{ fontSize: 16, color: '#00C4CC' }} /></Tooltip>}
+        {it.budget != null && <Typography variant="caption" sx={{ fontWeight: 800, color: 'secondary.main' }}>{baht(it.budget)}</Typography>}
+      </Stack>
+
+      <Collapse in={more} unmountOnExit>
+        <Stack spacing={0.75} sx={{ mt: 1, pt: 1, borderTop: 1, borderColor: 'divider' }} aria-label={`More about ${it.title}`}>
+          {rows.map((r) => (
+            <Box key={r.label}>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block' }}>{r.label}</Typography>
+              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: r.label === 'Copy' ? 8 : 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{r.text}</Typography>
+            </Box>
+          ))}
+          <Stack spacing={0.5}>
+            {PEOPLE(it).map(([label, p]) => (
+              <Stack key={label} direction="row" alignItems="center" spacing={1}>
+                <Typography variant="caption" color="text.secondary" sx={{ width: 104, flexShrink: 0, fontWeight: 700 }}>{label}</Typography>
+                {p ? <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={20} /> : <Typography variant="caption" color="text.secondary">Nobody chosen yet</Typography>}
+              </Stack>
+            ))}
+            {(it.tagged ?? []).length > 0 && (
+              <Stack direction="row" alignItems="flex-start" spacing={1}>
+                <Typography variant="caption" color="text.secondary" sx={{ width: 104, flexShrink: 0, fontWeight: 700, pt: 0.25 }}>Tagged</Typography>
+                <Stack spacing={0.5} sx={{ minWidth: 0 }}>
+                  {it.tagged.map((p) => <StaffName key={p.id} name={p.name} userId={p.id} photoUrl={p.photoUrl} size={20} />)}
+                </Stack>
+              </Stack>
+            )}
+          </Stack>
+          <FileRows it={it} onView={(i) => onView(it, i)} />
+          {it.canvaUrl && (
+            <Button size="small" href={it.canvaUrl} target="_blank" rel="noopener noreferrer" onClick={own(() => undefined)} startIcon={<PaletteRoundedIcon sx={{ color: '#00C4CC' }} />}
+              sx={{ alignSelf: 'flex-start', textTransform: 'none', fontWeight: 700 }}>Open in Canva</Button>
+          )}
+        </Stack>
+      </Collapse>
+
+      <Stack direction="row" alignItems="center" sx={{ mt: 0.75, mx: -0.75, mb: -0.5 }}>
+        <Button size="small" onClick={own(() => setMore(!more))} aria-expanded={more} endIcon={more ? <ExpandLessRoundedIcon /> : <ExpandMoreRoundedIcon />}
+          sx={{ textTransform: 'none', fontWeight: 700, minHeight: 32 }}>{more ? 'See less' : 'See more'}</Button>
+        <Box sx={{ flex: 1 }} />
+        {targets.length > 0 && (
+          <Button size="small" onClick={own((e) => setMenu(e.currentTarget))} startIcon={<SwapHorizRoundedIcon />}
+            aria-haspopup="menu" aria-label={`Move ${it.title} to another column`} sx={{ textTransform: 'none', fontWeight: 700, minHeight: 32 }}>Move to…</Button>
+        )}
+      </Stack>
+      {/* a portal: its clicks and keys still reach the card in React, so they stop here */}
+      <Menu anchorEl={menu} open={!!menu} onClose={() => setMenu(null)} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}
+        MenuListProps={{ dense: true, 'aria-label': `Move ${it.title} to` }}>
+        {targets.map((s) => {
+          const o = dropOutcome(it, s);
+          const why = o && 'refused' in o ? o.refused : null;
+          const asks = o && 'asks' in o ? o.asks : null;
+          return (
+            <MenuItem key={s} disabled={!!why} onClick={() => { setMenu(null); onMoveTo(it, s); }}
+              sx={{ alignItems: 'flex-start', whiteSpace: 'normal', maxWidth: 320, '&.Mui-disabled': { opacity: 1 } }}>
+              <ListItemIcon sx={{ minWidth: 22, mt: 0.9 }}><Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: STATUS_COLOR[s], opacity: why ? 0.4 : 1 }} /></ListItemIcon>
+              <ListItemText primary={SHORT_STATUS[s]} primaryTypographyProps={{ fontWeight: 700, color: why ? 'text.disabled' : 'text.primary' }}
+                secondary={why ?? asksLine(it, s, asks)}
+                secondaryTypographyProps={{ variant: 'caption', color: why ? 'text.secondary' : 'primary.main' }} />
+            </MenuItem>
+          );
+        })}
+      </Menu>
+    </>
+  );
+}
+
+type Asking = { it: ContentItem; to: Status; kind: 'note' | 'url'; text: string };
+
+/**
+ * The Board as a pipeline (owner, 2026-12-31: "similar to pipline that we can drag it to next step
+ * and inside the box we can see the visual and updates see more option and data"). A card is dragged
+ * to another column - held a moment first on a phone - or moved with its "Move to…" menu. Where it may
+ * go, and why not, is the server's (`moves`): while a card is held, the columns it may go to are
+ * outlined, and one it may not shows the reason; dropped there, it goes back with that reason.
+ */
+export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, onSaved }: {
+  items: ContentItem[]; statuses: Status[]; channels: Map<string, string>; onOpen: (id: string) => void; phone: boolean;
+  /** Show the card where it was dropped (or back where it was) before the server answers. */
+  onLocal: (it: ContentItem) => void;
+  /** The item as the server has it after the move. */
+  onSaved: (it: ContentItem) => void;
+}) {
+  const [held, setHeld] = useState<ContentItem | null>(null);
+  const [ask, setAsk] = useState<Asking | null>(null);
+  // one viewer for the board, outside the cards: nothing pressed in it reaches a card or opens the item.
+  // Opening it is a step: Back closes it (a phone's Back too), Forward opens it again. Only the item's id
+  // and the file's place are kept; the item is looked up, so a viewer brought back shows today's files.
+  const [filesOf, setFilesOf] = usePageState<{ id: string; at: number } | null>('content.files', null, { step: true });
+  const viewed = filesOf ? items.find((i) => i.id === filesOf.id) ?? null : null;
+  const jump = (s: Status) => document.getElementById(`content-col-${s}`)?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+
+  const commit = async (it: ContentItem, to: Status, extra: { note?: string; url?: string }) => {
+    onLocal({ ...it, status: to, statusLabel: SHORT_STATUS[to] });
+    try {
+      const r = await api.patch<ContentItem>(`/marketing-content/items/${it.id}/stage`, { to, ...extra });
+      onSaved(r.data);
+      toast.success(`Moved to ${SHORT_STATUS[r.data.status] ?? r.data.statusLabel}`);
+    } catch (e) {
+      onLocal(it); // back where it was: nothing moved
+      toast.error(errMsg(e));
+    }
+  };
+
+  const moveTo = async (it: ContentItem, to: Status) => {
+    const o = dropOutcome(it, to);
+    if (!o) return;
+    if ('refused' in o) { toast.error(o.refused); return; }
+    if (o.asks === 'confirm') {
+      const yes = to === 'draft'
+        ? await confirmAction({ title: `Back to Draft: “${it.title}”?`, message: backToDraftWarning(it.status) ?? 'It goes back to Draft.', confirmLabel: 'Back to Draft' })
+        : await confirmAction({ title: `Cancel “${it.title}”?`, message: 'It leaves the board and the reminders stop. It can be reopened later.', confirmLabel: 'Cancel item', destructive: true });
+      if (yes) void commit(it, to, {});
+      return;
+    }
+    if (o.asks === 'note' || o.asks === 'url') { setAsk({ it, to, kind: o.asks, text: '' }); return; }
+    void commit(it, to, {});
+  };
+
+  const start = (s: DragStart) => setHeld(items.find((i) => i.id === s.draggableId) ?? null);
+  const drop = (r: DropResult) => {
+    setHeld(null);
+    const it = items.find((i) => i.id === r.draggableId);
+    if (!it || !r.destination || r.destination.droppableId === it.status) return;
+    void moveTo(it, r.destination.droppableId as Status);
+  };
+
+  return (
+    <>
+      {phone && statuses.length > 1 && (
+        <Stack direction="row" spacing={0.75} sx={{ ...SWIPE, pb: 1, mb: 0.5 }} aria-label="Go to a column">
+          {statuses.map((s) => {
+            const n = items.filter((i) => i.status === s).length;
+            return <Chip key={s} size="small" onClick={() => jump(s)} label={`${SHORT_STATUS[s]} ${n}`}
+              sx={{ fontWeight: 700, flexShrink: 0, bgcolor: n ? STATUS_COLOR[s] : undefined, color: n ? '#fff' : undefined }} variant={n ? 'filled' : 'outlined'} />;
+          })}
+        </Stack>
+      )}
+      {statuses.length > 1 && (
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
+          {phone ? 'Hold a card, then drag it to another column. Or tap Move to… on the card.' : 'Drag a card to another column, or use Move to… on the card.'}
+        </Typography>
+      )}
+      <DragDropContext onDragStart={start} onDragEnd={drop}>
+        {/* no snapping while a card is held: the board scrolls under it as it nears the edge */}
+        <Box sx={{ display: 'flex', gap: 1.5, pb: 1.5, scrollSnapType: held ? 'none' : 'x mandatory', alignItems: 'flex-start', ...(phone ? SWIPE : { overflowX: 'auto' }) }}>
+          {statuses.map((s) => {
+            const list = items.filter((i) => i.status === s);
+            const verdict = held && held.status !== s ? dropOutcome(held, s) : null;
+            const refused = verdict && 'refused' in verdict ? verdict.refused : null;
+            return (
+              <Droppable key={s} droppableId={s}>
+                {(dp, over) => (
+                  // not a Paper: the theme's blur on one would hold the dragged card away from the finger
+                  <Box id={`content-col-${s}`} component="section" aria-label={`${SHORT_STATUS[s]}: ${list.length}`}
+                    sx={{
+                      flex: phone ? '0 0 86%' : '0 0 272px', scrollSnapAlign: 'start', borderRadius: 2, p: 1, transition: 'background-color .15s, opacity .15s',
+                      bgcolor: (t) => (over.isDraggingOver ? (refused ? alpha(t.palette.error.main, 0.1) : alpha(t.palette.primary.main, 0.12)) : t.palette.action.hover),
+                      outline: held && verdict && !refused ? '2px dashed' : 'none', outlineColor: 'primary.light', outlineOffset: -2,
+                      opacity: held && refused && !over.isDraggingOver ? 0.55 : 1,
+                    }}>
+                    <Stack direction="row" alignItems="center" spacing={0.75} sx={{ px: 0.5, mb: 1 }}>
+                      <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: STATUS_COLOR[s] }} />
+                      <Typography variant="subtitle2" sx={{ fontWeight: 800, flex: 1 }}>{SHORT_STATUS[s]}</Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{list.length}</Typography>
+                    </Stack>
+                    {over.isDraggingOver && refused && (
+                      <Typography key={`why-${s}`} variant="caption" role="status" sx={{ display: 'block', px: 0.5, mb: 1, color: 'error.main', fontWeight: 700 }}>{refused}</Typography>
+                    )}
+                    <Box ref={dp.innerRef} {...dp.droppableProps} sx={{ minHeight: 72 }}>
+                      {list.map((it, idx) => (
+                        <Draggable key={it.id} draggableId={it.id} index={idx}>
+                          {(dg, ds) => (
+                            <Paper ref={dg.innerRef} {...dg.draggableProps} {...dg.dragHandleProps} variant="outlined"
+                              aria-label={`${it.title}, ${it.statusLabel}. Enter opens it. Space picks it up, arrows move it, space drops it.`}
+                              onClick={() => onOpen(it.id)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onOpen(it.id); } }}
+                              sx={{
+                                mb: 1, p: 1.25, borderRadius: 2, cursor: ds.isDragging ? 'grabbing' : 'pointer', overflow: 'hidden',
+                                borderLeft: 4, borderLeftColor: STATUS_COLOR[it.status], bgcolor: 'background.paper',
+                                boxShadow: ds.isDragging ? 8 : undefined, transition: 'box-shadow .15s', '&:hover': { boxShadow: 3 }, '&:focus-visible': { outline: 2, outlineColor: 'primary.main' },
+                              }}>
+                              <ItemCard it={it} channels={channels} columns={statuses} onMoveTo={(x, to) => void moveTo(x, to)} onView={(x, at) => setFilesOf({ id: x.id, at })} />
+                            </Paper>
+                          )}
+                        </Draggable>
+                      ))}
+                      {dp.placeholder}
+                      {!list.length && !over.isDraggingOver && <Typography variant="caption" color="text.disabled" sx={{ px: 0.5, py: 1, display: 'block' }}>Nothing here</Typography>}
+                    </Box>
+                  </Box>
+                )}
+              </Droppable>
+            );
+          })}
+        </Box>
+      </DragDropContext>
+
+      {/* the same order the card counts in, whatever order the files came in: the cover first */}
+      {viewed && filesOf && cardMedia(viewed.attachments).order.length > 0 && (
+        <FileViewer key={viewed.id} title={viewed.title} files={cardMedia(viewed.attachments).order} start={filesOf.at} onClose={() => setFilesOf(null)} />
+      )}
+
+      {ask && (
+        <Dialog open onClose={() => setAsk(null)} fullWidth maxWidth="xs" aria-labelledby="content-move-ask">
+          <DialogTitle id="content-move-ask" sx={{ pb: 1 }}>{ask.kind === 'note' ? 'Ask for changes' : 'Mark published'}</DialogTitle>
+          <DialogContent>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{ask.it.title}</Typography>
+            <TextField autoFocus fullWidth size="small" multiline={ask.kind === 'note'} minRows={2} value={ask.text} onChange={(e) => setAsk({ ...ask, text: e.target.value })}
+              label={ask.kind === 'note' ? 'What needs to change?' : needsLink(ask.it.channels) ? 'Link to the published post' : 'Link (optional for print / offline)'}
+              placeholder={ask.kind === 'note' ? 'e.g. Bigger price, use the sea-view photo' : 'https://www.facebook.com/...'} />
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2 }}>
+            <Button onClick={() => setAsk(null)} sx={{ textTransform: 'none' }}>Back</Button>
+            <Button variant="contained" color={ask.kind === 'note' ? 'error' : 'primary'} sx={{ textTransform: 'none', fontWeight: 700 }}
+              disabled={ask.kind === 'note' ? !ask.text.trim() : needsLink(ask.it.channels) && !ask.text.trim()}
+              onClick={() => { const a = ask; setAsk(null); void commit(a.it, a.to, a.kind === 'note' ? { note: a.text } : { url: a.text.trim() }); }}>
+              {ask.kind === 'note' ? 'Ask for changes' : 'Mark published'}
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
+    </>
+  );
+}

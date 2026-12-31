@@ -35,14 +35,20 @@ export const MARKETING_DEPARTMENT = 'MARKETING';
 
 /**
  * Who may open an item, its files and its chat: the planner's people (by role, or by being in the
- * Marketing department), and whoever is on the item - its writer, designer, approver and maker.
+ * Marketing department), and whoever is on the item - its writer, designer, approver, maker and the
+ * people tagged on it.
  */
 export function mayWorkOnContent(
-  a: Actor, item: { ownerId: string; designerId: string | null; approverId: string | null; createdById: string }, inMarketingDepartment = false,
+  a: Actor, item: { ownerId: string; designerId: string | null; approverId: string | null; createdById: string; taggedIds?: string[] | null },
+  inMarketingDepartment = false,
 ): boolean {
   if (!a.id) return false;
-  return can(a, CONTENT_ROLES) || inMarketingDepartment || [item.ownerId, item.designerId, item.approverId, item.createdById].includes(a.id);
+  return can(a, CONTENT_ROLES) || inMarketingDepartment
+    || [item.ownerId, item.designerId, item.approverId, item.createdById, ...(item.taggedIds ?? [])].includes(a.id);
 }
+
+/** How many people one item may have tagged on it besides its writer, designer and approver. */
+export const MAX_TAGGED = 10;
 export const isSuperAdmin = (a: Actor) => can(a, ['super_admin']);
 
 // ── what ─────────────────────────────────────────────────────────────────────────────────────────
@@ -186,6 +192,8 @@ export interface CleanItem {
   title: string; category: string; approach: Approach; channels: Channel[]; project: string | null;
   publishAt: Date | null; copyDueOn: string | null; designDueOn: string | null;
   ownerId: string; designerId: string | null; approverId: string | null;
+  /** Others on it (owner, 2026-12-31: "can tag few people on 1 plan"): never its writer, designer or approver. */
+  taggedIds: string[];
   copyText: string; hashtags: string | null; visualGuide: string; canvaUrl: string | null;
   budgetSatang: number | null; budgetNote: string | null; marketingBudgetId: string | null;
 }
@@ -246,6 +254,16 @@ export function cleanItem(raw: unknown, categories: string[], cur: ItemValues = 
   const designerId = person('designerId');
   const approverId = person('approverId');
   if (approverId && approverId === ownerId) p.push('The approver cannot be the person who writes it');
+  // the people tagged: each once, and not the writer, designer or approver, who are on it already
+  let taggedIds = cur.taggedIds ?? [];
+  if (has('taggedIds')) {
+    const t = r.taggedIds ?? [];
+    if (!Array.isArray(t)) p.push('The people tagged are not a list');
+    else if (t.some((x) => typeof x !== 'string' || !x.trim() || x.length > 40)) p.push('One of the people tagged is not a person');
+    taggedIds = Array.isArray(t) ? [...new Set(t.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean))] : [];
+  }
+  taggedIds = taggedIds.filter((x) => x !== ownerId && x !== designerId && x !== approverId);
+  if (taggedIds.length > MAX_TAGGED) p.push(`Tag at most ${MAX_TAGGED} people on one item`);
 
   const copyText = has('copyText') ? text(r.copyText, 10_000) : cur.copyText ?? '';
   const hashtags = has('hashtags') ? optText(r.hashtags, 1_000) : cur.hashtags ?? null;
@@ -268,7 +286,7 @@ export function cleanItem(raw: unknown, categories: string[], cur: ItemValues = 
   if (!title) {
     // the writer and the approach are filled in for everyone, so they are not "something typed"
     const typed = !!category || channels.length > 0 || !!project || !!pub.at || !!copyDueOn || !!designDueOn || !!designerId || !!approverId
-      || !!copyText || !!hashtags || !!visualGuide || !!canvaUrl || budget != null || !!budgetNote || !!marketingBudgetId;
+      || taggedIds.length > 0 || !!copyText || !!hashtags || !!visualGuide || !!canvaUrl || budget != null || !!budgetNote || !!marketingBudgetId;
     if (typed) title = UNTITLED;
     else p.push(NOTHING_TYPED);
   }
@@ -276,7 +294,7 @@ export function cleanItem(raw: unknown, categories: string[], cur: ItemValues = 
   return {
     value: {
       title, category, approach: approach!, channels, project, publishAt: pub.at, copyDueOn, designDueOn,
-      ownerId, designerId, approverId, copyText, hashtags, visualGuide, canvaUrl,
+      ownerId, designerId, approverId, taggedIds, copyText, hashtags, visualGuide, canvaUrl,
       budgetSatang: budget, budgetNote, marketingBudgetId,
     },
     problems: [],
@@ -285,16 +303,21 @@ export function cleanItem(raw: unknown, categories: string[], cur: ItemValues = 
 
 // ── moving an item along ─────────────────────────────────────────────────────────────────────────
 
-export const ACTIONS = ['copy_ready', 'design_ready', 'submit', 'approve', 'ask_changes', 'publish', 'cancel', 'reopen'] as const;
+export const ACTIONS = ['copy_ready', 'design_ready', 'submit', 'approve', 'ask_changes', 'publish', 'cancel', 'reopen', 'to_draft'] as const;
 export type Action = (typeof ACTIONS)[number];
 export const isAction = (v: unknown): v is Action => (ACTIONS as readonly unknown[]).includes(v);
 
 export interface ItemState {
   status: string; ownerId: string; designerId: string | null; approverId: string | null; createdById: string;
+  /** The people tagged on it (owner, 2026-12-31): they may move it along too. */
+  taggedIds?: string[] | null;
   copyText: string; canvaUrl: string | null; channels: string[];
   /** A draft may be saved without them (cleanItem); the approver is never sent one without them. */
   title: string; category: string;
 }
+
+/** Every stage before Published that a card may be taken back to Draft from (owner, 2026-12-31). */
+const BEFORE_PUBLISHED: readonly Status[] = ['copy_ready', 'design_ready', 'waiting_approval', 'changes_asked', 'approved'];
 
 const FROM: Record<Action, readonly Status[]> = {
   copy_ready: ['draft', 'changes_asked'],
@@ -305,26 +328,31 @@ const FROM: Record<Action, readonly Status[]> = {
   publish: ['approved'],
   cancel: ['draft', 'copy_ready', 'design_ready', 'waiting_approval', 'changes_asked', 'approved'],
   reopen: ['cancelled'],
+  to_draft: BEFORE_PUBLISHED,
 };
 const TO: Record<Action, Status> = {
   copy_ready: 'copy_ready', design_ready: 'design_ready', submit: 'waiting_approval', approve: 'approved',
-  ask_changes: 'changes_asked', publish: 'published', cancel: 'cancelled', reopen: 'draft',
+  ask_changes: 'changes_asked', publish: 'published', cancel: 'cancelled', reopen: 'draft', to_draft: 'draft',
 };
 const VERB: Record<Action, string> = {
   copy_ready: 'marked copy ready', design_ready: 'marked design ready', submit: 'sent for approval', approve: 'approved',
-  ask_changes: 'sent back for changes', publish: 'marked published', cancel: 'cancelled', reopen: 'reopened',
+  ask_changes: 'sent back for changes', publish: 'marked published', cancel: 'cancelled', reopen: 'reopened', to_draft: 'moved back to Draft',
 };
 
 /**
  * Whether this person may do this kind of thing to this item at all, whatever is still missing:
  *
- *   copy ready, design ready, send, published   the writer, the designer, whoever made it, or a lead
+ *   copy ready, design ready, send, published   the writer, the designer, whoever made it, the people
+ *                                               tagged on it, or a lead
+ *   back to Draft                               anyone on it - writer, designer, approver, maker,
+ *                                               tagged - or a lead (owner, 2026-12-31)
  *   approve / ask for changes                   the item's approver only, or the super admin when they
  *                                               are away - never its writer
  *   cancel, reopen                              the writer, whoever made it, or a lead
  */
 export function mayAct(action: Action, item: ItemState, actor: Actor): string | null {
-  const onIt = [item.ownerId, item.designerId, item.createdById].includes(actor.id);
+  const tagged = (item.taggedIds ?? []).includes(actor.id);
+  const onIt = tagged || [item.ownerId, item.designerId, item.createdById].includes(actor.id);
   switch (action) {
     case 'approve':
     case 'ask_changes':
@@ -333,6 +361,8 @@ export function mayAct(action: Action, item: ItemState, actor: Actor): string | 
     case 'cancel':
     case 'reopen':
       return [item.ownerId, item.createdById].includes(actor.id) || isLead(actor) ? null : 'Only its writer, whoever made it, or a manager can do that';
+    case 'to_draft':
+      return onIt || actor.id === item.approverId || isLead(actor) ? null : 'Only the people on this item, or a manager, can take it back to Draft';
     default:
       return onIt || isLead(actor) ? null : 'Only the people on this item, or a manager, can move it';
   }
@@ -388,10 +418,23 @@ export function available(item: ItemState, actor: Actor, files: number): { actio
     .map((a) => ({ action: a, missing: a === 'ask_changes' || a === 'publish' ? null : missingFor(a, item, { files }) }));
 }
 
-/** What an action writes besides the status. `version` goes up when changes are asked, so the next decision is a new one. */
-export function afterAction(action: Action, item: { version: number }, actorId: string, opts: { note?: string | null; url?: string | null }, now: Date) {
+/**
+ * What an action writes besides the status. `version` goes up when changes are asked, so the next decision is a new one.
+ *
+ * Back to Draft does to an approval what an edit of the copy or design does (editEffect, reapprove):
+ * from Approved, the approval no longer counts - a new version, no decision, not sent - so it is
+ * approved again before it goes out. From Waiting for approval, the request is taken back (not sent);
+ * nothing was decided, so the version stays. The decisions already made stay in the approval history.
+ */
+export function afterAction(
+  action: Action, item: { version: number; status?: string }, actorId: string, opts: { note?: string | null; url?: string | null }, now: Date,
+) {
   const note = (opts.note ?? '').trim().slice(0, 1_000) || null;
   switch (action) {
+    case 'to_draft':
+      return item.status === 'approved'
+        ? { submittedAt: null, decidedAt: null, decidedById: null, decisionNote: null, version: item.version + 1 }
+        : { submittedAt: null };
     case 'submit': return { submittedAt: now };
     case 'approve': return { decidedAt: now, decidedById: actorId, decisionNote: note };
     case 'ask_changes': return { decidedAt: now, decidedById: actorId, decisionNote: note, version: item.version + 1 };
@@ -404,17 +447,134 @@ export function afterAction(action: Action, item: { version: number }, actorId: 
   }
 }
 
+// ── dragging a card to another column ────────────────────────────────────────────────────────────
+
+/**
+ * The Board as a pipeline (owner, 2026-12-31: "similar to pipline that we can drag it to next step").
+ * A card dropped on a column takes the same steps the item's buttons take, each checked by the same
+ * rules (decide), so a drag can do nothing a button could not:
+ *
+ *   - one step: the action that goes from its column to that one (Copy ready, Approve, Mark published...);
+ *   - ahead through the making of it, Draft → Copy ready → Design ready → Waiting for approval, each step
+ *     in turn, stopping at the first one still missing something (a drop on Waiting for approval sends it);
+ *   - never past the approver: only they approve it or ask for changes, from Waiting for approval;
+ *   - back only to Draft (owner, 2026-12-31: "Allow dragging back to Draft"), from any stage before
+ *     Published, by anyone on the item or a manager; an approval already given no longer counts
+ *     (afterAction). Published stays published. Any other step back is made in the item: an approved
+ *     one whose copy or design changes goes back to Design ready by itself (editEffect).
+ */
+const MAKING: readonly Status[] = ['draft', 'copy_ready', 'design_ready', 'waiting_approval'];
+const MAKING_STEP: Record<string, Action> = { draft: 'copy_ready', copy_ready: 'design_ready', design_ready: 'submit' };
+
+export function movePath(from: string, to: string): { actions: Action[] } | { refused: string } {
+  if (!isStatus(to)) return { refused: 'Choose a column to move it to' };
+  if (from === to) return { refused: `It is already in ${STATUS_LABEL[to]}` };
+  const one = ACTIONS.find((a) => (FROM[a] as readonly string[]).includes(from) && TO[a] === to);
+  if (one) return { actions: [one] };
+  const i = MAKING.indexOf(from as Status);
+  const j = MAKING.indexOf(to);
+  if (i >= 0 && j > i) return { actions: MAKING.slice(i, j).map((s) => MAKING_STEP[s]) };
+  if (from === 'published') return { refused: to === 'draft' ? 'Published content stays published: it cannot go back to Draft' : 'Published content stays published' };
+  if (from === 'cancelled') return { refused: 'It is cancelled: reopen it first (it goes back to Draft)' };
+  if (to === 'approved') return { refused: 'Only its approver approves it, once it is waiting for approval: send it for approval first' };
+  if (to === 'changes_asked') return { refused: 'Only its approver asks for changes, once it is waiting for approval' };
+  if (to === 'published') return { refused: 'It can be marked published once it is approved' };
+  if (from === 'waiting_approval') return { refused: 'It is waiting for its approver: they approve it or ask for changes. Or take it back to Draft' };
+  if (from === 'approved') return { refused: 'It is approved. Change its copy or design in the item, and it goes back to Design ready by itself' };
+  return { refused: 'Cards move forward, or back to Draft. To change what it says, open it and edit it' };
+}
+
+/** What a drop asks before it is made: what needs to change, the link to the post, or a yes to cancel. */
+export type MoveAsk = 'note' | 'url' | 'confirm' | null;
+
+/**
+ * Whether this person may move this item to that column now. Each step is checked in turn on the
+ * item as the steps before it leave it. With `asking`, the note and the link an action needs are not
+ * counted as missing: the page asks for them when the card is dropped (as `available` does for the buttons).
+ */
+export function decideMove(
+  item: ItemState, to: string, actor: Actor,
+  opts: { files?: number; note?: string | null; url?: string | null } = {}, asking = false,
+): { to: Status; actions: Action[]; asks: MoveAsk } | { refused: string } {
+  const path = movePath(item.status, to);
+  if ('refused' in path) return path;
+  let state = item;
+  for (const a of path.actions) {
+    const asked = asking && (a === 'ask_changes' || a === 'publish');
+    const d = asked
+      ? (() => { const who = mayAct(a, state, actor); return who ? { refused: who } : { to: TO[a] }; })()
+      : decide(a, state, actor, opts);
+    if ('refused' in d) return d;
+    state = { ...state, status: d.to };
+  }
+  const last = path.actions[path.actions.length - 1];
+  // back to Draft asks first only when it undoes something the approver has: their approval, or the request
+  const undoes = last === 'to_draft' && (item.status === 'approved' || item.status === 'waiting_approval');
+  const asks: MoveAsk = last === 'ask_changes' ? 'note' : last === 'publish' ? 'url' : last === 'cancel' || undoes ? 'confirm' : null;
+  return { to: state.status as Status, actions: path.actions, asks };
+}
+
+/** Every column a card could go to from where it is, each allowed or with the reason it is not. */
+export function moveOptions(item: ItemState, actor: Actor, files: number): { to: Status; missing: string | null; asks: MoveAsk }[] {
+  return STATUSES.filter((s) => s !== item.status).map((s) => {
+    const d = decideMove(item, s, actor, { files }, true);
+    return 'refused' in d ? { to: s, missing: d.refused, asks: null } : { to: s, missing: null, asks: d.asks };
+  });
+}
+
+// ── the latest on a card ─────────────────────────────────────────────────────────────────────────
+
+const FIELD_LABEL: Record<string, string> = {
+  title: 'the title', category: 'the category', approach: 'the approach', channels: 'the channels', project: 'the project',
+  publishAt: 'the day it goes out', copyDueOn: 'the copy due day', designDueOn: 'the design due day',
+  ownerId: 'the writer', designerId: 'the designer', approverId: 'the approver', taggedIds: 'who is tagged', copyText: 'the copy', hashtags: 'the hashtags',
+  visualGuide: 'the visual guideline', canvaUrl: 'the Canva link', budget: 'the budget', budgetNote: 'the budget note', marketingBudgetId: 'the Ad Budget',
+};
+
+export interface LatestLine { kind: 'chat' | 'moved' | 'edited' | 'made'; byId: string | null; text: string; at: Date }
+
+/**
+ * The newest thing that happened to an item, for its card: the last chat line, or the last change in
+ * its audit trail (made, moved along, edited), whichever is later. Who and when come with it.
+ */
+export function latestUpdate(
+  chat: { authorId: string; body: string; createdAt: Date } | null | undefined,
+  log: { userId: string | null; action: string; metadata: unknown; createdAt: Date } | null | undefined,
+): LatestLine | null {
+  const fromChat: LatestLine | null = chat
+    ? { kind: 'chat', byId: chat.authorId, text: chat.body.replace(/\s+/g, ' ').trim().slice(0, 160), at: chat.createdAt }
+    : null;
+  let fromLog: LatestLine | null = null;
+  if (log) {
+    const m = (log.metadata ?? {}) as { action?: unknown; status?: { to?: unknown }; fields?: unknown };
+    const to = m.status && isStatus(m.status.to) ? m.status.to : null;
+    let text: string;
+    let kind: LatestLine['kind'] = 'edited';
+    if (log.action === 'create') { text = 'made it'; kind = 'made'; }
+    else if (isAction(m.action)) { text = VERB[m.action]; kind = 'moved'; }
+    else if (to) { text = `moved it to ${STATUS_LABEL[to]}`; kind = 'moved'; }
+    else {
+      const fields = Array.isArray(m.fields) ? m.fields.filter((f): f is string => typeof f === 'string' && !!FIELD_LABEL[f]) : [];
+      text = fields.length ? `changed ${fields.slice(0, 3).map((f) => FIELD_LABEL[f]).join(', ')}${fields.length > 3 ? ` and ${fields.length - 3} more` : ''}` : 'changed it';
+    }
+    fromLog = { kind, byId: log.userId, text, at: log.createdAt };
+  }
+  if (!fromChat) return fromLog;
+  if (!fromLog) return fromChat;
+  return fromChat.at.getTime() >= fromLog.at.getTime() ? fromChat : fromLog;
+}
+
 // ── editing ──────────────────────────────────────────────────────────────────────────────────────
 
 /** The fields that ARE the content: changing them after approval means it must be approved again. */
 export const CONTENT_FIELDS = ['copyText', 'hashtags', 'visualGuide', 'canvaUrl'] as const;
-/** What may still change on a published item: what it really cost. */
-const AFTER_PUBLISHED = ['budget', 'budgetNote', 'marketingBudgetId'];
+/** What may still change on a published item: what it really cost, and who is tagged on it. */
+const AFTER_PUBLISHED = ['budget', 'budgetNote', 'marketingBudgetId', 'taggedIds'];
 
 /**
  * What an edit does, by the item's status and which fields it changes:
  *   cancelled          nothing changes: reopen it first
- *   published          only the budget (what it really cost)
+ *   published          only the budget (what it really cost) and the people tagged
  *   waiting approval   not the content: the approver decides first; dates, people and budget may change
  *   approved           a content change takes it back to Design ready, to be approved again
  */
@@ -422,7 +582,7 @@ export function editEffect(status: string, changed: string[]): { refused: string
   const content = changed.some((f) => (CONTENT_FIELDS as readonly string[]).includes(f));
   if (status === 'cancelled') return { refused: 'This item is cancelled. Reopen it first' };
   if (status === 'published') {
-    return changed.every((f) => AFTER_PUBLISHED.includes(f)) ? { to: null, reapprove: false } : { refused: 'Published content is kept as it went out. Only its budget can change' };
+    return changed.every((f) => AFTER_PUBLISHED.includes(f)) ? { to: null, reapprove: false } : { refused: 'Published content is kept as it went out. Only its budget and who is tagged can change' };
   }
   if (status === 'waiting_approval' && content) return { refused: 'It is waiting for approval. The approver approves it or asks for changes first' };
   if (status === 'approved' && content) return { to: 'design_ready', reapprove: true };
@@ -440,9 +600,31 @@ export const DUTY_LABEL: Record<DutyKind, string> = {
 
 export interface DutyItem {
   id: string; title: string; status: string; ownerId: string; designerId: string | null; approverId: string | null;
+  taggedIds?: string[] | null;
   publishAt: Date | null; copyDueOn: Date | null; designDueOn: Date | null;
 }
-export interface Duty { itemId: string; title: string; status: string; kind: DutyKind; label: string; due: string | null; overdue: boolean; today: boolean }
+/** A line of someone's duties: one of their own, or an item they are tagged on ('tagged'). */
+export type DutyLineKind = DutyKind | 'tagged';
+export interface Duty { itemId: string; title: string; status: string; kind: DutyLineKind; label: string; due: string | null; overdue: boolean; today: boolean }
+
+/** What the item waits for at each stage, said to the people tagged on it. */
+const WAITS_FOR: Record<string, string> = {
+  draft: 'the copy', copy_ready: 'the design', design_ready: 'sending for approval', waiting_approval: 'the approver',
+  changes_asked: 'the changes asked', approved: 'publishing',
+};
+
+/**
+ * An item someone is tagged on, as a line of their duties (owner, 2026-12-31: "show the item in their
+ * My duties"): what it waits for now, due when that step is. Not when they have a duty of their own on it.
+ */
+export function taggedLineOn(userId: string, it: DutyItem): { label: string; due: string | null } | null {
+  if (!(it.taggedIds ?? []).includes(userId) || !WAITS_FOR[it.status]) return null;
+  const pub = publishDay(it.publishAt);
+  const due = it.status === 'draft' ? dayOf(it.copyDueOn) ?? pub
+    : it.status === 'copy_ready' || it.status === 'design_ready' ? dayOf(it.designDueOn) ?? pub
+      : pub;
+  return { label: `Tagged · waits for ${WAITS_FOR[it.status]}`, due };
+}
 
 /** One person's duties on one item (a person can hold two: write it and design it). */
 export function dutiesOn(userId: string, it: DutyItem): { kind: DutyKind; due: string | null }[] {
@@ -475,13 +657,21 @@ export function dutiesOn(userId: string, it: DutyItem): { kind: DutyKind; due: s
   return out;
 }
 
-/** Everything waiting on this person, overdue first, then by due day; undated last. */
-export function dutiesOf(userId: string, items: DutyItem[], today: string): Duty[] {
+/**
+ * Everything waiting on this person, overdue first, then by due day; undated last. With `tagged`, the
+ * items they are tagged on too (their My duties). Without it, only their own: the Team report and the
+ * morning count judge each person by what is theirs to do.
+ */
+export function dutiesOf(userId: string, items: DutyItem[], today: string, opts: { tagged?: boolean } = {}): Duty[] {
   const out: Duty[] = [];
+  const line = (it: DutyItem, kind: DutyLineKind, label: string, due: string | null): Duty => ({
+    itemId: it.id, title: it.title, status: it.status, kind, label, due, overdue: !!due && due < today, today: due === today,
+  });
   for (const it of items) {
-    for (const d of dutiesOn(userId, it)) {
-      out.push({ itemId: it.id, title: it.title, status: it.status, kind: d.kind, label: DUTY_LABEL[d.kind], due: d.due, overdue: !!d.due && d.due < today, today: d.due === today });
-    }
+    const own = dutiesOn(userId, it);
+    for (const d of own) out.push(line(it, d.kind, DUTY_LABEL[d.kind], d.due));
+    const t = opts.tagged && !own.length ? taggedLineOn(userId, it) : null;
+    if (t) out.push(line(it, 'tagged', t.label, t.due));
   }
   return out.sort((a, b) => Number(b.overdue) - Number(a.overdue) || (a.due ?? '9999').localeCompare(b.due ?? '9999') || a.title.localeCompare(b.title));
 }
@@ -686,4 +876,71 @@ export function rangeOf(from: unknown, to: unknown, now = Date.now()) {
   if (t < f) [f, t] = [t, f];
   if (Date.parse(`${t}T00:00:00Z`) - Date.parse(`${f}T00:00:00Z`) > 400 * 86_400_000) f = addDays(t, -400);
   return { from: f, to: t, start: bangkokStart(f), end: new Date(bangkokStart(t).getTime() + 86_400_000 - 1) };
+}
+
+// ── files on a card ──────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What a card shows of each uploaded file (owner, 2026-12-31: "every file we uploaded need to show in
+ * the pipeline board so it will be visual"): a photo is a picture, a video and a PDF open in place, any
+ * other file is a chip with its type. Read from the file's type, else from its name's ending.
+ */
+export type FileKind = 'image' | 'video' | 'pdf' | 'file';
+
+const ENDING = (name: string | null | undefined) => {
+  const m = /\.([a-z0-9]{1,8})$/i.exec((name ?? '').trim());
+  return m ? m[1].toLowerCase() : '';
+};
+const IMAGE_ENDINGS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif'];
+const VIDEO_ENDINGS = ['mp4', 'mov', 'm4v', 'webm', 'avi', 'mkv'];
+
+export function fileKind(contentType: string | null | undefined, name: string | null | undefined): FileKind {
+  const t = (contentType ?? '').toLowerCase().split(';')[0].trim();
+  const end = ENDING(name);
+  // an SVG or a HEIC photo is not drawn as a picture: browsers do not all show them, so they stay a chip
+  if (t === 'image/svg+xml' || t === 'image/heic' || t === 'image/heif' || ['svg', 'heic', 'heif'].includes(end)) return 'file';
+  const untyped = !t || t === 'application/octet-stream';
+  if (t.startsWith('image/') || (untyped && IMAGE_ENDINGS.includes(end))) return 'image';
+  if (t.startsWith('video/') || (untyped && VIDEO_ENDINGS.includes(end))) return 'video';
+  if (t === 'application/pdf' || end === 'pdf') return 'pdf';
+  return 'file';
+}
+
+const TYPE_NAME: Record<string, string> = {
+  pdf: 'PDF', doc: 'Word', docx: 'Word', xls: 'Excel', xlsx: 'Excel', csv: 'CSV', ppt: 'PowerPoint', pptx: 'PowerPoint',
+  zip: 'ZIP', rar: 'RAR', ai: 'Illustrator', psd: 'Photoshop', svg: 'SVG', heic: 'HEIC', txt: 'Text',
+};
+
+/** The short type a chip shows: "JPG", "MP4", "PDF", "Word"... else "File". */
+export function fileTypeLabel(contentType: string | null | undefined, name: string | null | undefined): string {
+  const end = ENDING(name);
+  if (TYPE_NAME[end]) return TYPE_NAME[end];
+  if (end) return end.toUpperCase();
+  const t = (contentType ?? '').toLowerCase();
+  if (t.startsWith('image/')) return 'Photo';
+  if (t.startsWith('video/')) return 'Video';
+  if (t === 'application/pdf') return 'PDF';
+  return 'File';
+}
+
+export interface FileRow { id: string; entityId: string; name: string | null; contentType: string | null; size: number | null; uploadedById: string | null; createdAt: Date }
+
+/**
+ * Each item's files in the order a card and its viewer use: the photos first, oldest first (the first
+ * is the cover), then the other files, oldest first. Whatever order the database gave them in.
+ */
+export type KindedFile = FileRow & { kind: FileKind; type: string };
+
+export function cardFilesOf(rows: FileRow[]): Map<string, KindedFile[]> {
+  const by = new Map<string, KindedFile[]>();
+  for (const r of rows) {
+    const list = by.get(r.entityId) ?? [];
+    list.push({ ...r, kind: fileKind(r.contentType, r.name), type: fileTypeLabel(r.contentType, r.name) });
+    by.set(r.entityId, list);
+  }
+  const rank = (k: FileKind) => (k === 'image' ? 0 : 1);
+  for (const list of by.values()) {
+    list.sort((a, b) => rank(a.kind) - rank(b.kind) || a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+  }
+  return by;
 }

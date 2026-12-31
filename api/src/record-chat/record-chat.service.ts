@@ -106,18 +106,18 @@ export class RecordChatService {
 
   /**
    * A Content Planner item (owner, 2026-12-30). Read and written by the planner's people and whoever is
-   * on the item (marketing-content.rules.ts mayWorkOnContent); its writer, designer, approver and maker
-   * hear about every line.
+   * on the item (marketing-content.rules.ts mayWorkOnContent); its writer, designer, approver, maker and
+   * the people tagged on it hear about every line.
    */
   private async marketingContent(id: string): Promise<ChatRecord> {
     const it = await this.prisma.marketingContentItem.findUnique({
-      where: { id }, select: { id: true, title: true, status: true, ownerId: true, designerId: true, approverId: true, createdById: true, publishAt: true },
+      where: { id }, select: { id: true, title: true, status: true, ownerId: true, designerId: true, approverId: true, createdById: true, taggedIds: true, publishAt: true },
     });
     if (!it) throw new NotFoundException('Content item not found');
     return {
       type: 'marketing_content', id, title: it.title,
       subtitle: ['Content', it.publishAt && `goes out ${day(it.publishAt)}`].filter(Boolean).join(' · '),
-      root: { type: 'marketing_content', id }, owners: [it.ownerId, it.designerId, it.approverId, it.createdById],
+      root: { type: 'marketing_content', id }, owners: [it.ownerId, it.designerId, it.approverId, it.createdById, ...(it.taggedIds ?? [])],
       agencyId: null, visitPlanId: null, auditTitle: it.title,
       mayOpen: async (who) => {
         if (mayWorkOnContent({ id: who.id, role: who.role, activeRole: who.role }, it)) return true;
