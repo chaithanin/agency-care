@@ -149,6 +149,9 @@ import { CONTENT_PLANNER_ROLES, MARKETING_PREVIEW_ROLES } from '../auth/marketin
 import { ev as eventsApi } from '../api/events';
 import { PageBar, PageBarProvider } from './pageBar/PageBar';
 import { pathsOf } from './pageBar/addItems';
+import { useMenuPrefs } from '../hooks/useMenuPrefs';
+import { movePin, pageColor } from '../utils/menuPrefs';
+import { NAV_ROW_SX, NavEntryMenu, NavMoreButton, PinnedGroup, type MenuPageTarget } from './MenuPins';
 
 const DRAWER_WIDTH = 252;
 
@@ -241,6 +244,9 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [switchingRole, setSwitchingRole] = useState(false);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const toggleGroup = (key: string) => setOpenGroups((p) => { const n = new Set(p); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  // the pages this person pinned and coloured (owner, 2026-12-28), and the page whose options are open
+  const [menuPrefs, updateMenuPrefs] = useMenuPrefs(user?.id);
+  const [pageMenu, setPageMenu] = useState<MenuPageTarget | null>(null);
 
 
   // Role switching
@@ -567,12 +573,22 @@ export default function Layout({ children }: { children: ReactNode }) {
    * export header, and a hidden page still has a name.
    */
   const visibleNavItems = navItems.filter((it) => (!it.adminOnly || isAdmin) && !it.hidden);
-  // the pages this person's menu has, by the same rules as the menu below: + Add in the page bar
-  // offers a request only when its page is one of them
-  const menuPaths = pathsOf(isManager
+  /**
+   * Every page this person's menu shows, by the same rules as the menu below. The pins show only
+   * these: a pin on a page in a group they do not see, or switched off, stays pinned but out of
+   * sight, so pinning never opens a door the menu keeps shut. + Add in the page bar offers a
+   * request only when its page is one of them.
+   */
+  const menuPages: NavEntry[] = isManager
     ? managerGroups.filter((g) => (g as { visible?: boolean }).visible !== false)
-      .flatMap((g) => g.items.filter((it) => (!(it as { adminOnly?: boolean }).adminOnly || isAdmin) && !(it as { hidden?: boolean }).hidden))
-    : visibleNavItems);
+      .flatMap((g) => g.items.filter((it) => (!(it as { adminOnly?: boolean }).adminOnly || isAdmin)
+        && !(it as { hidden?: boolean }).hidden) as NavEntry[])
+    : visibleNavItems;
+  const menuPaths = pathsOf(menuPages);
+  const pinnedPages = menuPrefs.pins
+    .map((to) => menuPages.find((p) => p.to === to))
+    .filter((p): p is NavEntry => !!p);
+  const pinnedPaths = pinnedPages.map((p) => p.to);
 
   // Auto-open the group that contains the current page
   const activeGroupKey = managerGroups.find((g) => g.items.some((it) => it.to === loc.pathname))?.key;
@@ -641,35 +657,40 @@ export default function Layout({ children }: { children: ReactNode }) {
       ? (loc.pathname + loc.search) === n.to
       : (loc.pathname === path
         || (loc.pathname.startsWith(path + '/') && !visibleNavItems.some((o) => o.to === loc.pathname)));
+    // the colour this person gave the page; the open page still shows as open (bold, shaded)
+    const tint = pageColor(menuPrefs, n.to, theme.palette.mode);
     return (
-      <ListItemButton
-        key={n.to}
-        component={Link}
-        to={n.to}
-        selected={active}
-        onClick={() => setMobileOpen(false)}
-        sx={{
-          mb: 0.5, py: 0.8, ml: isManager ? 1 : 0,
-          color: active ? 'primary.main' : 'text.secondary',
-          bgcolor: active ? 'action.selected' : 'transparent',
-          '&.Mui-selected': { bgcolor: 'action.selected' },
-          '&.Mui-selected:hover': { bgcolor: 'action.selected' },
-          '&:hover': { bgcolor: 'action.hover', color: 'primary.main' },
-        }}
-      >
-        <ListItemIcon sx={{ minWidth: 36, color: active ? 'primary.main' : 'inherit' }}>
-          {n.icon}
-        </ListItemIcon>
-        <ListItemText
-          primary={n.label}
-          primaryTypographyProps={{ fontSize: 16, fontWeight: active ? 700 : 500, noWrap: true }}
-        />
-        {/* Unread chat messages. The count belongs beside the entry people are not looking at —
-            inside the page they can already see it. */}
-        {n.to === '/chat' && chatUnread > 0 && (
-          <Chip size="small" color="primary" label={chatUnread > 99 ? '99+' : chatUnread} sx={{ height: 20, fontWeight: 700 }} />
-        )}
-      </ListItemButton>
+      <Box key={n.to} sx={NAV_ROW_SX}>
+        <ListItemButton
+          component={Link}
+          to={n.to}
+          selected={active}
+          onClick={() => setMobileOpen(false)}
+          sx={{
+            mb: 0.5, py: 0.8, ml: isManager ? 1 : 0,
+            color: tint ?? (active ? 'primary.main' : 'text.secondary'),
+            bgcolor: active ? 'action.selected' : 'transparent',
+            '&.Mui-selected': { bgcolor: 'action.selected' },
+            '&.Mui-selected:hover': { bgcolor: 'action.selected' },
+            '&:hover': { bgcolor: 'action.hover', color: tint ?? 'primary.main' },
+          }}
+        >
+          <ListItemIcon sx={{ minWidth: 36, color: active ? (tint ?? 'primary.main') : 'inherit' }}>
+            {n.icon}
+          </ListItemIcon>
+          <ListItemText
+            primary={n.label}
+            primaryTypographyProps={{ fontSize: 16, fontWeight: active ? 700 : 500, noWrap: true }}
+          />
+          {/* Unread chat messages. The count belongs beside the entry people are not looking at —
+              inside the page they can already see it. */}
+          {n.to === '/chat' && chatUnread > 0 && (
+            <Chip size="small" color="primary" label={chatUnread > 99 ? '99+' : chatUnread} sx={{ height: 20, fontWeight: 700 }} />
+          )}
+        </ListItemButton>
+        <NavMoreButton label={n.label} open={pageMenu?.to === n.to}
+          onOpen={(anchor) => setPageMenu({ to: n.to, label: n.label, anchor })} />
+      </Box>
     );
   };
 
@@ -713,6 +734,12 @@ export default function Layout({ children }: { children: ReactNode }) {
       {/* Nav */}
       <List sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', px: 0.5, py: 0,
         '&::-webkit-scrollbar': { width: 5 } }}>
+        {/* the pages this person pinned, above every group, in the order they dragged them into;
+            while the menu is searched the hits show instead, and pinned pages are among them */}
+        {menuHits === null && (
+          <PinnedGroup entries={pinnedPages} render={(n) => renderNavItem(n)}
+            onMove={(from, to) => updateMenuPrefs((p) => movePin(p, pinnedPaths, from, to))} />
+        )}
         {menuHits !== null
           ? (menuHits.length === 0
             ? (
@@ -774,6 +801,8 @@ export default function Layout({ children }: { children: ReactNode }) {
           </>
         )}
       </List>
+      <NavEntryMenu target={pageMenu} prefs={menuPrefs} shownPins={pinnedPaths} mode={theme.palette.mode}
+        update={updateMenuPrefs} onClose={() => setPageMenu(null)} />
 
       {/* User card */}
       <Divider sx={{ my: 1 }} />

@@ -104,12 +104,14 @@ describe('+ Add offers only the requests a person may make', () => {
 
   it('the menu Layout builds, with its own rules for what a person sees', () => {
     const layout = web('components/Layout.tsx');
-    const at = layout.indexOf('const menuPaths = pathsOf(isManager');
+    // one list of the pages a person's menu shows: + Add and the pinned pages both go by it
+    const at = layout.indexOf('const menuPages: NavEntry[] = isManager');
     expect(at).toBeGreaterThan(-1);
-    const rule = layout.slice(at, layout.indexOf('visibleNavItems);', at));
+    const rule = layout.slice(at, layout.indexOf('visibleNavItems;', at));
     expect(rule).toContain("(g as { visible?: boolean }).visible !== false");
     expect(rule).toContain('!(it as { adminOnly?: boolean }).adminOnly || isAdmin');
     expect(rule).toContain('!(it as { hidden?: boolean }).hidden');
+    expect(layout).toContain('const menuPaths = pathsOf(menuPages);');
   });
 
   it('Help requests and Leave open their form on ?new=1 and put the address back, as Expenses does', () => {
