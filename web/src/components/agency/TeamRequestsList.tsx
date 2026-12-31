@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Button, Chip, Link, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography,
+  Avatar, Box, Button, Chip, Link, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material';
 import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
@@ -12,6 +12,9 @@ import { formatDate } from '../../utils/format';
 import { statusColor } from '../../utils/status';
 import { usePagination } from '../../hooks/usePagination';
 import { usePageState } from '../../hooks/usePageState';
+import { staffPhotoFor, useStaffPhotos } from '../../hooks/useStaffPhotos';
+import { initialsOf } from '../PersonChip';
+import StaffName from '../StaffName';
 import EmptyState from '../EmptyState';
 import LoadError from '../LoadError';
 import SearchField, { NoMatchRow, useTextFilter } from '../SearchField';
@@ -58,6 +61,8 @@ export default function TeamRequestsList({ rows, error, onRetry, onNew, onlyId, 
   const only = onlyId ? all.find((r) => r.id === onlyId) : undefined;
   const shown = only ? [only] : search(all.filter((r) => matchesTeamFilter(r, filter)));
   const pg = usePagination(shown, 'team-requests');
+  // every staff name with its face (owner, 2026-12-28: "please add profile picture of the user")
+  const photos = useStaffPhotos();
 
   return (
     <Box>
@@ -125,8 +130,11 @@ export default function TeamRequestsList({ rows, error, onRetry, onNew, onlyId, 
                   <TableCell>
                     <Stack gap={0.5} alignItems="flex-start">
                       {r.people.map((p) => {
+                        // the first person on the task wears the chip's face; the label names everyone
+                        const face = p.staff?.[0] ?? { name: p.name, employeeId: null };
                         const chip = (
                           <Chip size="small" variant="outlined" color={statusColor(p.status === 'overdue' ? 'pending' : p.status)}
+                            avatar={<Avatar alt="" src={staffPhotoFor(photos, { employeeId: face.employeeId, name: face.name }) || undefined}>{initialsOf(face.name)}</Avatar>}
                             label={`${p.name} · ${personStatusLabel(p.status)}`}
                             {...(p.canOpen ? { component: RouterLink, to: `/management/tasks/${p.taskId}`, clickable: true } : {})} />
                         );
@@ -137,7 +145,7 @@ export default function TeamRequestsList({ rows, error, onRetry, onNew, onlyId, 
                     </Stack>
                   </TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.dueDate ? formatDate(r.dueDate) : '—'}</TableCell>
-                  <TableCell>{r.askedBy ?? '—'}</TableCell>
+                  <TableCell><StaffName name={r.askedBy} employeeId={r.askedByEmployeeId} size={22} /></TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.createdAt)}</TableCell>
                 </TableRow>
               );

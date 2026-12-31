@@ -366,24 +366,32 @@ export class TaskService {
       this.prisma.employee.findMany({ where: { OR: [{ id: { in: staffIds } }, { userId: { in: staffIds } }] }, select: { id: true, userId: true, name: true } }),
       this.prisma.attachment.groupBy({ by: ['entityId'], where: { entity: 'task', entityId: { in: tasks.map((t) => t.id) } }, _count: { _all: true } }),
     ]);
-    const nameOf = new Map(staff.flatMap((e) => [[e.id, e.name], [e.userId, e.name]] as [string | null, string][]));
+    // by either id, so the page can put each person's face beside their name (owner, 2026-12-28)
+    const staffOf = new Map(staff.flatMap((e) => [[e.id, e], [e.userId, e]] as [string | null, (typeof staff)[number]][]));
     const filesOf = new Map(files.map((f) => [f.entityId, f._count._all]));
     const today = bangkokToday();
     return groups.map((g) => {
       const first = g.tasks[0];
+      const asker = first.createdById ? staffOf.get(first.createdById) : undefined;
       return {
         id: g.id, title: first.title, details: first.description, tag: first.tag, priority: first.priority,
         agency: first.agency, createdAt: first.createdAt,
-        askedBy: (first.createdById && nameOf.get(first.createdById)) || null,
+        askedBy: asker?.name ?? null,
+        askedByEmployeeId: asker?.id ?? null,
         ...teamRequestProgress(g.tasks, today),
         // the same files are attached to each person's task, so they are counted once
         fileCount: Math.max(...g.tasks.map((t) => filesOf.get(t.id) ?? 0)),
-        people: g.tasks.map((t) => ({
-          taskId: t.id, status: t.status, doneAt: t.doneAt, reason: t.status === 'cancelled' ? t.reason : null,
-          overdueDays: taskDaysOverdue(t, today),
-          name: [t.assignedTo.name, ...t.assigneeIds.filter((id) => id !== t.assignedToId).map((id) => nameOf.get(id))].filter(Boolean).join(', '),
-          canOpen: mayOpenTask(user, me.employeeId, t),
-        })),
+        people: g.tasks.map((t) => {
+          const others = t.assigneeIds.filter((id) => id !== t.assignedToId).map((id) => staffOf.get(id)).filter((e): e is NonNullable<typeof e> => !!e);
+          const on = [{ name: t.assignedTo.name, employeeId: t.assignedTo.id }, ...others.map((e) => ({ name: e.name, employeeId: e.id }))];
+          return {
+            taskId: t.id, status: t.status, doneAt: t.doneAt, reason: t.status === 'cancelled' ? t.reason : null,
+            overdueDays: taskDaysOverdue(t, today),
+            name: on.map((p) => p.name).filter(Boolean).join(', '),
+            staff: on,
+            canOpen: mayOpenTask(user, me.employeeId, t),
+          };
+        }),
       };
     });
   }
