@@ -240,3 +240,86 @@ export function unmatchedNames(
   }
   return [...map.values()].sort((a, b) => b.value - a.value || b.deals - a.deals);
 }
+
+/**
+ * Mango's seller names that count under nobody (owner, 2026-12-29: "Jason and online sold need to
+ * see it also").
+ *
+ * The rooms Mango sold are credited from the seller NAME on each row, read again at every load, so a
+ * name that matches no account was counted in the units sold but in no salesperson's bar - and the
+ * work list above only reads the deal board, so the name was invisible there too and nobody could
+ * map it. This is the same work list for Mango.
+ *
+ * The grouping is Mango's own by-seller grouping (mango-sales.rules.ts `bySeller`): one row per
+ * normalized name, shown and resolved by its LONGEST spelling, because only that one carries the
+ * nickname in brackets. A mapping is then saved on the key of that spelling, which is the key the
+ * reports look up - so a name mapped here counts under its person on the next load, with nothing to
+ * apply afterwards.
+ *
+ * A second list is kept apart: a name that DID match an account, but an account with no staff
+ * profile. Every report counts people by their staff profile, so those rooms still count under
+ * nobody, and the fix is a different one - give the person a profile, or map the name elsewhere.
+ */
+export interface MangoNameRow {
+  saleName?: string | null;
+  saleCode?: string | null;
+  netAmount?: number | null;
+  bookDate?: Date | string | null;
+  cancelled?: boolean | null;
+}
+
+export interface MangoUnmatchedName {
+  name: string;
+  key: string;
+  rooms: number;
+  value: number;
+  how: SellerMatchHow;
+  candidates: string[];
+  lastSeen: string | null;
+}
+
+export interface MangoNoProfileName {
+  name: string;
+  key: string;
+  userId: string;
+  rooms: number;
+  value: number;
+  lastSeen: string | null;
+}
+
+export function mangoNameWork(
+  rows: readonly MangoNameRow[],
+  index: CandidateIndex,
+  links: Map<string, SellerLink> = new Map(),
+  hasProfile: (userId: string) => boolean = () => true,
+): { unmatched: MangoUnmatchedName[]; noProfile: MangoNoProfileName[] } {
+  const groups = new Map<string, { name: string; rooms: number; value: number; lastSeen: string | null }>();
+  for (const r of rows) {
+    if (r.cancelled) continue;
+    const shown = String(r.saleName || r.saleCode || '').trim();
+    if (!shown) continue;
+    const key = normalizeSellerName(shown) || shown;
+    const g = groups.get(key) ?? { name: shown, rooms: 0, value: 0, lastSeen: null };
+    if (shown.length > g.name.length) g.name = shown;
+    g.rooms += 1;
+    g.value = Math.round((g.value + (Number(r.netAmount ?? 0) || 0)) * 100) / 100;
+    const at = r.bookDate ? new Date(r.bookDate) : null;
+    const day = at && !Number.isNaN(at.getTime()) ? at.toISOString() : null;
+    if (day && (!g.lastSeen || day > g.lastSeen)) g.lastSeen = day;
+    groups.set(key, g);
+  }
+  const unmatched: MangoUnmatchedName[] = [];
+  const noProfile: MangoNoProfileName[] = [];
+  for (const g of groups.values()) {
+    const match = resolveSeller(g.name, index, links);
+    const key = linkKeyOf(g.name) || g.name;
+    if (match.how === 'ignored') continue;
+    if (match.userId) {
+      if (!hasProfile(match.userId)) noProfile.push({ name: g.name, key, userId: match.userId, rooms: g.rooms, value: g.value, lastSeen: g.lastSeen });
+      continue;
+    }
+    unmatched.push({ name: g.name, key, rooms: g.rooms, value: g.value, how: match.how, candidates: match.candidates ?? [], lastSeen: g.lastSeen });
+  }
+  const order = (a: { value: number; rooms: number }, b: { value: number; rooms: number }) => b.value - a.value || b.rooms - a.rooms;
+  return { unmatched: unmatched.sort(order), noProfile: noProfile.sort(order) };
+}
