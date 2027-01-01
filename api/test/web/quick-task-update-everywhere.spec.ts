@@ -56,6 +56,7 @@ const PLACES: [file: string, what: string, call: string][] = [
   ['pages/WorkflowsPage.tsx', 'a workflow\'s step tasks', '<TaskQuickUpdate taskId={tk.id} title={tk.title} variant="icon" onChanged={onChanged} />'],
   ['components/agency/RelationshipRecordsDialog.tsx', 'an agency\'s History with us, task rows', "{r.source === 'task' && <Box sx={{ mt: 0.5 }}><TaskQuickUpdate taskId={r.id}"],
   ['components/MatrixRowStanding.tsx', 'Agency Matrix, the tasks to follow up at an agency not on the seller\'s list', "<TaskQuickUpdate taskId={t.taskId} title={t.title} variant={compact ? 'icon' : 'button'} onChanged={onChanged} />"],
+  ['components/search/AgentAnswer.tsx', 'the search agent\'s task cards (owner, 2026-12-30)', '<TaskQuickUpdate taskId={c.id} title={c.title} />'],
 ];
 
 /**

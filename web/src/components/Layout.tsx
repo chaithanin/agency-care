@@ -153,6 +153,8 @@ import { pathsOf } from './pageBar/addItems';
 import { useMenuPrefs } from '../hooks/useMenuPrefs';
 import { movePin, pageColor } from '../utils/menuPrefs';
 import { NAV_ROW_SX, NavEntryMenu, NavMoreButton, PinnedGroup, type MenuPageTarget } from './MenuPins';
+import { usePageState } from '../hooks/usePageState';
+import type { MenuPage } from '../utils/pageSections';
 
 const DRAWER_WIDTH = 252;
 
@@ -188,7 +190,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout, switchRole, stopImpersonation } = useAuth();
   const navigate = useNavigate();
   const [profileMenuAnchor, setProfileMenuAnchor] = useState<null | HTMLElement>(null);
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  // a step of the history: the phone's Back closes the search box, and Back from a page opened out of it finds it open
+  const [paletteOpen, setPaletteOpen] = usePageState('layout.search', false, { step: true });
 
   // Global keyboard shortcuts: Ctrl/⌘+K = search · Ctrl/⌘+N = new customer
   useEffect(() => {
@@ -592,6 +595,13 @@ export default function Layout({ children }: { children: ReactNode }) {
     .map((to) => menuPages.find((p) => p.to === to))
     .filter((p): p is NavEntry => !!p);
   const pinnedPaths = pinnedPages.map((p) => p.to);
+
+  // the pages the search box finds: the same pages, each with the menu group it sits in
+  const searchablePages: MenuPage[] = menuPages.map((it) => ({
+    to: it.to,
+    label: it.label,
+    group: isManager ? (managerGroups.find((g) => g.items.some((x) => x.to === it.to))?.label ?? '') : '',
+  }));
 
   // Auto-open the group that contains the current page
   const activeGroupKey = managerGroups.find((g) => g.items.some((it) => it.to === loc.pathname))?.key;
@@ -1127,7 +1137,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         </Box>
       </Box>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} pages={searchablePages} />
       <ToastHost />
       <ConfirmHost />
       <NotificationToaster />
