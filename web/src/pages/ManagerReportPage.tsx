@@ -8,6 +8,8 @@ import FlagRoundedIcon from '@mui/icons-material/FlagRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
+import { confirmAction } from '../components/confirm';
+import { toast } from '../components/toast';
 import DrillDown from '../components/DrillDown';
 import ActivityPlanTable, { type ActivityPlanRow } from '../components/ActivityPlanTable';
 import ReportMark, { reportMarkText, type ReportState } from '../components/ReportMark';
@@ -305,6 +307,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const [people, setPeople] = useState<{ employeeId: string; name: string }[]>([]);
   const [targetsOpen, setTargetsOpen] = useState(false);
   const [targetHistory, setTargetHistory] = useState<{ employeeId: string; name: string } | null>(null); // 2026-12-15, #5
+  const [removing, setRemoving] = useState(''); // the seller being taken off the target list from the sellers' table
   const [dealFilter, setDealFilter] = usePageState<DealMove | null>('managerReport.deals', null);
   const [roomList, setRoomList] = usePageState<RoomList | null>('managerReport.rooms', null);
   const [visitList, setVisitList] = usePageState<VisitList>('managerReport.visits', 'done');
@@ -319,6 +322,29 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const [callSeller, setCallSeller] = usePageState('managerReport.callSeller', '');
   const [visitModal, setVisitModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
   const canSetTargets = !!role && TARGET_ROLES.includes(role);
+  /**
+   * Take a seller off the month's target list from the sellers' table (owner, 2026-12-27: "Add option to remove
+   * sellers from target dashboard now we dont have option to remove sellers from dashboard report"). The same
+   * rule and route as Remove in Set targets (api/src/manager-report/target-list.rules.ts): from that month on,
+   * earlier months unchanged, nobody's targets deleted. The report is read again afterwards.
+   */
+  const removeFromTargets = async (s: { employeeId: string; name: string }, period: string) => {
+    const month = /^\d{4}-\d{2}$/.test(period)
+      ? new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 1, 1)).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+      : period;
+    const ok = await confirmAction({
+      title: `Take ${s.name} off the target list?`,
+      message: `From ${month} on, ${s.name} is not in this report's targets, their totals or the sellers' table. Earlier months are not changed, the targets saved for ${s.name} are kept, and you can add them back in Set targets at any time.`,
+      confirmLabel: 'Take off the list',
+    });
+    if (!ok) return;
+    setRemoving(s.employeeId);
+    try {
+      await api.post(`/manager-report/target-list/${s.employeeId}`, { onList: false }, { params: { period } });
+      toast.success(`${s.name} is off the target list from ${month}`);
+      setReload((n) => n + 1);
+    } catch (e) { toast.error(errMsg(e)); } finally { setRemoving(''); }
+  };
   const canAgencyTeam = !!role && AGENCY_TEAM_ROLES.includes(role);
   const view: View = canAgencyTeam && sp.get('mrView') === 'agency-team' ? 'agency-team' : 'day';
 
@@ -1072,7 +1098,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
             onLog={(s) => setSellerList({ kind: 'log', title: `${s.name} · Phone log`, figure: num(s.callLog), note: rangeText, employeeId: s.employeeId, total: s.callLog })}
             onLeads={(s) => setSellerList({ kind: 'leads', title: `${s.name} · Online leads`, figure: num(s.onlineLeads), note: rangeText, employeeId: s.employeeId, total: s.onlineLeads })}
             onTasks={(s, filter) => nav(`/management/tasks?filter=${filter}${personParam(s.employeeId, s.name)}`)}
-            onHistory={(s) => setTargetHistory({ employeeId: s.employeeId, name: s.name })} />
+            onHistory={(s) => setTargetHistory({ employeeId: s.employeeId, name: s.name })}
+            onRemove={canSetTargets ? (s) => void removeFromTargets(s, data.targets.period) : undefined} removing={removing} />
         </>
       )}
 

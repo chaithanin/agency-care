@@ -66,6 +66,7 @@ import { assertDealInSight, assertMayAttach, dealSightWhere } from './deal-sight
 import { bookingPageSightWhere } from '../booking/booking-list.rules';
 import { followUpOwner, nextFollowUpProblem, sameMinute } from '../task/task-due.rules';
 import { startPlans } from './online-follow-up.plans';
+import { visitPlaceOf } from '../office-visit/visit-place.rules';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
@@ -1509,6 +1510,7 @@ export class DealsService {
       id: string; visitAt: Date; bookingId: string | null; leadId: string | null; saleId: string | null; createdById: string; photos: unknown; result: string | null; note: string | null; feedback: string | null; status: string;
       nextVisitDate: Date | null; nextVisitTime: string | null; nextPlanStatus: string | null;
       meetingMode: string | null; visitType: string | null; visitProjectIds: string[]; projectId: string | null;
+      location?: string | null; locationDetail?: string | null; agencyId?: string | null;
     };
     let visits: CardVisit[] = [];
     try {
@@ -1520,6 +1522,7 @@ export class DealsService {
             select: {
               id: true, visitAt: true, bookingId: true, leadId: true, saleId: true, createdById: true, photos: true, result: true, note: true, feedback: true, status: true,
               nextVisitDate: true, nextVisitTime: true, nextPlanStatus: true, ...JOURNEY_VISIT_SELECT,
+              location: true, locationDetail: true, agencyId: true,
             },
           })
         : [];
@@ -1532,6 +1535,29 @@ export class DealsService {
       if (v.bookingId && !visitByDeal.has(v.bookingId)) visitByDeal.set(v.bookingId, v);
       if (v.leadId && !visitByLead.has(v.leadId)) visitByLead.set(v.leadId, v);
     }
+    // Where each card's visit was, with a map pin (owner, 2026-12-30 - visit-place.rules.ts): the
+    // agencies and projects of the visits the cards show, one read each for the whole board. Extra
+    // information again, so a failed read leaves the place without its pin, never the board a 500.
+    const shownVisits = [...new Set([...visitByDeal.values(), ...visitByLead.values()])];
+    const placeAgencyIds = [...new Set(shownVisits.filter((v) => v.location === 'agency' && v.agencyId).map((v) => v.agencyId as string))];
+    const placeProjectIds = [...new Set(shownVisits
+      .filter((v) => v.location === 'project' || v.meetingMode === 'project_visit')
+      .flatMap((v) => [...(v.visitProjectIds ?? []), ...(v.projectId ? [v.projectId] : [])]))];
+    const [placeAgencies, placeProjects] = await Promise.all([
+      placeAgencyIds.length
+        ? Promise.resolve().then(() => this.prisma.agency.findMany({ where: { id: { in: placeAgencyIds } }, select: { id: true, name: true, latitude: true, longitude: true, address: true } })).catch(() => [])
+        : [],
+      placeProjectIds.length
+        ? Promise.resolve().then(() => this.prisma.project.findMany({ where: { id: { in: placeProjectIds } }, select: { id: true, name: true, location: true } })).catch(() => [])
+        : [],
+    ]);
+    const placeAgency = new Map((placeAgencies ?? []).map((a) => [a.id, a]));
+    const placeProject = new Map((placeProjects ?? []).map((p) => [p.id, p]));
+    const placeOf = (v: CardVisit) => visitPlaceOf(v, {
+      agency: v.agencyId ? placeAgency.get(v.agencyId) ?? null : null,
+      projects: [...new Set([...(v.visitProjectIds ?? []), ...(v.projectId ? [v.projectId] : [])])]
+        .map((id) => placeProject.get(id)).filter((p): p is NonNullable<typeof p> => !!p),
+    });
     const latestVisitOf = (d: (typeof deals)[number]) => {
       const v = visitByDeal.get(d.id) ?? (d.leadId ? visitByLead.get(d.leadId) : undefined);
       if (!v) return null;
@@ -1542,6 +1568,7 @@ export class DealsService {
         photos: photoUrls(v.photos, 3),
         report: report ? (report.length > 160 ? `${report.slice(0, 157)}…` : report) : null,
         completed: v.status === 'completed',
+        place: placeOf(v),
       };
     };
     // What the seller last wrote about this deal or its customer, wherever it was written

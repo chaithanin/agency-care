@@ -33,8 +33,9 @@ import {
 import {
   LEGACY_BASIS, LOST_STATUSES, NO_FACT, activityTypeOf, agencyTableNote, assertRangeLength, channelOf, customerStatusOf, customersOnce,
   daysBetween, followUpStateOf, holdStatuses, isCall, isExpiringSoon, isText, journeyOf, monthStartOf, parseFilters,
-  saleStatusOf, taskDaysLate, taskStateOf, weekStartOf, type ParsedFilters,
+  saleStatusOf, taskDaysLate, taskStateOf, unlinkedSellerOf, weekStartOf, type ParsedFilters,
 } from './intelligence.rules';
+import { NO_MANGO_SELLER } from '../work-ledger/room-sales.service';
 import {
   type ActivityFact, type CustomerFact, type FollowUpFact, type HoldFact, type MangoFact, type SaleFact, type TaskFact, publicColumns, totalsOf,
 } from './intelligence.rows';
@@ -574,12 +575,15 @@ export class IntelligenceService {
       const who = uniq([...i.people, empOfUser(deal?.saleId), empOfUser(deal?.closerId)]);
       if (!inScope(who)) continue;
       const seller = i.people.map(nameOf).filter(Boolean).join(', ') || r.seller;
+      // credited to nobody: its own bar under Mango's name, and why (rules.ts `unlinkedSellerOf`)
+      const unlinkedSeller = who.length ? null
+        : unlinkedSellerOf(r.seller, r.userId ? 'no_profile' : !r.seller || r.seller === NO_MANGO_SELLER ? 'no_seller' : 'not_linked');
       const buyer = leadShown(deal?.leadId ?? ev?.leadIds[0]);
       const m: MangoFact = {
         ...NO_FACT, id: i.id, date: i.date, project: r.project, roomType: r.type, size: r.size, value: r.value ?? 0, sellerName: seller,
         agencyName: agency, agentName: hit?.agentName?.trim() || null, agencyFrom: hit?.from ?? null, number: r.number, bookingId: r.bookingId, leadId: buyer,
         agencyId: hit?.agencyId ?? null, people: who, teams: teamsOf(who), projects: [r.project], building: r.building, unit: r.room, customer: r.customer,
-        saleStatuses: ['won'], texts: [],
+        saleStatuses: ['won'], texts: [], unlinkedSeller,
       };
       m.texts = [m.project, m.unit, m.roomType, m.sellerName, m.agencyName, m.agentName, m.customer, m.number, m.date];
       mango.push(m);
@@ -589,6 +593,7 @@ export class IntelligenceService {
         agencyName: agency, agentName: m.agentName, agencyFrom: m.agencyFrom, sellerName: seller,
         closerName: r.closer ?? userName(deal?.closerId), customerName: r.customer, leadId: buyer, stage: 'Sold in Mango', sellerId: i.people[0] ?? null,
         agencyId: m.agencyId, people: who, teams: m.teams, projects: [r.project], building: r.building, unit: r.room, customer: r.customer, saleStatuses: ['won'], texts: [],
+        unlinkedSeller,
       };
       s.texts = [s.project, s.building, s.unit, s.roomType, s.agencyName, s.agentName, s.sellerName, s.closerName, s.customerName, s.number, s.stage, s.date];
       mangoSales.push(s);

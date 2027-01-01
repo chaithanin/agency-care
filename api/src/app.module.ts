@@ -139,6 +139,8 @@ import { LineAccountModule } from './line-account/line-account.module';
 import { MetaModule } from './integrations/meta/meta.module';
 import { MarketingCenterModule } from './marketing-center/marketing-center.module';
 import { SocialCenterModule } from './social-center/social-center.module';
+import { MarketingContentModule } from './marketing-content/marketing-content.module';
+import { SeoRankingModule } from './seo-ranking/seo-ranking.module';
 
 @Module({
   imports: [
@@ -288,6 +290,10 @@ import { SocialCenterModule } from './social-center/social-center.module';
     MetaModule,
     MarketingCenterModule,
     SocialCenterModule,
+    // Marketing Content Planner (owner, 2026-12-30): marketing staff and managers
+    MarketingContentModule,
+    // SEO keyword ranking report (owner, 2026-12-31): marketing staff and managers
+    SeoRankingModule,
     SocialModule,
     AgencyLocationModule,
     InsightsModule,

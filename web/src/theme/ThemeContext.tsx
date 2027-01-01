@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect } from 'react';
 import { ThemeProvider, createTheme, responsiveFontSizes, CssBaseline, Box } from '@mui/material';
 import { BLUR, EASE, FONT_STACK, GLASS, RADIUS } from './glass';
 import { ColumnTable, ColumnTableHead, ColumnTableRow } from '../components/table/ColumnTable';
+import { keepOutOfTranslation } from './noTranslate';
 
 type ThemeMode = 'light' | 'dark';
 
@@ -123,7 +124,8 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
       body1: { fontWeight: 400 },
       button: { fontWeight: 600, letterSpacing: '0em' },
     },
-    components: {
+    // Buttons, tabs, chips, menus and dialog footers stay out of page translation (noTranslate.ts).
+    components: keepOutOfTranslation({
       MuiButton: {
         defaultProps: { disableElevation: true },
         styleOverrides: {
@@ -315,7 +317,7 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
           root: { padding: 6, '&:hover': { backgroundColor: 'transparent' } },
         },
       },
-    },
+    }),
   }));
 
   const toggleTheme = () => {

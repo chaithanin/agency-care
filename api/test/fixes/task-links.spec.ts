@@ -55,7 +55,7 @@ describe('a task under an agency is on the Agency Matrix', () => {
     expect(m).toContain("where: { ...onTaskWhere(employeeId), AND: [seenTasks], agencyId: { not: null }, dueDate: { gte: from, lte: to }, status: { not: 'cancelled' } },");
     // the cells are built by cellsFor (shared with the history search); the grid adds the task's agency row
     expect(m).toContain('if (tk.agency) taskAgencies.push(tk.agency);');
-    expect(m).toContain('if (!listed.has(ag.id)) { agencies.push(ag as never); listed.add(ag.id); }');
+    expect(m).toContain('for (const ag of taskAgencies) if (!listed.has(ag.id) && !toFollow.has(ag.id)) toFollow.set(ag.id, ag);');
     expect(m).toContain('id: `tk:${tk.id}`');
     const p = read('web', 'src', 'pages', 'AgencyMatrixPage.tsx');
     expect(p).toContain('nav(`/management/tasks/${mk.taskId}`);');

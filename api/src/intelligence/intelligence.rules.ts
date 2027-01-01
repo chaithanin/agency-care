@@ -22,6 +22,7 @@ import {
   type AgencyClass, type Channel, type CustomerStatus, type IntelFilters, type JourneyStep, type ReservationStatus,
   type SaleStatus, type TaskState,
 } from './intelligence.contract';
+import { normalizeSellerName } from '../deals/seller-link.rules';
 
 // ─── the dates ──────────────────────────────────────────────────────────────────────────────────
 
@@ -176,6 +177,33 @@ export interface Fact {
   saleStatuses: SaleStatus[];
   /** Everything on the row, for the keyword. */
   texts: (string | null | undefined)[];
+  /**
+   * A room Mango sold that is credited to nobody: its seller name matches no account, or matches an
+   * account with no staff profile, or Mango names no seller. Only set while `people` is empty. It
+   * gives the sale its own "By salesperson" bar under Mango's name, so the bars add up to the units
+   * sold (owner, 2026-12-29: Jason's and the Online team's sales were in the total but in no bar).
+   */
+  unlinkedSeller?: UnlinkedSeller | null;
+}
+
+export interface UnlinkedSeller {
+  /** `unlinked:` and the normalized name: the bar's key, and what the Salesperson filter matches. */
+  key: string;
+  label: string;
+}
+
+/** The start of a salesperson key that is a name, not a person - never an employee id (those are uuids). */
+export const UNLINKED_SELLER_PREFIX = 'unlinked:';
+
+/**
+ * The bar of a sale nobody is credited with. The key is the normalized name, the same as the Seller
+ * mapping page's, so every spelling of one Mango name is one bar.
+ */
+export function unlinkedSellerOf(name: string | null | undefined, why: 'not_linked' | 'no_profile' | 'no_seller'): UnlinkedSeller {
+  const shown = String(name ?? '').replace(/\s+/g, ' ').trim();
+  if (why === 'no_seller' || !shown) return { key: `${UNLINKED_SELLER_PREFIX}-`, label: 'No seller in Mango' };
+  const key = `${UNLINKED_SELLER_PREFIX}${normalizeSellerName(shown) || shown.toLowerCase()}`;
+  return { key, label: `${shown} · ${why === 'no_profile' ? 'no staff profile' : 'not linked'}` };
 }
 
 export const NO_FACT: Fact = {
@@ -199,7 +227,8 @@ export function customerMatches(wanted: string, name: string | null | undefined,
 export function passes(f: Fact, p: ParsedFilters, dims: readonly Dim[]): boolean {
   const on = (d: Dim) => dims.includes(d);
   if (on('agency') && p.agencyIds.length && !(f.agencyId && p.agencyIds.includes(f.agencyId))) return false;
-  if (on('seller') && p.sellerIds.length && !f.people.some((x) => p.sellerIds.includes(x))) return false;
+  if (on('seller') && p.sellerIds.length && !f.people.some((x) => p.sellerIds.includes(x))
+    && !(f.unlinkedSeller && !f.people.length && p.sellerIds.includes(f.unlinkedSeller.key))) return false;
   if (on('team') && p.teamIds.length && !f.teams.some((x) => p.teamIds.includes(x))) return false;
   if (on('project') && p.projects.length && !f.projects.some((x) => p.projects.includes(lower(x)))) return false;
   if (on('building') && p.buildings.length && !(f.building && p.buildings.includes(lower(f.building)))) return false;

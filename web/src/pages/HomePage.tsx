@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import OverdueTasksWidget from '../components/home/OverdueTasksWidget';
+import ContentWorkWidget from '../components/home/ContentWorkWidget';
 import WeekFigureDialog from '../components/home/WeekFigureDialog';
 import DrillDown from '../components/DrillDown';
 import { WEEK_FIGURES, weekFigureOf, type WeekFigure } from '../utils/weekFigures';
@@ -537,6 +538,8 @@ export default function HomePage() {
 
         {/* RIGHT column */}
         <Grid item xs={12} md={3} sx={{ order: { xs: 3, md: 3 } }}>
+          {/* the Content Planner's work for today, for the marketing team and managers (owner, 2026-12-31) */}
+          <ContentWorkWidget />
           <Paper sx={{ p: 1.5, mb: 2 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
               <Typography variant="subtitle2" fontWeight={700}>Pending Replies <Badge badgeContent={pending.length} color="error" sx={{ ml: 1 }} /></Typography>

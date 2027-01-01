@@ -53,7 +53,7 @@ describe('the rules', () => {
     expect(textProblem('ok')).toBeNull();
     expect(tagsOf(['a', 'a', 5, null, ''])).toEqual(['a']);
     expect(tagsOf('a')).toEqual([]);
-    expect(RECORD_TYPES).toEqual(['visit_plan', 'office_visit', 'task', 'agency_onboarding']);
+    expect(RECORD_TYPES).toEqual(['visit_plan', 'office_visit', 'task', 'agency_onboarding', 'marketing_content']);
   });
 });
 
@@ -257,5 +257,38 @@ describe('the task page', () => {
     expect(await talk()).toMatchObject({ followUps: 1, commentCount: 1, waitingFor: [expect.objectContaining({ userId: 'u-anna' })] });
     await w.chat.write(ANNA, 'visit_plan', 'p1', 'They said yes', []);
     expect((await talk()).waitingFor.map((x: Row) => x.userId)).not.toContain('u-anna');
+  });
+});
+
+describe('the chat on a Content Planner item (owner, 2026-12-30: "easy to communicate on the design planner")', () => {
+  const item = { id: 'mc1', title: 'Sea view launch', status: 'draft', ownerId: 'u-mgr', designerId: 'u-boss', approverId: null, createdById: 'u-mgr', publishAt: null };
+
+  it('the planner people and the item\'s people talk on it; its designer is told, the writer of the line is not', async () => {
+    const w = chatWorld({ marketingContentItem: [item] });
+    await w.chat.write(MGR, 'marketing_content', 'mc1', 'Make the logo bigger please', []);
+    expect(await w.texts(MGR, 'marketing_content', 'mc1')).toEqual(['Make the logo bigger please']);
+    expect(w.chatTold().map((n) => n.to)).toEqual(['u-boss']);
+    expect(w.chatTold()[0]).toMatchObject({ key: 'record_chat', link: '/marketing/content?item=mc1#chat', title: 'Mgr wrote: Sea view launch' });
+  });
+
+  it('NEGATIVE: a salesperson who is not on it cannot read or write it; one that is not there is not found', async () => {
+    const w = chatWorld({ marketingContentItem: [item] });
+    await expect(w.chat.read(ANNA, 'marketing_content', 'mc1')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.chat.write(ANNA, 'marketing_content', 'mc1', 'hi', [])).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.chat.read(MGR, 'marketing_content', 'nope')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('a salesperson tagged on the item itself (owner, 2026-12-31) opens its chat and hears every line, as its people do', async () => {
+    const w = chatWorld({ marketingContentItem: [{ ...item, taggedIds: ['u-anna'] }] });
+    await w.chat.write(MGR, 'marketing_content', 'mc1', 'Logo is bigger now', []);
+    expect(await w.texts(ANNA, 'marketing_content', 'mc1')).toEqual(['Logo is bigger now']);
+    expect(w.chatTold().find((n) => n.to === 'u-anna')).toMatchObject({ key: 'record_chat', title: 'Mgr wrote: Sea view launch', link: '/marketing/content?item=mc1#chat' });
+  });
+
+  it('a salesperson tagged on it gets the chat (a tag gives the chat and nothing else)', async () => {
+    const w = chatWorld({ marketingContentItem: [item] });
+    await w.chat.write(MGR, 'marketing_content', 'mc1', '@Anna which unit is this?', ['u-anna']);
+    expect(await w.texts(ANNA, 'marketing_content', 'mc1')).toEqual(['@Anna which unit is this?']);
+    expect(w.chatTold().find((n) => n.to === 'u-anna')).toMatchObject({ key: 'record_chat', title: 'Mgr tagged you: Sea view launch', link: '/record-chat/marketing_content/mc1#chat' });
   });
 });
