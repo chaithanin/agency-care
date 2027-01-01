@@ -13,6 +13,8 @@
  * opens on "All activity", which is still the full running list.
  */
 
+import { businessToday, shiftYmd } from './today';
+
 export interface PageRule {
   /** Matched against `location.pathname`. A capture group, when present, is the record id. */
   re: RegExp;
@@ -365,8 +367,12 @@ export function agoText(iso: string | Date, now: Date = new Date()): string {
 export function historyParams(opts: {
   scope: 'record' | 'page' | 'all'; page: PageEntity | null; limit: number; offset: number;
   userId?: string | null; search?: string | null;
+  /** Bangkok days, both kept (owner, 2027-01-02: "search from dates to dates or some date"). */
+  from?: string | null; to?: string | null;
 }): Record<string, string | number> {
   const p: Record<string, string | number> = { limit: opts.limit, offset: opts.offset };
+  if (opts.from) p.from = opts.from;
+  if (opts.to) p.to = opts.to;
   if (opts.scope === 'record' && opts.page?.record) {
     p.entity = opts.page.record.entities.join(',');
     p.entityId = opts.page.record.id;
@@ -379,4 +385,125 @@ export function historyParams(opts: {
   const q = (opts.search ?? '').trim();
   if (q) p.search = q;
   return p;
+}
+
+// ── Activities: who opened a page, and when (owner, 2027-01-02) ──────────────────────────────────
+
+/**
+ * A path part that is a record rather than a page's own name. No route of App.tsx has a digit, a
+ * capital or anything but a-z, 0-9, - and _ in its fixed parts, so such a part is an id, a phone, a
+ * code or a name typed into the address.
+ */
+function recordPart(part: string): boolean {
+  return part.length > 40 || /[^a-z0-9_-]/.test(part) || /\d/.test(part);
+}
+
+/**
+ * The page a path is, as page visits are kept: lower-case, at most four parts, records as `:id`.
+ * `/agencies/cm5x9k2/visits` → `/agencies/:id/visits`. The same key the server accepts (api
+ * page-visits.rules.ts `pageKeyOk`), so a page opened is always one it can count.
+ */
+export function pageKeyOf(pathname: string): string {
+  const parts = (pathname || '/').split(/[?#]/)[0].split('/').filter(Boolean).slice(0, 4)
+    .map((part) => (recordPart(part) ? ':id' : part));
+  return `/${parts.join('/')}`.slice(0, 120);
+}
+
+/** What a page key is called in the Activities window: its History label, else its path. */
+export function pageNameOf(key: string): string {
+  const rule = ruleFor(key);
+  if (rule) return key.includes(':id') && rule.record ? `${rule.label} (a record)` : rule.label;
+  return key === '/' ? 'Home' : key;
+}
+
+/** Today in Bangkok, `YYYY-MM-DD` - the app's one notion of today (utils/today.ts). */
+export function bangkokToday(now: Date = new Date()): string {
+  return businessToday(now);
+}
+
+/** `day` moved by `n` days. */
+export function addDays(day: string, n: number): string {
+  return shiftYmd(day, n);
+}
+
+export type QuickRange = 'today' | 'yesterday' | 'week' | 'month' | 'any';
+export const QUICK_RANGES: { key: QuickRange; label: string }[] = [
+  { key: 'today', label: 'Today' },
+  { key: 'yesterday', label: 'Yesterday' },
+  { key: 'week', label: '7 days' },
+  { key: 'month', label: '30 days' },
+  { key: 'any', label: 'Any time' },
+];
+
+/** The days a quick choice stands for; `any` = no dates. */
+export function quickRange(key: QuickRange, now: Date = new Date()): { from: string; to: string } {
+  const today = bangkokToday(now);
+  switch (key) {
+    case 'today': return { from: today, to: today };
+    case 'yesterday': return { from: addDays(today, -1), to: addDays(today, -1) };
+    case 'week': return { from: addDays(today, -6), to: today };
+    case 'month': return { from: addDays(today, -29), to: today };
+    default: return { from: '', to: '' };
+  }
+}
+
+/** Which quick choice a pair of days is, if any. */
+export function quickOf(from: string, to: string, now: Date = new Date()): QuickRange | null {
+  return QUICK_RANGES.map((r) => r.key).find((k) => {
+    const r = quickRange(k, now);
+    return r.from === from && r.to === to;
+  }) ?? null;
+}
+
+/** The two days in order; one day alone stands for that day (owner: "or some date"). */
+export function orderedDays(from: string, to: string): { from: string; to: string } {
+  const a = from || to;
+  const b = to || from;
+  return a && b && a > b ? { from: b, to: a } : { from: a, to: b };
+}
+
+/** "2 Jan 2027" / "2 - 8 Jan 2027" / "Any time": the days a list covers. */
+export function rangeText(from: string, to: string): string {
+  const { from: a, to: b } = orderedDays(from, to);
+  if (!a) return 'Any time';
+  const fmt = (d: string, year = true) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', {
+    timeZone: 'UTC', day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}),
+  });
+  return a === b ? fmt(a) : `${fmt(a, a.slice(0, 4) !== b.slice(0, 4))} – ${fmt(b)}`;
+}
+
+/** "Sat 2 Jan" in Bangkok, for a visit day. */
+export function dayText(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+/** "00:44" in Bangkok. */
+export function bangkokTime(iso: string | Date): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+/** "12 times" / "once". */
+export function timesText(n: number): string {
+  return n === 1 ? 'once' : `${n.toLocaleString()} times`;
+}
+
+export interface VisitRow {
+  person: { id: string; name: string; photoUrl?: string | null; former?: boolean };
+  page?: string;
+  visits: number;
+  days: number;
+  firstAt: string | null;
+  lastAt: string | null;
+}
+
+/** The visit rows matching the words: the person's name, the page's name or its path. */
+export function visitMatches(rows: VisitRow[], words: string): VisitRow[] {
+  const q = words.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!q.length) return rows;
+  return rows.filter((r) => {
+    const hay = `${r.person.name} ${r.page ? `${pageNameOf(r.page)} ${r.page}` : ''}`.toLowerCase();
+    return q.every((w) => hay.includes(w));
+  });
 }
