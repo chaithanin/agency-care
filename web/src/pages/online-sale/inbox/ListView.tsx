@@ -111,7 +111,7 @@ export default function ListView({ space, setup, onSetupChanged }: { space: Inbo
         </>
       )}
 
-      <Paper variant="outlined" sx={{ display: 'flex', overflow: 'hidden', height: { xs: chatId ? 'calc(100dvh - 92px)' : 'calc(100dvh - 190px)', md: 'calc(100dvh - 305px)' }, minHeight: { xs: 460, md: 540 } }}>
+      <Paper variant="outlined" sx={{ display: 'flex', overflow: 'hidden', height: { xs: chatId ? 'calc(100dvh - 92px - var(--page-bar-bottom-h, 0px))' : 'calc(100dvh - 190px - var(--page-bar-bottom-h, 0px))', md: 'calc(100dvh - 305px)' }, minHeight: { xs: 460, md: 540 } }}>
         {/* on a phone the list is out of sight behind the open chat, and is found again where it was left */}
         <Box sx={{ width: { xs: '100%', md: 360, xl: 400 }, flexShrink: 0, borderRight: { md: '1px solid' }, borderColor: { md: 'divider' }, minHeight: 0, display: narrow && chatId ? 'none' : 'flex' }}>
           <ChatList space={space} setup={setup} data={data} error={error} onRetry={load} params={sp} onFilter={set} openId={chatId} onOpen={open} onChanged={() => { refresh(); onSetupChanged(); }} />

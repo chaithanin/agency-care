@@ -855,7 +855,7 @@ export default function CustomerManagementPage() {
       {/* Floating create button — only Agency Support (and management) may register new leads */}
       {canRegisterLead && (
         <Tooltip title="Register new lead">
-          <Fab color="primary" aria-label="Register new lead" onClick={() => setFormOpen(true)} sx={{ position: 'fixed', bottom: 24, right: 24 }}>
+          <Fab color="primary" aria-label="Register new lead" onClick={() => setFormOpen(true)} sx={{ position: 'fixed', bottom: 'calc(24px + var(--page-bar-bottom-h, 0px))', right: 24 }}>
             <AddIcon />
           </Fab>
         </Tooltip>

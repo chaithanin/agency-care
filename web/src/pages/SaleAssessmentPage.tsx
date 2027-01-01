@@ -35,6 +35,7 @@ import { formatDate, formatDateTime } from '../utils/format';
 import { NO_DATES, chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
 import type { PersonOption } from '../utils/peopleFilter';
 import { usePageState } from '../hooks/usePageState';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 type SubjectType = 'customer' | 'agency';
 
@@ -138,6 +139,11 @@ export default function SaleAssessmentPage() {
   const [dates, setDates] = usePageState<FromTo>('assessments.dates', NO_DATES);
   const [sellers, setSellers] = usePageState<string[]>('assessments.sellers', [], { url: 'seller' });
   const [people, setPeople] = useState<PersonOption[]>([]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: dates, set: setDates },
+    seller: isReviewer ? { people, current: sellers, set: (id) => setSellers(id ? [id] : []) } : undefined,
+  });
   const range = chosenDates(dates);
   const filterKey = JSON.stringify({ ...datesParams(range), ...(isReviewer && sellers.length ? { saleOwnerId: sellers.join(',') } : {}) });
   useEffect(() => {

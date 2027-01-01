@@ -20,6 +20,7 @@ import TablePager from '../components/TablePager';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { usePageState } from '../hooks/usePageState';
+import { usePageScope } from '../components/pageBar/PageScope';
 import { formatDate, formatMoney } from '../utils/format';
 import { NO_DATES, byPeople, chosenDates, datesApply, onDates, peopleOf, projectsOf, type FromTo } from '../utils/listFilters';
 import { statusColor, statusLabel } from '../utils/status';
@@ -58,6 +59,11 @@ export default function PaymentsPage() {
   const range = useMemo(() => chosenDates(dates), [dates]);
   const projects = useMemo(() => projectsOf(rows, (r) => r.projectName), [rows]);
   const sellerOptions = useMemo(() => peopleOf(rows, (r) => ({ id: r.sellerId, name: r.sellerName })), [rows]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: dates, set: setDates },
+    seller: management ? { people: sellerOptions, current: sellers, set: (id) => setSellers(id ? [id] : []) } : undefined,
+  });
   const shown = useMemo(() => rows.filter((r) => onDates(r.nextDue?.dueDate, range)
     && (!project || r.projectName === project)
     && byPeople(r.sellerId, management ? sellers : [])), [rows, range, project, sellers, management]);

@@ -307,7 +307,9 @@ describe('the wiring', () => {
   });
 
   it('leaves the bottom-right corner to the page’s own action button', () => {
-    expect(dock).toMatch(/right: DOCK_RIGHT_MARGIN, bottom: 0/);
+    // on the phone page bar at the bottom of the screen since 2026-12-30 (pageBar/PageBar.tsx); the
+    // variable is 0px on a computer, so there it is at the very bottom as before
+    expect(dock).toContain("right: DOCK_RIGHT_MARGIN, bottom: 'var(--page-bar-bottom-h, 0px)'");
   });
 
   it('Esc closes a focused window; every control says what it does', () => {

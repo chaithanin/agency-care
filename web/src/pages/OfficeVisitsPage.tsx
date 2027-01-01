@@ -37,6 +37,7 @@ import {
 } from '../api/officeVisits';
 import { PROJECTS } from '../api/projects';
 import { ExportOnly } from '../auth/exportAccess';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 const today = () => businessToday();
 const daysAgo = (n: number) => businessDaysAgo(n);
@@ -72,6 +73,11 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
   // keeps one fetch, so switching between the two reports is instant and the totals agree.
   const [scope, setScope] = usePageState<ActivityScopeFilter>('officeVisits.scope', 'all');
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: { from, to }, set: (d) => { setFrom(d.from); setTo(d.to); } },
+    seller: isAdmin ? { people: userOpts, current: saleId?.id ?? null, set: (_id, who) => setSaleId(who) } : undefined,
+  });
 
   const [rows, setRows] = useState<OfficeVisit[] | null>(null);
   const [walkInOpen, setWalkInOpen] = useState(false);

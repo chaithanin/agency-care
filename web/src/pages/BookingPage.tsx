@@ -28,6 +28,7 @@ import { cancelKeptNote } from '../utils/unitNotes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { usePageState } from '../hooks/usePageState';
+import { usePageScope } from '../components/pageBar/PageScope';
 import { useIsManagement } from '../auth/managementAccess';
 
 // fallback เมื่อยังโหลด DealStage ไม่เสร็จ (stage จริงมาจาก /deals/stages — ชุดเดียวกับหน้า Deals)
@@ -123,6 +124,11 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({});
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [users, setUsers] = useState<UserRef[]>([]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: { from: bkFrom, to: bkTo }, set: (d) => { setBkFrom(d.from); setBkTo(d.to); } },
+    seller: manage ? { people: users, current: bkSellers, set: (id) => setBkSellers(id ? [id] : []) } : undefined,
+  });
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ ...emptyForm });

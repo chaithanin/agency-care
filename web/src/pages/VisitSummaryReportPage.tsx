@@ -26,6 +26,7 @@ import DrillDown from '../components/DrillDown';
 import { usePageState } from '../hooks/usePageState';
 import { useNavigate } from 'react-router-dom';
 import { ExportOnly } from '../auth/exportAccess';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 type Row = {
   planId: string; visitDate: string; agency: string; agencyCode: string; sales: string;
@@ -72,6 +73,11 @@ export default function VisitSummaryReportPage() {
   const [from, setFrom] = usePageState('visitSummary.from', daysAgo(30));
   const [to, setTo] = usePageState('visitSummary.to', todayStr());
   const [employeeId, setEmployeeId] = usePageState('visitSummary.employee', '', { url: 'employee' });
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: { from, to }, set: (d) => { setFrom(d.from); setTo(d.to); } },
+    seller: { people: emps, current: employeeId || null, set: (id) => setEmployeeId(id ?? '') },
+  });
   const [result, setResult] = usePageState('visitSummary.result', '', { url: 'result' });
   const [q, setQ] = usePageState('visitSummary.q', '', { url: 'q' });
   const pg = usePagination(rows, 'visit-summary');

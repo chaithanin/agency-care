@@ -53,6 +53,7 @@ import {
   type ScoreRow, type SellerPerformance,
 } from '../utils/agencyScores';
 import NameTick from '../components/NameTick';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 /**
  * Agencies → Scores (owner, 2026-12-10, screenshots 87-89): the Agency Report, the Score Ranking and
@@ -133,6 +134,13 @@ export default function AgencyScorePage() {
     setSheetHere(null);
     setSp(periodSearch(p, sp), { replace: true });
   };
+  // the Dates of the phone bar are this report's period, as From – To (owner, 2026-12-30)
+  usePageScope({
+    dates: {
+      value: period.kind === 'range' ? { from: period.from, to: period.to } : { from: '', to: '' },
+      set: (d) => setPeriod({ kind: 'range', from: d.from, to: d.to }),
+    },
+  });
 
   const rows = useMemo(
     () => (data?.agencies ?? []).map((r) => (r.id in focus ? { ...r, isFocus: focus[r.id] } : r)),
