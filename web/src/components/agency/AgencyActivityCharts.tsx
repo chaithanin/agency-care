@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState, type PointerEvent, type ReactNode } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Chip, LinearProgress, Paper, Popover, Stack, TextField, Typography, useMediaQuery, useTheme,
+  Alert, Autocomplete, Box, Button, ButtonBase, Chip, LinearProgress, Paper, Popover, Stack, TextField, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import AssignmentLateRoundedIcon from '@mui/icons-material/AssignmentLateRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import DragIndicatorRoundedIcon from '@mui/icons-material/DragIndicatorRounded';
 import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded';
 import RestartAltRoundedIcon from '@mui/icons-material/RestartAltRounded';
+import ListAltRoundedIcon from '@mui/icons-material/ListAltRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import UnfoldLessRoundedIcon from '@mui/icons-material/UnfoldLessRounded';
+import UnfoldMoreRoundedIcon from '@mui/icons-material/UnfoldMoreRounded';
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip as ReTip, XAxis, YAxis } from 'recharts';
 import { errMsg } from '../../api/client';
 import {
@@ -92,6 +95,13 @@ export default function AgencyActivityCharts({ period, periodText, handle }: { p
   const [drillQ, setDrillQ] = usePageState('scoreReport.chartsDrillQ', '');
   const [drillPages, setDrillPages] = usePageState('scoreReport.chartsDrillPages', 1);
   const [narrowing, setNarrowing] = usePageState('scoreReport.chartsNarrowing', '');
+  /**
+   * The boxes showing every bar, not only the ten largest (owner, 2026-12-26: "add option in each
+   * report graph that we could click to see more and see the full list of all time date report").
+   * Kept with the page, so Back from a record opened out of one finds it still showing them all.
+   */
+  const [seeAll, setSeeAll] = usePageState<AgencyChartKey[]>('scoreReport.chartsAll', []);
+  const showAll = (k: AgencyChartKey, on: boolean) => setSeeAll((l) => (on ? [...l.filter((x) => x !== k), k] : l.filter((x) => x !== k)));
   /** The charts the boxes counted on their own dates. */
   const [ownCharts, setOwnCharts] = useState<Partial<Record<AgencyChartKey, AgencyChart | null>>>({});
   /** The box just brought into view, outlined for a moment. */
@@ -175,13 +185,20 @@ export default function AgencyActivityCharts({ period, periodText, handle }: { p
   const open = (d: Drill, words: string, dates: DateRange) => {
     setDrillQ(''); setDrillPages(1); setNarrowing(words); setDrillDates(dates); setDrill(d);
   };
+  // every list a box opens holds only what the box counts (Drill.chart), so it has the box's numbers
   const openBar = (c: AgencyChart, b: AgencyChartBar, dates: DateRange) => open(
-    drillOf(c.figure, `${CHART_INFO[c.key].title}: ${b.label}`, c.figureKey, c.by === 'agency' ? { agencyId: b.key } : { project: b.key }),
+    { ...drillOf(c.figure, `${CHART_INFO[c.key].title}: ${b.label}`, c.figureKey, c.by === 'agency' ? { agencyId: b.key } : { project: b.key }), chart: c.key },
     [`${c.by === 'agency' ? 'Agency' : 'Project'}: ${b.label}`, datesWords(dates), filterWords].filter(Boolean).join(' · '),
     dates,
   );
+  // every record the box counts, with its date, time and report: the full list behind its number
+  const openAll = (c: AgencyChart, dates: DateRange) => open(
+    { ...drillOf(c.figure, `${CHART_INFO[c.key].title}: every record`, c.figureKey), chart: c.key },
+    [datesWords(dates), filterWords].filter(Boolean).join(' · '),
+    dates,
+  );
   const openMissing = (c: AgencyChart, dates: DateRange) => open(
-    drillOf(c.figure, `${CHART_INFO[c.key].title}: report not written`, 'no_report'),
+    { ...drillOf(c.figure, `${CHART_INFO[c.key].title}: report not written`, 'no_report'), chart: c.key },
     [datesWords(dates), filterWords].filter(Boolean).join(' · '),
     dates,
   );
@@ -256,7 +273,8 @@ export default function AgencyActivityCharts({ period, periodText, handle }: { p
                     <ChartBox key={k} chartKey={k} main={c} own={boxDates[k] ?? null} allDates={range.from ? { from: range.from, to: range.to } : allDates}
                       filters={settled} find={find} again={again} today={today} keyword={keyword} findKind={kind}
                       onOwnDates={(r) => setOwnDates(k, r)} onOwnChart={(oc) => onOwnChart(k, oc)}
-                      onBar={openBar} onMissing={openMissing} flash={flash === k}
+                      onBar={openBar} onMissing={openMissing} onAllRecords={openAll} flash={flash === k}
+                      all={seeAll.includes(k)} onAll={(on) => showAll(k, on)}
                       place={i} count={drag.order.length} dragging={drag.dragging === k}
                       onGrab={(e) => drag.start(k, e)} onMove={(to) => moveBox(k, to)} />
                   ) : null;
@@ -267,7 +285,7 @@ export default function AgencyActivityCharts({ period, periodText, handle }: { p
           <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1.25 }}>
             Counted like the Management Dashboard, so they can read lower than Top performers and the table below: those also count the records imported from the old system (Venio and Excel), and more kinds of worked plan as visits we made.
             A call or visit is credited to every seller on it, and a sale to its seller and its closer, so the sellers of a bar can add up to more than the bar.
-            The ten largest bars of each chart are shown, and the one you find after them when it ranks lower; the filters narrow every chart.
+            The ten largest bars of each chart are shown, and the one you find after them when it ranks lower; press the line under a box (See all) to add every agency or project to it, and Open all records lists every record it counts, with its date, time and report. The filters narrow every chart.
           </Typography>
         </>
       )}
@@ -338,6 +356,11 @@ interface BoxProps {
   onOwnChart: (c: AgencyChart | null) => void;
   onBar: (c: AgencyChart, b: AgencyChartBar, dates: DateRange) => void;
   onMissing: (c: AgencyChart, dates: DateRange) => void;
+  /** Every record the box counts. */
+  onAllRecords: (c: AgencyChart, dates: DateRange) => void;
+  /** Every bar, not only the ten largest. */
+  all: boolean;
+  onAll: (on: boolean) => void;
   flash: boolean;
   place: number;
   count: number;
@@ -371,15 +394,34 @@ function ChartBox(p: BoxProps) {
   useEffect(() => { onOwnChart(settledOwn); }, [settledOwn]); // eslint-disable-line react-hooks/exhaustive-deps
   const chart = own ? ownChart : main;
   const dates = own && ownRange?.from ? { from: ownRange.from, to: ownRange.to } : p.allDates;
+
+  // See all: the same box read again with every bar, on the dates it counts
+  const allParams: IntelFilters | null = !p.all ? null : own ? params : { ...filters, from: p.allDates.from, to: p.allDates.to };
+  const allAsk = allParams ? JSON.stringify({ allParams, find, again }) : '';
+  const [full, setFull] = useState<{ ask: string; chart: AgencyChart | null; error: string } | null>(null);
+  useEffect(() => {
+    if (!allParams) return undefined;
+    const ctl = new AbortController();
+    getAgencyCharts(allParams, ctl.signal, { find, only: chartKey, all: true })
+      .then((a) => setFull({ ask: allAsk, chart: a.charts.find((c) => c.key === chartKey) ?? null, error: '' }))
+      .catch((e) => { if (!ctl.signal.aborted) setFull({ ask: allAsk, chart: null, error: errMsg(e) }); });
+    return () => ctl.abort();
+    // `allAsk` holds everything the full box is read for
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allAsk]);
+  const fullReady = !!allParams && full?.ask === allAsk;
+  const fullChart = fullReady ? full?.chart ?? null : null;
   return (
-    <ChartCard {...p} chart={chart} dates={dates} loading={loading} error={own && res?.ask === ask ? res.error : ''}
+    <ChartCard {...p} chart={fullChart ?? chart} dates={dates}
+      loading={loading || (!!allParams && !fullReady)}
+      error={own && res?.ask === ask ? res.error : fullReady && full?.error ? `every bar: ${full.error}` : ''}
       problem={own ? ownRange?.problem ?? null : null} />
   );
 }
 
 function ChartCard({
-  chartKey, chart, own, dates, allDates, loading, error, problem, keyword, findKind: kind, onOwnDates, onBar, onMissing, flash,
-  place, count, dragging, onGrab, onMove,
+  chartKey, chart, own, dates, allDates, loading, error, problem, keyword, findKind: kind, onOwnDates, onBar, onMissing, onAllRecords, flash,
+  all, onAll, place, count, dragging, onGrab, onMove,
 }: BoxProps & { chart: AgencyChart | null; dates: DateRange; loading: boolean; error: string; problem: string | null }) {
   const theme = useTheme();
   // on a phone the names get less room, so the bars still have some
@@ -412,7 +454,15 @@ function ChartCard({
           <Typography variant="caption" color="text.secondary" component="p">{info.hint}</Typography>
         </Box>
         <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
-          <Typography sx={{ fontSize: 20, fontWeight: 800, lineHeight: 1.1 }}>{chart ? num(chart.total) : '—'}</Typography>
+          {chart && chart.total > 0 ? (
+            // the number opens what it counts, as a figure on the dashboard does
+            <Tooltip title="Open every record this box counts">
+              <ButtonBase onClick={() => onAllRecords(chart, dates)} aria-label={`Open all ${num(chart.total)} records of ${info.title}`}
+                sx={{ fontSize: 20, fontWeight: 800, lineHeight: 1.1, borderRadius: 1, px: 0.5, '&:hover': { color: 'primary.main', textDecoration: 'underline' } }}>
+                {num(chart.total)}
+              </ButtonBase>
+            </Tooltip>
+          ) : <Typography sx={{ fontSize: 20, fontWeight: 800, lineHeight: 1.1 }}>{chart ? num(chart.total) : '—'}</Typography>}
           {money && chart?.amount != null && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{formatMoney(chart.amount)}</Typography>}
         </Box>
         <MoveMenu label={info.title} place={place} count={count} onMove={onMove} sx={{ mr: -0.75, mt: -0.25 }} />
@@ -428,10 +478,17 @@ function ChartCard({
       </Stack>
       {loading && <LinearProgress sx={{ mb: 1 }} />}
       {problem ? <Alert severity="info" variant="outlined" sx={{ borderRadius: 2 }}>{problem}</Alert>
-        : error ? <Alert severity="error" variant="outlined" sx={{ borderRadius: 2 }}>The box could not be counted: {error}</Alert>
+        : error ? (
+          // a See all that could not be read can always go back to the ten
+          <Alert severity="error" variant="outlined" sx={{ borderRadius: 2 }}
+            action={all ? <Button size="small" color="inherit" onClick={() => onAll(false)}>Show the 10 largest</Button> : undefined}>
+            The box could not be counted: {error}
+          </Alert>
+        )
         : !chart ? <CardSkeleton count={1} height={140} />
         : !rows.length ? <Empty>Nothing in these dates{chart.by === 'project' ? ' with a project' : ''}{keyword ? ` that mentions “${keyword}”` : ''}.</Empty> : (
         <>
+          <Box sx={all && rows.length > 16 ? { maxHeight: 560, overflowY: 'auto', overscrollBehavior: 'contain', pr: 0.5 } : undefined}>
           <Box sx={{ height: Math.max(140, rows.length * 30 + 30) }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={rows} layout="vertical" margin={{ top: 0, right: money ? (phone ? 64 : 72) : 30, bottom: 0, left: 0 }}>
@@ -450,12 +507,39 @@ function ChartCard({
               </BarChart>
             </ResponsiveContainer>
           </Box>
+          </Box>
           <ChartKeys label={info.title} items={rows.map((b) => ({ id: b.key, text: `${b.name}: ${fmt(b)}`, count: b.value, onClick: () => onBar(chart, b, dates) }))} />
-          {chart.barsTotal > chart.bars.length && (
-            <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.5 }}>
-              The {chart.bars.length} largest of {num(chart.barsTotal)} {things}{found && found.rank > chart.bars.length ? `, and ${found.bar.label} at #${num(found.rank)}` : ''}.
-            </Typography>
-          )}
+          <Stack direction="row" alignItems="center" columnGap={1} rowGap={0.25} flexWrap="wrap" sx={{ mt: 0.5 }}>
+            {all || chart.barsTotal > chart.bars.length ? (
+              // the line itself opens every agency in the box, and closes it to the ten again (owner, pointing at it
+              // on a phone, 2026-12-29: "if we click on this we can see more and the data will add to this report view";
+              // 2026-12-30: "when you click here you can see more data all data or close it again")
+              <ButtonBase onClick={() => onAll(!all)} aria-expanded={all}
+                aria-label={all ? `${info.title}: show the ten largest` : `${info.title}: see all ${num(chart.barsTotal)} ${things}`}
+                sx={{
+                  flex: '1 1 200px', justifyContent: 'flex-start', textAlign: 'left', gap: 0.5, minHeight: 36, px: 0.5, mx: -0.5, borderRadius: 1,
+                  color: 'primary.main', '&:hover .see-all, &:focus-visible .see-all': { textDecoration: 'underline' },
+                }}>
+                {all ? <UnfoldLessRoundedIcon fontSize="small" /> : <UnfoldMoreRoundedIcon fontSize="small" />}
+                <Typography variant="caption" component="span" sx={{ color: 'text.secondary', lineHeight: 1.35 }}>
+                  {!all
+                    ? `The ${num(chart.bars.length)} largest of ${num(chart.barsTotal)} ${things}${found && found.rank > chart.bars.length ? `, and ${found.bar.label} at #${num(found.rank)}` : ''}.`
+                    : chart.bars.length >= chart.barsTotal ? `All ${num(chart.barsTotal)} ${things}, largest first.` : `Reading all ${num(chart.barsTotal)} ${things}…`}{' '}
+                  <Box component="span" className="see-all" sx={{ color: 'primary.main', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                    {all ? 'Show the 10 largest' : `See all ${num(chart.barsTotal)}`}
+                  </Box>
+                </Typography>
+              </ButtonBase>
+            ) : (
+              <Typography variant="caption" color="text.secondary" component="p" sx={{ flex: '1 1 200px' }}>
+                {`${num(chart.barsTotal)} ${chart.barsTotal === 1 ? things.replace(/ies$/, 'y').replace(/s$/, '') : things}.`}
+              </Typography>
+            )}
+            <Button size="small" startIcon={<ListAltRoundedIcon />} onClick={() => onAllRecords(chart, dates)}
+              aria-label={`${info.title}: open all ${num(chart.total)} records`}>
+              Open all records
+            </Button>
+          </Stack>
         </>
       )}
       {chart && kind === chart.by && !found && !problem && (

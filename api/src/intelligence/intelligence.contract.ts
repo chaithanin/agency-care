@@ -357,6 +357,12 @@ export type AgencyChartKey = (typeof AGENCY_CHARTS)[number];
 
 /** The bars a chart shows: the largest, as Top performers shows ten. */
 export const AGENCY_CHART_BARS = 10;
+/**
+ * The bars of one box when its "See more" is pressed (owner, 2026-12-26: "add option in each report
+ * graph that we could click to see more and see the full list"): every agency or project it counts.
+ * A guard only - the company has about 700 agencies.
+ */
+export const AGENCY_CHART_ALL_BARS = 3000;
 /** The people (or agencies) a bar names one by one; the rest are summed as `more`. */
 export const AGENCY_CHART_PARTS = 12;
 

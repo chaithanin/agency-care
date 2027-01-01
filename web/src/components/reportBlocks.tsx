@@ -50,10 +50,12 @@ export function BigTile({ label, value, sub, color, onClick, to }: { label: stri
 }
 
 /** A figure inside a section. Opens its records when it has any; a zero is plain text. */
-export function Fig({ label, value, onClick, to, tone, active }: {
+export function Fig({ label, value, onClick, to, tone, active, note }: {
   label: string; value: ReactNode; onClick?: () => void; to?: string; tone?: string;
   /** Its list is the one shown below the figures. */
   active?: boolean;
+  /** What it counts, in a few words, under its label. */
+  note?: string;
 }) {
   const n = typeof value === 'number' ? value : 1;
   return (
@@ -61,6 +63,7 @@ export function Fig({ label, value, onClick, to, tone, active }: {
       <Box sx={{ p: 1.5, height: '100%', borderRadius: 1.5, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider' }}>
         <Typography sx={{ fontSize: 30, fontWeight: 800, lineHeight: 1.1, color: tone ?? 'text.primary' }}>{typeof value === 'number' ? num(value) : value}</Typography>
         <Typography sx={{ fontSize: 15, fontWeight: 600, color: 'text.secondary', mt: 0.25 }}>{label}</Typography>
+        {note && <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.25, lineHeight: 1.35 }}>{note}</Typography>}
       </Box>
     </DrillDown>
   );
