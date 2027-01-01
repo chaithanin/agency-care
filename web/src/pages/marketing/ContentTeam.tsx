@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Paper, Stack, TextField, Typography,
+  Alert, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, ListItemText, Menu, MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
@@ -9,6 +9,9 @@ import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import AddCircleOutlineRoundedIcon from '@mui/icons-material/AddCircleOutlineRounded';
 import PostAddRoundedIcon from '@mui/icons-material/PostAddRounded';
 import RepeatRoundedIcon from '@mui/icons-material/RepeatRounded';
+import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded';
+import PersonAddAltRoundedIcon from '@mui/icons-material/PersonAddAltRounded';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import { api, errMsg } from '../../api/client';
 import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
@@ -18,6 +21,7 @@ import { toast } from '../../components/toast';
 import { usePageState } from '../../hooks/usePageState';
 import { DUTY_ICON } from './ContentDuties';
 import AddWorkMenu from './AddWorkMenu';
+import { PositionDialog, RetireDialog } from './PositionDialogs';
 import type { Form as ItemForm } from './ContentItemDialog';
 import type { Form as PlanForm } from './ContentPlanDialog';
 import {
@@ -109,11 +113,13 @@ function RoleHistory({ role, label, onClose }: { role: string; label: string; on
   );
 }
 
-export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, onBoard, onChanged, onNewItem, onNewPlan, onOpenPlan }: {
+export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, onBoard, onChanged, onNewItem, onNewPlan, onOpenPlan, onAdd }: {
   meta: PlannerMeta; meId: string; month: string; tick: number; onOpen: (id: string) => void; onDuties: (id: string) => void;
   onBoard: (personId: string, status: Status | '') => void; onChanged: () => void;
   /** New content or a new repeat plan opened for a position, and one of its plans opened (owner, 2027-01-01). */
   onNewItem: (seed: Partial<ItemForm>) => void; onNewPlan: (seed: Partial<PlanForm>) => void; onOpenPlan: (plan: Plan) => void;
+  /** '+ Team member' and '+ Position' here too, where the page's tab bar has no room for them (a phone). */
+  onAdd?: (kind: 'member' | 'position') => void;
 }) {
   const [data, setData] = useState<TeamResult | null>(null);
   const [err, setErr] = useState('');
@@ -127,6 +133,10 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
   // the position card pressed (owner, 2027-01-01: "if I click in the position it will open for me to add task or plan")
   const [roleMenu, setRoleMenu] = useState<{ role: string; el: HTMLElement } | null>(null);
   const [plans, setPlans] = useState<Plan[] | null>(null);
+  // a manager's ⋯ on a position: Change or Retire (owner, 2027-01-01)
+  const [posMenu, setPosMenu] = useState<{ role: string; el: HTMLElement } | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [retiring, setRetiring] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     api.get<{ plans: Plan[] }>('/marketing-content/plans').then((r) => { if (live) setPlans(r.data.plans); }).catch(() => { if (live) setPlans([]); });
@@ -166,9 +176,17 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
 
   return (
     <Stack spacing={1.5}>
-      <Typography variant="body2" color="text.secondary">
-        The five marketing roles: the role stays, the person in it can change. Each person's duties today, and their work in {MONTH_LABEL(month)}. Press a figure to see its items.
-      </Typography>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+        <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
+          The marketing positions: the position stays, the person in it can change. Each person's duties today, and their work in {MONTH_LABEL(month)}. Press a figure to see its items.
+        </Typography>
+        {onAdd && data.canAddPositions && (
+          <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+            <Button size="small" variant="outlined" startIcon={<PersonAddAltRoundedIcon />} onClick={() => onAdd('member')} sx={{ textTransform: 'none', fontWeight: 700, minHeight: 40 }}>Team member</Button>
+            <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={() => onAdd('position')} sx={{ textTransform: 'none', fontWeight: 700, minHeight: 40 }}>Position</Button>
+          </Stack>
+        )}
+      </Stack>
       {left.length > 0 && (
         <Alert severity="warning" onClose={() => setLeft([])}>
           <b>{left.length} open item{left.length === 1 ? '' : 's'} stayed with the person before</b>, to hand over by hand: {left.slice(0, 6).map((x) => `${x.title} (${x.why})`).join('; ')}{left.length > 6 ? '…' : ''}
@@ -198,6 +216,9 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
                 </Box>
                 <IconButton size="small" aria-label={`Add work for ${r.label}`} onClick={(e) => setRoleMenu({ role: r.role, el: e.currentTarget })}><AddCircleOutlineRoundedIcon fontSize="small" /></IconButton>
                 <IconButton size="small" aria-label={`Who held ${r.label}`} onClick={() => setHistory({ role: r.role, label: r.label })}><HistoryRoundedIcon fontSize="small" /></IconButton>
+                {data.canEditPositions && (
+                  <IconButton size="small" aria-label={`Change or retire ${r.label}`} aria-haspopup="menu" onClick={(e) => setPosMenu({ role: r.role, el: e.currentTarget })}><MoreVertRoundedIcon fontSize="small" /></IconButton>
+                )}
                 {can.has(r.role) && (
                   <Button size="small" startIcon={<SwapHorizRoundedIcon />} onClick={() => setAssignRole({ role: r.role, label: r.label, userId: r.holderId ?? '' })} sx={{ textTransform: 'none', fontWeight: 700, flexShrink: 0 }}>
                     {holder ? 'Change' : 'Set'}
@@ -255,6 +276,38 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
             })}
             workTitle={`Its active repeat plans${mine.length ? ` · ${mine.length}` : ''}`}
             workEmpty={plans ? 'No active repeat plan yet.' : 'Reading its plans…'} />
+        );
+      })()}
+      {posMenu && (() => {
+        const r = roles.find((x) => x.role === posMenu.role);
+        const isManager = posMenu.role === 'marketing_manager';
+        return (
+          <Menu open anchorEl={posMenu.el} onClose={() => setPosMenu(null)}>
+            <MenuItem onClick={() => { setEditing(posMenu.role); setPosMenu(null); }}>
+              <ListItemText primary="Change position" secondary="Its name, types of work, writes or designs" />
+            </MenuItem>
+            <MenuItem onClick={() => { setRetiring(posMenu.role); setPosMenu(null); }} disabled={isManager}>
+              <ListItemText primary="Retire position"
+                secondary={isManager ? 'The Marketing manager stays' : r?.openWork ? `${r.openWork} open item${r.openWork === 1 ? '' : 's'} or plan${r.openWork === 1 ? '' : 's'} first` : 'It has no open work'} />
+            </MenuItem>
+          </Menu>
+        );
+      })()}
+      {editing && (() => {
+        const r = roles.find((x) => x.role === editing);
+        if (!r) return null;
+        return (
+          <PositionDialog meta={meta} position={{ id: r.role, name: r.label, sections: r.sections.map((x) => x.code), does: r.does ?? 'write' }}
+            onClose={() => setEditing(null)} onSaved={() => { setEditing(null); onChanged(); }} />
+        );
+      })()}
+      {retiring && (() => {
+        const r = roles.find((x) => x.role === retiring);
+        if (!r) return null;
+        return (
+          <RetireDialog position={{ id: r.role, name: r.label }} openWork={r.openWork ?? 0} holderName={personOf(r.holderId)?.name ?? null}
+            managerName={roles.find((x) => x.role === 'marketing_manager')?.label ?? 'Marketing manager'} sectionNames={r.sections.map((x) => x.name)}
+            onClose={() => setRetiring(null)} onDone={() => { setRetiring(null); onChanged(); }} />
         );
       })()}
       {history && <RoleHistory role={history.role} label={history.label} onClose={() => setHistory(null)} />}

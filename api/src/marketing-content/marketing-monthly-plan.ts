@@ -19,7 +19,7 @@
  * Nothing is written from start-up: a manager or the Marketing manager presses "Load the monthly plan".
  */
 import { WORKING_WEEKDAYS, type Channel, type CleanPlan, type Section } from './marketing-content.rules';
-import { routeFor, type Holders, type RoleSlot } from './marketing-team.rules';
+import { FIRST_POSITIONS, ROLE_SECTIONS, positionOf, roleOfSection, routeFor, type Holders, type Position, type RoleSlot } from './marketing-team.rules';
 
 // ── the categories and their colours ─────────────────────────────────────────────────────────────
 
@@ -232,6 +232,9 @@ export interface Placed { userId: string | null; via: 'holder' | 'manager' | 'no
 
 export interface PlannedTemplate {
   template: PlanTemplate;
+  /** The positions it goes to now: the one looking after its type of work, and its pictures' one. */
+  writerRole: string;
+  designerRole: string | null;
   writer: Placed;
   designer: Placed | null;
   /** The plan as the planner saves it, when it can be made (it needs a writer). */
@@ -243,14 +246,20 @@ export interface PlannedTemplate {
  * (the role slots' rule), or - nobody in either - the person loading it, who hands it on later. The
  * approver chosen for the month goes on every plan but the ones they write themselves.
  */
-export function plansFor(holders: Holders, opts: { startsOn: string; approverId: string | null; loaderId: string }): PlannedTemplate[] {
-  const place = (role: RoleSlot): Placed => {
+export function plansFor(holders: Holders, opts: { startsOn: string; approverId: string | null; loaderId: string }, positions: readonly Position[] = FIRST_POSITIONS): PlannedTemplate[] {
+  const place = (role: string): Placed => {
     const r = routeFor(role, holders);
     return r.userId ? { userId: r.userId, via: r.via } : { userId: opts.loaderId, via: 'you' };
   };
+  // positions can change (2027-01-01): the writer is whoever looks after its type of work now; the
+  // pictures stay with their position, or, once it is retired, go to whoever has its type of work
+  const current = (role: RoleSlot): string =>
+    (positionOf(positions, role)?.active ? role : roleOfSection(ROLE_SECTIONS[role][0], positions)) ?? role;
   return MONTHLY_PLAN.map((t) => {
-    const writer = place(t.writer);
-    const designer = t.designer ? place(t.designer) : null;
+    const writerRole = roleOfSection(t.section, positions) ?? current(t.writer);
+    const designerRole = t.designer ? current(t.designer) : null;
+    const writer = place(writerRole);
+    const designer = designerRole ? place(designerRole) : null;
     const approverId = opts.approverId && opts.approverId !== writer.userId ? opts.approverId : null;
     const plan: CleanPlan | null = writer.userId ? {
       title: t.title, category: t.category, approach: t.approach, channels: t.channels, project: null, section: t.section,
@@ -263,7 +272,7 @@ export function plansFor(holders: Holders, opts: { startsOn: string; approverId:
       copyLeadDays: t.copyLeadDays, designLeadDays: t.designLeadDays,
       startsOn: opts.startsOn, endsOn: null, active: true,
     } : null;
-    return { template: t, writer, designer, plan };
+    return { template: t, writerRole, designerRole, writer, designer, plan };
   });
 }
 

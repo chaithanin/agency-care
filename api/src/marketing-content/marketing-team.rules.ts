@@ -14,6 +14,10 @@
  *  - the Marketing manager changes the other four; only managers change the Marketing manager;
  *  - an open role's work goes to the Marketing manager;
  *  - Ads goes to the Online analyst (the role-to-section map below).
+ *
+ * 2027-01-01 (owner: "Please add option to add new team member and position", "Yes, add a positions
+ * table"): the positions are rows of marketing_positions. The five above are its first rows, under the
+ * same codes, so everything below takes the positions as a list; with none given it is these five.
  */
 import { bangkok } from '../social-center/social-plan.rules';
 import {
@@ -56,31 +60,52 @@ export const ROLE_DOES: Record<RoleSlot, 'design' | 'write'> = {
   marketing_manager: 'write', seo_web_email: 'write', online_analyst: 'write', graphic_designer: 'design', video_creation: 'design',
 };
 
-export function roleOfSection(section: string | null | undefined): RoleSlot | null {
+// ── the positions ────────────────────────────────────────────────────────────────────────────────
+
+/** A marketing position, a row of marketing_positions. `does`: writes the copy, or makes the design or video. */
+export interface Position { id: string; name: string; sections: string[]; does: 'write' | 'design'; order: number; active: boolean }
+
+/** The positions the table starts with: the five role slots as they were, under the same codes. */
+export const FIRST_POSITIONS: readonly Position[] = ROLE_SLOTS.map((id, i) => ({
+  id, name: ROLE_LABEL[id], sections: [...ROLE_SECTIONS[id]], does: ROLE_DOES[id], order: i + 1, active: true,
+}));
+
+/** The positions in use, in their order. */
+export const activePositions = (positions: readonly Position[]): Position[] =>
+  positions.filter((p) => p.active).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+
+export const positionOf = (positions: readonly Position[], id: string | null | undefined): Position | null =>
+  (id && positions.find((p) => p.id === id)) || null;
+
+/** The name of a position, retired ones too; an id the list does not have reads as itself. */
+export const positionName = (positions: readonly Position[], id: string): string => positionOf(positions, id)?.name ?? id;
+
+/** The position that looks after a type of work now: a type belongs to one position in use. */
+export function roleOfSection(section: string | null | undefined, positions: readonly Position[] = FIRST_POSITIONS): string | null {
   if (!section) return null;
-  return ROLE_SLOTS.find((r) => (ROLE_SECTIONS[r] as readonly string[]).includes(section)) ?? null;
+  return activePositions(positions).find((p) => p.sections.includes(section))?.id ?? null;
 }
 
-/** Who holds each role now (a role with nobody is open). */
-export type Holders = Partial<Record<RoleSlot, string>>;
+/** Who holds each position now (a position with nobody is open). */
+export type Holders = Partial<Record<string, string>>;
 
-/** Who a role's work goes to: its holder; while it is open, the Marketing manager; else nobody yet. */
-export function routeFor(role: RoleSlot, holders: Holders): { userId: string | null; via: 'holder' | 'manager' | 'nobody' } {
+/** Who a position's work goes to: its holder; while it is open, the Marketing manager; else nobody yet. */
+export function routeFor(role: string, holders: Holders): { userId: string | null; via: 'holder' | 'manager' | 'nobody' } {
   if (holders[role]) return { userId: holders[role]!, via: 'holder' };
   if (role !== MANAGER_SLOT && holders[MANAGER_SLOT]) return { userId: holders[MANAGER_SLOT]!, via: 'manager' };
   return { userId: null, via: 'nobody' };
 }
 
 /** Who an item of a type goes to, and as what (its writer or its designer). Null: no type, or nobody to route to. */
-export function routeSection(section: string | null | undefined, holders: Holders): { userId: string; as: 'design' | 'write'; role: RoleSlot } | null {
-  const role = roleOfSection(section);
+export function routeSection(section: string | null | undefined, holders: Holders, positions: readonly Position[] = FIRST_POSITIONS): { userId: string; as: 'design' | 'write'; role: string } | null {
+  const role = roleOfSection(section, positions);
   if (!role) return null;
   const to = routeFor(role, holders).userId;
-  return to ? { userId: to, as: ROLE_DOES[role], role } : null;
+  return to ? { userId: to, as: positionOf(positions, role)?.does ?? 'write', role } : null;
 }
 
 /** Who may change the person in a role: managers any role; the Marketing manager the other four; nobody else. */
-export function mayChangeRole(actor: Actor, role: RoleSlot, holders: Holders): string | null {
+export function mayChangeRole(actor: Actor, role: string, holders: Holders): string | null {
   if (!actor.id) return 'Sign in first';
   if (isLead(actor)) return null;
   if (role === MANAGER_SLOT) return 'Only a manager can change who is Marketing manager';
@@ -89,7 +114,118 @@ export function mayChangeRole(actor: Actor, role: RoleSlot, holders: Holders): s
 }
 
 /** The roles this person may change, for the page's buttons. */
-export const rolesChangeableBy = (actor: Actor, holders: Holders): RoleSlot[] => ROLE_SLOTS.filter((r) => !mayChangeRole(actor, r, holders));
+export const rolesChangeableBy = (actor: Actor, holders: Holders, positions: readonly Position[] = FIRST_POSITIONS): string[] =>
+  activePositions(positions).map((p) => p.id).filter((r) => !mayChangeRole(actor, r, holders));
+
+// ── adding, changing and retiring positions (owner, 2027-01-01) ──────────────────────────────────
+//
+// The owner's choices: "Pick an existing staff account" for a new member (their department becomes
+// Marketing); "Yes, add a positions table" ('+ Add position' asks for a name, its types of work and
+// whether it writes or designs; managers rename a position, or retire one with no open work);
+// "Marketing manager + managers" may add. A type of work belongs to one position in use, so a type
+// picked for a position moves to it, and a type let go goes to the Marketing manager.
+
+export const POSITION_NAME_MAX = 80;
+
+/** Who may add a position or a team member: managers, and the Marketing manager. */
+export function mayAddPosition(actor: Actor, holders: Holders): string | null {
+  if (!actor.id) return 'Sign in first';
+  if (isLead(actor) || holders[MANAGER_SLOT] === actor.id) return null;
+  return 'Only a manager or the Marketing manager can add a position or a team member';
+}
+
+/** Who may change or retire a position: managers ("managers can rename a position, or retire one"). */
+export function mayEditPosition(actor: Actor): string | null {
+  if (!actor.id) return 'Sign in first';
+  return isLead(actor) ? null : 'Only a manager can change or retire a position';
+}
+
+/** A type of work changing position: from the one that had it (null: none), to the one that gets it. */
+export interface SectionMove { section: string; from: string | null; to: string }
+
+export interface PositionInput { name: string; sections: string[]; does: 'write' | 'design' }
+
+/**
+ * A position as typed in, checked against the positions there are, and the types of work it moves.
+ * `id`: the one being changed (none: a new one). `sectionCodes`: the types of work there are.
+ */
+export function cleanPosition(body: unknown, positions: readonly Position[], sectionCodes: readonly string[], id?: string):
+  { value: PositionInput; moves: SectionMove[] } | { error: string } {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const name = typeof b.name === 'string' ? b.name.replace(/\s+/g, ' ').trim() : '';
+  if (!name) return { error: 'Give the position a name' };
+  if (name.length > POSITION_NAME_MAX) return { error: `A position's name is at most ${POSITION_NAME_MAX} letters` };
+  const inUse = activePositions(positions);
+  const same = inUse.find((p) => p.id !== id && p.name.toLowerCase() === name.toLowerCase());
+  if (same) return { error: `There is already a position called ${same.name}` };
+  if (b.does !== 'write' && b.does !== 'design') return { error: 'Say whether it writes the copy or makes the design' };
+  const raw = Array.isArray(b.sections) ? b.sections : [];
+  const sections: string[] = [];
+  for (const x of raw) {
+    if (typeof x !== 'string' || !sectionCodes.includes(x)) return { error: `Unknown type of work: ${String(x).slice(0, 40)}` };
+    if (!sections.includes(x)) sections.push(x);
+  }
+  const me = id ? positionOf(positions, id) : null;
+  if (id && (!me || !me.active)) return { error: 'That position is not there any more' };
+  const moves: SectionMove[] = [];
+  // picked here: moves from the position that has it
+  for (const code of sections) {
+    const had = inUse.find((p) => p.sections.includes(code));
+    if (had?.id !== id) moves.push({ section: code, from: had?.id ?? null, to: id ?? '' });
+  }
+  // let go here: goes to the Marketing manager, which cannot let one go with nowhere for it to go
+  for (const code of me?.sections ?? []) {
+    if (sections.includes(code)) continue;
+    if (id === MANAGER_SLOT) return { error: 'To take a type of work off the Marketing manager, pick it for another position' };
+    moves.push({ section: code, from: id!, to: MANAGER_SLOT });
+  }
+  return { value: { name, sections, does: b.does }, moves };
+}
+
+/** The positions' types of work after the moves (a move's empty `to` is the new position `newId`). */
+export function applyMoves(positions: readonly Position[], moves: readonly SectionMove[], newId: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const sectionsOf = (id: string) => out.get(id) ?? [...(positionOf(positions, id)?.sections ?? [])];
+  for (const m of moves) {
+    const to = m.to || newId;
+    if (m.from && m.from !== to) out.set(m.from, sectionsOf(m.from).filter((s) => s !== m.section));
+    const there = sectionsOf(to);
+    if (!there.includes(m.section)) out.set(to, [...there, m.section]);
+  }
+  return out;
+}
+
+/** A new position's code, from its name: lower case, a-z 0-9 and _, not one already used (retired ones too). */
+export function newPositionId(name: string, taken: readonly string[]): string {
+  const base = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 36) || 'position';
+  if (!taken.includes(base)) return base;
+  for (let n = 2; ; n += 1) if (!taken.includes(`${base}_${n}`)) return `${base}_${n}`;
+}
+
+/** The other types of work whose pictures a position makes (the Graphic Designer: posts and ads). */
+export const designsOnOf = (id: string): readonly Section[] => (ROLE_DESIGNS_ON as Partial<Record<string, readonly Section[]>>)[id] ?? [];
+
+/**
+ * A position's open work, which must be none before it is retired: the open items and active repeat
+ * plans of its types of work, and, for the Graphic Designer, the posts and ads its person designs.
+ */
+export function openWorkOf(p: Pick<Position, 'id' | 'sections'>, holderId: string | null | undefined,
+  items: readonly { status: string; section: string | null; designerId: string | null }[],
+  plans: readonly { active: boolean; section: string | null; designerId: string | null }[]): number {
+  const also = designsOnOf(p.id) as readonly string[];
+  const mine = (section: string | null, designerId: string | null) =>
+    !!section && (p.sections.includes(section) || (!!holderId && designerId === holderId && also.includes(section)));
+  return items.filter((i) => (OPEN as readonly string[]).includes(i.status) && mine(i.section, i.designerId)).length
+    + plans.filter((x) => x.active && mine(x.section, x.designerId)).length;
+}
+
+/** Why a position cannot be retired now, or null. `openWork`: its open items and active repeat plans. */
+export function retireRefusal(p: Position | null, openWork: number): string | null {
+  if (!p || !p.active) return 'That position is not there any more';
+  if (p.id === MANAGER_SLOT) return 'The Marketing manager cannot be retired: an open position\'s work goes to it';
+  if (openWork > 0) return `It still has ${openWork} open item${openWork === 1 ? '' : 's'} or repeat plan${openWork === 1 ? '' : 's'}. Give its types of work to another position, or finish them, first`;
+  return null;
+}
 
 // ── handing open work over ───────────────────────────────────────────────────────────────────────
 
@@ -170,14 +306,15 @@ export function timeView(duties: Duty[], w: { kind: TimeWindow; from: string; to
  * The five slots in order, each with its holder (or where its work goes while open), then the others
  * - marketing staff without a slot, managers, anyone on an item - only when they have work.
  */
-export function teamGroups(holders: Holders, people: { id: string }[], hasWork: Set<string>) {
+export function teamGroups(holders: Holders, people: { id: string }[], hasWork: Set<string>, positions: readonly Position[] = FIRST_POSITIONS) {
   const inSlots = new Set(Object.values(holders).filter(Boolean) as string[]);
   return {
-    roles: ROLE_SLOTS.map((role) => {
+    roles: activePositions(positions).map((p) => {
+      const role = p.id;
       const route = routeFor(role, holders);
       return {
-        role, label: ROLE_LABEL[role],
-        sections: ROLE_SECTIONS[role].map((s) => ({ code: s, name: SECTION_LABEL[s] })),
+        role, label: p.name, does: p.does,
+        sections: p.sections.map((s) => ({ code: s, name: SECTION_LABEL[s as Section] ?? s })),
         holderId: holders[role] ?? null,
         routesToId: route.via === 'manager' ? route.userId : null,
       };
@@ -249,7 +386,7 @@ export function personFigures(userId: string, items: ReportItemRow[], steps: Ste
 }
 
 /** Who held a role during a period, from its history (a row still open holds it to today). */
-export function holdersDuring(rows: { role: string; userId: string; fromAt: Date; toAt: Date | null }[], role: RoleSlot, from: string, to: string) {
+export function holdersDuring(rows: { role: string; userId: string; fromAt: Date; toAt: Date | null }[], role: string, from: string, to: string) {
   return rows
     .filter((r) => r.role === role && bangkok(r.fromAt).day <= to && (!r.toAt || bangkok(r.toAt).day >= from))
     .sort((a, b) => a.fromAt.getTime() - b.fromAt.getTime())

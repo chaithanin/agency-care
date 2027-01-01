@@ -1,3 +1,5 @@
+import { FIRST_POSITIONS } from './marketing-team.rules';
+
 /**
  * Marketing Content Planner (owner, 2026-12-30; the owner approved both tables that day). Two NEW
  * tables and nothing else: no existing table or row changes. Idempotent and additive-only, run from
@@ -37,8 +39,36 @@
  * how long an item's work takes, in minutes, at most a week (the CHECK), empty until someone says.
  * No default, so no row changes. To undo only it:
  *   ALTER TABLE "marketing_content_items" DROP COLUMN IF EXISTS "estimate_minutes";
+ *
+ * 2027-01-01: the marketing positions, approved by the owner that day ("Yes, add a positions table
+ * (Recommended)", then "Yes, build exactly that"): ONE new table and nothing else -
+ *   - a position's name, the types of work it looks after, whether it writes or designs, its order, and
+ *     whether it is in use (a retired one stays, for the history of who held it);
+ *   - the five role slots as its first rows, under the codes they had, so every row of
+ *     marketing_role_holders links to one without a change. Written once (ON CONFLICT DO NOTHING), so a
+ *     renamed or retired one stays so;
+ *   - the CHECK on marketing_role_holders.role becomes a foreign key to it. Existing role-holder rows are
+ *     not changed.
+ * To undo (the app before it never reads the table, and wrote only the five codes):
+ *   ALTER TABLE "marketing_role_holders" DROP CONSTRAINT IF EXISTS "marketing_role_holders_role_fkey";
+ *   -- only if no row holds a newer position: put the CHECK back
+ *   ALTER TABLE "marketing_role_holders" ADD CONSTRAINT "marketing_role_holders_role_check"
+ *     CHECK ("role" IN ('marketing_manager','seo_web_email','online_analyst','graphic_designer','video_creation'));
+ *   DROP TABLE IF EXISTS "marketing_positions";
  */
 type Exec = { $executeRawUnsafe(sql: string): Promise<unknown> };
+
+const q = (v: string) => `'${v.replace(/'/g, "''")}'`;
+
+/** marketing_role_holders.role is a position (2027-01-01, approved with the table). */
+export const ROLE_POSITION_KEY =
+  'ALTER TABLE "marketing_role_holders" ADD CONSTRAINT "marketing_role_holders_role_fkey" FOREIGN KEY ("role") REFERENCES "marketing_positions"("id")';
+/** The five role slots as the first positions, from the same list the code falls back on. */
+const POSITION_SEED: readonly string[] = [
+  `INSERT INTO "marketing_positions" ("id", "name", "sections", "does", "sort_order") VALUES
+     ${FIRST_POSITIONS.map((p) => `(${q(p.id)}, ${q(p.name)}, ARRAY[${p.sections.map(q).join(', ')}]::TEXT[], ${q(p.does)}, ${p.order})`).join(',\n     ')}
+   ON CONFLICT ("id") DO NOTHING`,
+];
 
 export const MARKETING_CONTENT_MIGRATION_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS "marketing_content_items" (
@@ -141,11 +171,32 @@ export const MARKETING_CONTENT_MIGRATION_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS "marketing_role_holders_user_id_idx" ON "marketing_role_holders"("user_id")`,
   // 2026-12-31 (owner: "Yes, add the column"): how long an item's work takes, exactly as approved
   `ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "estimate_minutes" INTEGER CHECK ("estimate_minutes" IS NULL OR "estimate_minutes" BETWEEN 0 AND 10080)`,
+  // 2027-01-01 (owner: "Yes, add a positions table", "Yes, build exactly that"): the positions
+  `CREATE TABLE IF NOT EXISTS "marketing_positions" (
+     "id" TEXT PRIMARY KEY,
+     "name" TEXT NOT NULL CHECK (length(btrim("name")) BETWEEN 1 AND 80),
+     "sections" TEXT[] NOT NULL DEFAULT '{}',
+     "does" TEXT NOT NULL CHECK ("does" IN ('write','design')),
+     "sort_order" INTEGER NOT NULL,
+     "active" BOOLEAN NOT NULL DEFAULT true)`,
+  ...POSITION_SEED,
+  // the role must be a position: a foreign key in place of the CHECK of the five codes, the key first.
+  // Both are plain statements the start-up skipper reads: it skips the key once it is there (a DO block
+  // would be sent on every start, and a DROP inside one stops it skipping for the whole start-up)
+  ROLE_POSITION_KEY,
+  `ALTER TABLE "marketing_role_holders" DROP CONSTRAINT IF EXISTS "marketing_role_holders_role_check"`,
 ];
 
-/** Throws if a statement fails; the caller logs "ready" or the error, and goes on either way. */
+/**
+ * Throws if a statement fails; the caller logs "ready" or the error, and goes on either way. The one
+ * exception is the role's key when it is there already: with the skipper off (STARTUP_SKIP_APPLIED=off)
+ * PostgreSQL answers that it exists, which is what the statement wants.
+ */
 export async function applyMarketingContentMigrations(db: Exec) {
   for (const sql of MARKETING_CONTENT_MIGRATION_STATEMENTS) {
-    await db.$executeRawUnsafe(sql);
+    await db.$executeRawUnsafe(sql).catch((e: unknown) => {
+      if (sql === ROLE_POSITION_KEY && /already exists/i.test((e as Error)?.message ?? '')) return;
+      throw e;
+    });
   }
 }
