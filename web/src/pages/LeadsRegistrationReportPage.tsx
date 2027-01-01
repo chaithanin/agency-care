@@ -15,6 +15,7 @@ import PersonChip from '../components/PersonChip';
 import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import { usePageState } from '../hooks/usePageState';
+import { usePageScope } from '../components/pageBar/PageScope';
 import { useBackTo } from '../hooks/useBackTo';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
@@ -120,6 +121,11 @@ export default function LeadsRegistrationReportPage() {
   const [owners, setOwners] = usePageState<string[]>('leadsReg.owners', []);
   const range = useMemo(() => chosenDates(dates), [dates]);
   const ownerOptions = useMemo(() => peopleOf(enriched.flatMap(ownerPairs), (p) => p), [enriched]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: dates, set: setDates },
+    seller: management ? { people: ownerOptions, current: owners, set: (id) => setOwners(id ? [id] : []) } : undefined,
+  });
   const picked = management ? owners : NOBODY;
   const inScope = useMemo(() => enriched.filter((l) => onDates(l.createdAt, range)
     && (!picked.length || (l.ownerIds ?? []).some((id) => picked.includes(id)))), [enriched, range, picked]);

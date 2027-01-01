@@ -31,6 +31,7 @@ import { businessDaysAgo, businessToday } from '../utils/today';
 import HoldFollowUpDialog, { DEADLINE_COLOR, deadlineText, type HoldDealInfo, type HoldSummary } from '../components/holding/HoldFollowUpDialog';
 import CountUp from '../components/ui/CountUp';
 import { usePageState } from '../hooks/usePageState';
+import { usePageScope } from '../components/pageBar/PageScope';
 import { getOverview } from '../api/intelligence';
 import { RecordsDialog } from '../components/intelligence/IntelRecords';
 import type { Drill } from '../components/intelligence/intelModel';
@@ -273,6 +274,11 @@ export default function DashboardPage() {
   // reset seller if it falls outside the chosen team — when the team is changed, not as the page
   // appears with the seller it came Back with (the options are not in yet then)
   useOnChange(() => { if (seller && !sellerOpts.some((s) => s.id === seller)) setSeller(''); }, [team]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: { from, to }, set: (d) => { setFrom(d.from); setTo(d.to); } },
+    seller: { people: opts.sellers, current: seller || null, set: (id) => setSeller(id ?? '') },
+  });
 
   useEffect(() => {
     setLoading(true);

@@ -66,7 +66,8 @@ export default function NotificationToaster() {
   const onClick = (t: Toast) => { if (t.link) navigate(t.link); remove(t.key); };
 
   return (
-    <Box sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: (th) => th.zIndex.snackbar + 1, display: 'flex', flexDirection: 'column', gap: 1, pointerEvents: 'none' }}>
+    // above the phone page bar at the bottom (--page-bar-bottom-h, 0px on a computer)
+    <Box sx={{ position: 'fixed', right: 16, bottom: 'calc(16px + var(--page-bar-bottom-h, 0px))', zIndex: (th) => th.zIndex.snackbar + 1, display: 'flex', flexDirection: 'column', gap: 1, pointerEvents: 'none' }}>
       <Stack spacing={1}>
         {toasts.map((t) => (
           <Slide key={t.key} direction="left" in mountOnEnter unmountOnExit>

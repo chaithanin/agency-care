@@ -908,18 +908,22 @@ export default function Layout({ children }: { children: ReactNode }) {
                   agencies" - which is a different promise from "the page you came from", and they
                   are left alone. The span is there because MUI's Tooltip needs a mounted child to
                   hang off, and a disabled button fires no events. */}
-              <Tooltip title={backAvailable ? 'Back to the previous page' : 'No previous page in this session'}>
-                <span>
-                  <IconButton
-                    aria-label="Back to the previous page"
-                    disabled={!backAvailable}
-                    onClick={() => navigate(-1)}
-                    sx={{ color: 'text.primary' }}
-                  >
-                    <ArrowBackRoundedIcon />
-                  </IconButton>
-                </span>
-              </Tooltip>
+              {/* On a phone Back is in the page bar at the bottom, beside the menu, where it stays in reach
+                  (owner, 2026-12-30: "Please add this small button to the menu bar"), no longer here. */}
+              {mdUp && (
+                <Tooltip title={backAvailable ? 'Back to the previous page' : 'No previous page in this session'}>
+                  <span>
+                    <IconButton
+                      aria-label="Back to the previous page"
+                      disabled={!backAvailable}
+                      onClick={() => navigate(-1)}
+                      sx={{ color: 'text.primary' }}
+                    >
+                      <ArrowBackRoundedIcon />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+              )}
               {/* The menu (☰) on a phone is the first thing in the page bar, which stays at the top while
                   the page scrolls (owner, 2026-12-29; pageBar/PageBar.tsx), no longer here. */}
               <Box sx={{ minWidth: 0 }}>
@@ -1078,9 +1082,10 @@ export default function Layout({ children }: { children: ReactNode }) {
           {/* The page itself is the `main` landmark (2026-11-30); the skip link above focuses it. */}
           {/* On a phone the page bar comes first: the page's search, dates, filters and tabs, and + Add,
               kept at the top while the page scrolls (owner, 2026-12-29; pageBar/PageBar.tsx). */}
-          <Box component="main" id="main-content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1, outline: 'none' }}>
+          {/* the page ends above the page bar at the bottom of a phone (0px on a computer) */}
+          <Box component="main" id="main-content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 'calc(40px + var(--page-bar-bottom-h, 0px))', pt: 1, outline: 'none' }}>
             <PageBarProvider>
-              <PageBar onSearch={() => setPaletteOpen(true)} onMenu={() => setMobileOpen(true)} menuPaths={menuPaths} />
+              <PageBar onSearch={() => setPaletteOpen(true)} onMenu={() => setMobileOpen(true)} onBack={() => navigate(-1)} backAvailable={backAvailable} menuPaths={menuPaths} />
               <PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary>
             </PageBarProvider>
           </Box>

@@ -9,7 +9,8 @@ export default function BulkBar({ count, actions, onClear }: { count: number; ac
   return (
     <Slide direction="up" in={count > 0} mountOnEnter unmountOnExit>
       <Paper elevation={10} sx={{
-        position: 'fixed', left: '50%', bottom: { xs: 72, sm: 24 }, transform: 'translateX(-50%)',
+        // above the phone page bar at the bottom (--page-bar-bottom-h, 0px on a computer)
+        position: 'fixed', left: '50%', bottom: { xs: `calc(16px + var(--page-bar-bottom-h, 0px))`, sm: `calc(24px + var(--page-bar-bottom-h, 0px))` }, transform: 'translateX(-50%)',
         zIndex: (t) => t.zIndex.snackbar, px: 2, py: 1, borderRadius: 999, display: 'flex', alignItems: 'center',
         gap: 1.5, boxShadow: 6, maxWidth: '95vw',
       }}>

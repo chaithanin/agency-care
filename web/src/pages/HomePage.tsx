@@ -51,6 +51,7 @@ import { ONLINE_FEED_FILTER, feedTypeOf, onlineSourceChoices } from '../utils/on
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 import { ChannelChip } from '../components/ActivityChannel';
 import { usePageState } from '../hooks/usePageState';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 function relTime(d?: string) {
   if (!d) return '';
@@ -211,6 +212,11 @@ export default function HomePage() {
   const [staff, setStaff] = useState<{ id: string; name: string }[]>([]);
   const [feedFrom, setFeedFrom] = usePageState('home.feedFrom', '');
   const [feedTo, setFeedTo] = usePageState('home.feedTo', '');
+  // the Dates and Seller of the phone bar are the feed's days and person (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: { from: feedFrom, to: feedTo }, set: (d) => { setFeedFrom(d.from); setFeedTo(d.to); } },
+    seller: { people: staff, current: feedPerson?.id ?? null, set: (_id, who) => setFeedPerson(who) },
+  });
   const [lbMetric, setLbMetric] = usePageState('home.lbMetric', 'activity');
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
   const [pending, setPending] = useState<any[]>([]);

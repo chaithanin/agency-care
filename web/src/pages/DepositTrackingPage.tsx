@@ -27,6 +27,7 @@ import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
 import { usePageState } from '../hooks/usePageState';
+import { usePageScope } from '../components/pageBar/PageScope';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -69,6 +70,11 @@ export default function DepositTrackingPage() {
   const [reps, setReps] = usePageState<string[]>('deposits.reps', [], { url: 'seller' });
   const range = chosenDates(dates);
   const repOptions = useMemo(() => peopleOf(rows, (d) => d.lead?.assignedTo), [rows]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: dates, set: setDates },
+    seller: management ? { people: repOptions, current: reps, set: (id) => setReps(id ? [id] : []) } : undefined,
+  });
 
   // list โหลดมาครบอยู่แล้ว จึงกรองฝั่ง client ไม่ต้องแตะ API
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);

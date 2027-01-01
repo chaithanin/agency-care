@@ -63,6 +63,7 @@ import PlanCardInfo, { usePlanCards } from '../components/PlanCardInfo';
 import CalendarOfficeVisitDialog from '../components/CalendarOfficeVisitDialog';
 import CompleteTaskDialog, { completeTask } from '../components/task/CompleteTaskDialog';
 import { type MoveWhat } from '../utils/officeVisitMove';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -578,6 +579,16 @@ export default function AppointmentPage() {
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
   // sales + closers only, for the Sales filter (see loadUsers)
   const [sellerOpts, setSellerOpts] = useState<UserOpt[]>([]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30): the calendar and
+  // list's days and sellers, and the overview's, follow the one choice
+  usePageScope({
+    dates: { value: { from: filterFrom, to: filterTo }, set: (d) => { setFilterFrom(d.from); setFilterTo(d.to); } },
+    seller: { people: sellerOpts, current: filterSellers, set: (id) => setFilterSellers(id ? [id] : []) },
+  });
+  usePageScope({
+    dates: { value: { from: ovFrom, to: ovTo }, set: (d) => { setOvFrom(d.from); setOvTo(d.to); } },
+    seller: { people: sellerOpts, current: ovSellers, set: (id) => setOvSellers(id ? [id] : []) },
+  });
   // Phase 2: Location master (#8) + Projects (#7)
   const [locations, setLocations] = useState<{ id: string; name: string; type: string }[]>([]);
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);

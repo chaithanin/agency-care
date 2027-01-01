@@ -103,6 +103,7 @@ import OnlineSummaryButton from './online-sale/OnlineSummaryButton';
 import { ChannelChip, ChannelPicker } from '../components/ActivityChannel';
 import { isActivityChannel } from '../utils/activityChannel';
 import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
 const LANGS = ['Eng', 'Tha', 'Rus', 'Ind', 'Chi']; // system language dropdown (matches CustomerFormDialog)
@@ -349,6 +350,11 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
   const [dateFrom, setDateFrom] = usePageState('deals.dateFrom', '');
   const [dateTo, setDateTo] = usePageState('deals.dateTo', '');
   const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [], tags: [] });
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: { from: dateFrom, to: dateTo }, set: (d) => { setDateFrom(d.from); setDateTo(d.to); } },
+    seller: { people: meta.owners, current: ownerId || null, set: (id) => setOwnerId(id ?? '') },
+  });
   const [stagesOpen, setStagesOpen] = useState(false);
   // The report and a deal opened on the board are steps of the history: Back from a page opened in
   // them comes back to them, Back with one open closes it, Forward opens it again.
@@ -1312,7 +1318,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
         { label: 'Move to stage', icon: <TableRowsIcon fontSize="small" />, onClick: () => setMoveAnchor(document.getElementById('deals-bulk-anchor')) },
       ]} />
       {/* anchor + menu for the bulk stage picker */}
-      <Box id="deals-bulk-anchor" sx={{ position: 'fixed', left: '50%', bottom: 60, width: 0, height: 0 }} />
+      <Box id="deals-bulk-anchor" sx={{ position: 'fixed', left: '50%', bottom: 'calc(60px + var(--page-bar-bottom-h, 0px))', width: 0, height: 0 }} />
       <Menu anchorEl={moveAnchor} open={Boolean(moveAnchor)} onClose={() => setMoveAnchor(null)}
         anchorOrigin={{ vertical: 'top', horizontal: 'center' }} transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         {moveTargets.map((c) => (
