@@ -265,11 +265,12 @@ $ENV_VARS += ",GEMINI_MODEL=gemini-3.8-flash"
 $ENV_VARS += ",ASSISTANT_ENABLED=true"
 
 # The search box's agent (owner, 2026-12-30: the search box as an agent chat that finds data and pages
-# and prepares actions; everyone in the company, 2027-01-01). OFF until you turn it on: change false
-# to true here and deploy. Off, POST /search-agent/ask is a 404 and the search box works as before (it
-# finds pages now as well). It uses the same Gemini key, model and relay as the assistant, and their daily
-# token ceiling together (ASSISTANT_DAILY_TOKEN_CEILING). See api/src/search-agent/search-agent.rules.ts.
-$ENV_VARS += ",SEARCH_AGENT_ENABLED=false"
+# and prepares actions; everyone in the company, 2027-01-01). ON (owner, 2027-01-01: keep it on across
+# deploys, once tried on a canary). To turn it off, change true to false here and deploy. Off, POST
+# /search-agent/ask is a 404 and the search box works as before (it finds pages as well). It uses the same
+# Gemini key, model and relay as the assistant, and their daily token ceiling together
+# (ASSISTANT_DAILY_TOKEN_CEILING). See api/src/search-agent/search-agent.rules.ts.
+$ENV_VARS += ",SEARCH_AGENT_ENABLED=true"
 
 # Where the Gemini call is made FROM (owner, 2026-10-27).
 #
