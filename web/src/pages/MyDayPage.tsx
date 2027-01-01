@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Typography,
@@ -82,7 +82,13 @@ interface MyDay {
   officeVisits: OfficeVisitTask[];
   /** Present only for management: their Tasks and Meetings (2026-12-04, components/MyDayManagement). */
   management?: MyDayManagementWork;
-  month: { assigned: number; visitTarget: number; visitDone: number; newAgencyTarget: number };
+  /**
+   * Somebody else's day that is not management's - a manager picking a salesperson (2027-01-01): their
+   * tasks of any kind and their meetings, in the same shape. Absent on a salesperson's own day.
+   */
+  personWork?: MyDayManagementWork;
+  /** `newAgencyTarget` null: no plan sets one and the person is not in sales - no figure (2027-01-01). */
+  month: { assigned: number; visitTarget: number; visitDone: number; newAgencyTarget: number | null };
   error?: string;
   /**
    * Set when the chosen salesperson was refused. The day shown is then YOUR OWN, so this has to be
@@ -93,6 +99,14 @@ interface MyDay {
 }
 
 const dayShift = (n: number) => shiftYmd(businessToday(), n);
+
+/**
+ * Whose day is on screen, and which days (owner, 2027-01-01: the tiles above the tabs "follow what's on
+ * screen"). My Day & Tasks counts its Pending / In Progress / Done / Late for exactly this: the person
+ * shown - yourself, or the one picked - or everyone you may see for All sellers, due in From-To.
+ * `employeeId` null and `all` false: nobody (an account with no employee record) - no tiles.
+ */
+export interface DayScope { from: string; to: string; employeeId: string | null; name: string | null; all: boolean }
 
 /** `GET /work-ledger/sellers`: the work of the people this reader may see (api work-ledger.service.ts). */
 interface WorkSellers {
@@ -128,7 +142,9 @@ const showList = (id: string) => document.getElementById(id)?.scrollIntoView({ b
  * with `embedded` (no page title of its own); /my-day hands over to that tab. `refreshKey` reloads
  * it when the tab is opened again, so a task closed on the Tasks tab is not still listed here.
  */
-export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedded?: boolean; refreshKey?: number } = {}) {
+export default function MyDayPage({ embedded = false, refreshKey = 0, onScope }: {
+  embedded?: boolean; refreshKey?: number; onScope?: (s: DayScope) => void;
+} = {}) {
   const { t } = useT();
   const { user } = useAuth();
   // Who may look at somebody else's day. A closer leads a team and sees it; manager and above see
@@ -186,6 +202,18 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
     load();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to, saleId, refreshKey]);
+
+  // Tell the page whose day and which days are on screen, once the server has said whose it is (a
+  // refused pick shows your own day - the day answered is the one counted, not the one asked for).
+  const scopeRef = useRef(onScope);
+  scopeRef.current = onScope;
+  const shownId = data ? (data.error ? null : data.employee?.id ?? null) : undefined;
+  const shownName = data && !data.error ? data.employee?.name ?? null : null;
+  useEffect(() => {
+    if (allView) { scopeRef.current?.({ from, to, employeeId: null, name: null, all: true }); return; }
+    if (shownId === undefined) return; // still loading: keep what the page counts now
+    scopeRef.current?.({ from, to, employeeId: shownId, name: shownName, all: false });
+  }, [allView, from, to, shownId, shownName]);
 
   // whose work the figures count: the person whose day this is, or everyone (the ledger's own scope)
   const workFor = allView ? ALL_SELLERS.id : data?.employee?.id ?? null;
@@ -342,7 +370,9 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
   // figures open the pages that list them, for the person being viewed.
   const visitsDone = data.visits.filter((v) => v.status === 'done' || v.checkedOut).length;
   const reportsPending = data.officeVisits.filter((o) => o.status !== 'completed').length;
-  const mgmtTasks = data.management?.tasks ?? null;
+  // a manager's own Tasks and Meetings, or those of the person picked (personWork) - never hidden for them
+  const dayWork = data.management ?? data.personWork ?? null;
+  const mgmtTasks = dayWork?.tasks ?? null;
   const lateTasks = mgmtTasks?.filter((x) => x.overdueDays > 0).length ?? 0;
   const viewedUserId = saleId?.id ?? user?.id;
   const visitCats = categoryCounts(data.visits, (v) => v.category, ACTIVITY_CATEGORIES);
@@ -355,7 +385,7 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
     { label: 'Appointments today', value: apptCount ?? '…', onClick: () => showList('my-day-appointments') },
     { label: 'Office visit reports to write', value: reportsPending, onClick: () => showList('my-day-office') },
     ...(mgmtTasks ? [{ label: `Tasks (${lateTasks} late)`, value: mgmtTasks.length, onClick: () => showList('my-day-tasks') }] : []),
-    ...(data.management ? [{ label: 'Meetings', value: data.management.meetings.length, onClick: () => showList('my-day-meetings') }] : []),
+    ...(dayWork ? [{ label: 'Meetings', value: dayWork.meetings.length, onClick: () => showList('my-day-meetings') }] : []),
     // This month's visits are visit plans, listed on Visits for this person. It went to /my-visits,
     // the Office Visits summary, which is a sales-only route and a different record.
     {
@@ -363,7 +393,8 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
       onClick: () => nav(`/visits?from=${month.from}&to=${month.to}${viewedUserId ? `&saleId=${viewedUserId}` : ''}`),
     },
     { label: t('my.agencyDuty'), value: data.month.assigned, onClick: () => nav('/agencies') },
-    { label: t('my.newTarget'), value: data.month.newAgencyTarget, onClick: () => nav('/agencies') },
+    // only a real target: the plan's, or the sales default for a salesperson (2027-01-01)
+    ...(data.month.newAgencyTarget != null ? [{ label: t('my.newTarget'), value: data.month.newAgencyTarget, onClick: () => nav('/agencies') }] : []),
   ];
 
   return (
@@ -398,8 +429,9 @@ export default function MyDayPage({ embedded = false, refreshKey = 0 }: { embedd
       {/* Gallery appointments for today — "Customer arrived" creates the office visit reported below */}
       <MyDayAppointments saleId={saleId?.id} onArrived={load} onCount={setApptCount} />
 
-      {/* Management: their Tasks and Meetings - the work a person who visits no agencies actually has */}
-      {data.management && <MyDayManagement work={data.management} onChanged={() => void load()} />}
+      {/* Management: their Tasks and Meetings - the work a person who visits no agencies actually has.
+          The person picked, when they are not management: their own tasks and meetings. */}
+      {dayWork && <MyDayManagement work={dayWork} management={!!data.management} onChanged={() => void load()} />}
 
       <Paper id="my-day-table" sx={{ scrollMarginTop: 80 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, pb: 1 }} gap={1}>

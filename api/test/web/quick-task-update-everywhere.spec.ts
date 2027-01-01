@@ -38,6 +38,7 @@ const PLACES: [file: string, what: string, call: string][] = [
   ['pages/management/MeetingDetailPage.tsx', 'a meeting\'s action items', '<TaskQuickUpdate taskId={a.taskId} title={a.text} onChanged={onReload} />'],
   ['components/MyDayManagement.tsx', 'My Day, Tasks', '<TaskQuickUpdate taskId={t.id} title={t.title} onChanged={onChanged} />'],
   ['pages/TasksPage.tsx', 'My Day & Tasks, Tasks', '<TaskQuickUpdate taskId={tk.id} title={tk.title} onChanged={() => void load()} />'],
+  ['components/task/AssignedByMe.tsx', 'My Day & Tasks, Assigned by me (owner, 2027-01-01)', '<TaskQuickUpdate taskId={tk.id} title={tk.title} onChanged={changed} />'],
   ['components/CustomerTasksTab.tsx', 'a customer\'s Task tab', '{t.canOpen && <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={load} />}'],
   ['components/agency/AgencyTasksTab.tsx', 'an agency\'s Tasks tab', '<TaskQuickUpdate taskId={t.id} title={t.title} onChanged={onChanged} />'],
   ['components/home/OverdueTasksWidget.tsx', 'Home, Overdue Tasks', '{!selecting && <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={onChanged} />}'],
