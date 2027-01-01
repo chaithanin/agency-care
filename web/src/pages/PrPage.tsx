@@ -29,6 +29,7 @@ import PrAttachmentList, { type PrAttachment } from '../components/PrAttachmentL
 import { toast } from '../components/toast';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface PrSummary {
   id: string;
@@ -235,7 +236,7 @@ export default function PrPage() {
         <Box display="flex" gap={1}>
           <PageHistoryButton />
           <ExportPdfButton tableId="pr-table" filename="purchase-requests" title="Purchase Requests" size="small" />
-          {isManager && <Button variant="outlined" startIcon={<Download />} onClick={exportCsv}>{t('prt.export')}</Button>}
+          {isManager && <ExportOnly><Button variant="outlined" startIcon={<Download />} onClick={exportCsv}>{t('prt.export')}</Button></ExportOnly>}
           <Button variant="contained" startIcon={<Add />} onClick={() => navigate('/pr/create')}>{t('prt.create')}</Button>
         </Box>
       </Box>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import { ExportOnly } from '../auth/exportAccess';
 
 const MONTH_TH_FULL = ['','January','February','March','April','May','June',
   'July','August','September','October','November','December'];
@@ -78,11 +79,13 @@ export default function DocPrintPage() {
       `}</style>
 
       {/* Print button — hidden on print */}
+      <ExportOnly>
       <div className="no-print" style={{ textAlign: 'right', marginBottom: 16 }}>
         <button onClick={() => window.print()} style={{ background: '#1e3a5f', color: '#fff', border: 'none', padding: '8px 20px', borderRadius: 4, cursor: 'pointer', fontSize: 13 }}>
           🖨️ Print / Export PDF
         </button>
       </div>
+      </ExportOnly>
 
       {/* Header */}
       <table style={{ marginBottom: 12 }}>

@@ -104,6 +104,7 @@ import OnlineSummaryButton from './online-sale/OnlineSummaryButton';
 import { ChannelChip, ChannelPicker } from '../components/ActivityChannel';
 import { isActivityChannel } from '../utils/activityChannel';
 import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
+import { ExportOnly, useCanExport } from '../auth/exportAccess';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
 const LANGS = ['Eng', 'Tha', 'Rus', 'Ind', 'Chi']; // system language dropdown (matches CustomerFormDialog)
@@ -1166,6 +1167,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
   const [rowMenu, setRowMenu] = useState<{ anchor: HTMLElement; deal: typeof rows[number] } | null>(null);
   const closeRow = () => setRowMenu(null);
   const copyPhone = (p: string) => { navigator.clipboard?.writeText(p).then(() => toast.success('Phone copied')).catch(() => {}); };
+  const canExport = useCanExport();
 
   // stage lookups: exclude Lost stages from quick moves — those need a reason (use the board to mark Lost)
   const stageByKey = new Map(board.columns.map((c) => [c.key, c]));
@@ -1351,7 +1353,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
           <MenuItem key="open" onClick={() => { onOpen(rowMenu.deal.id); closeRow(); }}>Open deal</MenuItem>,
           rowMenu.deal.leadId ? <MenuItem key="cust" onClick={() => { navigate(`/customers/${rowMenu.deal.leadId}`); closeRow(); }}>Open customer</MenuItem> : null,
           rowMenu.deal.customerPhone ? <MenuItem key="call" component="a" href={`tel:${rowMenu.deal.customerPhone}`} onClick={closeRow}>Call {rowMenu.deal.customerPhone}</MenuItem> : null,
-          rowMenu.deal.customerPhone ? <MenuItem key="copy" onClick={() => { copyPhone(rowMenu.deal.customerPhone!); closeRow(); }}>Copy phone</MenuItem> : null,
+          canExport && rowMenu.deal.customerPhone ? <MenuItem key="copy" onClick={() => { copyPhone(rowMenu.deal.customerPhone!); closeRow(); }}>Copy phone</MenuItem> : null,
           <Divider key="d1" />,
           <Typography key="hdr" variant="caption" color="text.secondary" sx={{ px: 2, py: 0.5, display: 'block' }}>Move to stage</Typography>,
           ...moveTargets.map((c) => (
@@ -2316,6 +2318,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
             printing the saved deal while the form shows something else hands somebody a page that
             disagrees with the screen, and paper outlives the tab it came from. */}
         {d && (
+          <ExportOnly>
           <Tooltip title={dirty ? 'Save first — printing would show the saved deal, not your edits' : 'Print this deal on one A4 page'}>
             <span>
               <Button variant="outlined" startIcon={<PrintRoundedIcon fontSize="small" />}
@@ -2324,6 +2327,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
               </Button>
             </span>
           </Tooltip>
+          </ExportOnly>
         )}
         <Button onClick={guard(onClose)}>Close</Button>
         {d && <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>}
@@ -2586,8 +2590,10 @@ function DealReport({ owners, initialOwner, dateField: boardDateField, dateFrom:
           <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
             <AssessmentIcon color="primary" />
             <Typography variant="h6" fontWeight={700} sx={{ flex: 1, minWidth: 220 }}>Lead Status Quantitative Report</Typography>
+            <ExportOnly>
             <Button size="small" variant="outlined" onClick={() => exportTableToPdf('deal-activity-print', 'lead-status-quantitative-report', 'Lead Status Quantitative Report')} disabled={!data}>Export PDF</Button>
             <Button size="small" variant="outlined" onClick={exportCsv} disabled={!data}>Export CSV</Button>
+            </ExportOnly>
             <Autocomplete
               multiple size="small" disableCloseOnSelect options={owners} getOptionLabel={(o) => o.name}
               renderOption={(props, o, { selected }) => (<li {...props} key={o.id}><Checkbox checked={selected} size="small" sx={{ mr: 1, p: 0.25 }} />{o.name}</li>)}

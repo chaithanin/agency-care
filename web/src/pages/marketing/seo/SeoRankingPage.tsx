@@ -21,6 +21,7 @@ import WebPageLink from '../../../components/WebPageLink';
 import { InPageBar, useHasPageBar } from '../../../components/pageBar/PageBar';
 import { toast } from '../../../components/toast';
 import { usePageState } from '../../../hooks/usePageState';
+import { ExportOnly } from '../../../auth/exportAccess';
 import SeoKeywordsDialog from './SeoKeywordsDialog';
 import SeoPrintSheet from './SeoPrintSheet';
 import { seoApi } from './seoApi';
@@ -306,10 +307,12 @@ export default function SeoRankingPage() {
     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ justifyContent: { xs: 'flex-start', md: 'flex-end' } }}>
       <Button size="small" variant="outlined" startIcon={<FormatListBulletedRoundedIcon />} onClick={() => setKeywordsOpen(true)} disabled={!meta}
         sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 999 }}>Keywords{meta ? ` (${meta.keywordCount})` : ''}</Button>
+      <ExportOnly>
       <Button size="small" variant="outlined" startIcon={exporting === 'pdf' ? <CircularProgress size={14} /> : <PictureAsPdfRoundedIcon />} onClick={() => void pdf()}
         disabled={!shownWeek || !!exporting} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 999 }}>PDF</Button>
       <Button size="small" variant="outlined" startIcon={exporting === 'excel' ? <CircularProgress size={14} /> : <TableViewRoundedIcon />} onClick={() => void excel()}
         disabled={!shownWeek || !!exporting} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 999 }}>Excel</Button>
+      </ExportOnly>
       {meta?.canRun && (
         <Tooltip title={shownWeek ? `Ask Google again for ${weekText(shownWeek)}` : `Ask Google for ${weekText(meta.due)}`}>
           <span>

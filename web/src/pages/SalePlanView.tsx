@@ -27,6 +27,7 @@ import LoadError from '../components/LoadError';
 import StaffName from '../components/StaffName';
 import { ddmmyy } from '../utils/exportName';
 import { usePageState } from '../hooks/usePageState';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface Activity {
   id: string; employeeId: string | null; agencyId: string | null; date: string; type: string; title: string;
@@ -280,7 +281,7 @@ export default function SalePlanView() {
             <MultiFilter label="Customer" options={custOptions} selected={fCustomer} onChange={setFCustomer} />
             <MultiFilter label="Owner" options={ownerOptions} selected={fOwner} onChange={setFOwner} />
           </ResponsiveFilters>
-          <Button size="small" variant="contained" color="success" startIcon={<DownloadIcon />} onClick={exportExcel} disabled={exporting}>{exporting ? 'Generating...' : 'Export Excel'}</Button>
+          <ExportOnly><Button size="small" variant="contained" color="success" startIcon={<DownloadIcon />} onClick={exportExcel} disabled={exporting}>{exporting ? 'Generating...' : 'Export Excel'}</Button></ExportOnly>
         </Stack>
         <Stack direction="row" spacing={2} alignItems="center" sx={{ mt: 1 }}>
           <FormControlLabel control={<Switch size="small" checked={onlyPlanned} onChange={(e) => setOnlyPlanned(e.target.checked)} />} label={<Typography variant="caption">Show only agencies with a plan this week</Typography>} />

@@ -23,6 +23,7 @@ import DrillDown from '../components/DrillDown';
 import FromToDates from '../components/FromToDates';
 import PeopleFilterSelect from '../components/PeopleFilterSelect';
 import { useIsManagement } from '../auth/managementAccess';
+import { ExportOnly } from '../auth/exportAccess';
 import { NO_DATES, chosenDates, datesApply, onDates, peopleOf, type FromTo } from '../utils/listFilters';
 
 interface Lead {
@@ -169,8 +170,10 @@ export default function LeadsRegistrationReportPage() {
         <Typography variant="h5" fontWeight={800}>Leads Registration Report</Typography>
         <Box sx={{ flexGrow: 1 }} />
         <Button variant="outlined" startIcon={<ArrowBackIcon />} onClick={backToCustomers}>Back to Customers</Button>
+        <ExportOnly>
         <Button variant="outlined" disabled={!leads || !!err} onClick={() => exportTableToPdf('leads-reg-print', 'leads-registration-report', 'Leads Registration Report')}>Export PDF</Button>
         <Button variant="outlined" disabled={!leads || !!err} onClick={exportCsv}>Export CSV</Button>
+        </ExportOnly>
       </Stack>
 
       {err ? <LoadError what="the registration report" error={err} onRetry={load} /> : !leads ? (

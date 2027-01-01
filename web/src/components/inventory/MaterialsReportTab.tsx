@@ -13,6 +13,7 @@ import { exportCsv } from '../../utils/csvExport';
 import { formatDate, formatDateTime, formatMoney } from '../../utils/format';
 import { openStyledReport } from '../../utils/saleReports';
 import { usePageState } from '../../hooks/usePageState';
+import { ExportOnly } from '../../auth/exportAccess';
 
 const money = (n: number | null | undefined) => (n == null ? '-' : formatMoney(n, 2));
 
@@ -122,7 +123,7 @@ export default function MaterialsReportTab({ projects, locations }: { projects: 
             </Grid>
           </Section>
           <Section title="Each item" hint={period}
-            right={<Stack direction="row" gap={1}><Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={itemCsv}>Export CSV</Button><Button size="small" variant="outlined" onClick={itemPrint}>Print / PDF</Button></Stack>}>
+            right={<ExportOnly><Stack direction="row" gap={1}><Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={itemCsv}>Export CSV</Button><Button size="small" variant="outlined" onClick={itemPrint}>Print / PDF</Button></Stack></ExportOnly>}>
             <TableContainer sx={{ maxHeight: '70vh' }}>
               <Table size="small" stickyHeader>
                 <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
@@ -147,7 +148,7 @@ export default function MaterialsReportTab({ projects, locations }: { projects: 
             </TableContainer>
           </Section>
           <Section title="Damage" hint={`${period}: stock written off and assets reported damaged.`}
-            right={<Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={damageCsv} disabled={!data.damage.length}>Export CSV</Button>}>
+            right={<ExportOnly><Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={damageCsv} disabled={!data.damage.length}>Export CSV</Button></ExportOnly>}>
             {!data.damage.length ? <Typography color="text.secondary">No damage recorded in these dates.</Typography> : (
               <TableContainer>
                 <Table size="small">

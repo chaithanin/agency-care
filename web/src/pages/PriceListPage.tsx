@@ -16,6 +16,7 @@ import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { ExportOnly } from '../auth/exportAccess';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import StaffName from '../components/StaffName';
@@ -1025,7 +1026,7 @@ function PriceListFilesPanel({ canManage }: { canManage: boolean }) {
                   <TableCell>{f.isActive ? <Chip size="small" color="success" label="Current" /> : <Chip size="small" variant="outlined" label="Old" />}</TableCell>
                   <TableCell align="right">
                     <Button size="small" component="a" href={fileHref(f.fileUrl)} target="_blank" rel="noreferrer">Preview</Button>
-                    <Button size="small" component="a" href={fileHref(f.fileUrl)} download={f.fileName}>Download</Button>
+                    <ExportOnly><Button size="small" component="a" href={fileHref(f.fileUrl)} download={f.fileName}>Download</Button></ExportOnly>
                     {canManage && <Button size="small" color="error" onClick={() => del(f)}>Delete</Button>}
                   </TableCell>
                 </TableRow>

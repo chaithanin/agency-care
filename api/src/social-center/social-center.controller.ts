@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { CurrentUser, Roles } from '../auth/guards';
+import { CurrentUser, Roles, ExportOnly } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { SOCIAL_CENTER_ROLES } from './social-center.rules';
 import { SocialAccountsService } from './social-accounts.service';
@@ -131,6 +131,7 @@ export class SocialCenterController {
   @Post('batches/:id/retry')
   retry(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.work.retry(me, id); }
 
+  @ExportOnly()
   @Get('batches/:id/export.xlsx')
   async exportXlsx(@CurrentUser() me: RequestUser, @Param('id') id: string, @Res() res: Response) {
     const f = await this.work.exportXlsx(me, id);

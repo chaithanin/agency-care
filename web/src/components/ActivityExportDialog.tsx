@@ -22,6 +22,7 @@ import {
 import { openActivityReport, type ActivityReportRow } from '../utils/activityReport';
 import { openSaleActivityReport, type ActivityDetailRow } from '../utils/saleReports';
 import { api, errMsg } from '../api/client';
+import { useCanExport } from '../auth/exportAccess';
 
 type Period = 'day' | 'week' | 'month';
 
@@ -77,6 +78,8 @@ export function ActivityExportDialog({
   const [period, setPeriod] = useState<Period>('month');
   const [refDate, setRefDate] = useState<string>(defaultDate ?? from ?? todayISO());
   const [loading, setLoading] = useState(false);
+  // its opener is hidden for everyone but Admin accounts; the dialog says no on its own too (owner, 2027-01-01)
+  const mayTakeOut = useCanExport();
 
   const range = computeRange(period, refDate);
   const label = rangeLabel(period, range);
@@ -127,6 +130,7 @@ export function ActivityExportDialog({
 
   const canExport = exportType === 'all' || (exportType === 'individual' && selectedEmployee);
 
+  if (!mayTakeOut) return null;
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>Export Activity Report as PDF</DialogTitle>

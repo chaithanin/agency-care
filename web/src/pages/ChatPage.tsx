@@ -37,6 +37,8 @@ import { useRealtime } from '../realtime/realtime';
 import { useNavigate, useParams } from 'react-router-dom';
 import { usePageState } from '../hooks/usePageState';
 import { useBackTo } from '../hooks/useBackTo';
+import { useCanExport } from '../auth/exportAccess';
+import { openAuthedFile } from '../utils/download';
 
 type Person = { id: string; name: string; email: string; photoUrl?: string | null; role?: string | null };
 /** A colleague on the contact list: the same person, plus what the directory knows about them. */
@@ -396,8 +398,11 @@ export default function ChatPage() {
     api.post(`/chat/conversations/${selectedId}/typing`).catch(() => {});
   };
 
+  const canExport = useCanExport();
   const openAttachment = async (attachment: Attachment) => {
     try {
+      // only an export account saves the file; everyone else opens it on screen (owner, 2027-01-01)
+      if (!canExport) { await openAuthedFile(`/chat/attachments/${attachment.id}`); return; }
       const response = await api.get(`/chat/attachments/${attachment.id}`, { responseType: 'blob' });
       const url = URL.createObjectURL(response.data);
       const a = document.createElement('a'); a.href = url; a.download = attachment.originalName; a.click();

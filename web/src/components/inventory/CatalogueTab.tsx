@@ -22,6 +22,7 @@ import { printQrLabels } from '../../utils/qrLabels';
 import { saveAuthedFile } from '../../utils/download';
 import ImportDialog from './ImportDialog';
 import ItemDetailDialog from './ItemDetailDialog';
+import { ExportOnly } from '../../auth/exportAccess';
 
 const NONE: CatalogueItem[] = [];
 
@@ -82,6 +83,7 @@ export default function CatalogueTab({ openItem, onOpenAsset }: { openItem?: str
             <MenuItem value="none">No project</MenuItem>
             {(data?.projects ?? []).map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
           </TextField>
+          <ExportOnly>
           <Button size="small" variant="outlined" startIcon={<QrCode2Icon />} onClick={labels} disabled={!rows.length}>
             {picked.length ? `QR labels (${picked.length})` : 'QR labels'}
           </Button>
@@ -91,6 +93,7 @@ export default function CatalogueTab({ openItem, onOpenAsset }: { openItem?: str
               <Button size="small" variant="outlined" onClick={() => exportAs('csv')}>CSV</Button>
             </>
           )}
+          </ExportOnly>
           {can?.editCatalogue && <Button size="small" variant="outlined" startIcon={<UploadFileIcon />} onClick={() => setImporting(true)}>Import</Button>}
         </Stack>
       </Paper>

@@ -23,6 +23,7 @@ import { useMgmtSearch } from './MgmtSearchBar';
 import TaskCard from './TaskCard';
 import TaskQuick from './TaskQuick';
 import StaffTasksTeams, { type TeamTasks } from './StaffTasksTeams';
+import { ExportOnly } from '../../auth/exportAccess';
 
 /**
  * Sellers' tasks (owner, 2026-12-08: "search they name and see how many total they have ... how many
@@ -185,9 +186,9 @@ export default function StaffTasks({ onCounts }: { onCounts?: (c: PickCounts | n
 
           {!person && <StaffTasksTeams teams={data.teams ?? []} days={days} />}
 
-          <Stack direction="row" justifyContent="flex-end" sx={{ mb: -1 }}>
+          <ExportOnly><Stack direction="row" justifyContent="flex-end" sx={{ mb: -1 }}>
             <Button size="small" startIcon={<FileDownloadOutlinedIcon />} disabled={people.length === 0} onClick={download} sx={{ textTransform: 'none', fontWeight: 700 }}>Download the per-person report (CSV)</Button>
-          </Stack>
+          </Stack></ExportOnly>
           <TableContainer component={Paper} sx={{ borderRadius: 2 }}>
             <Table>
               <TableHead>

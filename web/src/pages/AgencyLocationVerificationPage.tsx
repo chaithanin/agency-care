@@ -25,6 +25,7 @@ import { usePageState } from '../hooks/usePageState';
 import {
   agencyLocationApi, AgencyLoc, GeocodeCandidate, DuplicateCluster, LocHistory, SuspiciousResult, STATUS_META,
 } from '../api/agencyLocation';
+import { ExportOnly } from '../auth/exportAccess';
 
 const STATUS_OPTIONS = ['', 'not_verified', 'verified', 'need_review', 'incorrect', 'updated', 'not_found'];
 const FILTER_OPTIONS = [
@@ -182,7 +183,7 @@ export default function AgencyLocationVerificationPage() {
         <Stack direction="row" spacing={1}>
           <Button size="small" variant="contained" color="warning" startIcon={<PriorityHighIcon />} onClick={openSus}>Fix first</Button>
           <Button size="small" variant="outlined" startIcon={<ContentCopyIcon />} onClick={openDup}>Duplicate coordinates</Button>
-          <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv}>Export</Button>
+          <ExportOnly><Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv}>Export</Button></ExportOnly>
         </Stack>
       </Stack>
 

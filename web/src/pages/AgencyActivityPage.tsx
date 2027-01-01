@@ -14,6 +14,7 @@ import { formatDateTime, formatMoney } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface ActivityRow {
   key: string;
@@ -197,9 +198,9 @@ export default function AgencyActivityPage() {
             <TextField size="small" label="Search agency (name or code)" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 240 }} />
           )}
           {tab === 'monthly' && (
-            <Box sx={{ flex: 1, textAlign: { md: 'right' } }}>
+            <ExportOnly><Box sx={{ flex: 1, textAlign: { md: 'right' } }}>
               <Button variant="outlined" startIcon={<DownloadRoundedIcon />} onClick={exportCsv} disabled={!rows.length}>Export CSV</Button>
-            </Box>
+            </Box></ExportOnly>
           )}
         </Stack>
       </Paper>

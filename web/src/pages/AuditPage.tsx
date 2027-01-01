@@ -7,6 +7,7 @@ import {
 import { Search, Download, Refresh, Security, ManageAccounts, Edit, Login } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { ExportOnly } from '../auth/exportAccess';
 import { ddmmyy } from '../utils/exportName';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -107,7 +108,7 @@ export default function AuditPage() {
         </Box>
         <Box display="flex" gap={1}>
           <ExportPdfButton tableId="audit-table" filename="audit-log" title="Audit" size="small" />
-          <Button startIcon={<Download />} variant="outlined" size="small" onClick={exportCsv}>Export CSV</Button>
+          <ExportOnly><Button startIcon={<Download />} variant="outlined" size="small" onClick={exportCsv}>Export CSV</Button></ExportOnly>
           <Tooltip title="Refresh"><IconButton onClick={load} aria-label="Refresh"><Refresh /></IconButton></Tooltip>
         </Box>
       </Box>

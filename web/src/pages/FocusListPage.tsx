@@ -25,6 +25,7 @@ import AgencyBulkActions from '../components/agency/AgencyBulkActions';
 import { inListOrder, mayActOnAgencies } from '../utils/agencyBulk';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useAuth } from '../auth/AuthContext';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface FocusRow {
   id: string; code: string; name: string; zone?: string; tier: string; grade?: string; nationality?: string | null;
@@ -147,9 +148,11 @@ export default function FocusListPage() {
         <Typography variant="caption" color="text.secondary">
           {filtered.length === rows.length ? `${rows.length} agencies` : `${filtered.length} of ${rows.length}`}
         </Typography>
+        <ExportOnly>
         <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={exportRows} disabled={!filtered.length}>
           Export CSV
         </Button>
+        </ExportOnly>
       </Stack>
 
       <Paper sx={{ overflowX: 'auto' }}>

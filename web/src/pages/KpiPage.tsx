@@ -70,6 +70,7 @@ import CountUp from '../components/ui/CountUp';
 import { Donut } from '../components/ui/chartMotion';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
 import DrillDown from '../components/DrillDown';
+import { ExportOnly } from '../auth/exportAccess';
 
 const kpiInt = (n: number) => Math.round(n).toLocaleString('en-US');
 
@@ -824,7 +825,7 @@ export default function KpiPage() {
                     <SearchField value={sellers.query} onChange={sellers.setQuery} placeholder="Search seller name or code" />
                     {sellers.active && <Typography variant="body2" color="text.secondary" role="status">{teamShown.length} of {teamKpi.length}</Typography>}
                   </Stack>
-                  <Stack direction="row" spacing={1}>
+                  <ExportOnly><Stack direction="row" spacing={1}>
                     <Button
                       size="small"
                       variant="outlined"
@@ -847,7 +848,7 @@ export default function KpiPage() {
                     >
                       Export PDF (landscape)
                     </Button>
-                  </Stack>
+                  </Stack></ExportOnly>
                 </Stack>
 
                 <TeamKpiTable

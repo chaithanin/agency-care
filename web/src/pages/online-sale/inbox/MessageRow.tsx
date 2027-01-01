@@ -12,6 +12,7 @@ import { openAuthedFile, saveAuthedFile } from '../../../utils/download';
 import { statusColor, statusLabel } from '../../../utils/status';
 import { dayLabel, wordsOf, type ChatMessage, type ChatTask } from '../../../utils/inbox';
 import TaskQuickUpdate from '../../../components/task/TaskQuickUpdate';
+import { useCanExport } from '../../../auth/exportAccess';
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
 // not a Button: the phone style gives every Button wide sides, and two would not fit beside the time
@@ -41,6 +42,7 @@ function Recording({ path, name, kind }: { path: string; name: string; kind: 'au
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [unplayable, setUnplayable] = useState(false); // an older iPhone and WhatsApp's own voice notes
+  const canExport = useCanExport();
   const gone = useRef(false);
   useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
@@ -51,6 +53,7 @@ function Recording({ path, name, kind }: { path: string; name: string; kind: 'au
       if (!gone.current) setUrl(URL.createObjectURL(data));
     } catch (e) { if (!gone.current) toast.error(errMsg(e)); } finally { setBusy(false); }
   };
+  if (unplayable && !canExport) return <Typography variant="body2" color="text.secondary">This browser cannot play it.</Typography>;
   if (unplayable) return <Button size="small" color="inherit" variant="outlined" startIcon={<InsertDriveFileOutlinedIcon />} onClick={() => saveAuthedFile(path, name).catch((e) => toast.error(errMsg(e)))}>This browser cannot play it. Save the file</Button>;
   if (!url) return <Button size="small" color="inherit" variant="outlined" startIcon={<PlayArrowRoundedIcon />} onClick={play} disabled={busy}>{busy ? 'Loading…' : kind === 'audio' ? 'Play voice note' : 'Play video'}</Button>;
   return kind === 'audio'

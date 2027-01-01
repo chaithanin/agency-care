@@ -5,6 +5,7 @@ import {
 } from '@mui/material';
 import { ev, evErr, fmtDate, type AdminEvent, type DrillRow } from '../../api/events';
 import { useAuth } from '../../auth/AuthContext';
+import { useCanExport } from '../../auth/exportAccess';
 import { usePageState } from '../../hooks/usePageState';
 import { EVENTS_ORIGIN } from '../../utils/eventsHost';
 import EventFormDialog from './EventFormDialog';
@@ -22,13 +23,14 @@ export default function EventDetailPage() {
   const [e, setE] = useState<AdminEvent | null>(null); const [tab, setTab] = usePageState('eventDetail.tab', 0); const [err, setErr] = useState(''); const [edit, setEdit] = useState(false);
   const load = useCallback(() => { ev.get(id).then(setE, (x) => setErr(evErr(x).message)); }, [id]);
   useEffect(load, [load]);
+  const canExport = useCanExport();
   async function go(status: string) {
     if (['cancelled', 'completed'].includes(status) && !window.confirm(`Change the status to ${status}? This cannot be undone.`)) return;
     try { await ev.setStatus(id, status); load(); } catch (x) { setErr(evErr(x).message); }
   }
   if (err && !e) return <Alert severity="error">{err}</Alert>;
   if (!e) return <LinearProgress />;
-  const tabs = ['Overview', ...(manage ? ['Registrations'] : []), 'Invitations / Sales', ...(manage ? ['Reports', 'Devices'] : [])];
+  const tabs = ['Overview', ...(manage ? ['Registrations'] : []), 'Invitations / Sales', ...(manage ? [...(canExport ? ['Reports'] : []), 'Devices'] : [])];
   const name = tabs[tab];
   return (
     <Box>

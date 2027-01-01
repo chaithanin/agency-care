@@ -17,6 +17,7 @@ import PlayCircleOutlineRoundedIcon from '@mui/icons-material/PlayCircleOutlineR
 import { api } from '../../api/client';
 import StaffName from '../../components/StaffName';
 import { toast } from '../../components/toast';
+import { ExportOnly } from '../../auth/exportAccess';
 import { cardMedia, fileSize, whenShort, type CardFile, type ContentItem, type FileKind } from './contentPlanner';
 
 /*
@@ -343,7 +344,7 @@ export function FileViewer({ title, files, start, onClose }: { title: string; fi
           <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>{f.type}</Typography>
           <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{f.name}</Typography>
           <Stack direction="row" spacing={1}>
-            <Button variant="contained" startIcon={<DownloadRoundedIcon />} onClick={() => void save(false)} sx={{ textTransform: 'none', fontWeight: 700 }}>Download</Button>
+            <ExportOnly><Button variant="contained" startIcon={<DownloadRoundedIcon />} onClick={() => void save(false)} sx={{ textTransform: 'none', fontWeight: 700 }}>Download</Button></ExportOnly>
             <Button variant="outlined" startIcon={<OpenInNewRoundedIcon />} onClick={() => void save(true)}
               sx={{ textTransform: 'none', color: 'common.white', borderColor: 'grey.500', '&:hover': { borderColor: 'common.white', bgcolor: 'rgba(255,255,255,.08)' } }}>Open</Button>
           </Stack>
@@ -374,7 +375,7 @@ export function FileViewer({ title, files, start, onClose }: { title: string; fi
         {f.kind !== 'file' && (
           <Tooltip title="Open in a new tab"><IconButton size="small" sx={{ color: 'inherit' }} onClick={() => void save(true)} aria-label="Open in a new tab"><OpenInNewRoundedIcon fontSize="small" /></IconButton></Tooltip>
         )}
-        <Tooltip title="Download"><IconButton size="small" sx={{ color: 'inherit' }} onClick={() => void save(false)} aria-label="Download"><DownloadRoundedIcon fontSize="small" /></IconButton></Tooltip>
+        <ExportOnly><Tooltip title="Download"><IconButton size="small" sx={{ color: 'inherit' }} onClick={() => void save(false)} aria-label="Download"><DownloadRoundedIcon fontSize="small" /></IconButton></Tooltip></ExportOnly>
         <Tooltip title="Close"><IconButton size="small" sx={{ color: 'inherit' }} onClick={onClose} aria-label="Close"><CloseRoundedIcon /></IconButton></Tooltip>
       </Stack>
 

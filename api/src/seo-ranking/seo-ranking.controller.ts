@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { CurrentUser, Roles } from '../auth/guards';
+import { CurrentUser, Roles, ExportOnly } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { CONTENT_ROLES } from '../marketing-content/marketing-content.rules';
 import { SeoRankingService } from './seo-ranking.service';
@@ -27,6 +27,7 @@ export class SeoRankingController {
   @Get('weeks/:weekTo/sheet')
   sheet(@Param('weekTo') weekTo: string) { return this.svc.sheet(weekTo); }
 
+  @ExportOnly()
   @Get('weeks/:weekTo/excel')
   async excel(@Param('weekTo') weekTo: string, @Res() res: Response) {
     const { name, buffer } = await this.svc.excel(weekTo);

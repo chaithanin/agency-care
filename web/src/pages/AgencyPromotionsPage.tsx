@@ -32,6 +32,7 @@ import StaffName from '../components/StaffName';
 import { TableSkeleton } from '../components/Skeletons';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { effectiveRole } from '../auth/roleAccess';
+import { ExportOnly, useCanExport } from '../auth/exportAccess';
 
 interface AgencyOption { id: string; code?: string; name: string }
 interface ProjectOption { id: string; name: string }
@@ -69,6 +70,7 @@ export default function AgencyPromotionsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const role = effectiveRole(user);
+  const canExport = useCanExport();
 
   const [params, setParams] = useSearchParams();
   const [rows, setRows] = useState<AgencyPromotion[]>([]);
@@ -409,12 +411,14 @@ export default function AgencyPromotionsPage() {
           <MenuItem key="prev" onClick={() => { doPreview(menuFor.promo); setMenuFor(null); }}>
             <DescriptionIcon fontSize="small" sx={{ mr: 1 }} /> Preview Letter
           </MenuItem>,
+          ...(canExport ? [
           <MenuItem key="print" onClick={() => { doPrint(menuFor.promo); setMenuFor(null); }}>
             <PrintIcon fontSize="small" sx={{ mr: 1 }} /> Print A4
           </MenuItem>,
           <MenuItem key="pdf" onClick={() => { doPdf(menuFor.promo); setMenuFor(null); }}>
             <DownloadIcon fontSize="small" sx={{ mr: 1 }} /> Download PDF
           </MenuItem>,
+          ] : []),
           ...(isApprover(role) && menuFor.promo.status !== 'cancelled' ? [
             <Divider key="d2" />,
             <MenuItem key="cancel" sx={{ color: 'error.main' }}
@@ -435,6 +439,7 @@ export default function AgencyPromotionsPage() {
         </DialogContent>
         <DialogActions className="no-print">
           <Button onClick={() => setPreview(null)}>Close</Button>
+          <ExportOnly>
           <Button startIcon={<PrintIcon />} onClick={() => { window.print(); preview && api.post(`/agency-promotions/${preview.id}/track/printed`).catch(() => {}); }}>
             Print A4
           </Button>
@@ -451,6 +456,7 @@ export default function AgencyPromotionsPage() {
           >
             Download PDF
           </Button>
+          </ExportOnly>
         </DialogActions>
       </Dialog>
 

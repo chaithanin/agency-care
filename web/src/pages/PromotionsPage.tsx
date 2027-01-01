@@ -15,6 +15,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
 import { toast } from '../components/toast';
 import { useAuth } from '../auth/AuthContext';
+import { ExportOnly } from '../auth/exportAccess';
 import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
@@ -573,7 +574,7 @@ function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose:
       </DialogContent>
       <DialogActions>
         <Button onClick={() => setTemplateOpen(false)}>Close</Button>
-        <Button variant="contained" onClick={printCashBonus}>Print</Button>
+        <ExportOnly><Button variant="contained" onClick={printCashBonus}>Print</Button></ExportOnly>
       </DialogActions>
     </Dialog>
     </>

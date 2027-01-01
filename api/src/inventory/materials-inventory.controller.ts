@@ -4,7 +4,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import type { Response } from 'express';
-import { Roles } from '../auth/guards';
+import { Roles, ExportOnly } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guard';
 import { MaterialsInventoryService } from './materials-inventory.service';
@@ -137,6 +137,7 @@ export class MaterialsInventoryController {
 
   // ── import / export ──
   /** `?what=items|assets|suppliers&format=xlsx|csv` */
+  @ExportOnly()
   @Get('export')
   async exportFile(
     @CurrentUser() user: RequestUser, @Res() res: Response,

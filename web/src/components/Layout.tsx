@@ -118,6 +118,7 @@ import ViewQuiltRoundedIcon from '@mui/icons-material/ViewQuiltRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import CommandPalette from './CommandPalette';
 import { ToastHost, toast } from './toast';
+import { useCanExport } from '../auth/exportAccess';
 import { ConfirmHost } from './confirm';
 import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
@@ -188,6 +189,8 @@ const roleLabel: Record<string, string> = {
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout, switchRole, stopImpersonation } = useAuth();
+  // the top bar's Export PDF / Export CSV: Admin accounts only (owner, 2027-01-01)
+  const canExport = useCanExport();
   const navigate = useNavigate();
   const [profileMenuAnchor, setProfileMenuAnchor] = useState<null | HTMLElement>(null);
   // a step of the history: the phone's Back closes the search box, and Back from a page opened out of it finds it open
@@ -987,6 +990,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 button drops down rather than running off the edge of the screen. */}
             <Stack direction="row" alignItems="center" spacing={{ xs: 0.25, sm: 1 }} useFlexGap
               sx={{ flexShrink: 0, ml: 'auto', maxWidth: '100%', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {canExport && (<>
               <Tooltip title="Export PDF (data on this page)">
                 <IconButton
                   aria-label="Export PDF of this page"
@@ -1007,6 +1011,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                   <GridOnRoundedIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
+              </>)}
               <PageColumnsButton sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, color: 'text.secondary', display: { xs: 'none', sm: 'inline-flex' } }} />
               {/* Switch Role dropdown */}
               {canSwitchRole && (

@@ -61,6 +61,7 @@ lines.push('- Role is permanent and is what the server decides every permission 
 lines.push('- Active role is the role switcher. It is a view only, set per session, and never grants anything the permanent role does not already have. "It works when I switch roles" is not a real explanation of a refusal.');
 lines.push('- Position is a separate field: Sales, Closer, Online Sale, Agency Support, Agency Support Manager, Businessman. It decides who appears in which report and who may hand work to someone else, not what the API allows.');
 lines.push('- agency_user is an account outside the company and reaches none of the internal menu.');
+lines.push('- Exporting, printing, downloading files and copying data out are for Admin and Super admin accounts only (since 2027-01-01), whatever a screen below says about Export, Print or Download; managers included. Everyone else sees no Export, Print, Download or Copy buttons, cannot highlight and copy page text, and opens files on screen only. Typing and pasting into a form box still work.');
 lines.push('');
 
 for (const [label, , blurb, rows] of GROUPS) {

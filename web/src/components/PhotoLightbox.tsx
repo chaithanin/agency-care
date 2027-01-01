@@ -9,6 +9,7 @@ import ZoomOutRoundedIcon from '@mui/icons-material/ZoomOutRounded';
 import { visitsApi, type VisitPhoto } from '../api/visits';
 import { formatDateTime } from '../utils/format';
 import { toast } from './toast';
+import { ExportOnly } from '../auth/exportAccess';
 
 // Phase 4 — the photo lightbox from the Visit sheet: ← → to move, ESC to close, zoom, caption,
 // thumbnails, swipe on mobile.
@@ -119,7 +120,7 @@ export default function PhotoLightbox({
         <Tooltip title="Zoom out"><span><IconButton size="small" sx={{ color: 'inherit' }} disabled={zoom <= 1} onClick={() => setZoom((z) => Math.max(z - 0.25, 1))}><ZoomOutRoundedIcon /></IconButton></span></Tooltip>
         <Tooltip title="Zoom in"><span><IconButton size="small" sx={{ color: 'inherit' }} disabled={zoom >= 4} onClick={() => setZoom((z) => Math.min(z + 0.25, 4))}><ZoomInRoundedIcon /></IconButton></span></Tooltip>
         {canDownload && (
-          <Tooltip title="Download"><IconButton size="small" sx={{ color: 'inherit' }} onClick={download}><DownloadRoundedIcon /></IconButton></Tooltip>
+          <ExportOnly><Tooltip title="Download"><IconButton size="small" sx={{ color: 'inherit' }} onClick={download}><DownloadRoundedIcon /></IconButton></Tooltip></ExportOnly>
         )}
         <Tooltip title="Close (ESC)"><IconButton size="small" sx={{ color: 'inherit' }} onClick={onClose} aria-label="Close"><CloseRoundedIcon /></IconButton></Tooltip>
       </Stack>
