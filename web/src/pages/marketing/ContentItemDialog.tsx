@@ -15,7 +15,7 @@ import StaffName from '../../components/StaffName';
 import { confirmAction } from '../../components/confirm';
 import { toast } from '../../components/toast';
 import {
-  ACTION_LABEL, GUIDE_HINT, MAX_ESTIMATE_HOURS, STATUS_COLOR, STEPS, backToDraftWarning, baht, hoursOfMinutes, minutesOfHours, needsLink, shortDay, stepIndex,
+  ACTION_LABEL, GUIDE_HINT, MAX_ESTIMATE_HOURS, STATUS_COLOR, STEPS, backToDraftWarning, baht, hoursOfMinutes, linkCount, linksOf, minutesOfHours, needsLink, shortDay, stepIndex,
   type Action, type ContentItem, type PersonRef, type PlannerMeta, type PlannerPerson,
 } from './contentPlanner';
 
@@ -57,6 +57,28 @@ export const typedAnything = (x: Form) => !!(
   || x.designerId || x.approverId || x.taggedIds.length || x.copyText.trim() || x.hashtags.trim() || x.visualGuide.trim() || x.canvaUrl.trim()
   || x.budget.trim() || x.budgetNote.trim() || x.marketingBudgetId || x.estimateHours.trim()
 );
+
+/**
+ * Every link of a published card (owner, 2027-01-01: "Stories – project pages · 11" has eleven), one
+ * line each; a long list shows its first few until "Show all" is pressed.
+ */
+function PublishedLinks({ links }: { links: string[] }) {
+  const [all, setAll] = useState(links.length <= 5);
+  const shown = all ? links : links.slice(0, 4);
+  return (
+    <Box sx={{ mt: 0.5, minWidth: 0 }}>
+      <Box component="ol" sx={{ m: 0, pl: 2.5 }}>
+        {shown.map((l) => (
+          <Box component="li" key={l} sx={{ fontSize: 13, lineHeight: 1.6, minWidth: 0 }}>
+            <Box component="a" href={l} target="_blank" rel="noopener noreferrer"
+              sx={{ color: 'inherit', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.replace(/^https:\/\/(www\.)?/, '')}</Box>
+          </Box>
+        ))}
+      </Box>
+      {!all && <Button size="small" color="inherit" onClick={() => setAll(true)} sx={{ textTransform: 'none', fontWeight: 700, px: 0.5, mt: 0.25 }}>Show all {links.length} links</Button>}
+    </Box>
+  );
+}
 
 export function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
@@ -155,7 +177,9 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
   const base = useMemo(() => formOf(item, meId, item ? undefined : seed), [item, meId, seed]);
   const dirtyKeys = (Object.keys(f) as (keyof Form)[]).filter((k) => JSON.stringify(f[k]) !== JSON.stringify(base[k]));
   /** saved: nothing to save · unsaved: something to save · empty: a new form with nothing in it yet */
-  const saveState: 'saved' | 'unsaved' | 'empty' = item ? (dirtyKeys.length ? 'unsaved' : 'saved') : typedAnything(f) ? 'unsaved' : 'empty';
+  // a new item opened filled in (a calendar day, a position) has nothing to lose until something is changed
+  const saveState: 'saved' | 'unsaved' | 'empty' = item ? (dirtyKeys.length ? 'unsaved' : 'saved')
+    : seed ? (dirtyKeys.length ? 'unsaved' : 'empty') : typedAnything(f) ? 'unsaved' : 'empty';
   const status = item?.status ?? 'draft';
   const locked = status === 'published' || status === 'cancelled';
   const contentLocked = locked || status === 'waiting_approval';
@@ -281,11 +305,16 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
             {item?.status === 'waiting_approval' && (
               <Alert severity="warning" sx={{ mb: 2 }}>Waiting for {item.approver?.name ?? 'the approver'} since {shortDay(item.submittedAt?.slice(0, 10))}. The copy and design are locked until they decide.</Alert>
             )}
-            {item?.status === 'published' && (
-              <Alert severity="success" sx={{ mb: 2 }} action={item.publishedUrl ? <Button color="inherit" size="small" href={item.publishedUrl} target="_blank" rel="noopener noreferrer" endIcon={<OpenInNewRoundedIcon />}>Open</Button> : undefined}>
-                Published {shortDay(item.publishedAt?.slice(0, 10))}{item.publishedUrl ? '' : ' (no link: print or offline)'}
-              </Alert>
-            )}
+            {item?.status === 'published' && (() => {
+              // every link of the card, one per line (owner, 2027-01-01: "Stories – project pages · 11" has eleven)
+              const { links, note } = linksOf(item.publishedUrl);
+              return (
+                <Alert severity="success" sx={{ mb: 2, '& .MuiAlert-message': { minWidth: 0, flex: 1 } }} action={links.length === 1 ? <Button color="inherit" size="small" href={links[0]} target="_blank" rel="noopener noreferrer" endIcon={<OpenInNewRoundedIcon />}>Open</Button> : undefined}>
+                  Published {shortDay(item.publishedAt?.slice(0, 10))}{links.length > 1 ? ` · ${links.length} links` : links.length ? '' : note ? ` · ${note}` : ' (no link: print or offline)'}
+                  {links.length > 1 && <PublishedLinks links={links} />}
+                </Alert>
+              );
+            })()}
 
             {item && item.actions.length > 0 && (
               <Paper variant="outlined" sx={{ p: 1.5, mb: 1, borderRadius: 2, bgcolor: 'action.hover' }}>
@@ -320,9 +349,10 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
                     value={ask.reason} onChange={(e) => setAsk({ ...ask, reason: e.target.value })} inputProps={{ maxLength: 1000 }} />
                 )}
                 {askText && (
-                  <TextField autoFocus={!ask.late} fullWidth size="small" multiline={ask.action === 'ask_changes'} minRows={2}
-                    label={ask.action === 'ask_changes' ? 'What needs to change?' : offlineOnly ? 'Link (optional for print / offline)' : f.channels.length ? 'Link to the published post' : 'Link (optional)'}
-                    placeholder={ask.action === 'ask_changes' ? 'e.g. Bigger price, use the sea-view photo' : 'https://www.facebook.com/...'}
+                  <TextField autoFocus={!ask.late} fullWidth size="small" multiline minRows={2}
+                    label={ask.action === 'ask_changes' ? 'What needs to change?' : offlineOnly ? 'Links (optional for print / offline)' : f.channels.length ? 'Links to what was published' : 'Links (optional)'}
+                    placeholder={ask.action === 'ask_changes' ? 'e.g. Bigger price, use the sea-view photo' : 'https://www.facebook.com/...\nhttps://www.instagram.com/...'}
+                    helperText={ask.action === 'publish' ? `One per line: every post, story or page of this card${linkCount(ask.text) ? ` · ${linkCount(ask.text)} link${linkCount(ask.text) === 1 ? '' : 's'}` : ''}` : undefined}
                     value={ask.text} onChange={(e) => setAsk({ ...ask, text: e.target.value })} />
                 )}
                 <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 1 }}>

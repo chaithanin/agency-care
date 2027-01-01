@@ -1,5 +1,6 @@
 import { useMemo, type ReactElement } from 'react';
-import { Box, Button, Chip, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, Chip, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import TodayIcon from '@mui/icons-material/Today';
@@ -33,6 +34,14 @@ export interface CalendarItem {
   /** A quieter second line on the chip's tooltip. */
   sub?: string | null;
   color?: 'default' | 'primary' | 'success' | 'warning' | 'error' | 'info';
+  /**
+   * A colour of its own (#RRGGBB), over `color`: the chip is filled with it and its words are `ink`.
+   * A page that colours by category passes it (the Content Planner, owner 2027-01-01).
+   */
+  hue?: string;
+  ink?: string;
+  /** Planned but not made yet: drawn dashed in its hue, not filled. */
+  planned?: boolean;
   /** A face or an icon at the start of the chip, where there is room for one. */
   avatar?: ReactElement;
   /** What a screen reader says for the chip, when its label alone does not say what it is. */
@@ -45,10 +54,11 @@ const MONTH_LABEL = (ym: string) => {
   return new Date(Date.UTC(y, (m || 1) - 1, 1)).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 };
 const todayYmd = () => businessToday();
+const DAY_WORDS = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 
 export default function MonthCalendar({
-  month, onMonthChange, items, onItemClick, perDay = 3, emptyHint, dense = false, onMore, todayLabel,
+  month, onMonthChange, items, onItemClick, perDay = 3, emptyHint, dense = false, onMore, todayLabel, onDayClick, dayActionLabel,
 }: {
   /** YYYY-MM */
   month: string;
@@ -63,6 +73,14 @@ export default function MonthCalendar({
   onMore?: (day: string) => void;
   /** A worded button ("Today") instead of the calendar icon, for a page that has words beside it. */
   todayLabel?: string;
+  /**
+   * Makes a day's cell a place to press (owner, 2027-01-01: "if I click in the day of the month it will
+   * open for me to add task"): anywhere on the cell but its chips and "+N", or its number with the keyboard.
+   * `el` is the cell, for a menu to open beside it.
+   */
+  onDayClick?: (day: string, el: HTMLElement) => void;
+  /** What the day's number says to a screen reader, e.g. "add work"; "Fri 15 Jan: add work". */
+  dayActionLabel?: string;
 }) {
   // The arithmetic lives in monthGrid.ts, where a test can reach it without a browser.
   const { cells, byDay, undated, plotted } = useMemo(() => buildMonthGrid(month, items), [month, items]);
@@ -97,8 +115,9 @@ export default function MonthCalendar({
           </Tooltip>
         )}
         <Box sx={{ flexGrow: 1 }} />
-        <Typography variant="caption" color="text.secondary">
-          {plotted} in this month
+        {/* a phone's header has room for the number only: the words wrapped out of the card */}
+        <Typography variant="caption" color="text.secondary" noWrap sx={{ flexShrink: 0 }}>
+          {dense ? `${plotted} items` : `${plotted} in this month`}
           {undated > 0 && ` · ${undated} with no date`}
         </Typography>
       </Stack>
@@ -116,16 +135,29 @@ export default function MonthCalendar({
           const isToday = day === today;
           return (
             <Box key={day}
+              // a press on the cell itself, not on one of its chips or its "+N" (they open what they show)
+              onClick={onDayClick ? (e) => { if (!(e.target as HTMLElement).closest('button, a, [role="button"]')) onDayClick(day, e.currentTarget); } : undefined}
               sx={{
                 minHeight: dense ? 64 : 88, p: 0.5, borderRadius: 1,
                 border: '1px solid', borderColor: isToday ? 'primary.main' : 'divider',
                 bgcolor: isToday ? 'action.hover' : 'background.paper',
                 overflow: 'hidden',
+                ...(onDayClick ? { cursor: 'pointer', '&:hover': { borderColor: 'primary.light' } } : {}),
               }}>
-              <Typography variant="caption" fontWeight={isToday ? 700 : 400}
-                color={isToday ? 'primary.main' : 'text.secondary'}>
-                {Number(day.slice(8))}
-              </Typography>
+              {onDayClick ? (
+                <ButtonBase onClick={(e) => onDayClick(day, (e.currentTarget as HTMLElement).parentElement ?? e.currentTarget)}
+                  aria-label={`${DAY_WORDS(day)}: ${dayActionLabel ?? 'open'}`}
+                  sx={{ borderRadius: 1, px: 0.25, minWidth: 18, justifyContent: 'flex-start', '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main' } }}>
+                  <Typography variant="caption" fontWeight={isToday ? 700 : 400} color={isToday ? 'primary.main' : 'text.secondary'}>
+                    {Number(day.slice(8))}
+                  </Typography>
+                </ButtonBase>
+              ) : (
+                <Typography variant="caption" fontWeight={isToday ? 700 : 400}
+                  color={isToday ? 'primary.main' : 'text.secondary'}>
+                  {Number(day.slice(8))}
+                </Typography>
+              )}
               <Stack spacing={0.25} sx={{ mt: 0.25 }}>
                 {list.slice(0, perDay).map((it) => (
                   <Tooltip key={it.id} title={it.sub ? `${it.label} · ${it.sub}` : it.label}>
@@ -134,14 +166,23 @@ export default function MonthCalendar({
                       label={it.label}
                       avatar={it.avatar}
                       aria-label={it.ariaLabel}
-                      color={it.color && it.color !== 'default' ? it.color : undefined}
-                      variant={it.color && it.color !== 'default' ? 'filled' : 'outlined'}
+                      color={!it.hue && it.color && it.color !== 'default' ? it.color : undefined}
+                      variant={it.hue ? (it.planned ? 'outlined' : 'filled') : it.color && it.color !== 'default' ? 'filled' : 'outlined'}
                       onClick={onItemClick ? () => onItemClick(it) : undefined}
                       sx={{
                         height: 20, maxWidth: '100%',
                         cursor: onItemClick ? 'pointer' : 'default',
                         '& .MuiChip-label': { px: 0.75, fontSize: 11 },
                         '& .MuiChip-avatar': { width: 16, height: 16, fontSize: 8, ml: 0.25, mr: -0.25 },
+                        ...(it.hue && !it.planned ? {
+                          bgcolor: it.hue, color: it.ink ?? '#fff',
+                          '&:hover, &:focus-visible': { bgcolor: it.hue, filter: 'brightness(0.92)' },
+                        } : {}),
+                        // planned: a light tint of its colour with a dashed edge, so a phone's two-letter chip still shows whose colour it is
+                        ...(it.hue && it.planned ? {
+                          borderStyle: 'dashed', borderColor: it.hue, borderWidth: 1.5, color: 'text.primary', bgcolor: alpha(it.hue, 0.16),
+                          '&:hover, &:focus-visible': { bgcolor: alpha(it.hue, 0.26) },
+                        } : {}),
                       }}
                     />
                   </Tooltip>

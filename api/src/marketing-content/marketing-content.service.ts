@@ -13,14 +13,15 @@ import {
   APPROACHES, APPROACH_LABEL, APPROVER_ROLES, CATEGORY_MASTER, CHANNELS, CHANNEL_LABEL, CONTENT_ROLES, DEFAULT_CATEGORIES,
   MARKETING_DEPARTMENT, OPEN, REMINDER_TEXT, SECTIONS, SECTION_LABEL, STATUSES, STATUS_LABEL, addDays, afterAction, available, canvaLink, cardFilesOf, cleanItem, cleanPlan,
   dateColumn, dayOf, decide, decideMove, delayProblem, dutiesOf, editEffect, flowHas, flowOf, isAction, isLead, isSection, isStatus, itemOfPlan, latestUpdate,
-  mayWorkOnContent, moveOptions, movePath, personLine, planDays, planWindow, publishDay, rangeOf, remindersFor, stepDone, stepsOfMove,
+  isDay, mayWorkOnContent, moveOptions, movePath, personLine, planDays, planWindow, publishDay, rangeOf, remindersFor, stepDone, stepsOfMove,
   type Actor, type CleanItem, type CleanPlan, type FileKind, type ItemValues, type KindedFile, type LatestLine, type Section, type Status,
 } from './marketing-content.rules';
 import {
-  MANAGER_SLOT, ROLE_DOES, ROLE_LABEL, ROLE_SECTIONS, ROLE_SLOTS, handOver, holdersDuring, isRoleSlot, isTimeWindow, mayChangeRole, personFigures,
+  MANAGER_SLOT, ROLE_DESIGNS_ON, ROLE_DOES, ROLE_LABEL, ROLE_SECTIONS, ROLE_SLOTS, handOver, holdersDuring, isRoleSlot, isTimeWindow, mayChangeRole, personFigures,
   roleOfSection, rolesChangeableBy, routeSection, sectionFigures, teamGroups, timeView, windowOf,
   type Holders, type RoleSlot, type StepRow,
 } from './marketing-team.rules';
+import { PLAN_CATEGORIES, categoryColor, inkOn, plansFor, whenText } from './marketing-monthly-plan';
 
 export const ASSIGNED_KEY = 'marketing_content_assigned';
 export const APPROVAL_KEY = 'marketing_content_approval';
@@ -64,6 +65,21 @@ const columnsOf = (v: CleanItem) => ({
   visualGuide: v.visualGuide, canvaUrl: v.canvaUrl, budgetSatang: v.budgetSatang == null ? null : BigInt(v.budgetSatang),
   budgetNote: v.budgetNote, marketingBudgetId: v.marketingBudgetId, estimateMinutes: v.estimateMinutes,
 });
+
+/** The columns a clean plan writes. */
+const planColumns = (v: CleanPlan) => ({
+  title: v.title, category: v.category, approach: v.approach, channels: v.channels, project: v.project, section: v.section,
+  ownerId: v.ownerId, designerId: v.designerId, approverId: v.approverId, copyText: v.copyText, visualGuide: v.visualGuide,
+  budgetSatang: v.budgetSatang == null ? null : BigInt(v.budgetSatang), repeat: v.repeat, weekdays: v.weekdays, monthDay: v.monthDay,
+  time: v.time, copyLeadDays: v.copyLeadDays, designLeadDays: v.designLeadDays,
+  startsOn: dateColumn(v.startsOn), endsOn: v.endsOn ? dateColumn(v.endsOn) : null, active: v.active,
+});
+
+/** The first day of the month after a Bangkok day: a monthly plan is planned a month ahead. */
+const nextMonthStart = (day: string) => {
+  const [y, m] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+};
 
 /** The names the page sends, against the names of the rules' values (the page sends `budget` in baht). */
 const SENT_AS: Record<string, string> = { budgetSatang: 'budget' };
@@ -172,9 +188,16 @@ export class MarketingContentService {
     }
   }
 
-  private async categories(): Promise<{ code: string; name: string }[]> {
-    const rows = await this.prisma.masterData.findMany({ where: { category: CATEGORY_MASTER, isActive: true }, orderBy: [{ sortOrder: 'asc' }, { nameEn: 'asc' }], select: { code: true, nameEn: true } });
-    return rows.length ? rows.map((r) => ({ code: r.code, name: r.nameEn })) : DEFAULT_CATEGORIES;
+  /**
+   * The categories, each with its colour (owner, 2027-01-01: "every category need to have different
+   * color"): the team's own in Master Data when it keeps them there (a colour in metadata.color), else
+   * the plan's task types first and then the nine from before, for the older items.
+   */
+  private async categories(): Promise<{ code: string; name: string; color: string }[]> {
+    const rows = await this.prisma.masterData.findMany({ where: { category: CATEGORY_MASTER, isActive: true }, orderBy: [{ sortOrder: 'asc' }, { nameEn: 'asc' }], select: { code: true, nameEn: true, metadata: true } });
+    const own = (m: unknown) => (m && typeof m === 'object' && !Array.isArray(m) ? (m as { color?: unknown }).color : undefined);
+    if (rows.length) return rows.map((r) => ({ code: r.code, name: r.nameEn, color: categoryColor(r.code, own(r.metadata)) }));
+    return [...PLAN_CATEGORIES, ...DEFAULT_CATEGORIES].map((c) => ({ code: c.code, name: c.name, color: categoryColor(c.code) }));
   }
 
   private async assertBudget(id: string | null) {
@@ -198,11 +221,14 @@ export class MarketingContentService {
         const route = routeSection(code, holders);
         return { code, name: SECTION_LABEL[code], steps: f.steps.map((k) => ({ kind: k, label: f.labels[k] })), needsCategory: f.needsCategory, role: roleOfSection(code), routeTo: route ? { userId: route.userId, as: route.as } : null };
       }),
-      roles: ROLE_SLOTS.map((r) => ({ code: r, name: ROLE_LABEL[r], sections: ROLE_SECTIONS[r], holderId: holders[r] ?? null })),
+      // designsOn: the other types of work whose pictures it makes (the Graphic Designer: posts and ads)
+      roles: ROLE_SLOTS.map((r) => ({ code: r, name: ROLE_LABEL[r], sections: ROLE_SECTIONS[r], designsOn: ROLE_DESIGNS_ON[r] ?? [], holderId: holders[r] ?? null })),
       canChangeRoles: me ? rolesChangeableBy(this.actor(me), holders) : [],
       viewerLeads: me ? isLead(this.actor(me)) : false,
       viewerIsManager: !!me && holders[MANAGER_SLOT] === me.id,
-      categories,
+      categories: categories.map((c) => ({ ...c, ink: inkOn(c.color) })),
+      // who may load the monthly plan (a manager or the Marketing manager)
+      canLoadPlan: !!me && this.mayLoad(me, holders),
       approaches: APPROACHES.map((a) => ({ code: a, name: APPROACH_LABEL[a] })),
       channels: CHANNELS.map((c) => ({ code: c, name: CHANNEL_LABEL[c] })),
       statuses: STATUSES.map((s) => ({ code: s, name: STATUS_LABEL[s] })),
@@ -254,7 +280,7 @@ export class MarketingContentService {
   }
 
   private view(
-    r: Row, people: Map<string, { id: string; name: string; photoUrl: string | null }>, cats: Map<string, string>, files: number, actor: Actor, today: string,
+    r: Row, people: Map<string, { id: string; name: string; photoUrl: string | null }>, cats: Map<string, { name: string; color: string }>, files: number, actor: Actor, today: string,
     extra: { attachments: CardFile[]; update: LatestLine | null } = { attachments: [], update: null },
   ) {
     const pub = publishDay(r.publishAt);
@@ -268,7 +294,10 @@ export class MarketingContentService {
     const person = (id: string | null) => (id ? people.get(id) ?? { id, name: 'Unknown', photoUrl: null } : null);
     const u = extra.update;
     return {
-      id: r.id, title: r.title, category: r.category, categoryName: r.category ? cats.get(r.category) ?? r.category : NO_CATEGORY,
+      id: r.id, title: r.title, category: r.category, categoryName: r.category ? cats.get(r.category)?.name ?? r.category : NO_CATEGORY,
+      // its category's colour (owner, 2027-01-01), and the words on it; none before a category is chosen
+      categoryColor: r.category ? cats.get(r.category)?.color ?? categoryColor(r.category) : null,
+      categoryInk: r.category ? inkOn(cats.get(r.category)?.color ?? categoryColor(r.category)) : null,
       approach: r.approach, approachLabel: APPROACH_LABEL[r.approach as keyof typeof APPROACH_LABEL] ?? r.approach,
       channels: r.channels, project: r.project,
       section: flow.section, sectionName: flow.section ? SECTION_LABEL[flow.section] : null,
@@ -308,7 +337,7 @@ export class MarketingContentService {
   private async views(rows: Row[], me: RequestUser) {
     const ids = rows.map((r) => r.id);
     const [cats, extras] = await Promise.all([
-      this.categories().then((c) => new Map(c.map((x) => [x.code, x.name]))),
+      this.categories().then((c) => new Map(c.map((x) => [x.code, x]))),
       this.cardExtras(ids),
     ]);
     const updates = new Map(ids.map((id) => [id, latestUpdate(extras.chats.get(id), extras.logs.get(id))]));
@@ -686,6 +715,24 @@ export class MarketingContentService {
         await tx.marketingContentPlan.update({ where: { id: pl.id }, data: h.patch });
         plans += 1;
       }
+      // the pictures for posts and ads are the Graphic Designer's (owner, 2027-01-01): the designer place only
+      const also = [...(ROLE_DESIGNS_ON[role] ?? [])] as string[];
+      if (also.length) {
+        const more = await tx.marketingContentItem.findMany({ where: { status: { in: [...OPEN] }, section: { in: also }, designerId: from }, take: 2000 });
+        for (const it of more) {
+          const h = handOver(it, from, to, toMayApprove, 'design');
+          if (!h || 'conflict' in h) continue;
+          const w = await tx.marketingContentItem.updateMany({ where: { id: it.id, status: it.status, version: it.version }, data: h.patch });
+          if (w.count) movedIds.push(it.id);
+        }
+        const morePlans = await tx.marketingContentPlan.findMany({ where: { active: true, section: { in: also }, designerId: from }, take: 300 });
+        for (const pl of morePlans) {
+          const h = handOver({ ...pl, status: 'draft' }, from, to, toMayApprove, 'design');
+          if (!h || 'conflict' in h) continue;
+          await tx.marketingContentPlan.update({ where: { id: pl.id }, data: h.patch });
+          plans += 1;
+        }
+      }
       if (!was) return; // the Marketing manager's own untyped work is not this role's
       const untyped = await tx.marketingContentItem.findMany({ where: { status: { in: [...OPEN] }, section: null, OR: onIt }, select: { id: true, title: true }, take: 200 });
       left.push(...untyped.map((u) => ({ id: u.id, title: u.title, why: 'It has no type yet, so it is not this role\'s to move' })));
@@ -819,13 +866,7 @@ export class MarketingContentService {
     if (!value) throw new BadRequestException(problems.join('; '));
     await this.assertMayAssign(me, [value.ownerId !== cur?.ownerId ? value.ownerId : null, value.designerId !== cur?.designerId ? value.designerId : null]);
     await this.assertPeople(value);
-    const data = {
-      title: value.title, category: value.category, approach: value.approach, channels: value.channels, project: value.project, section: value.section,
-      ownerId: value.ownerId, designerId: value.designerId, approverId: value.approverId, copyText: value.copyText, visualGuide: value.visualGuide,
-      budgetSatang: value.budgetSatang == null ? null : BigInt(value.budgetSatang), repeat: value.repeat, weekdays: value.weekdays, monthDay: value.monthDay,
-      time: value.time, copyLeadDays: value.copyLeadDays, designLeadDays: value.designLeadDays,
-      startsOn: dateColumn(value.startsOn), endsOn: value.endsOn ? dateColumn(value.endsOn) : null, active: value.active,
-    };
+    const data = planColumns(value);
     const row = cur
       ? await this.prisma.marketingContentPlan.update({ where: { id: cur.id }, data })
       : await this.prisma.marketingContentPlan.create({ data: { ...data, createdById: me.id } });
@@ -843,6 +884,8 @@ export class MarketingContentService {
     const today = bangkok(now).day;
     const plans = await this.prisma.marketingContentPlan.findMany({ where: { active: true, ...(onlyPlanId ? { id: onlyPlanId } : {}) } });
     let made = 0;
+    // one note a person a run, however many plans made their cards (the monthly plan has sixteen)
+    const told = new Map<string, { count: number; titles: string[] }>();
     for (const p of plans) {
       const v = this.planValues(p) as CleanPlan;
       const win = planWindow({ repeat: p.repeat, weekdays: p.weekdays, monthDay: p.monthDay, startsOn: v.startsOn, endsOn: v.endsOn, active: p.active, madeUntil: p.madeUntil }, today);
@@ -861,14 +904,153 @@ export class MarketingContentService {
         await this.prisma.marketingContentPlan.updateMany({ where: { id: p.id, OR: [{ madeUntil: null }, { madeUntil: { lt: win.to } }] }, data: { madeUntil: win.to } });
         made += res.count;
         if (res.count) {
-          await this.tell(ASSIGNED_KEY, [p.ownerId, p.designerId], null, `${res.count} new content item${res.count > 1 ? 's' : ''} from a repeat plan`, p.title, `${PAGE}?view=duties`);
+          for (const uid of new Set([p.ownerId, p.designerId].filter(Boolean) as string[])) {
+            const t = told.get(uid) ?? { count: 0, titles: [] };
+            t.count += res.count; t.titles.push(p.title); told.set(uid, t);
+          }
           this.changed('');
         }
       } catch (e) {
         this.logger.warn(`repeat plan ${p.id}: ${(e as Error).message}`);
       }
     }
+    for (const [uid, t] of told) {
+      const body = t.titles.slice(0, 6).join(' · ') + (t.titles.length > 6 ? ` · +${t.titles.length - 6} more` : '');
+      await this.tell(ASSIGNED_KEY, [uid], null, `${t.count} new content item${t.count > 1 ? 's' : ''} from ${t.titles.length > 1 ? `${t.titles.length} repeat plans` : 'a repeat plan'}`, body, `${PAGE}?view=duties`);
+    }
     return { plans: plans.length, made };
+  }
+
+  // ── the monthly plan (owner, 2027-01-01) ─────────────────────────────────────────────────────
+
+  /** Who may load it: a manager, or the Marketing manager. */
+  private mayLoad(me: RequestUser, holders: Holders) {
+    return isLead(this.actor(me)) || (!!me.id && holders[MANAGER_SLOT] === me.id);
+  }
+
+  /**
+   * The GTG Online Marketing Plan as it would be loaded now: each plan with its position, who gets it
+   * today (the holder, the Marketing manager while a position is open, or the person loading it when
+   * there is nobody), how often, its colour, and whether a repeat plan of that name is already there.
+   */
+  async monthlyTemplate(me: RequestUser, q: Record<string, string>) {
+    const today = bangkok(Date.now()).day;
+    const startsOn = isDay(q.startsOn) && q.startsOn >= today ? q.startsOn : nextMonthStart(today);
+    const approverId = str(q.approverId, 40) || null;
+    const [holders, cats, existing] = await Promise.all([
+      this.holders(), this.categories(), this.prisma.marketingContentPlan.findMany({ select: { title: true }, take: 1000 }),
+    ]);
+    const rows = plansFor(holders, { startsOn, approverId, loaderId: me.id });
+    const names = await this.names(rows.flatMap((r) => [r.writer.userId, r.designer?.userId]));
+    const catOf = new Map(cats.map((c) => [c.code, c]));
+    const had = new Set(existing.map((p) => p.title));
+    const placed = (x: { userId: string | null; via: string } | null) => (x ? { person: x.userId ? names.get(x.userId) ?? null : null, via: x.via } : null);
+    return {
+      startsOn, today, nextMonth: nextMonthStart(today), canLoad: this.mayLoad(me, holders),
+      plans: rows.map(({ template: t, writer, designer }) => {
+        const color = catOf.get(t.category)?.color ?? categoryColor(t.category);
+        return {
+          key: t.key, title: t.title, category: t.category, categoryName: catOf.get(t.category)?.name ?? PLAN_CATEGORIES.find((c) => c.code === t.category)?.name ?? t.category,
+          color, ink: inkOn(color), section: t.section, sectionName: SECTION_LABEL[t.section],
+          role: t.writer, roleName: ROLE_LABEL[t.writer], designerRole: t.designer, designerRoleName: t.designer ? ROLE_LABEL[t.designer] : null,
+          writer: placed(writer), designer: placed(designer),
+          when: whenText(t), channels: t.channels.map((c) => CHANNEL_LABEL[c]), brief: t.brief,
+          copyLeadDays: t.copyLeadDays, designLeadDays: t.designLeadDays, exists: had.has(t.title),
+          first: planDays({ repeat: t.repeat, weekdays: t.weekdays, monthDay: t.monthDay, startsOn, endsOn: null, active: true }, startsOn, addDays(startsOn, 45)).slice(0, 3),
+        };
+      }),
+      // the plan's task types: a colour each, and whether loading adds them to Master Data
+      categories: PLAN_CATEGORIES.map((c) => {
+        const have = catOf.get(c.code);
+        return { code: c.code, name: have?.name ?? c.name, color: have?.color ?? c.color, ink: inkOn(have?.color ?? c.color), missing: !have };
+      }),
+    };
+  }
+
+  /**
+   * When the team keeps its categories in Master Data, the plan's task types are added there with their
+   * colours, as the load asks; with none there, they are the planner's own already. A category the team
+   * switched off stays off (its plans are skipped, and say why).
+   */
+  private async ensurePlanCategories(me: RequestUser): Promise<string[]> {
+    const rows = await this.prisma.masterData.findMany({ where: { category: CATEGORY_MASTER }, select: { code: true, isActive: true } });
+    if (!rows.some((r) => r.isActive)) return [];
+    const have = new Set(rows.map((r) => r.code));
+    const add = PLAN_CATEGORIES.filter((c) => !have.has(c.code));
+    if (!add.length) return [];
+    await this.prisma.masterData.createMany({
+      data: add.map((c, i) => ({ category: CATEGORY_MASTER, code: c.code, nameEn: c.name, nameTh: c.name, sortOrder: i, isActive: true, metadata: { color: c.color } })),
+      skipDuplicates: true,
+    });
+    this.audit.log(me.id, 'create', 'master_data', CATEGORY_MASTER, { added: add.map((c) => c.code) }).catch(() => undefined);
+    return add.map((c) => c.code);
+  }
+
+  /**
+   * Loads the monthly plan as repeat plans: { startsOn, approverId?, keys? } (keys: only those). A plan
+   * of the same name already there is skipped, so pressing twice adds nothing. Each plan's first three
+   * weeks are made at once, like a plan saved by hand.
+   */
+  async loadMonthly(me: RequestUser, b: Record<string, unknown>) {
+    const holders = await this.holders();
+    if (!this.mayLoad(me, holders)) throw new ForbiddenException('Only a manager or the Marketing manager can load the monthly plan');
+    const today = bangkok(Date.now()).day;
+    const startsOn = typeof b.startsOn === 'string' ? b.startsOn.trim() : '';
+    if (!isDay(startsOn)) throw new BadRequestException('Choose the day the plan starts');
+    if (startsOn < today) throw new BadRequestException('The plan cannot start before today');
+    const approverId = typeof b.approverId === 'string' && b.approverId.trim() ? b.approverId.trim().slice(0, 40) : null;
+    if (approverId && !(await this.mayApprove(approverId))) throw new BadRequestException('The approver must be a manager, an admin or the super admin');
+    const keys = Array.isArray(b.keys) ? new Set(b.keys.filter((k): k is string => typeof k === 'string')) : null;
+    const categoriesAdded = await this.ensurePlanCategories(me);
+    const cats = (await this.categories()).map((c) => c.code);
+    const skipped: { key: string; title: string; why: string }[] = [];
+    const todo: { key: string; value: CleanPlan }[] = [];
+    for (const r of plansFor(holders, { startsOn, approverId, loaderId: me.id })) {
+      const t = r.template;
+      if (keys && !keys.has(t.key)) continue;
+      const { value, problems } = cleanPlan(r.plan ? { ...r.plan, workingDay: r.plan.repeat === 'monthly' && r.plan.weekdays.length > 0 } : {}, cats);
+      if (!value) { skipped.push({ key: t.key, title: t.title, why: problems.join('; ') }); continue; }
+      try { await this.assertPeople(value); } catch (e) { skipped.push({ key: t.key, title: t.title, why: (e as Error).message }); continue; }
+      todo.push({ key: t.key, value });
+    }
+    const created = await this.prisma.$transaction(async (tx) => {
+      // read again inside: a plan of the name made since the page opened is not made twice
+      const had = new Set((await tx.marketingContentPlan.findMany({ select: { title: true }, take: 1000 })).map((p) => p.title));
+      const out: { id: string; key: string; title: string }[] = [];
+      for (const { key, value } of todo) {
+        if (had.has(value.title)) { skipped.push({ key, title: value.title, why: 'Already a repeat plan' }); continue; }
+        const row = await tx.marketingContentPlan.create({ data: { ...planColumns(value), createdById: me.id } });
+        had.add(value.title);
+        out.push({ id: row.id, key, title: row.title });
+      }
+      return out;
+    });
+    for (const c of created) this.audit.log(me.id, 'create', 'marketing_content_plan', c.id, { title: c.title, from: 'monthly_plan', startsOn }).catch(() => undefined);
+    let made = 0;
+    for (const c of created) made += (await this.makeFromPlans(Date.now(), c.id)).made;
+    if (created.length) this.changed('');
+    return { created, skipped, made, categoriesAdded, startsOn };
+  }
+
+  /**
+   * The days the repeat plans go out between two days whose cards are not made yet (after what each
+   * plan has made, from today on), so the calendar shows the whole month's plan before its cards exist.
+   * At most about two months.
+   */
+  async plannedDays(q: Record<string, string>) {
+    const today = bangkok(Date.now()).day;
+    const r = rangeOf(q.from, q.to);
+    const to = r.to > addDays(r.from, 62) ? addDays(r.from, 62) : r.to;
+    const rows = await this.prisma.marketingContentPlan.findMany({ where: { active: true }, take: 300 });
+    const days: { planId: string; day: string; time: string; title: string; category: string; section: string | null }[] = [];
+    for (const p of rows) {
+      let from = r.from > today ? r.from : today;
+      if (p.madeUntil && isDay(p.madeUntil) && addDays(p.madeUntil, 1) > from) from = addDays(p.madeUntil, 1);
+      const shape = { repeat: p.repeat, weekdays: p.weekdays, monthDay: p.monthDay, startsOn: dayOf(p.startsOn)!, endsOn: dayOf(p.endsOn), active: p.active };
+      for (const day of planDays(shape, from, to)) days.push({ planId: p.id, day, time: p.time, title: p.title, category: p.category, section: p.section });
+    }
+    days.sort((a, b) => a.day.localeCompare(b.day) || a.time.localeCompare(b.time) || a.title.localeCompare(b.title));
+    return { from: r.from, to, days };
   }
 
   /** Every night at 00:30 Bangkok: the repeat plans make their next days. */
