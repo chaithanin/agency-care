@@ -9,12 +9,16 @@ import { NotificationModule } from '../notification/notification.module';
 import { StorageModule } from '../storage/storage.module';
 import { IntegrationModule } from '../integration/integration.module';
 import { LineRichMenuModule } from '../line-rich-menu/line-rich-menu.module';
+import { AssignmentModule } from '../assignment/assignment.module';
+import { AgencyFromVisitService } from './agency-from-visit.service';
 
 @Module({
   // AgencyOnboardingModule depends on Prisma and Audit only, so importing it here cannot loop.
-  imports: [NotificationModule, StorageModule, IntegrationModule, LineRichMenuModule, AgencyOnboardingModule],
+  // AssignmentModule imports AgencyOnboardingModule only, so this cannot loop either (Add information's
+  // New Agency gives the new agency its seller: agency-from-visit.service.ts).
+  imports: [NotificationModule, StorageModule, IntegrationModule, LineRichMenuModule, AgencyOnboardingModule, AssignmentModule],
   controllers: [AgencyController],
-  providers: [AgencyService, AgencyScoreService, CustomersBroughtService, AgencyLogoService],
+  providers: [AgencyService, AgencyScoreService, CustomersBroughtService, AgencyLogoService, AgencyFromVisitService],
   exports: [AgencyService, AgencyScoreService],
 })
 export class AgencyModule {}

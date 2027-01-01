@@ -25,6 +25,7 @@ import { StaffNames } from '../StaffName';
 import { cellText, drillFilters, isEmptyCell, isSummed, isWideCell, leadColumn, peopleOf, type Drill } from './intelModel';
 import { THAI_PDF_NOTE, exportRecordsPdf, printRecords } from './intelExports';
 import RowActions from './RowActions';
+import TaskQuickUpdate from '../task/TaskQuickUpdate';
 import { CustomerReportsDialog, ReportCell, useReportsOpen } from './IntelReports';
 
 /**
@@ -52,14 +53,15 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
 }) {
   const nav = useNavigate();
   const theme = useTheme();
-  const phone = useMediaQuery(theme.breakpoints.down('sm'));
+  // cards up to a small tablet: at 600–900px the seven-column table (~990px) scrolled sideways (2026-12-29)
+  const phone = useMediaQuery(theme.breakpoints.down('md'));
   const q = useDebounced(search, 350);
   const filters = useMemo(() => {
     const f = drillFilters(base, drill.narrow, drill.dates);
     const words = [f.q, q].map((x) => (x ?? '').trim()).filter(Boolean).join(' ');
     return { ...f, q: words };
   }, [base, drill.narrow, drill.dates, q]);
-  const ask = JSON.stringify([drill.figure, drill.key, filters]);
+  const ask = JSON.stringify([drill.figure, drill.key, filters, drill.chart ?? null]);
   const [answer, setAnswer] = useState<RecordsAnswer | null>(null);
   const [rows, setRows] = useState<IntelRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,12 +78,12 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
     setLoading(true); setError('');
     (async () => {
       try {
-        const first = await getRecords(drill.figure, drill.key, filters, 0, ac.signal);
+        const first = await getRecords(drill.figure, drill.key, filters, 0, ac.signal, drill.chart);
         if (!alive) return;
         let all = first.rows;
         const seen = new Set(all.map((r) => r.id));
         for (let p = 1; p < Math.min(wanted.current, 10) && all.length < first.total; p++) {
-          const next = await getRecords(drill.figure, drill.key, filters, all.length, ac.signal);
+          const next = await getRecords(drill.figure, drill.key, filters, all.length, ac.signal, drill.chart);
           if (!alive) return;
           const fresh = next.rows.filter((r) => !seen.has(r.id));
           if (!fresh.length) break;
@@ -103,7 +105,7 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
     if (!answer) return;
     setMore(true);
     try {
-      const next = await getRecords(drill.figure, drill.key, filters, rows.length);
+      const next = await getRecords(drill.figure, drill.key, filters, rows.length, undefined, drill.chart);
       setRows((old) => { const ids = new Set(old.map((r) => r.id)); return [...old, ...next.rows.filter((r) => !ids.has(r.id))]; });
       onPages(Math.ceil((rows.length + next.rows.length) / RECORDS_PAGE));
     } catch (e) { toast.error(errMsg(e)); } finally { setMore(false); }
@@ -126,6 +128,7 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
   // Text keeps a readable width on a computer too: squeezed beside the wide number headings, an agency's
   // name and its classes ran to five lines and made every row tall (2026-12-28). The table scrolls sideways.
   const lead = leadColumn(cols);
+  const statusCol = taskStatusColumn(cols);
   const textWidth = (c: IntelColumn) => (isSummed(c.kind) || c.kind === 'percent' || c.kind === 'date' || c.kind === 'report' ? undefined : c === lead ? 200 : 150);
   // On a phone the long "how it is counted" waits behind a link: the title already says what the list is (owner, 2026-12-28).
   const [howOpen, setHowOpen] = useState(false);
@@ -185,9 +188,17 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
                     {cols.map((c, j) => (
                       <TableCell key={c.key} align={right(c)} sx={{ fontSize: 14, fontWeight: j === 0 ? 600 : undefined, fontVariantNumeric: isSummed(c.kind) ? 'tabular-nums' : undefined, whiteSpace: isSummed(c.kind) || c.kind === 'date' ? 'nowrap' : undefined, minWidth: textWidth(c), maxWidth: 360 }}>
                         {c.kind === 'report' ? <ReportCell row={r} onOpen={openReports} /> : <Cell v={r.cells[c.key]} c={c} />}
+                        {c === statusCol && besideStatus(r, statusCol) && <TaskUpdateBeside r={r} onChanged={changed} />}
                       </TableCell>
                     ))}
-                    {actions && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}><RowActions row={r} onDone={changed} /></TableCell>}
+                    {actions && (
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                        <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+                          {r.taskId && !besideStatus(r, statusCol) && <TaskQuickUpdate taskId={r.taskId} title={taskTitleOf(r)} onChanged={changed} />}
+                          <RowActions row={r} onDone={changed} />
+                        </Stack>
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
                 {summed.length > 0 && (
@@ -234,6 +245,7 @@ function PhoneRecords({ cols, rows, summed, totals, total, onOpen, onReports, on
   onChanged: () => void;
 }) {
   const lead = leadColumn(cols);
+  const statusCol = taskStatusColumn(cols);
   const rank = cols.find((c) => c.key === 'rank');
   const fields = cols.filter((c) => c !== lead && c !== rank);
   const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))', gap: 1, mt: 1 } as const;
@@ -263,12 +275,16 @@ function PhoneRecords({ cols, rows, summed, totals, total, onOpen, onReports, on
                   <Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.3 }}>{c.label}</Typography>
                   <Box sx={{ fontSize: 15, fontWeight: isSummed(c.kind) || c.kind === 'percent' ? 700 : 500, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
                     {c.kind === 'report' ? <ReportCell row={r} onOpen={onReports} /> : <Cell v={r.cells[c.key]} c={c} />}
+                    {c === statusCol && besideStatus(r, statusCol) && <TaskUpdateBeside r={r} onChanged={onChanged} />}
                   </Box>
                 </Box>
               ))}
             </Box>
             {(r.agencyId || r.leadId || r.dealId || r.taskId || r.to) && (
-              <Box sx={{ mt: 0.75, display: 'flex', justifyContent: 'flex-end' }}><RowActions row={r} onDone={onChanged} /></Box>
+              <Box sx={{ mt: 0.75, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 0.5 }}>
+                {r.taskId && !besideStatus(r, statusCol) && <TaskQuickUpdate taskId={r.taskId} title={taskTitleOf(r)} onChanged={onChanged} />}
+                <RowActions row={r} onDone={onChanged} />
+              </Box>
             )}
           </Paper>
         );
@@ -287,6 +303,26 @@ function PhoneRecords({ cols, rows, summed, totals, total, onOpen, onReports, on
         </Paper>
       )}
     </Stack>
+  );
+}
+
+/**
+ * Where a row's task Update button sits (owner, 2026-12-30: "add button to easily change task status
+ * from here"). A task row has it beside its own Status. Any other row that names a task (a visit, a
+ * follow-up) has it with the row's actions: that row's Status is its own, not the task's.
+ */
+export const taskStatusColumn = (cols: readonly IntelColumn[]) =>
+  cols.find((c) => c.kind === 'status' && c.key === 'state') ?? null;
+const besideStatus = (r: IntelRow, statusCol: IntelColumn | null) => r.entity === 'task' && !!r.taskId && !!statusCol;
+
+const taskTitleOf = (r: IntelRow) => String(r.cells.title ?? r.cells.action ?? r.cells.what ?? '') || null;
+
+/** The task's Update button, after the row's status in the same cell: change the status, write a report, tag somebody. */
+function TaskUpdateBeside({ r, onChanged }: { r: IntelRow; onChanged: () => void }) {
+  return (
+    <Box component="span" sx={{ display: 'inline-flex', verticalAlign: 'middle', ml: 0.75, mt: 0.25 }}>
+      <TaskQuickUpdate taskId={r.taskId!} title={taskTitleOf(r)} onChanged={onChanged} />
+    </Box>
   );
 }
 
@@ -309,8 +345,8 @@ function RecordsExport({ drill, filters, answer }: { drill: Drill; filters: Inte
   const run = async (what: 'xlsx' | 'csv' | 'pdf' | 'print') => {
     setMenu(null); setBusy(what);
     try {
-      if (what === 'xlsx' || what === 'csv') { await downloadExport(what, drill.figure, drill.key, filters, `${file}`); return; }
-      const all = await getAllRecords(drill.figure, drill.key, filters);
+      if (what === 'xlsx' || what === 'csv') { await downloadExport(what, drill.figure, drill.key, filters, `${file}`, drill.chart); return; }
+      const all = await getAllRecords(drill.figure, drill.key, filters, undefined, drill.chart);
       if (what === 'pdf' && exportRecordsPdf(all, range, file) === 'saved') return;
       if (!printRecords(all, range).ok) toast.error('Allow pop-ups for this site to print.');
       else if (what === 'pdf') toast.info(THAI_PDF_NOTE);

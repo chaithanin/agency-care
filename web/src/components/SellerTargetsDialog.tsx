@@ -15,12 +15,14 @@ import SearchField, { NoMatchRow, useTextFilter } from './SearchField';
 import { confirmAction } from './confirm';
 import { toast } from './toast';
 import TargetHistoryDialog from './manager/TargetHistory';
+import { TARGETS } from './manager/SellerTargets';
 
 /**
  * Monthly targets for a team and for each seller (owner, 2026-12-05: "option to add target for sales
  * target, agency visit target, call target"; 2026-12-08: "option to set up team target or individual
  * target"). A team's target is its own number: setting it changes no seller's. A team without one is
- * measured against the sum of its sellers'.
+ * measured against the sum of its sellers'. Since 2026-12-27 there are five topics, in the owner's order:
+ * agency visits office, agency visits us, bring customer, sale, call (TARGETS in manager/SellerTargets.tsx).
  *
  * Reads `GET /manager-report/targets?period=` and saves each changed row with
  * `POST /kpi/target/:employeeId?period=` - the route the KPI page already used for the visit and
@@ -33,13 +35,15 @@ import TargetHistoryDialog from './manager/TargetHistory';
  * manager can fill five sellers the same and then change one of them before saving.
  *
  * Who is on the list (2026-12-10: "add or remove sellers; a removed seller is hidden from the target
- * report"): Remove on a row, and "Add to the target list", are saved at once with
+ * report"): Remove beside a seller's name (2026-12-27: it was the last column, off screen on a phone),
+ * and "Add to the target list", are saved at once with
  * `POST /manager-report/target-list/:employeeId?period=`, from the month shown on (the rule:
  * api/src/manager-report/target-list.rules.ts). Neither touches anybody's targets. Both wait while
  * typed numbers are unsaved, because the list is read again afterwards and would drop them.
  */
 
-type Targets = { salesTarget: number | null; visitTarget: number | null; callTarget: number | null };
+type Field = (typeof TARGETS)[number]['field'];
+type Targets = Record<Field, number | null>;
 type SellerTarget = Targets & {
   employeeId: string; name: string; code: string | null; position: string | null; team: string | null; photoUrl: string | null;
   /** On the list because a manager put them there, not by their position. */
@@ -50,12 +54,10 @@ type Other = { employeeId: string; name: string; code: string | null; position: 
 type TeamTarget = Targets & { teamKey: string; name: string; sellers: number };
 /** A row of either table; `save` is the route that keeps its targets. */
 type TargetRow = Targets & { id: string; name: string; save: string; team?: TeamTarget; seller?: SellerTarget };
-type Field = 'salesTarget' | 'visitTarget' | 'callTarget';
-const FIELDS: { key: Field; label: string; hint: string }[] = [
-  { key: 'salesTarget', label: 'Sales (฿)', hint: 'rooms booked in Mango this month, at the net price' },
-  { key: 'visitTarget', label: 'Agency visits', hint: "visits made to an agency's office this month" },
-  { key: 'callTarget', label: 'Calls', hint: "calls made to agencies this month, from the sellers' reports and the phone log" },
-];
+/** The five target topics, as the report names and counts them; the sale is money. */
+const FIELDS: { key: Field; label: string; hint: string; money: boolean }[] = TARGETS.map((x) => ({
+  key: x.field, label: x.money ? `${x.label} (฿)` : x.label, hint: x.means, money: x.money,
+}));
 
 /** What is in a box, as the server will read it: '' clears, a number sets, anything else is refused. */
 function parseBox(s: string): { ok: boolean; value: number | null } {
@@ -65,6 +67,8 @@ function parseBox(s: string): { ok: boolean; value: number | null } {
   return Number.isFinite(n) && n >= 0 ? { ok: true, value: n } : { ok: false, value: null };
 }
 const boxOf = (v: number | null) => (v === null || v === undefined ? '' : String(v));
+/** One box per topic, from the targets the server holds ('' for none). */
+const boxesOf = (t?: Partial<Targets>) => Object.fromEntries(FIELDS.map((f) => [f.key, boxOf(t?.[f.key] ?? null)])) as Record<Field, string>;
 /** "agency_support_manager" as "Agency support manager". */
 const positionText = (p: string | null) => (p ? p.charAt(0).toUpperCase() + p.slice(1).replace(/_/g, ' ') : 'No position');
 /** "2026-12" as "December 2026". */
@@ -80,7 +84,7 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
   const [rows, setRows] = useState<TargetRow[] | null>(null);
   const [form, setForm] = useState<Record<string, Record<Field, string>>>({});
   const [ticked, setTicked] = useState<Set<string>>(new Set());
-  const [fill, setFill] = useState<Record<Field, string>>({ salesTarget: '', visitTarget: '', callTarget: '' });
+  const [fill, setFill] = useState<Record<Field, string>>(() => boxesOf());
   const [loadErr, setLoadErr] = useState('');
   const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -109,7 +113,7 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
           ...r.data.sellers.map((s) => ({ ...s, id: s.employeeId, save: `/kpi/target/${s.employeeId}`, team: undefined, seller: s })),
         ];
         setRows(all);
-        setForm(Object.fromEntries(all.map((s) => [s.id, { salesTarget: boxOf(s.salesTarget), visitTarget: boxOf(s.visitTarget), callTarget: boxOf(s.callTarget) }])));
+        setForm(Object.fromEntries(all.map((s) => [s.id, boxesOf(s)])));
         setTicked(new Set());
       })
       .catch((e) => { if (alive) { setRows([]); setLoadErr(errMsg(e)); } });
@@ -190,17 +194,17 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
     return (
       <TextField size="small" value={raw} error={bad} placeholder={placeholder} disabled={saving}
         inputProps={{ inputMode: 'decimal', 'aria-label': `${f.label} target for ${r.name}`, style: { textAlign: 'right' } }}
-        onChange={(e) => setBox(r.id, f.key, e.target.value)} sx={{ width: f.key === 'salesTarget' ? 160 : 110 }}
+        onChange={(e) => setBox(r.id, f.key, e.target.value)} sx={{ width: f.money ? 150 : 100 }}
         helperText={bad ? 'A number, 0 or more' : undefined} />
     );
   };
 
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="md" fullWidth>
+    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="lg" fullWidth>
       <DialogTitle sx={{ pr: 6 }}>
         <Typography sx={{ fontSize: 22, fontWeight: 800 }}>Monthly targets</Typography>
         <Typography variant="body2" color="text.secondary">
-          Sales, agency visit and call targets for a team, for one seller, or both. The KPI page shows the same sellers' targets.
+          Targets for {FIELDS.map((f) => f.label.replace(' (฿)', '').toLowerCase()).join(', ')}: for a team, for one seller, or both. The KPI page shows the same sellers&apos; targets.
         </Typography>
         <Tooltip title="Close"><IconButton onClick={onClose} disabled={saving} aria-label="Close" sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton></Tooltip>
       </DialogTitle>
@@ -287,10 +291,10 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
               <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>
                 Same targets for the ticked sellers ({ticked.size})
               </Typography>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} alignItems={{ sm: 'center' }} flexWrap="wrap">
                 {FIELDS.map((f) => (
                   <TextField key={f.key} size="small" label={f.label} value={fill[f.key]} inputProps={{ inputMode: 'decimal' }}
-                    onChange={(e) => setFill((x) => ({ ...x, [f.key]: e.target.value }))} sx={{ width: { sm: 160 } }} />
+                    onChange={(e) => setFill((x) => ({ ...x, [f.key]: e.target.value }))} sx={{ width: { sm: 170 } }} />
                 ))}
                 <Button variant="outlined" onClick={fillTicked} disabled={!ticked.size || FIELDS.every((f) => !fill[f.key].trim())}>
                   Fill the ticked rows
@@ -307,10 +311,8 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
                       <Checkbox checked={allTicked} indeterminate={ticked.size > 0 && !allTicked} inputProps={{ 'aria-label': 'Tick every seller' }}
                         onChange={() => setTicked(allTicked ? new Set() : new Set(shown.map((r) => r.id)))} />
                     </TableCell>
-                    <TableCell>Seller</TableCell>
+                    <TableCell sx={{ minWidth: 230 }}>Seller</TableCell>
                     {FIELDS.map((f) => <TableCell key={f.key} align="right">{f.label}</TableCell>)}
-                    <TableCell align="right">History</TableCell>
-                    <TableCell align="right">Remove</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -321,40 +323,38 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
                           onChange={() => setTicked((t) => { const n = new Set(t); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n; })} />
                       </TableCell>
                       <TableCell>
-                        <Stack direction="row" spacing={1} alignItems="center">
+                        {/* History and Remove sit beside the name (owner, 2026-12-27), not in columns off screen on a phone */}
+                        <Stack direction="row" spacing={0.5} alignItems="center">
                           <PersonChip name={s.name} photoUrl={s.seller!.photoUrl} sub={[s.seller!.code, s.seller!.team].filter(Boolean).join(' · ') || undefined} />
                           {s.seller!.added && (
                             <Tooltip title={`Put on the list in Set targets (position: ${positionText(s.seller!.position)})`}>
                               <Chip size="small" variant="outlined" color="info" label="Added" />
                             </Tooltip>
                           )}
+                          <Box sx={{ flex: 1 }} />
+                          {/* their targets and results month by month; reading it keeps what was typed here */}
+                          <Tooltip title={`Target history of ${s.name}`}>
+                            <IconButton size="small" aria-label={`Target history of ${s.name}`} onClick={() => setHistory({ id: s.id, name: s.name })}>
+                              <HistoryRoundedIcon />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip title={changed.length ? 'Save or undo the numbers you typed first' : `Take ${s.name} off the target list`}>
+                            <span>
+                              <IconButton size="small" color="error" aria-label={`Take ${s.name} off the target list`} disabled={saving || !!listing || !!changed.length}
+                                onClick={() => setOnList(s.seller!, false)}>
+                                {listing === s.id ? <CircularProgress size={20} /> : <PersonRemoveRoundedIcon />}
+                              </IconButton>
+                            </span>
+                          </Tooltip>
                         </Stack>
                       </TableCell>
                       {FIELDS.map((f) => <TableCell key={f.key} align="right">{box(s, f, 'No target')}</TableCell>)}
-                      <TableCell align="right" padding="checkbox">
-                        {/* their targets and results month by month; reading it keeps what was typed here */}
-                        <Tooltip title={`Target history of ${s.name}`}>
-                          <IconButton aria-label={`Target history of ${s.name}`} onClick={() => setHistory({ id: s.id, name: s.name })}>
-                            <HistoryRoundedIcon />
-                          </IconButton>
-                        </Tooltip>
-                      </TableCell>
-                      <TableCell align="right" padding="checkbox">
-                        <Tooltip title={changed.length ? 'Save or undo the numbers you typed first' : `Take ${s.name} off the target list`}>
-                          <span>
-                            <IconButton aria-label={`Take ${s.name} off the target list`} disabled={saving || !!listing || !!changed.length}
-                              onClick={() => setOnList(s.seller!, false)}>
-                              {listing === s.id ? <CircularProgress size={20} /> : <PersonRemoveRoundedIcon />}
-                            </IconButton>
-                          </span>
-                        </Tooltip>
-                      </TableCell>
                     </TableRow>
                   ))}
                   {!sellers.length && (
-                    <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>Nobody is on the target list for {monthText(period)}. Add somebody above.</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={2 + FIELDS.length} align="center" sx={{ py: 4, color: 'text.secondary' }}>Nobody is on the target list for {monthText(period)}. Add somebody above.</TableCell></TableRow>
                   )}
-                  {!!sellers.length && !shown.length && <NoMatchRow query={search.query} cols={7} what="seller" onClear={() => search.setQuery('')} />}
+                  {!!sellers.length && !shown.length && <NoMatchRow query={search.query} cols={2 + FIELDS.length} what="seller" onClear={() => search.setQuery('')} />}
                 </TableBody>
               </Table>
             </TableContainer>

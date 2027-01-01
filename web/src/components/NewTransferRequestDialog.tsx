@@ -162,11 +162,11 @@ export default function NewTransferRequestDialog({
               <ToggleButton value="transfer">Transfer — new main seller</ToggleButton>
               <ToggleButton value="share">Share — add as co-seller</ToggleButton>
             </ToggleButtonGroup>
-            {/* owner, 2026-12-22: an agency has a main seller and at most one co-seller */}
+            {/* owner, 2026-12-22: a main seller and co-sellers; any number of co-sellers since 2026-12-28 */}
             <Typography variant="caption" color="text.secondary">
               {kind === 'transfer'
-                ? 'The new person becomes the main seller; a co-seller, if there is one, stays.'
-                : 'The new person becomes the co-seller. An agency that already has one is refused.'}
+                ? 'The new person becomes the main seller; the co-sellers, if there are any, stay.'
+                : 'The new person joins as a co-seller, beside the main seller and any co-sellers it has.'}
             </Typography>
           </Stack>
 

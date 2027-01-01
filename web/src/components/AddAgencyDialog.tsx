@@ -8,6 +8,7 @@ import {
   AccordionDetails,
   AccordionSummary,
   Alert,
+  Autocomplete,
   Avatar,
   Box,
   Button,
@@ -48,6 +49,9 @@ import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
 import { CANNOT_ASSIGN_HINT, assigneeChoices, mayAssignAgencies } from '../auth/assignmentAccess';
+import StaffName from './StaffName';
+import { initialsOf } from './PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -494,10 +498,14 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   })();
 
   const [sellers, setSellers] = useState<EmpOpt[]>([]);
-  // Main seller and co-seller (owner, 2026-12-22: two people look after one agency).
+  // Main seller and co-sellers (owner, 2026-12-22: two people look after one agency; 2026-12-28:
+  // "another seller or multiply seller on each agency" - any number of co-sellers).
   const [sellerId, setSellerId] = useState('');
-  const [coSellerId, setCoSellerId] = useState('');
+  const [coSellerIds, setCoSellerIds] = useState<string[]>([]);
   const origCoRef = useRef('');
+  /** The co-sellers as one comparable text: their order does not matter to the server. */
+  const coKey = (ids: readonly string[]) => [...ids].sort().join(',');
+  const photos = useStaffPhotos();
   // Who may change the seller here, and to whom (owner, 2026-12-11 - auth/assignmentAccess.ts): the
   // picker is locked for those the server would refuse, and a non-manager is not offered themselves.
   const { user } = useAuth();
@@ -603,9 +611,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       setBaseline(JSON.stringify(initial));
       const rows = editFor.assignments ?? [];
       const sid = rows.find((x) => x.seat === 'main')?.employee?.id ?? rows.find((x) => x.employee?.id && x.seat !== 'co')?.employee?.id ?? '';
-      const cid = rows.find((x) => x.seat === 'co')?.employee?.id ?? '';
+      const cids = rows.filter((x) => x.seat === 'co' && x.employee?.id && x.employee.id !== sid).map((x) => x.employee!.id as string);
       setSellerId(sid); origSellerRef.current = sid;
-      setCoSellerId(cid); origCoRef.current = cid;
+      setCoSellerIds(cids); origCoRef.current = coKey(cids);
     } else {
       setForm({ ...emptyForm });
       setPhotosLoaded(true);
@@ -614,7 +622,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       setAgreementFile(null);
       setMessageFile(null);
       setSellerId(''); origSellerRef.current = '';
-      setCoSellerId(''); origCoRef.current = '';
+      setCoSellerIds([]); origCoRef.current = '';
     }
     // Section defaults: 1 always open; 2 & 6 collapsed; 3-5 open on Create / collapsed on Edit.
     setOpenMap({ 1: true, 2: false, 3: !editFor, 4: !editFor, 5: !editFor, 6: !editFor, 7: false });
@@ -857,18 +865,18 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         setSnack('Agency created successfully');
       }
       /**
-       * The main seller and co-seller, if either was changed (auto-affects Matrix / Sale Plan / Reports).
+       * The main seller and co-sellers, if any was changed (auto-affects Matrix / Sale Plan / Reports).
        *
-       * One call sets both (owner, 2026-12-22: `PUT /assignments/sellers`), so the agency is never left
-       * half-changed, and a refusal is shown (2026-12-10). It used to be two calls, the new seller
-       * given before the old one was taken off.
+       * One call sets them all (owner, 2026-12-22: `PUT /assignments/sellers`; `coIds` since
+       * 2026-12-28), so the agency is never left half-changed, and a refusal is shown (2026-12-10).
+       * It used to be two calls, the new seller given before the old one was taken off.
        */
-      if (agencyId && (sellerId !== origSellerRef.current || coSellerId !== origCoRef.current)) {
+      if (agencyId && (sellerId !== origSellerRef.current || coKey(coSellerIds) !== origCoRef.current)) {
         try {
-          const { data: now } = await api.put<{ mainId: string | null; coId: string | null }>('/assignments/sellers', {
-            agencyId, mainId: sellerId || null, coId: coSellerId || null,
+          const { data: now } = await api.put<{ mainId: string | null; coIds?: string[] }>('/assignments/sellers', {
+            agencyId, mainId: sellerId || null, coIds: sellerId ? coSellerIds : [],
           });
-          origSellerRef.current = now?.mainId ?? ''; origCoRef.current = now?.coId ?? '';
+          origSellerRef.current = now?.mainId ?? ''; origCoRef.current = coKey(now?.coIds ?? []);
         } catch (x) {
           setError(`The agency was saved, but the sellers were not changed: ${errMsg(x)}`);
           onSaved();
@@ -901,12 +909,6 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       .filter((e): e is { id: string; name: string } => !!e?.id && !!e?.name && !pickable.some((s) => s.id === e.id))
       .map((e) => ({ id: e.id, code: '', name: e.name })),
   ];
-
-  // Sellers beyond the two seats - only data from before 2026-12-22 can have them. Support managers
-  // also have no seat, and are left alone by the change, so they are not named here.
-  const extraSellers = (editFor?.assignments ?? [])
-    .filter((x) => !x.seat && x.employee?.name && !['agency_support_manager', 'businessman'].includes(x.employee?.position ?? ''))
-    .map((x) => x.employee!.name as string);
 
   const agencyCodeDisplay = editFor?.code
     ? editFor.code
@@ -1090,8 +1092,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   onChange={(e) => {
                     const v = e.target.value;
                     setSellerId(v);
-                    // the same person cannot hold both seats; with no main seller there is no co-seller
-                    if (!v || v === coSellerId) setCoSellerId('');
+                    // the main seller is not also a co-seller; with no main seller there are no co-sellers
+                    setCoSellerIds((ids) => (v ? ids.filter((id) => id !== v) : []));
                   }}
                   size="small"
                   sx={{ minWidth: 220 }}
@@ -1102,26 +1104,36 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   {/* `options` returns no position field, so the closer tag comes from the closers list we already hold. */}
                   {sellerChoices.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}{closers.some((c) => c.id === s.id) ? ' (closer)' : ''}</MenuItem>)}
                 </TextField>
-                <TextField
-                  select
-                  label="Co-seller"
-                  value={coSellerId}
-                  onChange={(e) => setCoSellerId(e.target.value)}
+                <Autocomplete
+                  multiple
+                  disableCloseOnSelect
                   size="small"
-                  sx={{ minWidth: 220 }}
+                  sx={{ minWidth: 260, flex: 1 }}
                   disabled={!canAssign || !sellerId}
-                  helperText={!canAssign ? CANNOT_ASSIGN_HINT : !sellerId ? 'Choose the main seller first' : 'Optional. Sees and works the agency and its customers'}
-                >
-                  <MenuItem value="">— None —</MenuItem>
-                  {sellerChoices.filter((s) => s.id !== sellerId).map((s) => <MenuItem key={s.id} value={s.id}>{s.name}{closers.some((c) => c.id === s.id) ? ' (closer)' : ''}</MenuItem>)}
-                </TextField>
+                  options={sellerChoices.filter((s) => s.id !== sellerId)}
+                  value={sellerChoices.filter((s) => coSellerIds.includes(s.id))}
+                  onChange={(_, v) => setCoSellerIds(v.map((s) => s.id))}
+                  getOptionLabel={(s) => `${s.name}${closers.some((c) => c.id === s.id) ? ' (closer)' : ''}`}
+                  isOptionEqualToValue={(o, v) => o.id === v.id}
+                  renderOption={({ key, ...li }, s) => (
+                    <li key={key} {...li}>
+                      <StaffName name={`${s.name}${closers.some((c) => c.id === s.id) ? ' (closer)' : ''}`} employeeId={s.id} size={22} />
+                    </li>
+                  )}
+                  renderTags={(v, getTagProps) => v.map((s, i) => {
+                    const { key, ...tag } = getTagProps({ index: i });
+                    return (
+                      <Chip key={key} {...tag} size="small" label={s.name}
+                        avatar={<Avatar src={staffPhotoFor(photos, { employeeId: s.id, name: s.name })} alt="">{initialsOf(s.name)}</Avatar>} />
+                    );
+                  })}
+                  renderInput={(p) => (
+                    <TextField {...p} label="Co-sellers"
+                      helperText={!canAssign ? CANNOT_ASSIGN_HINT : !sellerId ? 'Choose the main seller first'
+                        : 'Optional, as many as you need. Each one sees and works the agency and its customers'} />
+                  )}
+                />
               </Stack>
-              {extraSellers.length > 0 && (
-                <Alert severity="warning" sx={{ mt: 1 }}>
-                  {extraSellers.join(', ')} also {extraSellers.length === 1 ? 'looks' : 'look'} after this agency, from before an agency had a main seller and a co-seller.
-                  Changing the sellers here takes {extraSellers.length === 1 ? 'them' : 'them all'} off.
-                </Alert>
-              )}
 
               {/* Notes — free-text notes / original first-contact message (persisted as originalMessage) */}
               <TextField

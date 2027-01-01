@@ -6,6 +6,7 @@ import { NEXT_ACTION_LABELS } from '../utils/nextActions';
 import { formatDate } from '../utils/format';
 import FollowUpChip from './FollowUpChip';
 import LoadError from './LoadError';
+import TaskQuickUpdate from './task/TaskQuickUpdate';
 
 /**
  * The follow-up of an activity, above everything but the report: the one its report set, and the one it is
@@ -45,6 +46,7 @@ export default function FollowUpCard({ followUps, error, onRetry, old }: {
           <Line f={next} what="Next" hint={next.state === 'pending' ? 'Its time has come and no report was written on it.' : undefined}>
             {next.planId && <Button component={RouterLink} size="small" variant={next.state === 'pending' ? 'contained' : 'outlined'} color={next.state === 'pending' ? 'error' : 'primary'} to={`/visits/${next.planId}`}>Open the follow-up</Button>}
             {next.taskId && <Button component={RouterLink} size="small" variant="outlined" to={`/management/tasks/${next.taskId}`}>Open the task</Button>}
+            {next.taskId && <TaskQuickUpdate taskId={next.taskId} title="the follow-up's task" />}
           </Line>
         )}
         {before && <Typography variant="body1" fontWeight={700}>{before.label}{before.at ? ` · ${formatDate(before.at)}` : ''}</Typography>}

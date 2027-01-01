@@ -87,7 +87,7 @@ function repeatText(freq?: string | null): string {
 }
 
 /** The Approve dialog's report before anything is written. */
-const NO_REPORT: CompletionDraft = { whatHappened: '', result: '' };
+const NO_REPORT: CompletionDraft = { text: '' };
 
 export default function TaskDetailPage() {
   const { id } = useParams();
@@ -296,7 +296,7 @@ export default function TaskDetailPage() {
         )}
       </Paper>
 
-      {/* What happened and the result, written when it was marked done (owner, 2026-12-24) */}
+      {/* The report written when it was marked done (owner, 2026-12-24; one text since 2026-12-29) */}
       <CompletionReportView report={t.report} sx={{ mb: 3 }} />
 
       <TaskCustomerPanel c={t.customer} />
@@ -574,7 +574,7 @@ export default function TaskDetailPage() {
           {deciding === 'approve' && (
             <Stack spacing={2} sx={{ mb: 2 }}>
               <Typography variant="body2" color="text.secondary">
-                Write what happened and the result. Management sees this report on the task.
+                Write what you did and how it ended. Management sees this report on the task.
               </Typography>
               <CompletionFields value={decisionReport} onChange={setDecisionReport} disabled={busy} autoFocus />
             </Stack>
@@ -589,7 +589,7 @@ export default function TaskDetailPage() {
             onClick={async () => {
               const action = deciding;
               const completion = action === 'approve'
-                ? { whatHappened: decisionReport.whatHappened.trim(), result: decisionReport.result.trim() }
+                ? { text: decisionReport.text.trim() }
                 : undefined;
               const done = await act('decide', { action, note: decisionNote, completion }, action === 'approve' ? (t.source?.afterApprove ? 'Done. The request has moved on.' : 'Request approved. This task is completed.') : 'Request rejected. This task is cancelled.');
               // a refusal keeps the dialog open with what was written; the page shows the server's words

@@ -332,7 +332,9 @@ describe('what each row is given', () => {
     const whole = 'x'.repeat(5000);
     const tasks = [task('long', ['e-ann'], { description: whole })];
     const { extras } = world(tasks);
-    const c = new ManagementController({ get: async () => ({ id: 'long', description: whole }) } as never, extras);
+    // the Update box's buttons (TaskQuickUpdate) ride on the same read; a stand-in that adds nothing
+    const board = { quickFor: async <R>(_u: unknown, rows: R[]) => rows };
+    const c = new ManagementController({ get: async () => ({ id: 'long', description: whole }) } as never, extras, board as never);
     expect((await c.get(BOSS, 'long') as Row).description).toBe(whole);
     expect((await extras.add([{ id: 'long' }]))[0].description!.length).toBeLessThan(2000);
   });

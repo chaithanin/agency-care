@@ -16,9 +16,12 @@ import { toast } from '../toast';
  * report (api/src/task/task-completion.rules.ts - the rule and its words live there; the limits below
  * only keep Save closed until the server would accept it).
  *
- *   What happened   required: any text (owner, 2026-12-27 "Accept any text"; it was 5 characters) - spaces alone are not text
- *   Result          required, the same
+ *   Report          required: any text (owner, 2026-12-27 "Accept any text"; it was 5 characters) - spaces alone are not text
  *   Files           optional; uploaded to the task's Files (POST /attachments/task/:id) once it is saved
+ *
+ * One box since 2026-12-29 (owner, a phone screenshot with "What happened" crossed out: "combine the 2
+ * boxes together so we can write the report in 1 place"). It was two, What happened and Result. A
+ * report written in two parts is shown as one: what happened over the result.
  *
  * A screen hands in `save`, the call it already makes for Done, with `completion` in its body - one
  * task (`completeTask`) or several (POST /tasks/bulk-status, one report written on each). If the server
@@ -28,25 +31,39 @@ import { toast } from '../toast';
 export const COMPLETION_MIN = 1;
 export const COMPLETION_MAX = 2000;
 
-/** What the person writes. */
-export interface CompletionDraft { whatHappened: string; result: string }
-/** What a task keeps, under `report.completion`. */
+/** What the person writes: the report. */
+export interface CompletionDraft { text: string }
+/** What a task keeps, under `report.completion`, read as one text. */
 export interface CompletionReport extends CompletionDraft { at?: string; byUserId?: string; byName?: string | null }
 
 /** Characters that are not spaces. */
 const solid = (s: string) => s.replace(/\s/g, '').length;
 const ready = (s: string) => solid(s) >= COMPLETION_MIN && s.trim().length <= COMPLETION_MAX;
-/** Both parts written well enough for the server to keep them. */
-export const completionReady = (d: CompletionDraft) => ready(d.whatHappened) && ready(d.result);
+/** Written well enough for the server to keep it. */
+export const completionReady = (d: CompletionDraft) => ready(d.text);
+
+/**
+ * A report as one text, the way the server reads it (api/src/task/task-completion.rules.ts reportText):
+ * its text, or - written in two parts before 2026-12-29 - what happened over the result, the same words
+ * twice said once.
+ */
+export function reportText(c: Record<string, unknown>): string {
+  if (c.text !== undefined || (c.whatHappened === undefined && c.result === undefined)) return typeof c.text === 'string' ? c.text.trim() : '';
+  const what = typeof c.whatHappened === 'string' ? c.whatHappened.trim() : '';
+  const result = typeof c.result === 'string' ? c.result.trim() : '';
+  if (!what || !result || what.toLowerCase() === result.toLowerCase()) return what || result;
+  return `${what}\n${result}`;
+}
 
 /** The completion report a task carries (its `report.completion`), or null. */
 export function completionOf(report: unknown): CompletionReport | null {
   const c = report && typeof report === 'object' ? (report as { completion?: unknown }).completion : null;
   if (!c || typeof c !== 'object') return null;
   const r = c as Record<string, unknown>;
-  if (typeof r.whatHappened !== 'string' || typeof r.result !== 'string' || !r.whatHappened.trim() || !r.result.trim()) return null;
+  const text = reportText(r);
+  if (!text) return null;
   return {
-    whatHappened: r.whatHappened, result: r.result,
+    text,
     at: typeof r.at === 'string' ? r.at : undefined, byUserId: typeof r.byUserId === 'string' ? r.byUserId : undefined,
     byName: typeof r.byName === 'string' ? r.byName : null,
   };
@@ -90,8 +107,7 @@ export default function CompleteTaskDialog({
   /** A report the task already has (it was completed before and reopened). */
   initial?: CompletionDraft | null;
 }) {
-  const [whatHappened, setWhatHappened] = useState('');
-  const [result, setResult] = useState('');
+  const [text, setText] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -99,11 +115,11 @@ export default function CompleteTaskDialog({
 
   useEffect(() => {
     if (!open) return;
-    setWhatHappened(initial?.whatHappened ?? ''); setResult(initial?.result ?? '');
+    setText(initial?.text ?? '');
     setFiles([]); setErr(''); setBusy(false);
-  }, [open, initial?.whatHappened, initial?.result]);
+  }, [open, initial?.text]);
 
-  const ok = completionReady({ whatHappened, result });
+  const ok = completionReady({ text });
   const pick = (list: FileList | null) => {
     const chosen = Array.from(list ?? []);
     const big = chosen.filter((f) => f.size > MAX_FILE_MB * 1024 * 1024);
@@ -116,7 +132,7 @@ export default function CompleteTaskDialog({
     setBusy(true); setErr('');
     let closed: string[];
     try {
-      closed = (await save({ whatHappened: whatHappened.trim(), result: result.trim() })) ?? taskIds;
+      closed = (await save({ text: text.trim() })) ?? taskIds;
     } catch (e) {
       setErr(errMsg(e)); setBusy(false);
       return;
@@ -147,11 +163,10 @@ export default function CompleteTaskDialog({
           {err && <Alert severity="error">{err}</Alert>}
           <Typography variant="body2" color="text.secondary">
             {many
-              ? `Write what happened and the result. The same report is written on each of the ${count} tasks, and Management sees it on every one.`
-              : 'Write what happened and the result. Management sees this report on the task.'}
+              ? `Write what you did and how it ended. The same report is written on each of the ${count} tasks, and Management sees it on every one.`
+              : 'Write what you did and how it ended. Management sees this report on the task.'}
           </Typography>
-          <CompletionFields value={{ whatHappened, result }} disabled={busy} autoFocus
-            onChange={(v) => { setWhatHappened(v.whatHappened); setResult(v.result); }} />
+          <CompletionFields value={{ text }} disabled={busy} autoFocus onChange={(v) => setText(v.text)} />
           {many ? (
             <Typography variant="caption" color="text.secondary">Files are added on each task's own page.</Typography>
           ) : (
@@ -184,35 +199,27 @@ export default function CompleteTaskDialog({
 }
 
 /**
- * The report's two fields, with their limits - this dialog's, and the task page's "Approve the request"
+ * The report's one box, with its limits - this dialog's, and the task page's "Approve the request"
  * (a request's Done, which asks the report too).
  */
 export function CompletionFields({ value, onChange, disabled, autoFocus = false }: {
   value: CompletionDraft; onChange: (v: CompletionDraft) => void; disabled?: boolean; autoFocus?: boolean;
 }) {
-  const field = (key: keyof CompletionDraft, label: string, hint: string, focus = false) => {
-    const text = value[key];
-    const short = text.length > 0 && solid(text) < COMPLETION_MIN;
-    const long = text.trim().length > COMPLETION_MAX;
-    return (
-      <TextField
-        label={label} required fullWidth multiline minRows={3} autoFocus={focus} value={text}
-        onChange={(e) => onChange({ ...value, [key]: e.target.value })} disabled={disabled} error={short || long}
-        placeholder={hint}
-        helperText={long ? `At most ${COMPLETION_MAX} characters` : short ? 'Write something here' : `${text.trim().length} / ${COMPLETION_MAX}`}
-        inputProps={{ maxLength: COMPLETION_MAX + 200 }}
-      />
-    );
-  };
+  const text = value.text;
+  const short = text.length > 0 && solid(text) < COMPLETION_MIN;
+  const long = text.trim().length > COMPLETION_MAX;
   return (
-    <>
-      {field('whatHappened', 'What happened', 'e.g. Called the customer and went through the payment plan', autoFocus)}
-      {field('result', 'Result', 'e.g. The customer will visit the show unit on Saturday')}
-    </>
+    <TextField
+      label="Report" required fullWidth multiline minRows={5} autoFocus={autoFocus} value={text}
+      onChange={(e) => onChange({ text: e.target.value })} disabled={disabled} error={short || long}
+      placeholder="e.g. Called the customer and went through the payment plan. They will visit the show unit on Saturday."
+      helperText={long ? `At most ${COMPLETION_MAX} characters` : short ? 'Write something here' : `${text.trim().length} / ${COMPLETION_MAX}`}
+      inputProps={{ maxLength: COMPLETION_MAX + 200 }}
+    />
   );
 }
 
-/** The report on a task's page: what happened, the result, who wrote it and when. Nothing when there is none. */
+/** The report on a task's page: what it says, who wrote it and when. Nothing when there is none. */
 export function CompletionReportView({ report, sx }: { report: unknown; sx?: object }) {
   const c = completionOf(report);
   if (!c) return null;
@@ -223,14 +230,7 @@ export function CompletionReportView({ report, sx }: { report: unknown; sx?: obj
         <Typography fontWeight={800}>Completion report</Typography>
       </Stack>
       <Stack spacing={1} sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-        <Box>
-          <Typography variant="caption" color="text.secondary">What happened</Typography>
-          <Typography variant="body2">{c.whatHappened}</Typography>
-        </Box>
-        <Box>
-          <Typography variant="caption" color="text.secondary">Result</Typography>
-          <Typography variant="body2">{c.result}</Typography>
-        </Box>
+        <Typography variant="body2">{c.text}</Typography>
         {(c.byName || c.at) && (
           <Typography variant="caption" color="text.secondary">
             {c.byName ? `By ${c.byName}` : ''}{c.byName && c.at ? ' · ' : ''}{c.at ? formatDateTime(c.at) : ''}
@@ -246,9 +246,9 @@ export function CompletionMark({ report }: { report: unknown }) {
   const c = completionOf(report);
   if (!c) return null;
   return (
-    <Tooltip title={<Box sx={{ whiteSpace: 'pre-wrap' }}><b>What happened:</b> {c.whatHappened}{'\n'}<b>Result:</b> {c.result}{c.byName ? `\n${c.byName}` : ''}</Box>}>
+    <Tooltip title={<Box sx={{ whiteSpace: 'pre-wrap' }}>{c.text}{c.byName ? `\n— ${c.byName}` : ''}</Box>}>
       <Chip size="small" variant="outlined" color="success" icon={<AssignmentTurnedInRoundedIcon />} label="Report"
-        aria-label={`Completion report: ${c.result}`} sx={{ height: 20, '& .MuiChip-label': { px: 0.75 }, '& .MuiChip-icon': { fontSize: 14 } }} />
+        aria-label={`Completion report: ${c.text}`} sx={{ height: 20, '& .MuiChip-label': { px: 0.75 }, '& .MuiChip-icon': { fontSize: 14 } }} />
     </Tooltip>
   );
 }

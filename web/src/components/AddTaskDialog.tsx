@@ -75,6 +75,9 @@ interface Props extends TaskOriginProps {
    * the person can still change it, or clear it to keep the task themselves.
    */
   defaultAssignedToId?: string;
+  /** The day (yyyy-mm-dd) and time (hh:mm) to start with: the search agent's Edit opens its task here. */
+  defaultDueDate?: string;
+  defaultDueTime?: string;
 }
 
 interface EmpOption { id: string; name: string; code: string }
@@ -96,7 +99,7 @@ const initials = (name?: string | null) =>
  *   - who can see it (owner, 2026-12-08): all managers, or only you and the manager above you
  */
 export default function AddTaskDialog({
-  open, onClose, onCreated, defaultTitle, defaultDetails, defaultAssignedToId, originLabel, postTo, messageIds, note,
+  open, onClose, onCreated, defaultTitle, defaultDetails, defaultAssignedToId, defaultDueDate, defaultDueTime, originLabel, postTo, messageIds, note,
   customerLeadId, depositId, onboardingId, dealId, agencyId, customerName,
 }: Props) {
   const photos = useStaffPhotos();
@@ -122,7 +125,8 @@ export default function AddTaskDialog({
   useEffect(() => {
     if (!open) return;
     setTitle(defaultTitle ?? '');
-    setDetails(defaultDetails ?? ''); setTag(''); setRepeat(''); setUntil(''); setAgency(null); setDueTime(''); setVisibility('managers');
+    setDetails(defaultDetails ?? ''); setTag(''); setRepeat(''); setUntil(''); setAgency(null); setDueTime(defaultDueTime ?? ''); setVisibility('managers');
+    if (defaultDueDate) setDueDate(defaultDueDate);
     setError('');
     // a caller with no preset keeps the people picked last time (the profile's own dialog)
     if (defaultAssignedToId) setPeople([]);
@@ -135,7 +139,7 @@ export default function AddTaskDialog({
         if (pre) setPeople([pre]);
       })
       .catch((e) => setError(errMsg(e)));
-  }, [open, defaultTitle, defaultDetails, defaultAssignedToId]);
+  }, [open, defaultTitle, defaultDetails, defaultAssignedToId, defaultDueDate, defaultDueTime]);
 
   useEffect(() => {
     if (open && askAgency && agencies === null) {

@@ -42,7 +42,10 @@ export class IntelligenceController {
     return this.service.overview(user, q);
   }
 
-  /** The charts under Top performers on Agency Report & Score, for `?from&to` and the same filters. */
+  /**
+   * The charts under Top performers on Agency Report & Score, for `?from&to` and the same filters;
+   * `only=<chart>` one of them, and `all=1` with it every bar (the box's See all).
+   */
   @Get('agency-charts')
   agencyCharts(@CurrentUser() user: RequestUser, @Query() q: Q) {
     return this.service.agencyCharts(user, q);
@@ -54,13 +57,16 @@ export class IntelligenceController {
     return this.service.customerReports(user, q);
   }
 
-  /** The records behind one number: `?figure=&key=&skip=` and the same filters; 100 a page. */
+  /**
+   * The records behind one number: `?figure=&key=&skip=` and the same filters; 100 a page. `chart=` keeps
+   * only what that chart on Agency Report & Score counts, so a box's list has the box's number.
+   */
   @Get('records')
   records(@CurrentUser() user: RequestUser, @Query() q: Q) {
     return this.service.records(user, q);
   }
 
-  /** The same rows as a file (`format=xlsx|csv`), or `figure=summary` for the management workbook. */
+  /** The same rows as a file (`format=xlsx|csv`, `chart=` as the records), or `figure=summary` for the management workbook. */
   @Get('export')
   async export(@CurrentUser() user: RequestUser, @Query() q: Q, @Res() res: Response) {
     const file = await this.service.exportFile(user, q);

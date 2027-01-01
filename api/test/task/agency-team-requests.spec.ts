@@ -125,6 +125,20 @@ describe('the list of requests', () => {
     expect(r.people.map((p) => [p.taskId, p.name, p.status, p.canOpen])).toEqual([['t1', 'Sam', 'done', true], ['t2', 'Tom', 'pending', true]]);
   });
 
+  it('who asked and everybody on each task come with their staff ids, for their faces (owner, 2026-12-28)', async () => {
+    const w = world([marked('t1', 'e-sam', { assigneeIds: ['e-sam', 'e-tom'] })]);
+    const [r] = await w.svc.teamRequests(MIA);
+    expect(r).toMatchObject({ askedBy: 'Mia', askedByEmployeeId: 'e-mia' });
+    expect(r.people[0].staff).toEqual([{ name: 'Sam', employeeId: 'e-sam' }, { name: 'Tom', employeeId: 'e-tom' }]);
+    expect(r.people[0].name).toBe('Sam, Tom');
+    // an older task keeps the sender's login id: the same person is found
+    const [old] = await world([marked('t1', 'e-sam', { createdById: 'u-mia' })]).svc.teamRequests(MIA);
+    expect(old).toMatchObject({ askedBy: 'Mia', askedByEmployeeId: 'e-mia' });
+    // nobody to find: no name and no face, never a stranger's
+    const [unknown] = await world([marked('t1', 'e-sam', { createdById: 'e-gone' })]).svc.teamRequests(MIA);
+    expect(unknown).toMatchObject({ askedBy: null, askedByEmployeeId: null });
+  });
+
   it('management, the sender, the people on it and their team leader see it; nobody else', async () => {
     const rows = [marked('t1', 'e-sam')];
     expect(await world(rows).svc.teamRequests(MIA)).toHaveLength(1);

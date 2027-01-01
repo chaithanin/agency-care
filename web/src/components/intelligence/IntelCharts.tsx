@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { Box, ButtonBase, Stack, Typography, alpha, useTheme } from '@mui/material';
+import { useMemo, type ReactNode } from 'react';
+import { Box, ButtonBase, Paper, Stack, Typography, alpha, useTheme } from '@mui/material';
 import {
   Area, AreaChart, Bar as BarMark, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip as ReTip, XAxis, YAxis,
 } from 'recharts';
@@ -11,6 +11,7 @@ import FaceTick, { FACE_ROOM } from '../FaceTick';
 import { staffPhotoFor, useStaffPhotos } from '../../hooks/useStaffPhotos';
 import { ChartKeys } from './IntelBlocks';
 import { pct, share } from './intelModel';
+import NameTick from '../NameTick';
 
 /**
  * The charts of the Management Dashboard, drawn with the app's one chart motion (ui/chartMotion) and
@@ -29,13 +30,11 @@ export interface Series {
   money?: boolean;
 }
 
-const short = (s: string, n = 22) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-
 /**
  * Columns over time (vertical), a comparison by name (horizontal), stacked or side by side, or an
  * area for a day-by-day count. One axis only: series of one chart are always the same kind of count.
  */
-export function Columns({ rows, series, label, horizontal = false, stacked = false, area = false, height, tick, people = false, empty }: {
+export function Columns({ rows, series, label, horizontal = false, stacked = false, area = false, height, tick, people = false, empty, tipFor, keyOrder = false }: {
   rows: Bar[];
   series: Series[];
   /** What the chart shows, for the keyboard list and the screen reader. */
@@ -50,11 +49,15 @@ export function Columns({ rows, series, label, horizontal = false, stacked = fal
   /** The bars are our staff, keyed by employee id: each label carries the person's face. */
   people?: boolean;
   empty: string;
+  /** What hovering a bar shows, in place of its numbers: e.g. who was in charge of each part (columns only). */
+  tipFor?: (b: Bar) => ReactNode;
+  /** The legend lists the series in their own order (bottom of the stack first), not A to Z. */
+  keyOrder?: boolean;
 }) {
   const theme = useTheme();
   const photos = useStaffPhotos();
   const data = useMemo(() => rows.map((b) => {
-    const row: Record<string, string | number> = { name: tick ? tick(b) : b.label };
+    const row: Record<string, string | number> = { name: tick ? tick(b) : b.label, __i: rows.indexOf(b) };
     for (const s of series) row[s.id] = s.get(b);
     return row;
   }), [rows, series, tick]);
@@ -104,10 +107,16 @@ export function Columns({ rows, series, label, horizontal = false, stacked = fal
                 ? <XAxis type="number" allowDecimals={false} tick={axis} tickFormatter={(v) => tickFmt(Number(v))} />
                 : <XAxis dataKey="name" tick={people ? face('bottom') : axis} interval={people ? 0 : 'preserveStartEnd'} minTickGap={8} height={people ? 30 + FACE_ROOM : undefined} />}
               {horizontal
-                ? <YAxis type="category" dataKey="name" width={people ? 150 + FACE_ROOM : 150} tick={people ? face('left', (v) => short(v)) : axis} tickFormatter={(v) => short(String(v))} interval={0} />
+                ? <YAxis type="category" dataKey="name" width={people ? 150 + FACE_ROOM : 150} tick={people ? face('left') : (t) => <NameTick {...t} fontSize={axis.fontSize} fill={axis.fill} />} interval={0} />
                 : <YAxis allowDecimals={false} tick={axis} tickFormatter={(v) => tickFmt(Number(v))} />}
-              <ReTip formatter={tip} cursor={{ fill: theme.palette.action.hover }} />
-              {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} iconType="circle" iconSize={9} />}
+              {tipFor ? (
+                <ReTip cursor={{ fill: theme.palette.action.hover }} wrapperStyle={{ zIndex: 5, outline: 'none' }}
+                  content={({ active, payload }) => {
+                    const b = active && payload?.length ? rows[Number((payload[0].payload as { __i?: number }).__i)] : undefined;
+                    return b ? <Paper elevation={6} sx={{ p: 1.25, borderRadius: 2, maxWidth: 'min(340px, 78vw)', bgcolor: 'background.paper' }}>{tipFor(b)}</Paper> : null;
+                  }} />
+              ) : <ReTip formatter={tip} cursor={{ fill: theme.palette.action.hover }} />}
+              {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} iconType="circle" iconSize={9} {...(keyOrder ? { itemSorter: null } : {})} />}
               {series.map((s, i) => (
                 <BarMark key={s.id} {...motionProps(i)} dataKey={s.id} name={s.label} fill={s.color} stackId={stacked ? 'stack' : undefined}
                   radius={radius(i)} maxBarSize={horizontal ? 20 : 34}

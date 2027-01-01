@@ -32,6 +32,7 @@ import StaffName from '../components/StaffName';
 import Attachments from '../components/Attachments';
 import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
 
 interface LeaveRequest {
   id: string;
@@ -65,11 +66,14 @@ const TASK_STATUS_TEXT: Record<string, string> = {
 function LeaveTaskLink({ task }: { task?: LeaveRequest['linkedTask'] }) {
   if (!task) return null;
   return (
-    <Tooltip title={task.title}>
-      <Button size="small" component={RouterLink} to={`/management/tasks/${task.id}`} sx={{ alignSelf: 'center' }}>
-        Task: {TASK_STATUS_TEXT[task.status] ?? task.status}
-      </Button>
-    </Tooltip>
+    <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, alignSelf: 'center' }}>
+      <Tooltip title={task.title}>
+        <Button size="small" component={RouterLink} to={`/management/tasks/${task.id}`}>
+          Task: {TASK_STATUS_TEXT[task.status] ?? task.status}
+        </Button>
+      </Tooltip>
+      <TaskQuickUpdate taskId={task.id} title={task.title} />
+    </Box>
   );
 }
 
@@ -122,6 +126,14 @@ export default function LeavePage() {
   const [rejectId, setRejectId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [err, setErr] = useState('');
+  // + Add in the page bar opens the form (`?new=1`, owner 2026-12-29); the address is put back without it
+  const [addParams, setAddParams] = useSearchParams();
+  useEffect(() => {
+    if (addParams.get('new') !== '1') return;
+    setOpenAdd(true); setErr('');
+    const rest = new URLSearchParams(addParams); rest.delete('new');
+    setAddParams(rest, { replace: true });
+  }, [addParams, setAddParams]);
   const [saving, setSaving] = useState(false);
   const [leavesLoading, setLeavesLoading] = useState(true);
   const [leavesError, setLeavesError] = useState('');

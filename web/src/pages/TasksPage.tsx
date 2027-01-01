@@ -45,6 +45,7 @@ import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import CompleteTaskDialog, {
   CompletionMark, completeTask, completionOf, decidesRequest, type CompletionDraft,
 } from '../components/task/CompleteTaskDialog';
+import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
 
 /**
  * My Day lives here as the Today tab (owner, 2026-12-04: "เอามารวมเป็นหน้าเดียวกัน"). Loaded only when
@@ -409,7 +410,7 @@ export default function TasksPage() {
 
   /**
    * Done, from any control on this page - the row's button, its Status menu, the edit dialog, the bulk
-   * bar - asks for the completion report first: what happened and the result (owner, 2026-12-24). The
+   * bar - asks for the completion report first, one box (owner, 2026-12-24; 2026-12-29). The
    * dialog calls `save`, which is the same Done as before with the report in its body. A task opened for
    * a request asks it too - its Done is the request's decision (owner, 2026-12-25) - and starts blank:
    * each decision writes its own report, never the one an earlier stage of an agency request left.
@@ -737,6 +738,8 @@ export default function TasksPage() {
                           'aria-haspopup': 'menu' as const,
                         } : {})} />
                       {tk.status === 'done' && <CompletionMark report={tk.report} />}
+                      {/* the same box as every other list: status, a report, a tag (owner, 2026-12-30) */}
+                      <TaskQuickUpdate taskId={tk.id} title={tk.title} onChanged={() => void load()} />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
                       {tk.teamRequest && <Chip size="small" label="Agency request" color="secondary" variant="outlined" />}
                       {tk.tag && <Chip size="small" label={taskTypeLabel(tk.tag)} variant="outlined" color="info" />}

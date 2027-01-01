@@ -325,8 +325,56 @@ export function platformKey(platform?: string | null, other?: string | null): st
   return p.toLowerCase();
 }
 
-/** The keys a target may be saved with: the three the owner named, and the two KPI already had. */
-export const TARGET_KEYS = ['salesTarget', 'visitTarget', 'callTarget', 'newAgencyTarget', 'followupTarget'] as const;
+/**
+ * The five monthly target topics, in the owner's order and words (2026-12-27: "Please fix target topics
+ * and update across program - Agency visits office - Agency visit us - Bring customer - Sale - Call").
+ * Each is measured against the work ledger's own kind, so a target and the sellers' table column of the
+ * same name read the same number, and the figure opens the same records (`GET /manager-report/work`).
+ * Bring customer is the "Have customer" kind (owner, 2026-12-27: "Customers the agency brought").
+ */
+export const TARGET_TOPICS = [
+  { key: 'visits', field: 'visitTarget', kind: 'visit_agency', label: 'Agency visits office' },
+  { key: 'visitedUs', field: 'visitedUsTarget', kind: 'agency_visits_us', label: 'Agency visits us' },
+  { key: 'customers', field: 'customerTarget', kind: 'have_customer', label: 'Bring customer' },
+  { key: 'sales', field: 'salesTarget', kind: 'sold', label: 'Sale' },
+  { key: 'calls', field: 'callTarget', kind: 'call_agency', label: 'Call' },
+] as const;
+export type TargetTopic = (typeof TARGET_TOPICS)[number];
+export type TopicKey = TargetTopic['key'];
+export type TopicField = TargetTopic['field'];
+/** The five target columns, as a team's or a seller's month holds them. */
+export const TOPIC_FIELDS: readonly TopicField[] = TARGET_TOPICS.map((t) => t.field);
+/** A month's targets as read: any of the five, null or missing when not set. */
+export type TopicTargets = Partial<Record<TopicField, number | null>>;
+
+/** A topic's target as one figure reads it; `from` says, for a team, whose number it is (teamTarget). */
+export type PickedTarget = { target: number | null | undefined; from?: 'team' | 'sellers' | null };
+export type TopicFigure = ReturnType<typeof targetFigure> & { targetFrom?: 'team' | 'sellers' | null };
+
+/**
+ * The five figures of a month: what was made against its target. Sales is the value sold (and its
+ * units); the others count the topic's ledger kind. `targetOf` gives a topic's target, so a team can
+ * pass its own or the sum of its sellers' (and say which).
+ */
+export function topicFigures(
+  counts: Readonly<Record<string, number>>, soldValue: number, asOf: string, targetOf: (field: TopicField) => PickedTarget,
+): Record<Exclude<TopicKey, 'sales'>, TopicFigure> & { sales: TopicFigure & { units: number } } {
+  const fig = (actual: number, field: TopicField): TopicFigure => {
+    const p = targetOf(field);
+    const f = targetFigure(actual, p.target, asOf);
+    return p.from === undefined ? f : { ...f, targetFrom: p.from };
+  };
+  return {
+    visits: fig(counts.visit_agency ?? 0, 'visitTarget'),
+    visitedUs: fig(counts.agency_visits_us ?? 0, 'visitedUsTarget'),
+    customers: fig(counts.have_customer ?? 0, 'customerTarget'),
+    sales: { ...fig(soldValue, 'salesTarget'), units: counts.sold ?? 0 },
+    calls: fig(counts.call_agency ?? 0, 'callTarget'),
+  };
+}
+
+/** The keys a target may be saved with: the five topics, and the two KPI already had. */
+export const TARGET_KEYS = ['salesTarget', 'visitTarget', 'callTarget', 'visitedUsTarget', 'customerTarget', 'newAgencyTarget', 'followupTarget'] as const;
 export type TargetKey = (typeof TARGET_KEYS)[number];
 
 /**

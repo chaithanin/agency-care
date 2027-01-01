@@ -4,11 +4,14 @@ import { applyOnboardingChecklistMigrations } from '../agency-onboarding/onboard
 import { applyInboxDepartmentMigrations } from '../inbox/inbox-departments.migrations';
 import { applyAgencyRequestTypesMigrations } from '../agency-requests/agency-request-types.migrations';
 import { applyAgencyWechatMigrations } from '../agency/agency-wechat.migrations';
+import { applyTargetTopicsMigrations } from '../manager-report/target-topics.migrations';
 import { applyAudienceTermsMigrations } from '../agency-promotion/audience-terms.migrations';
 import { applyTaskDepartmentTrainingMigrations } from '../task/task-department-training.migrations';
 import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journey.migrations';
 import { applyCustomerPhonesMigrations } from '../customer-lead/customer-phones.migrations';
 import { applySellerRoleMigrations } from '../assignment/seller-role.migrations';
+import { applyMarketingContentMigrations } from '../marketing-content/marketing-content.migrations';
+import { applySeoRankingMigrations } from '../seo-ranking/seo-ranking.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { MATERIALS_REQUISITION_ENV, MATERIALS_REQUISITION_UP, materialsMigrationEnabled } from './materials-requisition.migration';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
@@ -23,10 +26,16 @@ import { CRON_LEASE_TABLE, useCronLockDb } from '../common/cron-lock';
 import { runCallAgencyBackfill } from '../calling/agency-phone-index';
 import { runHoldingExpiryBangkokFix } from '../holding/holding-expiry-fixup';
 import { applyMaterialsInventoryMigrations } from '../inventory/materials-inventory.migrations';
+import { isSkippingClient, loadSkipper, skippingClient } from './startup-skip';
 
 /** The pool, in one place so a test can read it without a database. */
 export const POOL_SIZE = 3;
 export const POOL_TIMEOUT_SECONDS = 15;
+/**
+ * How long one query may go without an answer before Prisma gives up on it and drops that
+ * connection (Prisma's `socket_timeout`). See "A time limit on every query" below.
+ */
+export const QUERY_TIME_LIMIT_SECONDS = 120;
 
 /**
  * The datasource URL, with the pool settings this service commits to.
@@ -63,16 +72,50 @@ export const POOL_TIMEOUT_SECONDS = 15;
  * The 183 unreachable-server failures are a different problem and are untouched by this: a ZONAL
  * instance has no failover, so a dropped connection fails the next query whatever the pool size.
  * See the ZONAL-versus-HA note in the status page.
+ *
+ * ## The three never reached production, until 30 Dec 2026
+ *
+ * `startup.sh` appended `connection_limit=1&pool_timeout=15` to DATABASE_URL before this code
+ * ran, and the escape hatch below keeps any URL that already names connection_limit. So the 3
+ * above was dead in production: every pool error logged from 3 Nov to 30 Dec says
+ * "connection limit: 1". On 30 Dec at 04:38 UTC (11:38 Thai time) that one connection hung and
+ * stayed hung. Cloud SQL was RUNNABLE, and no request ran longer than 61 s. Every request, sign-in
+ * included, then waited its 15 s pool timeout and failed, for an hour, until a fresh revision of
+ * the same build was started. startup.sh no longer touches the URL. Owner, 30 Dec 2026: "Yes,
+ * build the query time limit and pool of 3".
+ *
+ * ## A time limit on every query (30 Dec 2026)
+ *
+ * Nothing gave up on a query that never answered: Prisma has no `socket_timeout` by default, so a
+ * connection whose link died silently was held forever. With 120 s, such a query fails and Prisma
+ * replaces the connection, so the same fault costs about two minutes on one of three connections
+ * instead of the whole service for an hour.
+ *
+ * Why 120 is safe, measured on 30 Dec 2026:
+ *
+ *     slowest page, 23-30 Dec (successful requests)   11.6 s   /api/intelligence/overview
+ *     longest single start-up step (01663-zoy boot)   40.3 s   deal_stages + booking columns
+ *     longest request of any kind                     59.0 s   a file upload, not a query
+ *
+ * It limits how long the database may stay silent, not how long a request may take, and 120 is
+ * nearly three times (2.98x) the longest step seen. A URL that names socket_timeout itself wins,
+ * as with the pool.
  */
 function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
+  const add: string[] = [];
   // DATABASE_URL may carry its own pool settings, and then they win — the escape hatch that lets
   // the pool be changed by a secret version alone, with no deploy of this file. Kept pointing the
   // other way round now that the default is no longer 1: an override is how it goes BACK down
   // without a rollback, which is the direction worth being able to take in a hurry.
-  if (url.includes('connection_limit')) return url;
+  if (!url.includes('connection_limit')) {
+    add.push(`connection_limit=${POOL_SIZE}`, `pool_timeout=${POOL_TIMEOUT_SECONDS}`);
+  }
+  // The time limit is checked on its own, so a URL that pins the pool still gets it.
+  if (!url.includes('socket_timeout')) add.push(`socket_timeout=${QUERY_TIME_LIMIT_SECONDS}`);
+  if (!add.length) return url;
   const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}connection_limit=${POOL_SIZE}&pool_timeout=${POOL_TIMEOUT_SECONDS}`;
+  return `${url}${sep}${add.join('&')}`;
 }
 
 export { buildUrl as buildDatasourceUrl };
@@ -142,7 +185,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
           `Database changes are still running after ${Math.round(SLOW_AFTER_MS / 1000)}s. `
           + 'They have NOT failed and nothing is cancelled - the instance will serve normally and '
           + 'scheduled jobs that wait for them resume when they finish. A slow boot usually means '
-          + 'the database is busy, not that there is more work to do.',
+          + 'the instance had little CPU (a revision with CPU throttling that is serving no requests) '
+          + 'or the database is busy, not that there is more work to do.',
         );
       }, SLOW_AFTER_MS);
       // Never let the watchdog hold the process open, and always clear it.
@@ -1160,7 +1204,30 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     else this.logger.log('Data notice table ready');
   }
 
+  /**
+   * Read the catalog, then run applyPendingMigrations() with the skipping client as `this`.
+   * STARTUP_SKIP_APPLIED=off, or a catalog that cannot be read, gives a client that skips nothing.
+   */
+  private async runStartupSteps() {
+    const skipper = await loadSkipper(this, this.logger);
+    try {
+      await this.applyPendingMigrations.call(skippingClient(this, skipper));
+    } finally {
+      if (skipper) this.logger.log(skipper.summary());
+    }
+  }
+
+  /**
+   * Every start-up database step, in order.
+   *
+   * The steps run through a client that skips what the database already has (owner, 2027-01-01). On
+   * the first call, `this` is the service itself, and runStartupSteps() reads the catalog once and
+   * calls this method again with the skipping client as `this`. A statement then runs unless it only
+   * creates something that is already there. See startup-skip.ts for exactly which statements may be
+   * skipped, and why a fresh database still runs every one.
+   */
   private async applyPendingMigrations() {
+    if (!isSkippingClient(this)) return this.runStartupSteps();
     // Events module (CEMS): additive-only, and ONLY when explicitly enabled — production is untouched until then.
     if (process.env.EVENTS_ENABLED === '1') await applyEventsMigrations(this);
 
@@ -6482,9 +6549,16 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await applyAgencyRequestTypesMigrations(this).then(() => this.logger.log('Agency request types ready')).catch((e) => this.logger.error(`Agency request types: ${(e as Error).message}`));
     // The agency's WeChat (owner, 2026-12-15). One nullable column; undo in the file.
     await applyAgencyWechatMigrations(this).then(() => this.logger.log('Agency WeChat column ready')).catch((e) => this.logger.error(`Agency WeChat column: ${(e as Error).message}`));
+    // The five target topics (owner, 2026-12-27): "agency visits us" and "bring customer" targets on a seller's
+    // and a team's month. Four nullable columns, after team_targets exists (above); undo in the file.
+    await applyTargetTopicsMigrations(this).then(() => this.logger.log('Target topic columns ready')).catch((e) => this.logger.error(`Target topic columns: ${(e as Error).message}`));
     // A customer's further phone numbers (#11, owner 2026-12-15): one new table, additive only (customer-lead/customer-phones.migrations.ts)
     await applyCustomerPhonesMigrations(this).then(() => this.logger.log('Customer phones table ready')).catch((e) => this.logger.error(`Customer phones table: ${(e as Error).message}`));
     // Main and co-seller of an agency (owner, 2026-12-22). One column with a default; undo in the file.
     await applySellerRoleMigrations(this).then(() => this.logger.log('Agency seller role column ready')).catch((e) => this.logger.error(`Agency seller role column: ${(e as Error).message}`));
+    // Marketing Content Planner (owner, 2026-12-30, both tables approved): two new tables; the undo is in the file.
+    await applyMarketingContentMigrations(this).then(() => this.logger.log('Marketing content planner tables ready')).catch((e) => this.logger.error(`Marketing content planner tables: ${(e as Error).message}`));
+    // SEO keyword ranking report (owner, 2026-12-31, both tables approved): two new tables + the 72 keywords once; the undo is in the file.
+    await applySeoRankingMigrations(this).then(() => this.logger.log('SEO ranking tables ready')).catch((e) => this.logger.error(`SEO ranking tables: ${(e as Error).message}`));
   }
 }

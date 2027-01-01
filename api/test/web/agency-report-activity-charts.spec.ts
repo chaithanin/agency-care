@@ -3,7 +3,7 @@ import { join } from 'path';
 import { AGENCY_CHARTS } from '../../src/intelligence/intelligence.contract';
 import { MAX_RANGE_DAYS } from '../../src/intelligence/intelligence.rules';
 import {
-  BACKWARDS, CHART_INFO, CHART_MAX_DAYS, NOT_YET, NO_DAYS, TOO_LONG, UNDATED_CHARTS, barsToDraw, chartRangeOf, datesRangeOf, findKind, findOptions,
+  BACKWARDS, CHART_INFO, CHART_MAX_DAYS, VISITS_TOTAL_NOTE, NOT_YET, NO_DAYS, TOO_LONG, UNDATED_CHARTS, barsToDraw, chartRangeOf, datesRangeOf, findKind, findOptions,
   firstFound, sameDates,
 } from '../../../web/src/utils/agencyCharts';
 import { isMoved, moveOnto, moveTo, savedOrder } from '../../../web/src/utils/boxOrder';
@@ -342,5 +342,94 @@ describe('every part of the report moves (owner, 2026-12-26, of the period box: 
   it('NEGATIVE - the other two tabs keep the period and the totals on top, not moved', () => {
     expect(page).toContain("render: () => <>{periodBox()}{totalsBox()}<RankingTab ctx={ctx} /></>");
     expect(page).toContain("render: () => <>{periodBox()}{totalsBox()}<ListTab ctx={ctx} /></>");
+  });
+});
+
+describe('See more on every box (owner, 2026-12-26: "add option in each report graph that we could click to see more and see the full list of all time date report")', () => {
+  const charts = web('components', 'agency', 'AgencyActivityCharts.tsx');
+  const records = web('components', 'intelligence', 'IntelRecords.tsx');
+  const client = web('api', 'intelligence.ts');
+
+  it('a box with more than ten offers every agency or project, and the ten again', () => {
+    expect(charts).toContain('`All ${num(chart.barsTotal)} ${things}, largest first.`');
+    // a long list scrolls inside its box, so the boxes under it stay in reach
+    expect(charts).toContain("sx={all && rows.length > 16 ? { maxHeight: 560, overflowY: 'auto'");
+  });
+
+  it('the "10 largest of N" line opens every agency in the box, and closes it to the ten again (owner, 2026-12-29 and 12-30: "when you click here you can see more data all data or close it again")', () => {
+    const line = charts.slice(charts.indexOf('{all || chart.barsTotal > chart.bars.length ? ('), charts.indexOf('Open all records\n'));
+    // one place, both ways
+    expect(line).toContain('<ButtonBase onClick={() => onAll(!all)} aria-expanded={all}');
+    expect(line).toContain('aria-label={all ? `${info.title}: show the ten largest` : `${info.title}: see all ${num(chart.barsTotal)} ${things}`}');
+    expect(line).toContain('`The ${num(chart.bars.length)} largest of ${num(chart.barsTotal)} ${things}');
+    expect(line).toContain("{all ? 'Show the 10 largest' : `See all ${num(chart.barsTotal)}`}");
+    expect(line).toContain('{all ? <UnfoldLessRoundedIcon fontSize="small" /> : <UnfoldMoreRoundedIcon fontSize="small" />}');
+    // no second control for the same thing beside it
+    expect(line.match(/onAll\(/g)).toHaveLength(1);
+    // a finger can hit it on a phone
+    expect(line).toContain('minHeight: 36');
+    // while every bar is read, the line says so; once read, it says they are all there
+    expect(line).toContain('`Reading all ${num(chart.barsTotal)} ${things}…`');
+  });
+
+  it('a See all that could not be read can go back to the ten', () => {
+    expect(charts).toContain("action={all ? <Button size=\"small\" color=\"inherit\" onClick={() => onAll(false)}>Show the 10 largest</Button> : undefined}");
+  });
+
+  it('reads that one box again with every bar, on the dates it counts, its own or the charts\'', () => {
+    expect(charts).toContain('getAgencyCharts(allParams, ctl.signal, { find, only: chartKey, all: true })');
+    expect(charts).toContain('const allParams: IntelFilters | null = !p.all ? null : own ? params : { ...filters, from: p.allDates.from, to: p.allDates.to };');
+    // every bar of one box, never of every box at once
+    expect(client).toContain("if (opt.only && opt.all) params.all = '1';");
+  });
+
+  it('which boxes show every bar is kept with the page, so Back from a record finds them so', () => {
+    expect(charts).toContain("usePageState<AgencyChartKey[]>('scoreReport.chartsAll', [])");
+    expect(charts).toContain('all={seeAll.includes(k)} onAll={(on) => showAll(k, on)}');
+  });
+
+  it('Open all records, and the box\'s number, open every record the box counts', () => {
+    expect(charts).toContain("{ ...drillOf(c.figure, `${CHART_INFO[c.key].title}: every record`, c.figureKey), chart: c.key }");
+    expect(charts).toContain('onClick={() => onAllRecords(chart, dates)} aria-label={`Open all ${num(chart.total)} records of ${info.title}`}');
+    expect(charts).toContain('Open all records');
+  });
+
+  it('every list a box opens holds only what the box counts: a bar, the missing reports, all of it', () => {
+    expect(charts.match(/, chart: c\.key \}/g)).toHaveLength(3);
+    // the list, each page after it, and the files all ask for the box's records
+    expect(records).toContain('getRecords(drill.figure, drill.key, filters, 0, ac.signal, drill.chart)');
+    expect(records).toContain('getRecords(drill.figure, drill.key, filters, all.length, ac.signal, drill.chart)');
+    expect(records).toContain('getRecords(drill.figure, drill.key, filters, rows.length, undefined, drill.chart)');
+    expect(records).toContain('downloadExport(what, drill.figure, drill.key, filters, `${file}`, drill.chart)');
+    expect(records).toContain('getAllRecords(drill.figure, drill.key, filters, undefined, drill.chart)');
+    expect(records).toContain('JSON.stringify([drill.figure, drill.key, filters, drill.chart ?? null])');
+    expect(client).toContain('if (chart) params.chart = chart;');
+  });
+
+  it('the list pages on to the last record, and says how many there are', () => {
+    expect(records).toContain('`Load ${num(Math.min(RECORDS_PAGE, total - rows.length))} more (${num(rows.length)} of ${num(total)})`');
+    expect(records).toContain('`Showing ${num(rows.length)} of ${num(total)}`');
+  });
+
+  it('says what See all and Open all records do, under the boxes', () => {
+    expect(charts).toContain('press the line under a box (See all) to add every agency or project to it, and Open all records lists every record it counts, with its date, time and report.');
+    expect(AGENCY_CHARTS.every((k) => !!CHART_INFO[k])).toBe(true);
+  });
+});
+
+describe('each "Visits we made" says what it counts (owner, 2026-12-30: "Add a short note to both")', () => {
+  it('the chart box: office visits keyed in, and the appointments and Matrix ticks the work ledger also has', () => {
+    expect(CHART_INFO.visits.hint).toBe('Office visits keyed in, plus finished visit appointments and Matrix visit ticks.');
+  });
+
+  it('the Totals: office visits keyed in by sellers, under its label', () => {
+    expect(VISITS_TOTAL_NOTE).toBe('Office visits keyed in by sellers.');
+    expect(web('pages', 'AgencyScorePage.tsx')).toContain('<Fig label="Visits we made" note={VISITS_TOTAL_NOTE} value={t.visits}');
+    // a tile shows its note only when it has one: every other figure is as it was
+    expect(web('components', 'reportBlocks.tsx')).toContain('{note && <Typography sx={{ fontSize: 12, color: \'text.secondary\', mt: 0.25, lineHeight: 1.35 }}>{note}</Typography>}');
+  });
+
+  it('neither is named for more than it counts: no "follow-ups" in a visit count', () => {
+    expect(`${CHART_INFO.visits.title} ${CHART_INFO.visits.hint} ${VISITS_TOTAL_NOTE}`).not.toMatch(/follow-?up/i);
   });
 });

@@ -144,9 +144,10 @@ export class AssignmentService {
     for (const it of items) {
       if (!it.agencyId || !it.employeeId) continue;
       try {
-        // Added the way "Add seller" adds (owner, 2026-12-22: a main seller and a co-seller): main
-        // if the agency has none, co if it has no co, and skipped - counted in `full` - when it has
-        // both. It never takes anybody off, as before.
+        // Added the way "Add seller" adds (owner, 2026-12-22: a main seller and co-sellers): main if
+        // the agency has none, a co-seller otherwise - as many as are added (2026-12-28), so nothing
+        // is skipped and `full` stays 0 (kept in the answer for pages opened before). It never takes
+        // anybody off, as before.
         const before = await readSellerRows(this.prisma, it.agencyId);
         const change = addSeller(before, { employeeId: it.employeeId, position: positions.get(it.employeeId) ?? null });
         if ('error' in change) { full++; continue; }
@@ -221,7 +222,7 @@ export class AssignmentService {
   }
 
   async unassign(agencyId: string, employeeId: string, userId?: string) {
-    // Taking the main seller off makes the co-seller the main seller (agency-sellers.rules.ts).
+    // Taking the main seller off makes the first co-seller the main seller (agency-sellers.rules.ts).
     const before = await readSellerRows(this.prisma, agencyId);
     await this.prisma.$transaction((tx) => applySellerChange(tx, agencyId, removeSeller(before, employeeId), before));
     const [agency, employee] = await Promise.all([
@@ -236,14 +237,14 @@ export class AssignmentService {
   }
 
   /**
-   * The agency form's "Main seller" and "Co-seller" (owner, 2026-12-22): exactly these two, or one,
-   * or none. Sellers not named are taken off; support managers are left alone. One History row per
-   * person who came, went or changed seat.
+   * The agency form's "Main seller" and "Co-sellers" (owner, 2026-12-22; several co-sellers
+   * 2026-12-28): exactly these people, or fewer, or none. Sellers not named are taken off; support
+   * managers are left alone. One History row per person who came, went or changed seat.
    */
-  async setSellers(agencyId: string, next: { mainId: string | null; coId: string | null }, userId?: string) {
+  async setSellers(agencyId: string, next: { mainId: string | null; coIds: string[] }, userId?: string) {
     const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true, name: true } });
     if (!agency) throw new NotFoundException('Agency not found');
-    const named = [next.mainId, next.coId].filter(Boolean) as string[];
+    const named = [...new Set([next.mainId, ...next.coIds].filter(Boolean) as string[])];
     const people = named.length
       ? await this.prisma.employee.findMany({ where: { id: { in: named } }, select: { id: true, name: true } })
       : [];
@@ -273,7 +274,8 @@ export class AssignmentService {
       );
     }
     this.changed([agencyId]);
-    return { ok: true, mainId: change.set.find((w) => w.role === 'main')?.employeeId ?? null, coId: change.set.find((w) => w.role === 'co')?.employeeId ?? null };
+    const coIds = change.set.filter((w) => w.role === 'co').map((w) => w.employeeId);
+    return { ok: true, mainId: change.set.find((w) => w.role === 'main')?.employeeId ?? null, coIds, coId: coIds[0] ?? null };
   }
 
   /**

@@ -14,6 +14,7 @@ import {
   NUDGE_CRON, graceDays, incompleteDays, missingDealFields, nudgeBody, nudgeDue,
 } from '../deals/deal-completeness';
 import { openDealWhere, openStageKeys } from '../deals/incomplete-deals';
+import { splitRecipients } from './live-recipients';
 
 @Injectable()
 export class ReminderService {
@@ -161,7 +162,37 @@ export class ReminderService {
       bySeller.set(item.saleId, list);
     }
 
+    // Only sellers who still have an active account. A deal keeps its seller's id after the account
+    // is deleted (Booking.saleId has no foreign key), and in_app_notifications.user_id does have
+    // one, so writing to that id failed in the database every morning (from at least 2026-12-02).
+    // A deactivated account is skipped too: nobody can sign in to read it, and deal names should
+    // not reach the phone of somebody who has left. See live-recipients.ts.
+    //
+    // If the lookup itself fails, every seller is tried as before. Each write still has its own
+    // catch, so one bad id cannot stop the others, and a skipped morning helps nobody.
+    const accounts = await this.prisma.user.findMany({
+      where: { id: { in: [...bySeller.keys()] } },
+      select: { id: true, isActive: true },
+    }).catch(() => null);
+    const { live, missing, inactive } = accounts
+      ? splitRecipients(bySeller.keys(), accounts)
+      : { live: new Set(bySeller.keys()), missing: [] as string[], inactive: [] as string[] };
+    if (missing.length || inactive.length) {
+      const stranded = [...missing, ...inactive].reduce((n, id) => n + (bySeller.get(id)?.length ?? 0), 0);
+      // counts only: no ids or names in the log
+      this.logger.warn(
+        `Deal info nudge: skipped ${missing.length} seller(s) with no account and ${inactive.length} `
+        + `deactivated seller(s), ${stranded} deal(s) past ${graceDays()}d nobody was told about. `
+        + 'Give those deals a current Salesperson (Reports > Incomplete Deals; a deleted account shows as "Unknown")',
+      );
+    }
+
+    let reminded = 0;
+    let remindedDeals = 0;
     for (const [userId, items] of bySeller) {
+      if (!live.has(userId)) continue;
+      reminded++;
+      remindedDeals += items.length;
       const title = `📝 ${items.length} deal${items.length === 1 ? '' : 's'} incomplete for ${graceDays()}+ days`;
       const body = items.slice(0, 3).map((i) => `${nudgeBody(i.dealName, i.missing)} (${i.days}d)`).join('\n')
         + (items.length > 3 ? `\n… and ${items.length - 3} more` : '');
@@ -173,7 +204,7 @@ export class ReminderService {
       }).catch(() => {});
     }
     this.logger.log(
-      `Deal info nudge: ${bySeller.size} seller(s) reminded at ${hour}:00 about ${due.length} deal(s) `
+      `Deal info nudge: ${reminded} seller(s) reminded at ${hour}:00 about ${remindedDeals} deal(s) `
       + `past ${graceDays()}d; ${toStamp.length} newly stamped, ${toClear.length} cleared`,
     );
   }

@@ -47,7 +47,8 @@ describe('the page content is a main landmark, and the keyboard can skip to it',
   const layout = read('web', 'src', 'components', 'Layout.tsx');
 
   it('every signed-in page renders inside main#main-content, focusable for the skip link', () => {
-    expect(layout).toMatch(/<Box component="main" id="main-content" tabIndex=\{-1\}[^>]*><PushBanner \/><ErrorBoundary key=\{loc\.pathname\}>\{children\}<\/ErrorBoundary><\/Box>/);
+    // the phone's page bar (2026-12-29) comes first inside it, then the page as before
+    expect(layout).toMatch(/<Box component="main" id="main-content" tabIndex=\{-1\}[^>]*>\s*<PageBarProvider>\s*<PageBar .*?\/>\s*<PushBanner \/><ErrorBoundary key=\{loc\.pathname\}>\{children\}<\/ErrorBoundary>\s*<\/PageBarProvider>\s*<\/Box>/);
     expect(layout.match(/component="main"/g)).toHaveLength(1);
   });
 

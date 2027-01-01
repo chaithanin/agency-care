@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import { buildMonthGrid, shiftMonth } from '../../components/monthGrid';
 import { LATE, dayText, delayText, isLate, statusOf, type TaskRow } from './mgmt';
 import { personColor } from './personColor';
+import TaskQuickUpdate from '../../components/task/TaskQuickUpdate';
 import { Face, aboutTask, peopleOf } from './TaskCard';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -28,11 +29,13 @@ const longDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString
  * takes the same month arithmetic (monthGrid.ts) and draws its own squares. On a phone seven columns
  * hold no readable word, so the days with tasks are listed one under the other.
  */
-export default function TaskCalendar({ month, onMonth, rows, total, undated, today, picked }: {
+export default function TaskCalendar({ month, onMonth, rows, total, undated, today, picked, onChanged }: {
   month: string; onMonth: (ym: string) => void;
   rows: TaskRow[]; total: number; undated: number; today: string;
   /** The faces picked: a shared task then takes the colour of the one picked, not of its lead. */
   picked: string[];
+  /** After the Update box beside a task in a day's list changed it: the month reloads. */
+  onChanged?: () => void;
 }) {
   const phone = useMediaQuery(useTheme().breakpoints.down('md'));
   // The day's whole list is a step of the history: Back from a task opened in it comes back to it
@@ -62,7 +65,7 @@ export default function TaskCalendar({ month, onMonth, rows, total, undated, tod
           {days.map((day) => (
             <Box key={day} component="section" aria-label={longDay(day)}>
               <Typography sx={{ fontSize: 17, fontWeight: 800, mb: 0.5, color: day === today ? 'primary.main' : 'text.primary' }}>{longDay(day)}{day === today ? ', today' : ''}</Typography>
-              <Stack spacing={0.75}>{byDay.get(day)!.map((t) => <Entry key={t.id} t={t} who={whose(t)} full />)}</Stack>
+              <Stack spacing={0.75}>{byDay.get(day)!.map((t) => <Entry key={t.id} t={t} who={whose(t)} full onChanged={onChanged} />)}</Stack>
             </Box>
           ))}
         </Stack>
@@ -101,7 +104,7 @@ export default function TaskCalendar({ month, onMonth, rows, total, undated, tod
           <IconButton aria-label="Close" onClick={() => setOpen(null)} sx={{ position: 'absolute', right: 12, top: 12 }}><CloseRoundedIcon /></IconButton>
         </DialogTitle>
         <DialogContent>
-          <Stack spacing={1}>{(open ? byDay.get(open) ?? [] : []).map((t) => <Entry key={t.id} t={t} who={whose(t)} full />)}</Stack>
+          <Stack spacing={1}>{(open ? byDay.get(open) ?? [] : []).map((t) => <Entry key={t.id} t={t} who={whose(t)} full onChanged={onChanged} />)}</Stack>
         </DialogContent>
       </Dialog>
     </Paper>
@@ -109,7 +112,7 @@ export default function TaskCalendar({ month, onMonth, rows, total, undated, tod
 }
 
 /** One task on a day. `full`: there is room for every name and what the task is about. */
-function Entry({ t, who, full = false }: { t: TaskRow; who?: { id: string; name: string; photoUrl: string | null }; full?: boolean }) {
+function Entry({ t, who, full = false, onChanged }: { t: TaskRow; who?: { id: string; name: string; photoUrl: string | null }; full?: boolean; onChanged?: () => void }) {
   const nav = useNavigate();
   const late = isLate(t);
   const done = t.status === 'done';
@@ -117,7 +120,7 @@ function Entry({ t, who, full = false }: { t: TaskRow; who?: { id: string; name:
   const names = people.map((p) => p.name).join(', ');
   const about = aboutTask(t);
   const short = `${who?.name.split(/\s+/)[0] ?? 'Nobody'}${people.length > 1 ? ` +${people.length - 1}` : ''}`;
-  return (
+  const card = (
     <ButtonBase onClick={() => nav(`/management/tasks/${t.id}`)} title={`${t.title} (${names || 'nobody'})`}
       aria-label={`${t.title}. ${t.category ? `${t.category.label}. ` : ''}${names || 'Nobody'}. ${statusOf(t.status).label}${late ? `, ${delayText(t.overdueDays)}` : ''}`}
       sx={{
@@ -142,6 +145,15 @@ function Entry({ t, who, full = false }: { t: TaskRow; who?: { id: string; name:
       {/* a square is narrow: under the face too, so that it stays on one line */}
       {late && !full && <Box sx={{ flexBasis: '100%', minWidth: 0 }}><Delay days={t.overdueDays} size={12.5} /></Box>}
     </ButtonBase>
+  );
+  // A day's list has room for the Update button, under the task (a button cannot sit inside the card,
+  // which is a button itself). A month square has none: it opens the task, or the day's list.
+  if (!full) return card;
+  return (
+    <Stack spacing={0.5}>
+      {card}
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}><TaskQuickUpdate taskId={t.id} title={t.title} onChanged={onChanged} /></Box>
+    </Stack>
   );
 }
 

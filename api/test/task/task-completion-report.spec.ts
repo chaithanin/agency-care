@@ -12,7 +12,7 @@ import { describeTaskEvent } from '../../src/management/task-conversation.rules'
 import { BulkTaskStatusDto, UpdateTaskDto } from '../../src/task/dto/task.dto';
 import {
   COMPLETION_MAX, COMPLETION_REQUIRED, DECIDES_REQUEST, DECIDE_WITH_REPORT, completionOf, completionProblem, completionRefusal, decidesRequest, hasWorkReport,
-  readCompletion, withCompletion, COMPLETION_MIN,
+  readCompletion, reportText, stampCompletion, withCompletion, COMPLETION_MIN,
 } from '../../src/task/task-completion.rules';
 
 /**
@@ -127,9 +127,9 @@ describe('the rule: what happened and the result, both written', () => {
   });
 
   const bad: [string, unknown, RegExp][] = [
-    ['nothing at all', undefined, /what happened and the result/],
-    ['not an object', 'done', /what happened and the result/],
-    ['an array', [REPORT], /what happened and the result/],
+    ['nothing at all', undefined, /Write the report/],
+    ['not an object', 'done', /Write the report/],
+    ['an array', [REPORT], /Write the report/],
     ['What happened missing', { result: REPORT.result }, /"What happened"/],
     ['Result missing', { whatHappened: REPORT.whatHappened }, /"Result"/],
     ['What happened empty', { whatHappened: '', result: REPORT.result }, /Write something under "What happened"/],
@@ -189,7 +189,82 @@ describe('the request shapes at the door', () => {
   it('NEGATIVE - a completion that is not text, or too long, is refused at the door', () => {
     expect(errors(UpdateTaskDto, { status: 'done', completion: { whatHappened: 5, result: 'Booked it' } })).toContain('completion');
     expect(errors(UpdateTaskDto, { status: 'done', completion: { whatHappened: 'x'.repeat(COMPLETION_MAX + 1), result: 'Booked' } })).toContain('completion');
-    expect(errors(BulkTaskStatusDto, { ids: ['a'], status: 'done', completion: { result: 'Booked it' } })).toContain('completion');
+    expect(errors(UpdateTaskDto, { status: 'done', completion: { text: 5 } })).toContain('completion');
+    expect(errors(UpdateTaskDto, { status: 'done', completion: { text: 'x'.repeat(COMPLETION_MAX + 1) } })).toContain('completion');
+  });
+  it('one report (2026-12-29) passes the door; half of the two parts of before passes it too, and the rule refuses it', () => {
+    expect(errors(UpdateTaskDto, { status: 'done', completion: { text: 'Called Elena, booked a viewing' } })).toEqual([]);
+    expect(errors(BulkTaskStatusDto, { ids: ['a'], status: 'done', completion: { text: 'Done' } })).toEqual([]);
+    expect(errors(BulkTaskStatusDto, { ids: ['a'], status: 'done', completion: { result: 'Booked it' } })).toEqual([]);
+    expect(completionProblem({ result: 'Booked it' })).toMatch(/Write something under "What happened"/);
+  });
+});
+
+// ── one box (owner, 2026-12-29: "combine the 2 boxes together so we can write the report in 1 place") ──
+
+describe('the report is one text; a report of the two parts of before is read as one', () => {
+  it('one text passes, trimmed, and is kept as it was written', () => {
+    expect(completionProblem({ text: 'Called Elena. She booked a viewing on Friday.' })).toBeNull();
+    expect(readCompletion({ text: '  Done  ' })).toEqual({ text: 'Done' });
+    expect(stampCompletion({ text: 'Done' }, { id: 'u-sam', name: 'Sam' }, new Date('2026-12-29T16:00:00Z')))
+      .toEqual({ text: 'Done', at: '2026-12-29T16:00:00.000Z', byUserId: 'u-sam', byName: 'Sam' });
+  });
+
+  const bad: [string, unknown, RegExp][] = [
+    ['an empty box', { text: '' }, /Write the report/],
+    ['spaces only', { text: '  \n\t ' }, /Write the report/],
+    ['not text', { text: 5 }, /Write the report/],
+    ['nothing in it', {}, /Write the report/],
+    ['too long', { text: 'x'.repeat(COMPLETION_MAX + 1) }, /The report can be at most 2000 characters/],
+  ];
+  for (const [name, input, why] of bad) {
+    it(`NEGATIVE - ${name}`, () => {
+      expect(completionProblem(input)).toMatch(why);
+      expect(readCompletion(input)).toBeNull();
+    });
+  }
+
+  it('CONTROL - exactly 2000 characters is a report', () => {
+    expect(completionProblem({ text: `  ${'x'.repeat(COMPLETION_MAX)}  ` })).toBeNull();
+  });
+
+  it('a report of before is what happened over the result; the same words twice are said once', () => {
+    expect(reportText(REPORT)).toBe(`${REPORT.whatHappened}\n${REPORT.result}`);
+    expect(reportText({ whatHappened: 'Done', result: 'done ' })).toBe('Done');
+    expect(reportText({ text: ' Booked ' })).toBe('Booked');
+    expect(reportText(null)).toBe('');
+  });
+
+  it('the report a task carries is read as one text, whichever shape it was kept in - and nothing kept is changed', () => {
+    const old = { ...REPORT, at: '2026-12-24T03:00:00.000Z', byUserId: 'u-sam', byName: 'Sam' };
+    const kept = { report: { completion: old } };
+    expect(completionOf(kept.report)).toMatchObject({ text: `${REPORT.whatHappened}\n${REPORT.result}`, byName: 'Sam' });
+    expect(kept.report.completion).toEqual(old);
+    expect(completionOf({ completion: { text: 'Booked', at: 'x', byUserId: 'u', byName: null } })).toEqual({ text: 'Booked', at: 'x', byUserId: 'u', byName: null });
+    expect(completionOf({ completion: { text: '  ' } })).toBeNull();
+  });
+
+  it('PATCH /tasks/:id with one text: done, kept as { text, at, byUserId, byName }, and said in the History', async () => {
+    const w = world([plain()]);
+    await w.svc.update(SAM, 'T', { status: 'done', completion: { text: ' Sent the photos in three sizes ' } } as never);
+    await new Promise((r) => setImmediate(r));
+    expect(w.task('T').status).toBe('done');
+    expect(w.task('T').report.completion).toMatchObject({ text: 'Sent the photos in three sizes', byUserId: 'u-sam' });
+    expect(w.task('T').report.completion).not.toHaveProperty('whatHappened');
+    const meta = (w.audit.log.mock.calls as unknown[][]).map((c) => c[4] as Row).find((m) => m?.changes?.includes('completion'));
+    expect(describeTaskEvent('update', meta)).toContain('Wrote the completion report: Sent the photos in three sizes');
+  });
+
+  it('a task closed with a report of before, reopened, closes again without a new one', async () => {
+    const w = world([plain({ status: 'pending', report: { completion: { ...REPORT, at: 'x', byUserId: 'u-sam', byName: 'Sam' } } })]);
+    await w.svc.update(SAM, 'T', { status: 'done' } as never);
+    expect(w.task('T').status).toBe('done');
+  });
+
+  it('several at once with one text: the same report on each', async () => {
+    const w = world([plain({ id: 'A' }), plain({ id: 'B' })]);
+    await w.svc.bulkStatus(MAX, { ids: ['A', 'B'], status: 'done', completion: { text: 'All sent' } });
+    for (const id of ['A', 'B']) expect(w.task(id).report.completion).toMatchObject({ text: 'All sent', byUserId: 'u-max' });
   });
 });
 
@@ -242,8 +317,8 @@ describe('PATCH /tasks/:id - Done by a person', () => {
     await new Promise((r) => setImmediate(r));
     const meta = (w.audit.log.mock.calls as unknown[][]).map((c) => c[4] as Row).find((m) => m?.changes?.includes('completion'));
     expect(meta).toBeDefined();
-    expect(meta!.after).toMatchObject({ status: 'done', completion: REPORT.result });
-    expect(describeTaskEvent('update', meta)).toContain(`Wrote the completion report - result: ${REPORT.result}`);
+    expect(meta!.after).toMatchObject({ status: 'done', completion: `${REPORT.whatHappened}\n${REPORT.result}` });
+    expect(describeTaskEvent('update', meta)).toContain(`Wrote the completion report: ${REPORT.whatHappened}`);
   });
 
   it('a task that already has its report (completed, then reopened) closes again without a new one', async () => {
@@ -432,7 +507,7 @@ describe('a task opened for a request: Done is the request\'s decision, and it c
     expect(w.task('R').report).toEqual({ photos: [{ url: '/a.jpg' }], completion: expect.objectContaining({ ...REPORT, byUserId: 'u-max', byName: 'Max Manager' }) });
     expect(out.report.completion).toMatchObject(REPORT);
     expect(w.audit.log).toHaveBeenCalledWith('u-max', 'update', 'task', 'R', expect.objectContaining({
-      changes: ['completion'], before: { completion: null }, after: expect.objectContaining({ completion: REPORT.result }),
+      changes: ['completion'], before: { completion: null }, after: expect.objectContaining({ completion: `${REPORT.whatHappened}\n${REPORT.result}` }),
     }));
   });
 

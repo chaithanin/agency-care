@@ -28,7 +28,7 @@ import { ACTIVITY_TYPES, type ActivityType, planMatrixLetter } from './matrix-le
 export interface CellBy {
   id: string;
   name: string;
-  /** Their seat on that agency: 'main', 'co', or null for a third seller from older data. */
+  /** Their seat on that agency: 'main' or 'co' (any of its co-sellers); null when not known. */
   seat: SellerRole | null;
 }
 
@@ -60,11 +60,11 @@ export function partnersByAgency<T extends SellerRow & { agencyId: string }>(
   for (const [agencyId, list] of byAgency) {
     const sellers = orderSellers(list);
     if (!sellers.some((r) => r.employeeId === viewerId)) continue;
-    const { main, co } = sellerRoles(list);
+    const { main } = sellerRoles(list);
     const partners: Partner[] = [];
     for (const r of sellers) {
       if (r.employeeId === viewerId || partners.some((p) => p.employeeId === r.employeeId)) continue;
-      partners.push({ employeeId: r.employeeId, seat: r === main ? 'main' : r === co ? 'co' : null });
+      partners.push({ employeeId: r.employeeId, seat: r === main ? 'main' : 'co' });
     }
     if (partners.length) out.set(agencyId, partners);
   }

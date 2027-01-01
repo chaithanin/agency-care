@@ -10,15 +10,17 @@ import { textMatches } from '../../utils/textMatch';
 import { businessToday } from '../../utils/today';
 import MgmtNav from './MgmtNav';
 import { BIG, taskTexts, type TaskRow } from './mgmt';
-import { inDates } from './mgmtSearch';
-import { useMgmtSearch } from './MgmtSearchBar';
+import { inDates, pickCounts, picked, picksOn } from './mgmtSearch';
+import { ChipCounts, useMgmtSearch } from './MgmtSearchBar';
 import TaskCard from './TaskCard';
 import TaskQuick from './TaskQuick';
 import { planGroups } from './taskPlan';
 
 /** ปุ่มดำเนินการหลัก "ปุ่มเดียว" ตามสถานะ */
-function mainAction(status: string) {
-  if (status === 'pending') return 'Start working';
+function mainAction(status: string, quick: TaskRow['quick'] = []) {
+  // with its own Start button beside it on the card, this one only opens the task (owner, 2026-12-29:
+  // "Start" and "Start working" side by side read as two different things)
+  if (status === 'pending') return quick?.includes('start') ? 'Open' : 'Start working';
   if (status === 'in_progress' || status === 'waiting') return 'Continue';
   return 'Open';
 }
@@ -31,7 +33,7 @@ function mainAction(status: string) {
 export default function MyTasksPage() {
   const [rows, setRows] = useState<TaskRow[] | null>(null);
   const [adding, setAdding] = useState(false);
-  const { search, on, clear } = useMgmtSearch();
+  const { search, on, searching, clear } = useMgmtSearch();
   const [loadError, setLoadError] = useState('');
   const load = useCallback(() => {
     setLoadError('');
@@ -40,8 +42,12 @@ export default function MyTasksPage() {
   useEffect(() => { load(); }, [load]);
 
   const bigBtn = { minHeight: BIG.btnHeight, fontSize: BIG.body, fontWeight: 700, textTransform: 'none' as const, borderRadius: 2 };
-  // all of the person's open tasks are here already, so the search narrows them without asking again
-  const found = (rows ?? []).filter((t) => textMatches(taskTexts(t), search.q) && inDates(t.firstDue, search));
+  // all of the person's open tasks are here already, so the search narrows them without asking again;
+  // the chips too (owner, 2026-12-29), each counted over what the words and dates found
+  const searched = (rows ?? []).filter((t) => textMatches(taskTexts(t), search.q) && inDates(t.firstDue, search));
+  const found = picked(searched, search);
+  const counts = rows ? pickCounts(searched, search) : null;
+  const why = [searching && 'has all these words in these days', picksOn(search) && 'is of the topic and kind picked'].filter(Boolean).join(' and ');
   const today = formatDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   return (
@@ -54,7 +60,7 @@ export default function MyTasksPage() {
         <Button variant="contained" onClick={() => setAdding(true)} sx={{ ...bigBtn, px: 4, fontSize: 20 }}>+ Add to my plan</Button>
       </Stack>
 
-      <MgmtNav />
+      <ChipCounts.Provider value={counts}><MgmtNav /></ChipCounts.Provider>
 
       {loadError ? <LoadError what="your tasks" error={loadError} onRetry={load} />
         : !rows ? <Paper><ListSkeleton rows={4} /></Paper>
@@ -65,8 +71,8 @@ export default function MyTasksPage() {
             </Paper>
           ) : found.length === 0 ? (
             <Paper>
-              <EmptyState title="None of your tasks match" message={`You have ${rows.length} open task${rows.length === 1 ? '' : 's'}; none has all these words in these days.`}>
-                <Button variant="outlined" onClick={clear} sx={{ textTransform: 'none', fontWeight: 700 }}>Clear the search</Button>
+              <EmptyState title="None of your tasks match" message={`You have ${rows.length} open task${rows.length === 1 ? '' : 's'}; none ${why}.`}>
+                <Button variant="outlined" onClick={clear} sx={{ textTransform: 'none', fontWeight: 700 }}>{picksOn(search) ? 'Clear the search and filters' : 'Clear the search'}</Button>
               </EmptyState>
             </Paper>
           ) : (
@@ -78,7 +84,7 @@ export default function MyTasksPage() {
                     {g.label} ({g.tasks.length})
                   </Typography>
                   <Stack spacing={1.5}>
-                    {g.tasks.map((t) => <TaskCard key={t.id} t={t} query={search.q} action={mainAction(t.status)} extra={<TaskQuick t={t} onChanged={load} />} />)}
+                    {g.tasks.map((t) => <TaskCard key={t.id} t={t} query={search.q} action={mainAction(t.status, t.quick)} extra={<TaskQuick t={t} onChanged={load} />} onChanged={load} />)}
                   </Stack>
                 </Box>
               ))}
