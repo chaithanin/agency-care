@@ -82,7 +82,8 @@ describe('Add information, the form of a call, a text, a visit... (Add Visit unt
     expect(web('components/agency/AgencyQuickActions.tsx')).toContain('aria-label={`Add information about ${agency.name}`}');
   });
   it('what it saves, and where, is as before: an office visit when they came to us, else an activity', () => {
-    expect(dialog).toContain("await api.post('/office-visits', {");
+    // it reads the new visit's id too, so the search chat can open it (2027-01-01)
+    expect(dialog).toMatch(/await api\.post(?:<\{ id: string \}>)?\('\/office-visits', \{/);
     expect(dialog).toContain('if (asActivity) { await saveActivity(); return; }');
   });
 });

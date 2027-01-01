@@ -211,7 +211,10 @@ describe('the form (web/src/components/AddVisitDialog.tsx)', () => {
     expect(web).toContain('if (made.current) return made.current;');
     expect(web).toContain('agencyId: newAgency ? newAgency.id :');
     expect(web).toContain('agencyStaffId: newAgency ? newAgency.agentId :');
-    expect(web.indexOf("await makeAgency()")).toBeLessThan(web.indexOf("await api.post('/office-visits'"));
+    // the save reads the visit's id too (the search chat opens it, 2027-01-01)
+    const save = web.indexOf("await api.post<{ id: string }>('/office-visits'");
+    expect(save).toBeGreaterThan(-1);
+    expect(web.indexOf("await makeAgency()")).toBeLessThan(save);
   });
   it('from an agency\'s own page New Agency does not make another agency', () => {
     expect(web).toContain("const makesAgency = type === 'new_agency' && !agencyId;");

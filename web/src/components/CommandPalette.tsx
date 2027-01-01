@@ -25,7 +25,7 @@ import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { getRecent, pushRecent, getFavorites, toggleFavorite, isFavorite } from '../utils/quickAccess';
 import { looksLikeQuestion, searchPages, type MenuPage, type PageHit } from '../utils/pageSections';
 import AgentAnswer, { type Go } from './search/AgentAnswer';
-import type { AgentReply, ChatLine } from './search/agentTypes';
+import type { AgentReply, ChatLine, Made } from './search/agentTypes';
 
 export interface SearchHit {
   type: 'customer' | 'deal' | 'agency' | 'project' | 'user';
@@ -70,10 +70,11 @@ type Row =
  *
  *   typing        instant matches, as before, now with the pages of the person's own menu and the parts
  *                 people ask for by name ("Agency Report" is Agencies › Scores › Agency Report)
- *   asking        for managers and admins (owner, 2027-01-01) while the agent is switched on: "Ask" sends
+ *   asking        for everyone in the company (owner, 2027-01-01) while the agent is switched on: "Ask" sends
  *                 the words to the agent, and the box becomes a chat. It answers from what the person can
  *                 already see, with the page each figure comes from; an action it prepares is a card,
- *                 and only Confirm changes anything (components/search/AgentAnswer.tsx)
+ *                 and only Confirm changes anything (components/search/AgentAnswer.tsx); what it made stays
+ *                 on its line, and a tap opens it to edit and add to it
  *
  * On a phone it fills the screen, with a big box and a Back arrow; the phone's own Back closes it too
  * (Layout keeps it open as a step of the history). The chat is kept for this tab, so Back from a page
@@ -196,8 +197,8 @@ export default function CommandPalette({ open, onClose, pages = [] }: { open: bo
     }
   }, [asking, lines]);
 
-  const settle = (id: string, done: 'confirmed' | 'cancelled') =>
-    setLines((ls) => ls.map((l) => (l.id === id && l.role === 'agent' ? { ...l, done } : l)));
+  const settle = (id: string, done: 'confirmed' | 'cancelled', made?: Made[]) =>
+    setLines((ls) => ls.map((l) => (l.id === id && l.role === 'agent' ? { ...l, done, ...(made?.length ? { made } : {}) } : l)));
 
   const newChat = () => { setLines([]); setChatting(false); setQ(''); input.current?.focus(); };
 
@@ -302,7 +303,7 @@ export default function CommandPalette({ open, onClose, pages = [] }: { open: bo
         if (l.role === 'error') return <Alert key={l.id} severity="warning">{l.text}</Alert>;
         return (
           <Box key={l.id} sx={{ alignSelf: 'stretch' }}>
-            <AgentAnswer reply={l.reply} done={l.done} onDone={(d) => settle(l.id, d)} go={goFromChat} />
+            <AgentAnswer reply={l.reply} done={l.done} made={l.made} onDone={(d, made) => settle(l.id, d, made)} go={goFromChat} />
           </Box>
         );
       })}

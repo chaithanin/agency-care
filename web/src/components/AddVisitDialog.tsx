@@ -66,12 +66,18 @@ export interface AddVisitDialogProps {
   defaultType?: string;
   defaultNote?: string;
   onCancel: () => void;
-  onSaved: () => void;
+  /** Called once it is saved, with what was made; a caller that shows it (the search chat) links to it. */
+  onSaved: (saved?: SavedVisit) => void;
+  /** Opens the activity just saved so its report can be written. Default: this tab goes there (the search chat closes first). */
+  openSaved?: (link: string) => void;
 }
+
+/** What Save made: an office visit (and a new agency, if it made one) or an activity. */
+export interface SavedVisit { kind: 'office_visit' | 'activity'; id: string; title: string; agency?: { id: string; name: string } }
 
 const TOPICS = ['Price', 'Promotion', 'Payment plan', 'Unit selection', 'Investment', 'Site visit', 'Booking', 'Competitor'];
 
-export default function AddVisitDialog({ open, agencyId, defaultType, defaultNote, onCancel, onSaved }: AddVisitDialogProps) {
+export default function AddVisitDialog({ open, agencyId, defaultType, defaultNote, onCancel, onSaved, openSaved }: AddVisitDialogProps) {
   const { user } = useAuth();
   const navigate = useNavigate();
   // Nothing is pre-selected: "Agency Visits Us" means the agency came to us, and a default would file
@@ -259,8 +265,8 @@ export default function AddVisitDialog({ open, agencyId, defaultType, defaultNot
       ...(chosen!.callOrText ? { plannedCommunicationType: chosen!.callOrText } : {}),
     });
     toast.success(`${chosen!.label} saved. Write its report here.`);
-    onSaved();
-    navigate(`/visits/${data.id}`);
+    onSaved({ kind: 'activity', id: data.id, title: [chosen!.label, agency?.name].filter(Boolean).join(' · ') });
+    (openSaved ?? navigate)(`/visits/${data.id}`);
   };
 
   /** The new agency: on the list, in onboarding, with its agent, seller and certificate. Once. */
@@ -286,7 +292,7 @@ export default function AddVisitDialog({ open, agencyId, defaultType, defaultNot
     try {
       if (asActivity) { await saveActivity(); return; }
       const newAgency = makesAgency ? await makeAgency() : null;
-      await api.post('/office-visits', {
+      const { data: visit } = await api.post<{ id: string }>('/office-visits', {
         visitType,
         ...officeVisitAnswers(chosen.key, appointment),
         visitAt: visitAt ? fromBusinessInput(visitAt) : undefined,
@@ -311,7 +317,10 @@ export default function AddVisitDialog({ open, agencyId, defaultType, defaultNot
       toast.success(newAgency
         ? `Saved. ${newAgency.name} is on the agency list as a new agency and in onboarding${newAgency.seller ? `, with ${newAgency.seller} as its seller` : ''}.`
         : 'Saved');
-      onSaved();
+      const where = newAgency?.name ?? (show('agencyId') ? agency?.name : null) ?? (show('customerName') ? customerName.trim() : null);
+      onSaved(visit?.id
+        ? { kind: 'office_visit', id: visit.id, title: [chosen.label, where].filter(Boolean).join(' · '), ...(newAgency ? { agency: { id: newAgency.id, name: newAgency.name } } : {}) }
+        : undefined);
     } catch (e) {
       toast.error(errMsg(e) || 'That could not be saved.');
     } finally {
