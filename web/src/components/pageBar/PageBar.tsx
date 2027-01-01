@@ -105,7 +105,7 @@ export function PageBar({ onSearch, onMenu, onBack, backAvailable, menuPaths }: 
           mx: -2, px: 1, py: 0.75, mb: 1.5, borderBottom: 1, borderColor: 'divider', minWidth: 0,
           '&:empty': { display: 'none' },
         }} />
-      {/* the whole bar is controls (search, dates, filters, + Add): out of page translation */}
+      {/* the whole bar is controls (search, dates, filters, + Add): out of page translation, see theme/noTranslate.ts */}
       <Box ref={setBar} role="toolbar" aria-label="Search, filters and add" translate="no" className="notranslate"
         sx={{
           position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: (t) => t.zIndex.appBar - 1, bgcolor: 'background.default',

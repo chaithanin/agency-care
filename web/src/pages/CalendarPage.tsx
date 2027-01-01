@@ -29,6 +29,7 @@ import { businessToday, shiftYmd } from '../utils/today';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import { usePageState } from '../hooks/usePageState';
 import { useOnChange } from '../hooks/useOnChange';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface DayVisit {
   agencyName: string; status: string; employeeName: string;
@@ -602,6 +603,7 @@ export default function CalendarPage() {
           ) : (
             <TextField type="month" size="small" value={month} onChange={(e) => setMonth(e.target.value)} />
           )}
+          <ExportOnly>
           <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv}>
             CSV
           </Button>
@@ -613,6 +615,7 @@ export default function CalendarPage() {
               {t('cal.pdfAll')}
             </Button>
           )}
+          </ExportOnly>
           <ExportPdfButton tableId="calendar-table" filename="calendar" title="Calendar" size="small" />
         </Stack>
       </Stack>

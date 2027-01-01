@@ -264,6 +264,14 @@ $ENV_VARS += ",GEMINI_MODEL=gemini-3.8-flash"
 # First release is administrators only - that is the @Roles line on the controller, not this switch.
 $ENV_VARS += ",ASSISTANT_ENABLED=true"
 
+# The search box's agent (owner, 2026-12-30: the search box as an agent chat that finds data and pages
+# and prepares actions; everyone in the company, 2027-01-01). ON (owner, 2027-01-01: keep it on across
+# deploys, once tried on a canary). To turn it off, change true to false here and deploy. Off, POST
+# /search-agent/ask is a 404 and the search box works as before (it finds pages as well). It uses the same
+# Gemini key, model and relay as the assistant, and their daily token ceiling together
+# (ASSISTANT_DAILY_TOKEN_CEILING). See api/src/search-agent/search-agent.rules.ts.
+$ENV_VARS += ",SEARCH_AGENT_ENABLED=true"
+
 # Where the Gemini call is made FROM (owner, 2026-10-27).
 #
 # This service runs in asia-east2 (Hong Kong), next to its database, and Hong Kong is not on the
@@ -442,6 +450,15 @@ Write-Host "==> deploying $SERVICE to Cloud Run ($REGION) as a 0% canary ..." -F
 # call runs with Continue - the same window Test-SecretExists above opens for the same reason.
 # Memory is 1Gi since 2026-12-15. At 512Mi the live revision sat at about 495 MiB and was killed 5
 # times in 14 days. There is one instance, so each time everybody was disconnected at once.
+#
+# CPU is always allocated since 2027-01-01 (--no-cpu-throttling; owner: "Both A and B"). Without it
+# Cloud Run gives the instance CPU only while it serves a request. The start-up database steps run
+# in the background after the server listens, so a 0% canary that nobody called crawled through
+# them. Across 94 starts from 10 to 31 Dec, every start that served requests meanwhile finished in
+# 8-70 s, and every start with 0-1 requests took 333-552 s. The same throttling slows the scheduled
+# jobs at night, when nobody is using the app. The cost: the instance is billed for its CPU all the
+# time, not only during requests. Moving traffic back to a revision made before this flag brings
+# the throttling back with it.
 $eapDeploy = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 gcloud run deploy $SERVICE `
@@ -451,6 +468,7 @@ gcloud run deploy $SERVICE `
   --allow-unauthenticated `
   --memory 1Gi `
   --cpu 1 `
+  --no-cpu-throttling `
   --min-instances 1 `
   --add-cloudsql-instances $SQL_CONN `
   --no-traffic `

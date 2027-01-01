@@ -2,7 +2,7 @@ import {
   Controller, Get, Post, Patch, Delete, Body, Param, Query,
   UseGuards, NotFoundException, ForbiddenException, BadRequestException,
 } from '@nestjs/common';
-import { JwtAuthGuard, CurrentUser, Roles } from '../auth/guards';
+import { JwtAuthGuard, CurrentUser, Roles, ExportOnly } from '../auth/guards';
 import { isSupportManagerPosition } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -888,6 +888,7 @@ export class AppointmentController {
   // as the All Appointments list, restricted to the two GUIDED workflow families only (routine_visit /
   // call_appointment) — plain Appointment rows are never included. Bounded to a required date range of
   // at most 3 months (validated, never silently truncated). Returns structured report-template fields.
+  @ExportOnly()
   @Get('report-export')
   async reportExport(
     @CurrentUser('id') userId: string,
@@ -976,6 +977,7 @@ export class AppointmentController {
   // #acal1 — Appointments PDF/CSV dataset for the All Appointments page. Actual Appointment rows only
   // (never VisitPlan / guided workflows — those export from Activity Plan). Same secure filter semantics
   // as the list, bounded to a required date range of at most 3 months.
+  @ExportOnly()
   @Get('appointment-export')
   async appointmentExport(
     @CurrentUser('id') userId: string,

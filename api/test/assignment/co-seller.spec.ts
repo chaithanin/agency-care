@@ -5,8 +5,9 @@ import { applySellerChange, applySellerChanges, readSellerRows } from '../../src
 import { leadInSight, leadSightWhere, type Sight } from '../../src/common/customer-sight';
 
 /**
- * Two people look after one agency (owner, 2026-12-22): a main seller and a co-seller. The rules are
- * tested in agency-sellers.rules.spec.ts; this is the column, the writes, and that each place uses them.
+ * People who look after one agency (owner, 2026-12-22): a main seller and a co-seller; since
+ * 2026-12-28 any number of co-sellers. The rules are tested in agency-sellers.rules.spec.ts; this is
+ * the column, the writes, and that each place uses them.
  */
 
 const ROOT = join(__dirname, '..', '..', '..');
@@ -126,6 +127,23 @@ describe('each place uses the main seller, and keeps the co-seller', () => {
     expect(ctl).toMatch(/@Roles\('admin', 'closer', 'sales', 'staff'\)\s*\n\s*@Put\('sellers'\)/);
   });
 
+  it('the agency form sends every co-seller; a page that sends one coId still works (2026-12-28)', () => {
+    const ctl = src('assignment', 'assignment.controller.ts');
+    expect(ctl).toMatch(/@IsArray\(\)\s*\n\s*@ArrayMaxSize\(50\)\s*\n\s*@IsString\(\{ each: true \}\)\s*\n\s*coIds\?: string\[\] \| null;/);
+    expect(ctl).toContain('const coIds = dto.coIds ?? (dto.coId ? [dto.coId] : []);');
+    // every person named is checked as an assignment, not only the first two
+    expect(ctl).toContain('assertMaySetSellers(user, dto.agencyId, [dto.mainId, ...coIds])');
+    const svc = src('assignment', 'assignment.service.ts');
+    expect(svc).toContain('const named = [...new Set([next.mainId, ...next.coIds].filter(Boolean) as string[])];');
+    expect(svc).toContain('return { ok: true, mainId: change.set.find((w) => w.role === \'main\')?.employeeId ?? null, coIds, coId: coIds[0] ?? null };');
+  });
+
+  it('nothing refuses a seller for want of a seat any more', () => {
+    for (const f of [['assignment', 'agency-sellers.rules.ts'], ['agency-transfer', 'agency-transfer.service.ts'], ['assignment', 'assignment.service.ts']]) {
+      expect(src(...f)).not.toMatch(/SELLERS_FULL|MAX_SELLERS|freeSeats/);
+    }
+  });
+
   it('a published plan, auto-assign and a transfer give the agency to a main seller without ending the co-seller', () => {
     expect(src('assignment-plan', 'assignment-plan.service.ts')).toContain('applySellerChanges(tx, ');
     expect(src('assignment-plan', 'assignment-plan.service.ts')).toContain('giveToMain');
@@ -149,28 +167,47 @@ describe('each place uses the main seller, and keeps the co-seller', () => {
 describe('the screens', () => {
   const web = (...p: string[]) => read('web', 'src', ...p);
 
-  it('the agency form has Main seller and Co-seller, saved in one call', () => {
+  it('the agency form has Main seller and Co-sellers (several), saved in one call', () => {
     const form = web('components', 'AddAgencyDialog.tsx');
     expect(form).toContain('label="Main seller"');
-    expect(form).toContain('label="Co-seller"');
-    expect(form).toContain("api.put<{ mainId: string | null; coId: string | null }>('/assignments/sellers'");
+    expect(form).toContain('label="Co-sellers"');
+    expect(form).toContain("api.put<{ mainId: string | null; coIds?: string[] }>('/assignments/sellers'");
+    expect(form).toContain('agencyId, mainId: sellerId || null, coIds: sellerId ? coSellerIds : [],');
+    expect(form).toMatch(/<Autocomplete\s+multiple\s/);
+    // the main seller is never also a co-seller
+    expect(form).toContain('options={sellerChoices.filter((s) => s.id !== sellerId)}');
+    expect(form).toContain('setCoSellerIds((ids) => (v ? ids.filter((id) => id !== v) : []));');
     expect(form).not.toContain("api.post('/assignments', { agencyId, employeeId: sellerId })");
+    // no more "from before an agency had a main seller and a co-seller" warning: every seller has a seat
+    expect(form).not.toContain('extraSellers');
   });
 
-  it('the agency list tags the co-seller and offers Add seller only while a seat is free', () => {
+  it('the agency list tags each co-seller and always has a + to add more (owner, 2026-12-28)', () => {
     const page = web('pages', 'AgenciesPage.tsx');
     expect(page).toContain("x.seat === 'co' ? `${x.employee.name} (co)` : x.employee.name");
-    expect(page).toContain('{canAssign && !hasBothSeats(a) && (');
+    expect(page).not.toContain('hasBothSeats');
+    expect(page).toContain('{canAssign && (\n                      <Button size="small" onClick={() => openAddSeller(a)}>');
+    // the + sits in the Assigned seller cell of the table AND of the phone card
+    expect(page.split('{canAssign && addSellerPlus(a)}').length - 1).toBe(2);
+    expect(page).toContain('<Tooltip title="Add a seller">');
+    expect(page).toContain('aria-label={`Add a seller to ${a.name}`}');
+    // the Assign dialog takes several people at once, with their faces
+    expect(page).toMatch(/<Autocomplete multiple autoHighlight disableCloseOnSelect/);
+    expect(page).toContain("await api.post('/assignments', { agencyId: assignFor.id, employeeId: e.id });");
+    expect(page).toContain('<StaffName name={`${e.name} (${e.code})`} employeeId={e.id} size={22} />');
   });
 
-  it('the agency page, its card and its info name both', () => {
+  it('the agency page, its card and its info name every co-seller', () => {
     expect(web('pages', 'AgencyDetailPage.tsx')).toContain("e.seat === 'main' ? 'Main' : 'Co-seller'");
     expect(web('components', 'AgencyCard.tsx')).toContain("e.seat === 'co' && <Typography variant=\"caption\" color=\"text.secondary\">(co-seller)</Typography>");
-    expect(web('components', 'AgencyInfoDialog.tsx')).toContain('>Co-seller</Typography>');
+    const info = web('components', 'AgencyInfoDialog.tsx');
+    expect(info).toContain("{coEmps.length === 1 ? 'Co-seller' : 'Co-sellers'}");
+    expect(info).toContain('{coEmps.map((e) => <StaffName key={e.id} name={e.name} employeeId={e.id} size={20} />)}');
   });
 
-  it('bulk assign and restore say when an agency already has both', () => {
-    expect(web('components', 'agency', 'BulkAssignDialog.tsx')).toContain('already ${full === 1 ? \'has\' : \'have\'} a main seller and a co-seller');
-    expect(web('pages', 'EmployeesPage.tsx')).toContain('Has a main seller (${r.conflictWith?.name ?? \'someone else\'}) and a co-seller');
+  it('bulk assign and restore no longer say an agency is full', () => {
+    expect(web('components', 'agency', 'BulkAssignDialog.tsx')).not.toContain('a main seller and a co-seller');
+    expect(web('pages', 'EmployeesPage.tsx')).not.toContain('skipped: they already have a main seller');
+    expect(web('pages', 'EmployeesPage.tsx')).not.toContain('Has a main seller (');
   });
 });

@@ -28,6 +28,7 @@ import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
 import StaffName from '../components/StaffName';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface QuoteLine { product: Product; qty: number; unitPrice: number; }
 
@@ -106,14 +107,14 @@ function QuotationDialog({ open, onClose, products }: { open: boolean; onClose: 
       <DialogTitle>
         <Stack direction="row" justifyContent="space-between" alignItems="center">
           <span>Create Quotation</span>
-          <Stack direction="row" spacing={1}>
+          <ExportOnly><Stack direction="row" spacing={1}>
             <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={downloadPDF} disabled={lines.length === 0}>
               Download PDF
             </Button>
             <Button size="small" variant="outlined" startIcon={<PrintIcon />} onClick={doPrint} disabled={lines.length === 0}>
               Print
             </Button>
-          </Stack>
+          </Stack></ExportOnly>
         </Stack>
       </DialogTitle>
       <DialogContent>

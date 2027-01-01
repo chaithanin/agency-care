@@ -3,6 +3,7 @@ import { Download } from '@mui/icons-material';
 import { exportTableToPdf } from '../utils/exportPdf';
 import { useExport } from '../context/ExportContext';
 import { openDataReport } from '../utils/pageExport';
+import { useCanExport } from '../auth/exportAccess';
 
 interface ExportPdfButtonProps {
   tableId: string;
@@ -27,6 +28,8 @@ export function ExportPdfButton({
   size = 'small',
 }: ExportPdfButtonProps) {
   const { current } = useExport();
+  // exports are for Admin accounts only (owner, 2027-01-01)
+  const canExport = useCanExport();
 
   const handleExport = () => {
     if (current?.rows.length) {
@@ -36,6 +39,7 @@ export function ExportPdfButton({
     exportTableToPdf(tableId, filename, title);
   };
 
+  if (!canExport) return null;
   return (
     <Button
       size={size}

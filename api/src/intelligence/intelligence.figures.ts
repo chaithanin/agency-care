@@ -14,6 +14,7 @@ import {
   AGENCY_SCORE_BASIS, agencyClasses, agencyScores, completionRate, monthLabel, monthsOf, noRecentContact, purposesOf, rankOrder,
   type ParsedFilters,
 } from './intelligence.rules';
+import { dayActivityOf } from './intelligence.day-activity';
 import type {
   ActivityFact, ContactedRow, CustomerFact, FollowUpFact, FollowUpState, HoldFact, MangoFact, SaleFact, TaskFact,
 } from './intelligence.rows';
@@ -103,6 +104,33 @@ const inSightOf = (ds: Pick<Dataset, 'inSight'>) => (id: string) => !ds.inSight 
 
 /** The people a fact is credited to, limited to the ones the reader may see. */
 export const creditedTo = (ds: Pick<Dataset, 'inSight'>, f: { people: readonly string[] }) => f.people.filter(inSightOf(ds));
+
+/**
+ * Units sold by salesperson. A sale credited to nobody - Mango's seller name matches no account, or an
+ * account with no staff profile - gets a bar of its own under that name, marked so, instead of being
+ * left out (owner, 2026-12-29: Jason's and the Online team's sales were in the units sold but in no
+ * bar). Pressing it narrows to those sales (rules.ts `passes`), and the Seller mapping page is where the
+ * name is linked to its person, after which it counts under them.
+ *
+ * Only for a reader who sees the whole company: a sale credited to nobody is in no team's sight.
+ */
+export function soldBySeller(
+  ds: Pick<Dataset, 'sales' | 'inSight'>, personName: (id: string) => string,
+  extra: Record<string, (s: SaleFact) => number>,
+): Bar[] {
+  // one bar per name under its LONGEST spelling, as Mango's by-seller table shows it: only that one carries the nickname
+  const labelOf = new Map<string, string>();
+  for (const s of ds.sales) {
+    const u = s.unlinkedSeller;
+    if (u && u.label.length > (labelOf.get(u.key)?.length ?? 0)) labelOf.set(u.key, u.label);
+  }
+  const keysOf = (s: SaleFact) => {
+    const credited = creditedTo(ds, s);
+    if (credited.length || s.people.length || ds.inSight || !s.unlinkedSeller) return credited;
+    return [s.unlinkedSeller.key];
+  };
+  return barsOf(ds.sales, keysOf, (k) => labelOf.get(k) ?? personName(k), { value: (s) => s.units, extra, top: BAR_TOP });
+}
 
 // ─── agencies ──────────────────────────────────────────────────────────────────────────────────
 
@@ -397,6 +425,7 @@ export function overviewOf(ds: Dataset): OverviewAnswer {
       byPurpose: barsOf(visits, (f) => purposesOf(f.purpose), (k) => k, { top: BAR_TOP }),
       visitedUsByProject: barsOf(visitedUs, (f) => f.projects, (k) => k, { top: BAR_TOP }),
       byDay: byDay(ds.activities.filter((f) => f.type !== 'comm'), { visits: (f) => (f.type === 'visit' ? 1 : 0), visitedUs: (f) => (f.type === 'visitedUs' ? 1 : 0) }),
+      activity: dayActivityOf(ds),
     },
     customers: {
       byAgency: barsOf(introduced, (c) => [c.agencyId], nameOfAgency, { top: BAR_TOP }),
@@ -428,7 +457,7 @@ export function overviewOf(ds: Dataset): OverviewAnswer {
       }),
       byProject: barsOf(ds.sales, (s) => [s.project], (k) => k, { value: (s) => s.units, extra: saleExtra, top: BAR_TOP }),
       byAgency: barsOf(ds.sales, (s) => [s.agencyId], nameOfAgency, { value: (s) => s.units, extra: saleExtra, top: BAR_TOP }),
-      bySeller: barsOf(ds.sales, credited, personName, { value: (s) => s.units, extra: saleExtra, top: BAR_TOP }),
+      bySeller: soldBySeller(ds, personName, saleExtra),
     },
     journey: { cohort: introduced.length, steps: journeySteps },
     agencies: {

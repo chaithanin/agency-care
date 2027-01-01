@@ -33,8 +33,9 @@ import {
 import {
   LEGACY_BASIS, LOST_STATUSES, NO_FACT, activityTypeOf, agencyTableNote, assertRangeLength, channelOf, customerStatusOf, customersOnce,
   daysBetween, followUpStateOf, holdStatuses, isCall, isExpiringSoon, isText, journeyOf, monthStartOf, parseFilters,
-  saleStatusOf, taskDaysLate, taskStateOf, weekStartOf, type ParsedFilters,
+  saleStatusOf, taskDaysLate, taskStateOf, unlinkedSellerOf, weekStartOf, type ParsedFilters,
 } from './intelligence.rules';
+import { NO_MANGO_SELLER } from '../work-ledger/room-sales.service';
 import {
   type ActivityFact, type CustomerFact, type FollowUpFact, type HoldFact, type MangoFact, type SaleFact, type TaskFact, publicColumns, totalsOf,
 } from './intelligence.rows';
@@ -45,7 +46,7 @@ import { firstAgency, mergeSold, type InMango } from './intelligence.sold';
 import { soldRoomEvidence, type RoomEvidence } from './sold-agency.reads';
 import { indexMango, matchDeal } from '../integrations/mango-re/deal-match.rules';
 import { contractValueOf, isRental, rentalValueOf, salesValueOf } from '../deals/deal-kind';
-import { agencyChartsOf, chartFindOf, chartOnlyOf } from './intelligence.agency-charts';
+import { agencyChartsOf, chartAllOf, chartFindOf, chartOnlyOf, chartRecordsOf, narrowToChart } from './intelligence.agency-charts';
 import { summaryWorkbook } from './intelligence.export';
 import { REPORTS_UNREAD, REPORT_TEXT_MAX, hasReportColumn, withReports } from './intelligence.reports';
 
@@ -154,11 +155,12 @@ export class IntelligenceService {
   /**
    * The charts under Top performers on Agency Report & Score (intelligence.agency-charts.ts), with the
    * dashboard's filters; `find` marks one agency or project, `only` answers one chart (a box counted on
-   * its own dates). Both are read before anything is loaded, so a wrong one costs nothing.
+   * its own dates), `all=1` with it every bar of that chart (the box's See more). Both are read before anything is loaded, so a wrong one costs nothing.
    */
-  async agencyCharts(user: RequestUser, raw: Partial<Record<keyof IntelFilters | 'find' | 'only', unknown>>): Promise<AgencyChartsAnswer> {
-    const { find, only, ...filters } = raw;
-    const opt = { find: chartFindOf(find), only: chartOnlyOf(only) };
+  async agencyCharts(user: RequestUser, raw: Partial<Record<keyof IntelFilters | 'find' | 'only' | 'all', unknown>>): Promise<AgencyChartsAnswer> {
+    const { find, only, all, ...filters } = raw;
+    const box = chartOnlyOf(only);
+    const opt = { find: chartFindOf(find), only: box, all: chartAllOf(all, box) };
     const ds = await this.collect(user, filters, { recent: false, texts: false });
     return agencyChartsOf(ds, opt);
   }
@@ -172,8 +174,10 @@ export class IntelligenceService {
     const key = typeof raw.key === 'string' && raw.key.trim() ? raw.key.trim() : null;
     const peek = raw.peek === true || raw.peek === '1' || raw.peek === 'true';
     const skip = peek ? 0 : Math.max(0, Math.floor(Number(raw.skip ?? 0)) || 0);
-    const ds = await this.collect(user, raw, { recent: figure === 'calls' && (key === 'this_week' || key === 'this_month'), texts: !peek }, { peek });
-    const list = recordsOf(ds, figure, key);
+    // a chart box's records are the ones it counts (chartRecordsOf), read before anything is loaded
+    const chart = chartRecordsOf(raw.chart, figure);
+    const read = await this.collect(user, raw, { recent: figure === 'calls' && (key === 'this_week' || key === 'this_month'), texts: !peek }, { peek });
+    const list = recordsOf(chart ? narrowToChart(read, chart) : read, figure, key);
     const page = list.rows.slice(skip, skip + (peek ? PEEK_ROWS : RECORDS_PAGE));
     // the customers' reports are read for the rows shown only: a list can hold thousands of customers
     const reported = hasReportColumn(list.columns) ? await this.reportsOn(user, page, REPORT_TEXT_MAX) : { rows: page };
@@ -232,7 +236,9 @@ export class IntelligenceService {
     if (summary && format !== 'xlsx') throw new BadRequestException('The summary is a workbook of several sheets: ask for format=xlsx.');
     const figure = summary ? null : figureOf(raw.figure);
     const key = typeof raw.key === 'string' && raw.key.trim() ? raw.key.trim() : null;
-    const ds = await this.collect(user, raw, { recent: summary || (figure === 'calls' && (key === 'this_week' || key === 'this_month')), texts: true });
+    const chart = figure ? chartRecordsOf(raw.chart, figure) : null;
+    const read = await this.collect(user, raw, { recent: summary || (figure === 'calls' && (key === 'this_week' || key === 'this_month')), texts: true });
+    const ds = chart ? narrowToChart(read, chart) : read;
     const stamp = `${ds.range.from}_to_${ds.range.to}`;
     const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     if (!figure) {
@@ -569,12 +575,15 @@ export class IntelligenceService {
       const who = uniq([...i.people, empOfUser(deal?.saleId), empOfUser(deal?.closerId)]);
       if (!inScope(who)) continue;
       const seller = i.people.map(nameOf).filter(Boolean).join(', ') || r.seller;
+      // credited to nobody: its own bar under Mango's name, and why (rules.ts `unlinkedSellerOf`)
+      const unlinkedSeller = who.length ? null
+        : unlinkedSellerOf(r.seller, r.userId ? 'no_profile' : !r.seller || r.seller === NO_MANGO_SELLER ? 'no_seller' : 'not_linked');
       const buyer = leadShown(deal?.leadId ?? ev?.leadIds[0]);
       const m: MangoFact = {
         ...NO_FACT, id: i.id, date: i.date, project: r.project, roomType: r.type, size: r.size, value: r.value ?? 0, sellerName: seller,
         agencyName: agency, agentName: hit?.agentName?.trim() || null, agencyFrom: hit?.from ?? null, number: r.number, bookingId: r.bookingId, leadId: buyer,
         agencyId: hit?.agencyId ?? null, people: who, teams: teamsOf(who), projects: [r.project], building: r.building, unit: r.room, customer: r.customer,
-        saleStatuses: ['won'], texts: [],
+        saleStatuses: ['won'], texts: [], unlinkedSeller,
       };
       m.texts = [m.project, m.unit, m.roomType, m.sellerName, m.agencyName, m.agentName, m.customer, m.number, m.date];
       mango.push(m);
@@ -584,6 +593,7 @@ export class IntelligenceService {
         agencyName: agency, agentName: m.agentName, agencyFrom: m.agencyFrom, sellerName: seller,
         closerName: r.closer ?? userName(deal?.closerId), customerName: r.customer, leadId: buyer, stage: 'Sold in Mango', sellerId: i.people[0] ?? null,
         agencyId: m.agencyId, people: who, teams: m.teams, projects: [r.project], building: r.building, unit: r.room, customer: r.customer, saleStatuses: ['won'], texts: [],
+        unlinkedSeller,
       };
       s.texts = [s.project, s.building, s.unit, s.roomType, s.agencyName, s.agentName, s.sellerName, s.closerName, s.customerName, s.number, s.stage, s.date];
       mangoSales.push(s);

@@ -13,6 +13,12 @@ import type { IntelFilters, OverviewAnswer } from '../api/intelligence';
  *     not hide them. The Home page's Holding tile counts the holding side, so the two never overlap.
  *   - Sold per salesperson: the Salesperson scorecard's units sold. A sale counts for its salesperson
  *     and its closer, so the column can add up to more than the tile.
+ *   - Holding per salesperson (owner, 2026-12-30, a phone screenshot of Seller Performance with its
+ *     column line boxed: "Please add ... holding. And also fix the data it is not correct because today
+ *     we sold units"; today's units were on the deal board's Holding / Reservation stage, which Sold
+ *     never counts; asked, "Holding only"): the scorecard's holdings - deals on the Holding side of
+ *     that stage now, as the Management Dashboard counts them. Like the Reservation tile, the dates do
+ *     not hide them.
  */
 export interface HomeSales {
   /** Units sold in the dates. */
@@ -27,16 +33,19 @@ export interface HomeSales {
   reservationAmount: number;
   /** Units sold by salesperson (employee id). */
   bySeller: Record<string, number>;
+  /** Deals on the Holding side now, by salesperson (employee id). */
+  holdingBySeller: Record<string, number>;
 }
 
 export function homeSalesFrom(a: Pick<OverviewAnswer, 'headline' | 'sellers'>): HomeSales {
   const s = a.headline.sales;
   const r = a.headline.reservations;
   const bySeller: Record<string, number> = {};
-  for (const row of a.sellers?.rows ?? []) bySeller[row.sellerId] = row.sales ?? 0;
+  const holdingBySeller: Record<string, number> = {};
+  for (const row of a.sellers?.rows ?? []) { bySeller[row.sellerId] = row.sales ?? 0; holdingBySeller[row.sellerId] = row.holdings ?? 0; }
   return {
     sold: s.value ?? 0, mango: s.mangoUnits ?? 0, deals: s.dealUnits ?? 0, amount: s.amount ?? 0,
-    reservations: r.value ?? 0, reservationAmount: r.amount ?? 0, bySeller,
+    reservations: r.value ?? 0, reservationAmount: r.amount ?? 0, bySeller, holdingBySeller,
   };
 }
 

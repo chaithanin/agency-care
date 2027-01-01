@@ -58,6 +58,7 @@ import { PLAN_CATEGORIES, callOrTextOpen, countByCategory, planCategoryKey, plan
 import { textMatches } from '../utils/textMatch';
 import { usePageState } from '../hooks/usePageState';
 import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
+import { ExportOnly } from '../auth/exportAccess';
 import { usePageScope } from '../components/pageBar/PageScope';
 
 const blankPlanForm = () => ({
@@ -657,6 +658,7 @@ export default function PlansPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
         <Typography variant="h5" fontWeight={700}>{t('pl2.title')}</Typography>
         <Stack direction="row" gap={1} flexWrap="wrap">
+          <ExportOnly>
           <Tooltip title={t('pl.exportCsv')}>
             <span>{/* a tooltip needs a child that is not disabled */}
               <Button size="small" variant="outlined" startIcon={<Download />} disabled={loading || !!loadError} onClick={exportCsv}>CSV</Button>
@@ -667,6 +669,7 @@ export default function PlansPage() {
               <Button size="small" variant="outlined" startIcon={<Download />} disabled={loading || !!loadError} onClick={exportPdfReport}>PDF</Button>
             </span>
           </Tooltip>
+          </ExportOnly>
           {canClearOverdue && (
             <Button variant="outlined" color="warning" onClick={() => setClearOpen(true)}>
               Clear old overdue…

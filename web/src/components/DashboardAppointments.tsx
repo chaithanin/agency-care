@@ -25,6 +25,7 @@ import GalleryAppointmentDetail from './GalleryAppointmentDetail';
 import GalleryAppointmentDialog from './GalleryAppointmentDialog';
 import GalleryArrivalDialog from './GalleryArrivalDialog';
 import DashboardTodayVisits from './DashboardTodayVisits';
+import AppointmentFigureRecords, { type FigurePick } from './AppointmentFigureRecords';
 import StaffName from './StaffName';
 
 function StatusChip({ s }: { s: DisplayStatus }) {
@@ -69,22 +70,32 @@ function Figure({ label, value, color, hint, onClick, active }: {
   );
 }
 
-function RateFigure({ label, r, good }: { label: string; r: Rate; good?: boolean }) {
+function RateFigure({ label, r, good, onClick }: { label: string; r: Rate; good?: boolean; onClick?: () => void }) {
   const pct = r.pct == null ? '—' : `${r.pct}%`;
   const color = r.pct == null ? undefined : good ? (r.pct >= 70 ? '#15803D' : r.pct >= 40 ? '#B45309' : '#DC2626') : undefined;
-  return <Figure label={`${label} · ${r.count} of ${r.of}`} value={pct} color={color} />;
+  return <Figure label={`${label} · ${r.count} of ${r.of}`} value={pct} color={color} onClick={r.of > 0 ? onClick : undefined} />;
 }
 
-/** A labelled horizontal bar, scaled to the largest value in its group. */
-function Bar({ label, value, max, color }: { label: string; value: number; max: number; color: string }) {
-  return (
-    <Stack direction="row" alignItems="center" gap={1}>
-      <Typography sx={{ fontSize: 12, width: 112, flex: 'none' }}>{label}</Typography>
+/**
+ * A labelled horizontal bar, scaled to the largest value in its group. With `onClick` (and something
+ * to show) the whole row is a button that opens the appointments it counted.
+ */
+function Bar({ label, value, max, color, onClick }: { label: string; value: number; max: number; color: string; onClick?: () => void }) {
+  const row = (
+    <Stack direction="row" alignItems="center" gap={1} sx={{ width: '100%' }}>
+      <Typography sx={{ fontSize: 12, width: 112, flex: 'none', textAlign: 'left' }}>{label}</Typography>
       <Box sx={{ flex: 1, height: 10, bgcolor: 'action.hover', borderRadius: 5, overflow: 'hidden' }}>
         <Box sx={{ width: `${max ? (value / max) * 100 : 0}%`, height: '100%', bgcolor: color, borderRadius: 5 }} />
       </Box>
       <Typography sx={{ fontSize: 12, fontWeight: 700, width: 32, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
     </Stack>
+  );
+  if (!onClick || !value) return row;
+  return (
+    <ButtonBase onClick={onClick} aria-label={`Show the ${value} ${label} appointments`}
+      sx={{ display: 'block', width: '100%', borderRadius: 1, px: 0.5, mx: -0.5, py: 0.25, '&:hover': { bgcolor: 'action.hover' } }}>
+      {row}
+    </ButtonBase>
   );
 }
 
@@ -145,6 +156,13 @@ export default function DashboardAppointments({ search = '' }: { search?: string
    * nobody could have said which was right.
    */
   const [tile, setTile] = useState<TodayTile | null>(null);
+  /**
+   * The figure of the period block whose appointments are open (owner, 2026-12-29: "make this
+   * dashboard interactive: when we click it show us the data information and report list of the
+   * figures we click on"). A step of the history: Back closes it, and Back from an appointment opened
+   * out of it finds it open.
+   */
+  const [figure, setFigure] = usePageState<FigurePick | null>('dashAppointments.figure', null, { step: true });
 
   const loadToday = useCallback(() => {
     // Hidden means not fetched. Rendering nothing but still calling the endpoint on every
@@ -181,6 +199,10 @@ export default function DashboardAppointments({ search = '' }: { search?: string
   const modeMax = stats ? Math.max(...MEETING_MODES.map((m) => stats.byMode[m.key] ?? 0)) : 0;
   const saleMax = stats ? Math.max(0, ...stats.bySale.map((s) => s.booked)) : 0;
   const refresh = () => { loadToday(); loadStats(); };
+  /** Open the appointments one period figure counted, over the period it was read for. */
+  const openFigure = (p: Omit<FigurePick, 'from' | 'to'>) => stats && setFigure({ ...p, from: stats.from, to: stats.to });
+  const openAppointment = (a: { id: string; meetingMode?: string | null }) =>
+    (isGalleryAppointment(a) ? setOpenId(a.id) : nav(oldAppointmentLink(a.id)));
 
   return (
     <>
@@ -291,7 +313,7 @@ export default function DashboardAppointments({ search = '' }: { search?: string
                       // since #315 widened today(); until now every one of them opened a dialog
                       // that could only show an error.
                       <TableRow key={a.id} hover sx={{ cursor: 'pointer', opacity: a.display === 'cancelled' ? 0.6 : 1 }}
-                        onClick={() => (isGalleryAppointment(a) ? setOpenId(a.id) : nav(oldAppointmentLink(a.id)))}>
+                        onClick={() => openAppointment(a)}>
                         <TableCell sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{bkkTime(a.startTime)}</TableCell>
                         <TableCell>{apptWho(a)}</TableCell>
                         <TableCell>{sourceLabel(a)}</TableCell>
@@ -338,31 +360,58 @@ export default function DashboardAppointments({ search = '' }: { search?: string
           ) : (
             <Stack spacing={2.5}>
               <Stack direction="row" gap={1} flexWrap="wrap">
-                <Figure label="Booked" value={stats.booked} />
-                <RateFigure label="Show-up" r={stats.showUp} good />
-                <RateFigure label="Postponed" r={stats.postponeRate} />
-                <RateFigure label="Cancelled" r={stats.cancelRate} />
-                <Figure label="No-show" value={stats.noShow} />
+                {/* Each opens the appointments it counted; a rate opens the ones it counted and can
+                    switch to all it was counted over. A 0 stays a plain figure: nothing to open. */}
+                <Figure label="Booked" value={stats.booked} hint="Every appointment booked in this period, cancelled ones included"
+                  onClick={() => openFigure({ figure: 'booked', title: `Booked · ${stats.booked}` })} />
+                <RateFigure label="Show-up" r={stats.showUp} good
+                  onClick={() => openFigure({
+                    figure: 'arrived', title: `Show-up · ${stats.showUp.count} of ${stats.showUp.of}`,
+                    over: { figure: 'due', counted: `${stats.showUp.count} arrived`, all: `All ${stats.showUp.of} due` },
+                  })} />
+                <RateFigure label="Postponed" r={stats.postponeRate}
+                  onClick={() => openFigure({
+                    figure: 'postponed', title: `Postponed · ${stats.postponeRate.count} of ${stats.postponeRate.of}`,
+                    over: { figure: 'booked', counted: `${stats.postponeRate.count} postponed`, all: `All ${stats.postponeRate.of} booked` },
+                  })} />
+                <RateFigure label="Cancelled" r={stats.cancelRate}
+                  onClick={() => openFigure({
+                    figure: 'cancelled', title: `Cancelled · ${stats.cancelRate.count} of ${stats.cancelRate.of}`,
+                    over: { figure: 'booked', counted: `${stats.cancelRate.count} cancelled`, all: `All ${stats.cancelRate.of} booked` },
+                  })} />
+                <Figure label="No-show" value={stats.noShow}
+                  onClick={stats.noShow ? () => openFigure({ figure: 'noShow', title: `No-show · ${stats.noShow}` }) : undefined} />
               </Stack>
 
               {/* appointment → arrived → deal */}
               <Box>
                 <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>FROM APPOINTMENT TO DEAL</Typography>
                 <Stack direction="row" alignItems="center" gap={1} mt={0.75} flexWrap="wrap">
-                  {[
-                    ['Booked', stats.funnel.booked],
-                    ['Arrived', stats.funnel.arrived],
-                    ['Deal opened after arrival', stats.funnel.deal],
-                    ['Sold', stats.funnel.sold],
-                  ].map(([label, n], i) => (
-                    <Stack key={label as string} direction="row" alignItems="center" gap={1}>
-                      {i > 0 && <Typography color="text.disabled">→</Typography>}
-                      <Box sx={{ px: 1.5, py: 0.75, borderRadius: 1.5, border: '1px solid', borderColor: 'divider' }}>
+                  {([
+                    ['Booked', stats.funnel.booked, 'live'],
+                    ['Arrived', stats.funnel.arrived, 'arrived'],
+                    ['Deal opened after arrival', stats.funnel.deal, 'deal'],
+                    ['Sold', stats.funnel.sold, 'sold'],
+                  ] as const).map(([label, n, key], i) => {
+                    const step = (
+                      <>
                         <Typography component="span" sx={{ fontWeight: 700, mr: 0.75, fontVariantNumeric: 'tabular-nums' }}>{n}</Typography>
                         <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary' }}>{label}</Typography>
-                      </Box>
-                    </Stack>
-                  ))}
+                      </>
+                    );
+                    const box = { px: 1.5, py: 0.75, borderRadius: 1.5, border: '1px solid', borderColor: 'divider' };
+                    return (
+                      <Stack key={label} direction="row" alignItems="center" gap={1}>
+                        {i > 0 && <Typography color="text.disabled">→</Typography>}
+                        {n ? (
+                          <ButtonBase onClick={() => openFigure({ figure: key, title: `${label} · ${n}` })} aria-label={`Show the ${n} ${label} appointments`}
+                            sx={{ ...box, display: 'block', '&:hover': { bgcolor: 'action.hover', borderColor: 'primary.main' } }}>
+                            {step}
+                          </ButtonBase>
+                        ) : <Box sx={box}>{step}</Box>}
+                      </Stack>
+                    );
+                  })}
                 </Stack>
                 <Typography sx={{ fontSize: 11, color: 'text.disabled', mt: 0.5 }}>
                   A deal is counted when one is opened on the same lead on or after the arrival ({stats.funnel.arrivedWithLead} of {stats.funnel.arrived} arrivals were linked to a lead).
@@ -372,25 +421,38 @@ export default function DashboardAppointments({ search = '' }: { search?: string
               <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr 1.2fr' }, gap: 3 }}>
                 <Stack spacing={1}>
                   <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>BY SOURCE</Typography>
-                  <Bar label="Agency" value={stats.bySource.agency} max={srcMax} color="#2563EB" />
-                  <Bar label="Direct · Online" value={stats.bySource.online} max={srcMax} color="#0EA5E9" />
-                  <Bar label="Direct · Call" value={stats.bySource.call} max={srcMax} color="#8B5CF6" />
+                  <Bar label="Agency" value={stats.bySource.agency} max={srcMax} color="#2563EB"
+                    onClick={() => openFigure({ figure: 'source:agency', title: `Source: Agency · ${stats.bySource.agency}` })} />
+                  <Bar label="Direct · Online" value={stats.bySource.online} max={srcMax} color="#0EA5E9"
+                    onClick={() => openFigure({ figure: 'source:online', title: `Source: Direct · Online · ${stats.bySource.online}` })} />
+                  <Bar label="Direct · Call" value={stats.bySource.call} max={srcMax} color="#8B5CF6"
+                    onClick={() => openFigure({ figure: 'source:call', title: `Source: Direct · Call · ${stats.bySource.call}` })} />
                 </Stack>
                 <Stack spacing={1}>
                   <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>BY MEETING TYPE</Typography>
-                  {MEETING_MODES.map((m) => <Bar key={m.key} label={m.short} value={stats.byMode[m.key] ?? 0} max={modeMax} color={m.color} />)}
+                  {MEETING_MODES.map((m) => (
+                    <Bar key={m.key} label={m.short} value={stats.byMode[m.key] ?? 0} max={modeMax} color={m.color}
+                      onClick={() => openFigure({ figure: `mode:${m.key}`, title: `Meeting: ${m.short} · ${stats.byMode[m.key] ?? 0}` })} />
+                  ))}
                 </Stack>
                 <Stack spacing={1}>
                   <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>BY SALESPERSON · BOOKED / ARRIVED</Typography>
                   {stats.bySale.map((s) => (
-                    <Stack key={s.saleId} direction="row" alignItems="center" gap={1}>
-                      <Typography sx={{ fontSize: 12, width: 112, flex: 'none', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={s.name}>{s.name}</Typography>
+                    <ButtonBase key={s.saleId} aria-label={`Show the ${s.booked} appointments of ${s.name}`}
+                      onClick={() => openFigure({ figure: `sale:${s.saleId}`, title: `${s.name} · ${s.booked} booked, ${s.arrived} arrived` })}
+                      sx={{ display: 'block', width: '100%', borderRadius: 1, px: 0.5, mx: -0.5, py: 0.25, '&:hover': { bgcolor: 'action.hover' } }}>
+                    <Stack direction="row" alignItems="center" gap={1}>
+                      <Box sx={{ width: 112, flex: 'none', overflow: 'hidden', textAlign: 'left' }} title={s.name}>
+                        {/* bySale is keyed by the appointment's salesperson, a LOGIN id */}
+                        <StaffName name={s.name} userId={s.saleId} inline variant="caption" size={18} />
+                      </Box>
                       <Box sx={{ flex: 1, height: 10, bgcolor: 'action.hover', borderRadius: 5, overflow: 'hidden', position: 'relative' }}>
                         <Box sx={{ position: 'absolute', inset: 0, width: `${saleMax ? (s.booked / saleMax) * 100 : 0}%`, bgcolor: 'primary.light', opacity: 0.45 }} />
                         <Box sx={{ position: 'absolute', inset: 0, width: `${saleMax ? (s.arrived / saleMax) * 100 : 0}%`, bgcolor: 'success.main' }} />
                       </Box>
                       <Typography sx={{ fontSize: 12, fontWeight: 700, width: 48, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.booked} / {s.arrived}</Typography>
                     </Stack>
+                    </ButtonBase>
                   ))}
                 </Stack>
               </Box>
@@ -416,6 +478,8 @@ export default function DashboardAppointments({ search = '' }: { search?: string
           )}
       </Paper>
 
+      {/* before the appointment's own box, so an appointment opened from the list shows over it */}
+      <AppointmentFigureRecords pick={figure} onChange={setFigure} onClose={() => setFigure(null)} onOpen={openAppointment} />
       {openId && <GalleryAppointmentDetail id={openId} onClose={() => setOpenId(null)} onChanged={refresh} />}
       {arriving && <GalleryArrivalDialog appt={arriving} onClose={() => setArriving(null)} onDone={() => { setArriving(null); refresh(); }} />}
       <GalleryAppointmentDialog open={booking} onClose={() => setBooking(false)} onSaved={() => { setBooking(false); refresh(); }} />

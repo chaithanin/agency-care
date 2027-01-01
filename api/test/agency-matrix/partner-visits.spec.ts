@@ -40,7 +40,7 @@ describe('who the other seller is — partnersByAgency', () => {
     expect(partnersByAgency(rows, 'me').size).toBe(0);
   });
 
-  it('older data with three sellers: the other two, main seller first; a lone co row reads as main', () => {
+  it('three sellers: the other two, main seller first, each co-seller marked co; a lone co row reads as main', () => {
     const rows = [
       row('ag-1', 'third', { assignedAt: new Date('2026-03-01T00:00:00Z') }),
       row('ag-1', 'first', { assignedAt: new Date('2026-01-01T00:00:00Z') }),
@@ -48,7 +48,8 @@ describe('who the other seller is — partnersByAgency', () => {
       row('ag-2', 'me', { role: 'co' }), row('ag-2', 'mate', { role: 'co', assignedAt: new Date('2026-05-01T00:00:00Z') }),
     ];
     const got = partnersByAgency(rows, 'me');
-    expect(got.get('ag-1')).toEqual([{ employeeId: 'first', seat: 'main' }, { employeeId: 'third', seat: null }]);
+    // several co-sellers (owner, 2026-12-28): every seller after the main seller is a co-seller
+    expect(got.get('ag-1')).toEqual([{ employeeId: 'first', seat: 'main' }, { employeeId: 'third', seat: 'co' }]);
     expect(got.get('ag-2')).toEqual([{ employeeId: 'mate', seat: 'co' }]);
   });
 });

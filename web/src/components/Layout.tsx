@@ -73,6 +73,8 @@ import TodayRoundedIcon from '@mui/icons-material/TodayRounded';
 import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
+import EditCalendarRoundedIcon from '@mui/icons-material/EditCalendarRounded';
+import TravelExploreRoundedIcon from '@mui/icons-material/TravelExploreRounded';
 import PushBanner from './PushBanner';
 import TopScrollbars from './TopScrollbars';
 import NavigationMemory from './NavigationMemory';
@@ -116,6 +118,7 @@ import ViewQuiltRoundedIcon from '@mui/icons-material/ViewQuiltRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import CommandPalette from './CommandPalette';
 import { ToastHost, toast } from './toast';
+import { useCanExport } from '../auth/exportAccess';
 import { ConfirmHost } from './confirm';
 import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
@@ -144,10 +147,15 @@ import { useAuth, featureOn, type Role } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { api } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
-import { MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
+import { CONTENT_PLANNER_ROLES, MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
 import { ev as eventsApi } from '../api/events';
 import { PageBar, PageBarProvider } from './pageBar/PageBar';
 import { pathsOf } from './pageBar/addItems';
+import { useMenuPrefs } from '../hooks/useMenuPrefs';
+import { movePin, pageColor } from '../utils/menuPrefs';
+import { NAV_ROW_SX, NavEntryMenu, NavMoreButton, PinnedGroup, type MenuPageTarget } from './MenuPins';
+import { usePageState } from '../hooks/usePageState';
+import type { MenuPage } from '../utils/pageSections';
 
 const DRAWER_WIDTH = 252;
 
@@ -181,9 +189,12 @@ const roleLabel: Record<string, string> = {
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout, switchRole, stopImpersonation } = useAuth();
+  // the top bar's Export PDF / Export CSV: Admin accounts only (owner, 2027-01-01)
+  const canExport = useCanExport();
   const navigate = useNavigate();
   const [profileMenuAnchor, setProfileMenuAnchor] = useState<null | HTMLElement>(null);
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  // a step of the history: the phone's Back closes the search box, and Back from a page opened out of it finds it open
+  const [paletteOpen, setPaletteOpen] = usePageState('layout.search', false, { step: true });
 
   // Global keyboard shortcuts: Ctrl/⌘+K = search · Ctrl/⌘+N = new customer
   useEffect(() => {
@@ -240,6 +251,9 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [switchingRole, setSwitchingRole] = useState(false);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const toggleGroup = (key: string) => setOpenGroups((p) => { const n = new Set(p); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  // the pages this person pinned and coloured (owner, 2026-12-28), and the page whose options are open
+  const [menuPrefs, updateMenuPrefs] = useMenuPrefs(user?.id);
+  const [pageMenu, setPageMenu] = useState<MenuPageTarget | null>(null);
 
 
   // Role switching
@@ -325,6 +339,15 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/marketing/drafts', label: 'Ad Drafts', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
     { to: '/marketing/creatives', label: 'Creative Library', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
     { to: '/marketing/audiences', label: 'Audiences & Conversions', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
+  ];
+  // The Content Planner (owner, 2026-12-30: "Marketing + managers"): the one Marketing page open to the
+  // marketing team and managers; the rest above stays the system administrator's. Same roles as the server.
+  const seesPlanner = can(user, CONTENT_PLANNER_ROLES);
+  const marketingSection: NavEntry[] = [
+    ...(seesPlanner ? [{ to: '/marketing/content', label: 'Content Planner', icon: <EditCalendarRoundedIcon sx={{ color: '#7B1FA2' }} /> }] : []),
+    // SEO keyword ranking (owner, 2026-12-31): the same people as the Content Planner
+    ...(seesPlanner ? [{ to: '/marketing/seo-ranking', label: 'SEO Ranking', icon: <TravelExploreRoundedIcon sx={{ color: '#0F9D58' }} /> }] : []),
+    ...(seesMarketing ? marketingItems : []),
   ];
 
   // Manager menu — organized into collapsible groups (duplicate pages merged into hubs)
@@ -461,7 +484,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'venio', label: 'Venio (previous data)', items: [
       { to: '/venio', label: 'Venio (Deals · Expense · Insights)', icon: <HandshakeRoundedIcon /> },
     ] },
-    { key: 'marketing', label: 'Marketing', visible: seesMarketing, items: marketingItems },
+    { key: 'marketing', label: 'Marketing', visible: marketingSection.length > 0, items: marketingSection },
     { key: 'comms', label: 'Communication', visible: isSupportManagerUp, items: [
       // respond.io, hidden on the owner's instruction (2026-10-26). `hidden` rather than removing
       // the line, so turning it back on is one flag and not an archaeology exercise.
@@ -549,7 +572,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   // different optional keys, so adding `hidden` to some of them produced a union TypeScript
   // could not assign to itself. The same widening is why the lines below already read
   // `it as { adminOnly?: boolean }`; naming the shape once is the smaller of the two evils.
-  const navItems: NavEntry[] = isManager ? managerGroups.flatMap((g) => g.items as NavEntry[]) : (isStaff ? [...staffNav, ...(seesMarketing ? marketingItems : [])] : [...salesNav, ...(seesOnline ? onlineSaleItems : [])]) as NavEntry[];
+  const navItems: NavEntry[] = isManager ? managerGroups.flatMap((g) => g.items as NavEntry[]) : (isStaff ? [...staffNav, ...marketingSection] : [...salesNav, ...(seesOnline ? onlineSaleItems : [])]) as NavEntry[];
   /**
    * The flat sales/staff menu rendered `navItems` straight, so it applied NEITHER `adminOnly`
    * NOR `hidden` - both of which the grouped manager menu has always applied. A `hidden` entry in
@@ -559,12 +582,29 @@ export default function Layout({ children }: { children: ReactNode }) {
    * export header, and a hidden page still has a name.
    */
   const visibleNavItems = navItems.filter((it) => (!it.adminOnly || isAdmin) && !it.hidden);
-  // the pages this person's menu has, by the same rules as the menu below: + Add in the page bar
-  // offers a request only when its page is one of them
-  const menuPaths = pathsOf(isManager
+  /**
+   * Every page this person's menu shows, by the same rules as the menu below. The pins show only
+   * these: a pin on a page in a group they do not see, or switched off, stays pinned but out of
+   * sight, so pinning never opens a door the menu keeps shut. + Add in the page bar offers a
+   * request only when its page is one of them.
+   */
+  const menuPages: NavEntry[] = isManager
     ? managerGroups.filter((g) => (g as { visible?: boolean }).visible !== false)
-      .flatMap((g) => g.items.filter((it) => (!(it as { adminOnly?: boolean }).adminOnly || isAdmin) && !(it as { hidden?: boolean }).hidden))
-    : visibleNavItems);
+      .flatMap((g) => g.items.filter((it) => (!(it as { adminOnly?: boolean }).adminOnly || isAdmin)
+        && !(it as { hidden?: boolean }).hidden) as NavEntry[])
+    : visibleNavItems;
+  const menuPaths = pathsOf(menuPages);
+  const pinnedPages = menuPrefs.pins
+    .map((to) => menuPages.find((p) => p.to === to))
+    .filter((p): p is NavEntry => !!p);
+  const pinnedPaths = pinnedPages.map((p) => p.to);
+
+  // the pages the search box finds: the same pages, each with the menu group it sits in
+  const searchablePages: MenuPage[] = menuPages.map((it) => ({
+    to: it.to,
+    label: it.label,
+    group: isManager ? (managerGroups.find((g) => g.items.some((x) => x.to === it.to))?.label ?? '') : '',
+  }));
 
   // Auto-open the group that contains the current page
   const activeGroupKey = managerGroups.find((g) => g.items.some((it) => it.to === loc.pathname))?.key;
@@ -633,35 +673,40 @@ export default function Layout({ children }: { children: ReactNode }) {
       ? (loc.pathname + loc.search) === n.to
       : (loc.pathname === path
         || (loc.pathname.startsWith(path + '/') && !visibleNavItems.some((o) => o.to === loc.pathname)));
+    // the colour this person gave the page; the open page still shows as open (bold, shaded)
+    const tint = pageColor(menuPrefs, n.to, theme.palette.mode);
     return (
-      <ListItemButton
-        key={n.to}
-        component={Link}
-        to={n.to}
-        selected={active}
-        onClick={() => setMobileOpen(false)}
-        sx={{
-          mb: 0.5, py: 0.8, ml: isManager ? 1 : 0,
-          color: active ? 'primary.main' : 'text.secondary',
-          bgcolor: active ? 'action.selected' : 'transparent',
-          '&.Mui-selected': { bgcolor: 'action.selected' },
-          '&.Mui-selected:hover': { bgcolor: 'action.selected' },
-          '&:hover': { bgcolor: 'action.hover', color: 'primary.main' },
-        }}
-      >
-        <ListItemIcon sx={{ minWidth: 36, color: active ? 'primary.main' : 'inherit' }}>
-          {n.icon}
-        </ListItemIcon>
-        <ListItemText
-          primary={n.label}
-          primaryTypographyProps={{ fontSize: 16, fontWeight: active ? 700 : 500, noWrap: true }}
-        />
-        {/* Unread chat messages. The count belongs beside the entry people are not looking at —
-            inside the page they can already see it. */}
-        {n.to === '/chat' && chatUnread > 0 && (
-          <Chip size="small" color="primary" label={chatUnread > 99 ? '99+' : chatUnread} sx={{ height: 20, fontWeight: 700 }} />
-        )}
-      </ListItemButton>
+      <Box key={n.to} sx={NAV_ROW_SX}>
+        <ListItemButton
+          component={Link}
+          to={n.to}
+          selected={active}
+          onClick={() => setMobileOpen(false)}
+          sx={{
+            mb: 0.5, py: 0.8, ml: isManager ? 1 : 0,
+            color: tint ?? (active ? 'primary.main' : 'text.secondary'),
+            bgcolor: active ? 'action.selected' : 'transparent',
+            '&.Mui-selected': { bgcolor: 'action.selected' },
+            '&.Mui-selected:hover': { bgcolor: 'action.selected' },
+            '&:hover': { bgcolor: 'action.hover', color: tint ?? 'primary.main' },
+          }}
+        >
+          <ListItemIcon sx={{ minWidth: 36, color: active ? (tint ?? 'primary.main') : 'inherit' }}>
+            {n.icon}
+          </ListItemIcon>
+          <ListItemText
+            primary={n.label}
+            primaryTypographyProps={{ fontSize: 16, fontWeight: active ? 700 : 500, noWrap: true }}
+          />
+          {/* Unread chat messages. The count belongs beside the entry people are not looking at —
+              inside the page they can already see it. */}
+          {n.to === '/chat' && chatUnread > 0 && (
+            <Chip size="small" color="primary" label={chatUnread > 99 ? '99+' : chatUnread} sx={{ height: 20, fontWeight: 700 }} />
+          )}
+        </ListItemButton>
+        <NavMoreButton label={n.label} open={pageMenu?.to === n.to}
+          onOpen={(anchor) => setPageMenu({ to: n.to, label: n.label, anchor })} />
+      </Box>
     );
   };
 
@@ -705,6 +750,12 @@ export default function Layout({ children }: { children: ReactNode }) {
       {/* Nav */}
       <List sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', px: 0.5, py: 0,
         '&::-webkit-scrollbar': { width: 5 } }}>
+        {/* the pages this person pinned, above every group, in the order they dragged them into;
+            while the menu is searched the hits show instead, and pinned pages are among them */}
+        {menuHits === null && (
+          <PinnedGroup entries={pinnedPages} render={(n) => renderNavItem(n)}
+            onMove={(from, to) => updateMenuPrefs((p) => movePin(p, pinnedPaths, from, to))} />
+        )}
         {menuHits !== null
           ? (menuHits.length === 0
             ? (
@@ -753,19 +804,21 @@ export default function Layout({ children }: { children: ReactNode }) {
                 </Box>
               );
             })
-          : visibleNavItems.filter((n) => !marketingItems.some((m) => m.to === n.to)).map((n) => renderNavItem(n))}
+          : visibleNavItems.filter((n) => !marketingSection.some((m) => m.to === n.to)).map((n) => renderNavItem(n))}
         {/* the Marketing section of the staff menu (the manager menu has it as a group above) */}
-        {menuHits === null && !isManager && isStaff && seesMarketing && (
+        {menuHits === null && !isManager && isStaff && marketingSection.length > 0 && (
           <>
             <ListItemText
               primary="Marketing"
               sx={{ px: 2, pt: 1.5, pb: 0.5 }}
-              primaryTypographyProps={{ fontSize: 13, fontWeight: 800, sx: { letterSpacing: 0.6, textTransform: 'uppercase', color: marketingItems.some((m) => m.to === loc.pathname) ? 'primary.main' : 'text.secondary' } }}
+              primaryTypographyProps={{ fontSize: 13, fontWeight: 800, sx: { letterSpacing: 0.6, textTransform: 'uppercase', color: marketingSection.some((m) => m.to === loc.pathname) ? 'primary.main' : 'text.secondary' } }}
             />
-            {marketingItems.map((n) => renderNavItem(n))}
+            {marketingSection.map((n) => renderNavItem(n))}
           </>
         )}
       </List>
+      <NavEntryMenu target={pageMenu} prefs={menuPrefs} shownPins={pinnedPaths} mode={theme.palette.mode}
+        update={updateMenuPrefs} onClose={() => setPageMenu(null)} />
 
       {/* User card */}
       <Divider sx={{ my: 1 }} />
@@ -941,6 +994,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 button drops down rather than running off the edge of the screen. */}
             <Stack direction="row" alignItems="center" spacing={{ xs: 0.25, sm: 1 }} useFlexGap
               sx={{ flexShrink: 0, ml: 'auto', maxWidth: '100%', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {canExport && (<>
               <Tooltip title="Export PDF (data on this page)">
                 <IconButton
                   aria-label="Export PDF of this page"
@@ -961,6 +1015,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                   <GridOnRoundedIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
+              </>)}
               <PageColumnsButton sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, color: 'text.secondary', display: { xs: 'none', sm: 'inline-flex' } }} />
               {/* Switch Role dropdown */}
               {canSwitchRole && (
@@ -1092,7 +1147,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         </Box>
       </Box>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} pages={searchablePages} />
       <ToastHost />
       <ConfirmHost />
       <NotificationToaster />

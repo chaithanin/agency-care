@@ -42,6 +42,7 @@ import { CardSkeleton } from '../components/Skeletons';
 import { statusLabel } from '../utils/status';
 import { stickyTools } from '../utils/stickyTools';
 import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
+import { ExportOnly } from '../auth/exportAccess';
 
 // ── PIC·Purpose drill-down: report(s) behind one dashboard row (read-only slim summary, with the visit's photos) ──
 export type PicVisitRef = {
@@ -1467,6 +1468,7 @@ export default function Crm360FlowPage() {
           <FilterMenu label="SOURCE" value={fSource} options={sourceOpts} onChange={setFSource} />
           <FilterMenu label="MEETING" value={fMode} options={modeOpts} onChange={setFMode} />
           <Box sx={{ flex: 1 }} />
+          <ExportOnly>
           <Stack
             direction="row" alignItems="center" gap={0.75}
             onClick={(e) => !exporting && setExportAnchor(e.currentTarget)}
@@ -1479,6 +1481,7 @@ export default function Crm360FlowPage() {
             <MenuItem dense onClick={doExportPdf} sx={{ fontSize: 13 }}>Export as PDF (full report)</MenuItem>
             <MenuItem dense onClick={doExportCsv} sx={{ fontSize: 13 }}>Export as CSV (metrics)</MenuItem>
           </Menu>
+          </ExportOnly>
         </Stack>
       </Box>
 

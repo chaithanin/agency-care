@@ -1,7 +1,8 @@
 import 'reflect-metadata';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { IntelligenceService } from '../../src/intelligence/intelligence.service';
-import { chartNotes } from '../../src/intelligence/intelligence.agency-charts';
+import { chartFigureOf, chartNotes } from '../../src/intelligence/intelligence.agency-charts';
+import { AGENCY_CHARTS } from '../../src/intelligence/intelligence.contract';
 import { FILTER_NOTE, LEGACY_BASIS, agencyTableNote, isAgencyTableNote } from '../../src/intelligence/intelligence.rules';
 import { WorkLedgerService } from '../../src/work-ledger/work-ledger.service';
 import { BLANK, type WorkItem } from '../../src/work-ledger/work-ledger.rules';
@@ -644,5 +645,68 @@ describe('the latest report a salesperson keyed in, on every list that names a c
     await expect(svc.customerReports(seller, { customerId: 'l1' })).resolves.toMatchObject({ customer: { id: 'l1' } });
     // the walk-in is Ben's
     await expect(svc.customerReports(seller, { customerId: 'l3' })).rejects.toThrow(ForbiddenException);
+  });
+});
+
+describe('See more on the charts of Agency Report & Score (owner, 2026-12-26: "see the full list ... so we can see real report")', () => {
+  // a call and a visit with no agency: on no bar of the charts, so in none of their lists
+  const LOOSE = [
+    item('phone:c9', ['call_agency'], ['anna'], { date: '2026-12-04', agencyId: null }),
+    item('plan:p8', ['visit_agency'], ['anna'], { date: '2026-12-05', agencyId: null, reportState: 'missing' }),
+  ];
+  beforeAll(() => { ITEMS.push(...LOOSE); });
+  afterAll(() => { ITEMS.splice(ITEMS.length - LOOSE.length, LOOSE.length); });
+
+  it('the dashboard\'s own list still has them: the box\'s list leaves them out', async () => {
+    const { svc } = setup();
+    const visits = (await svc.agencyCharts(manager, PERIOD)).charts.find((c) => c.key === 'visits')!;
+    expect((await svc.records(manager, { ...PERIOD, figure: 'visits' })).total).toBe(visits.total + 1);
+    expect((await svc.records(manager, { ...PERIOD, figure: 'visits', chart: 'visits' })).total).toBe(visits.total);
+  });
+
+  it('a box\'s records are the ones it counts: as many as its number, chart by chart', async () => {
+    const { svc } = setup();
+    const answer = await svc.agencyCharts(manager, PERIOD);
+    for (const c of answer.charts) {
+      const r = await svc.records(manager, { ...PERIOD, figure: chartFigureOf(c.key), key: c.figureKey ?? undefined, chart: c.key });
+      // a sale counts its units; every other chart a record each
+      const counted = c.figure === 'sales' ? Number(r.totals.units ?? 0) : r.total;
+      expect([c.key, counted]).toEqual([c.key, c.total]);
+    }
+  });
+
+  it('the report-not-written chip opens exactly the box\'s missing reports', async () => {
+    const { svc } = setup();
+    const answer = await svc.agencyCharts(manager, PERIOD);
+    for (const c of answer.charts.filter((x) => x.reportsMissing != null)) {
+      const r = await svc.records(manager, { ...PERIOD, figure: c.figure, key: 'no_report', chart: c.key });
+      expect([c.key, r.total]).toEqual([c.key, c.reportsMissing]);
+    }
+  });
+
+  it('the file has the same rows as the list', async () => {
+    const { svc } = setup();
+    const list = await svc.records(manager, { ...PERIOD, figure: 'sales', chart: 'sales_by_project' });
+    const f = await svc.exportFile(manager, { ...PERIOD, figure: 'sales', format: 'csv', chart: 'sales_by_project' });
+    const lines = String(f.body).trim().split(/\r?\n/);
+    expect(lines.length - 1).toBe(list.total);
+  });
+
+  it('one box with every bar: all=1 with only', async () => {
+    const { svc } = setup();
+    const ten = await svc.agencyCharts(manager, { ...PERIOD, only: 'communications' });
+    const all = await svc.agencyCharts(manager, { ...PERIOD, only: 'communications', all: '1' });
+    expect(all.charts.map((c) => c.key)).toEqual(['communications']);
+    expect(all.charts[0].bars).toHaveLength(all.charts[0].barsTotal);
+    expect(all.charts[0].total).toBe(ten.charts[0].total);
+  });
+
+  it('NEGATIVE - all without only, a chart of another figure, or no such chart is a 400', async () => {
+    const { svc } = setup();
+    await expect(svc.agencyCharts(manager, { ...PERIOD, all: '1' })).rejects.toThrow(BadRequestException);
+    await expect(svc.records(manager, { ...PERIOD, figure: 'sales', chart: 'visits' })).rejects.toThrow(BadRequestException);
+    await expect(svc.records(manager, { ...PERIOD, figure: 'visits', chart: 'everything' })).rejects.toThrow(BadRequestException);
+    await expect(svc.exportFile(manager, { ...PERIOD, figure: 'holdings', format: 'csv', chart: 'sales' })).rejects.toThrow(BadRequestException);
+    expect(AGENCY_CHARTS).toContain('holdings_by_project');
   });
 });

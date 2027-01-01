@@ -125,7 +125,8 @@ describe('Add information, the form of a call, a text, a visit... (Add Visit unt
     expect(web('components/agency/AgencyQuickActions.tsx')).toContain('aria-label={`Add information about ${agency.name}`}');
   });
   it('what it saves, and where, is as before: an office visit when they came to us, else an activity', () => {
-    expect(dialog).toContain("await api.post('/office-visits', {");
+    // it reads the new visit's id too, so the search chat can open it (2027-01-01)
+    expect(dialog).toMatch(/await api\.post(?:<\{ id: string \}>)?\('\/office-visits', \{/);
     expect(dialog).toContain('if (asActivity) { await saveActivity(); return; }');
   });
 });
@@ -147,12 +148,14 @@ describe('+ Add offers only the requests a person may make', () => {
 
   it('the menu Layout builds, with its own rules for what a person sees', () => {
     const layout = web('components/Layout.tsx');
-    const at = layout.indexOf('const menuPaths = pathsOf(isManager');
+    // one list of the pages a person's menu shows: + Add and the pinned pages both go by it
+    const at = layout.indexOf('const menuPages: NavEntry[] = isManager');
     expect(at).toBeGreaterThan(-1);
-    const rule = layout.slice(at, layout.indexOf('visibleNavItems);', at));
+    const rule = layout.slice(at, layout.indexOf('visibleNavItems;', at));
     expect(rule).toContain("(g as { visible?: boolean }).visible !== false");
     expect(rule).toContain('!(it as { adminOnly?: boolean }).adminOnly || isAdmin');
     expect(rule).toContain('!(it as { hidden?: boolean }).hidden');
+    expect(layout).toContain('const menuPaths = pathsOf(menuPages);');
   });
 
   it('Help requests and Leave open their form on ?new=1 and put the address back, as Expenses does', () => {

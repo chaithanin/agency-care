@@ -36,6 +36,7 @@ import {
   OLD_CUSTOMER_PURPOSES, customerPurposesText, followUpText, isOldCustomerVisit, visitTypeText,
 } from '../api/officeVisits';
 import { PROJECTS } from '../api/projects';
+import { ExportOnly } from '../auth/exportAccess';
 import { usePageScope } from '../components/pageBar/PageScope';
 
 const today = () => businessToday();
@@ -199,7 +200,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               Create
             </Button>
           )}
-          <Button variant="outlined" startIcon={<DownloadRoundedIcon />} disabled={!visible.length} onClick={handleExportPdf}>Export PDF</Button>
+          <ExportOnly><Button variant="outlined" startIcon={<DownloadRoundedIcon />} disabled={!visible.length} onClick={handleExportPdf}>Export PDF</Button></ExportOnly>
         </Stack>
       </Stack>
 

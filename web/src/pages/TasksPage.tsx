@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, ButtonBase, Checkbox, Chip, Dialog, DialogActions,
@@ -46,6 +46,10 @@ import CompleteTaskDialog, {
   CompletionMark, completeTask, completionOf, decidesRequest, type CompletionDraft,
 } from '../components/task/CompleteTaskDialog';
 import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
+import AssignedByMe, {
+  ASSIGNED_OF_TILE, assignedParams, type AssignedChoice, type AssignedStatus,
+} from '../components/task/AssignedByMe';
+import type { DayScope } from './MyDayPage';
 
 /**
  * My Day lives here as the Today tab (owner, 2026-12-04: "เอามารวมเป็นหน้าเดียวกัน"). Loaded only when
@@ -53,9 +57,12 @@ import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
  */
 const MyDayPage = lazy(() => import('./MyDayPage'));
 
-/** The page's tabs, and the `?tab=` that opens each. */
-type TabKey = 'today' | 'tasks' | 'followups';
-const TAB_KEYS: TabKey[] = ['today', 'tasks', 'followups'];
+/**
+ * The page's tabs, and the `?tab=` that opens each. Assigned by me (owner, 2027-01-01): the tasks I
+ * gave to other people and where each person's stands (components/task/AssignedByMe.tsx).
+ */
+type TabKey = 'today' | 'tasks' | 'followups' | 'assigned';
+const TAB_KEYS: TabKey[] = ['today', 'tasks', 'followups', 'assigned'];
 
 interface Task {
   id: string;
@@ -98,7 +105,11 @@ interface FollowUp {
 }
 
 interface Opt { id: string; code: string; name: string; }
-interface Summary { pending: number; inProgress: number; done: number; overdue: number; total: number }
+/**
+ * GET /tasks/summary. `overdue` (= `late`) is PART of `open` - every task not done or cancelled - never
+ * extra; `waiting` is Waiting + Waiting for approval. Older servers send only the first five.
+ */
+interface Summary { pending: number; inProgress: number; done: number; overdue: number; total: number; open?: number; waiting?: number; cancelled?: number }
 
 /** 4 ระดับตามที่ทีมใช้จริง — high/medium คือค่าเดิมในฐานข้อมูล แค่เปลี่ยนป้ายที่แสดง */
 const PRIORITY_OPTIONS = [
@@ -167,7 +178,6 @@ export default function TasksPage() {
   // HR and Marketing have no field day: their menu opens Tasks, and so does the page.
   const isStaff = can(user, ['hr', 'marketing']);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [summary, setSummary] = useState<Summary | null>(null);
   const [employees, setEmployees] = useState<Opt[]>([]);
   const [msg, setMsg] = useState('');
   const [loading, setLoading] = useState(true);
@@ -226,6 +236,12 @@ export default function TasksPage() {
   // Agency requests only (owner, 2026-12-08). One without a due date is at the end of a long list.
   const [filterRequests, setFilterRequests] = usePageState('tasks.requests', false);
 
+  // ─── Assigned by me (owner, 2027-01-01): whose, which days, which status - remembered like the rest ───
+  const [assignedChoice, setAssignedChoice] = usePageState<AssignedChoice>('tasks.assigned', { from: '', to: '', people: [] });
+  const [assignedStatus, setAssignedStatus] = usePageState<AssignedStatus>('tasks.assignedStatus', '');
+  // Whose day and which days Today shows, as My Day reports it (MyDayPage onScope). Data, not a choice.
+  const [todayScope, setTodayScope] = useState<DayScope | null>(null);
+
   // ─── Create dialog ────────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState<TaskForm>({ ...EMPTY_TASK_FORM });
@@ -262,27 +278,69 @@ export default function TasksPage() {
   const [followupsLoading, setFollowupsLoading] = useState(false);
   const [followupsError, setFollowupsError] = useState('');
 
+  /**
+   * The list's filters that the server applies. The tiles on the Tasks tab send the SAME object to
+   * /tasks/summary (without the status: there is a tile per status), so a tile counts the list under it.
+   */
+  const listFilters = useMemo(() => {
+    const f: Record<string, string> = {};
+    if (filterEmployee) f.assignedToId = filterEmployee;
+    if (filterTag) f.tag = filterTag;
+    if (filterCustomer) f.customerName = filterCustomer;
+    if (filterFrom) f.from = filterFrom;
+    if (filterTo) f.to = filterTo;
+    return f;
+  }, [filterEmployee, filterTag, filterCustomer, filterFrom, filterTo]);
+
+  /**
+   * What the four tiles count: the view on screen (owner, 2027-01-01: "follow what's on screen").
+   *   Today        the person shown (you, or the one picked) due in its From-To - as My Day reports it
+   *   Tasks        the list's own filters (listFilters); Follow-ups keeps the Tasks tab's
+   *   Assigned     the tasks you gave, for the people chosen - assignedParams, the tab's own parameters
+   * null: nothing to count yet (Today still loading, or an account with no employee record).
+   */
+  const tileFilters = useMemo<Record<string, string> | null>(() => {
+    if (tab === 'assigned') return assignedParams(assignedChoice);
+    if (tab === 'today') {
+      if (!todayScope || (!todayScope.all && !todayScope.employeeId)) return null;
+      return { from: todayScope.from, to: todayScope.to, ...(!todayScope.all && todayScope.employeeId ? { assignedToId: todayScope.employeeId } : {}) };
+    }
+    return listFilters;
+  }, [tab, assignedChoice, todayScope, listFilters]);
+  const tileKey = JSON.stringify(tileFilters);
+  // the answer is kept with the filters it was asked for, so a slow answer never shows under another view
+  const [summaryOf, setSummaryOf] = useState<{ key: string; data: Summary } | null>(null);
+  const summary = summaryOf && summaryOf.key === tileKey ? summaryOf.data : null;
+  // a filter change asks twice at once (the effect below, and load() for the list): one read is enough
+  const summaryAsking = useRef<string | null>(null);
+  const loadSummary = useCallback(async () => {
+    if (!tileFilters || summaryAsking.current === tileKey) return;
+    summaryAsking.current = tileKey;
+    try {
+      const s = await api.get<Summary>('/tasks/summary', { params: tileFilters });
+      setSummaryOf({ key: JSON.stringify(tileFilters), data: s.data });
+    } catch { /* the tiles wait; the list under them says what failed */ }
+    finally { if (summaryAsking.current === tileKey) summaryAsking.current = null; }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tileKey]);
+  useEffect(() => { void loadSummary(); }, [loadSummary]);
+  const loadSummaryRef = useRef(loadSummary);
+  loadSummaryRef.current = loadSummary;
+
   const load = useCallback(async () => {
-    const params: Record<string, string> = {};
+    const params: Record<string, string> = { ...listFilters };
     if (filterStatus) params.status = filterStatus;
-    if (filterEmployee) params.assignedToId = filterEmployee;
-    if (filterTag) params.tag = filterTag;
-    if (filterCustomer) params.customerName = filterCustomer;
-    if (filterFrom) params.from = filterFrom;
-    if (filterTo) params.to = filterTo;
     // UX-001: surface load failures + track loading so the list doesn't flash a false "No tasks".
     setLoading(true); setLoadError('');
     try {
-      const [tk, s] = await Promise.all([
-        api.get('/tasks', { params }),
-        api.get('/tasks/summary'),
-      ]);
+      const tk = await api.get('/tasks', { params });
       setTasks(tk.data);
-      setSummary(s.data);
       setSelected(new Set());
+      // a change made on this page moves the tiles too
+      void loadSummaryRef.current();
     } catch (e) { setLoadError(errMsg(e)); }
     finally { setLoading(false); }
-  }, [filterStatus, filterEmployee, filterTag, filterCustomer, filterFrom, filterTo]);
+  }, [filterStatus, listFilters]);
 
   const loadFollowups = async () => {
     setFollowupsLoading(true); setFollowupsError('');
@@ -516,6 +574,25 @@ export default function TasksPage() {
     setCompleteFor({ ids, save: (c) => runBulk('done', ids, undefined, c) });
   };
 
+  // What the tiles count, said above them (tileFilters)
+  const daySpan = (a: string, b: string) => (!a && !b ? 'any day' : a === b ? formatDate(a) : `${a ? formatDate(a) : '…'} – ${b ? formatDate(b) : '…'}`);
+  const listOnly = !!(filterCategory || filterWords || filterAgency || filterRequests);
+  const tileCaption = tab === 'today' && todayScope ? (
+    todayScope.all
+      ? <>Tasks of everyone you may see · due {daySpan(todayScope.from, todayScope.to)}</>
+      : <>Tasks of <StaffName inline variant="caption" size={18} name={todayScope.name} employeeId={todayScope.employeeId} /> · due {daySpan(todayScope.from, todayScope.to)}</>
+  ) : tab === 'assigned' ? (
+    <>
+      Tasks you gave to {assignedChoice.people.length ? `the ${assignedChoice.people.length === 1 ? 'person' : `${assignedChoice.people.length} people`} chosen` : 'other people'}
+      {(assignedChoice.from || assignedChoice.to) ? ` · due ${daySpan(assignedChoice.from, assignedChoice.to)}` : ''}
+    </>
+  ) : (
+    <>
+      {tab === 'followups' ? 'Tasks, as the Tasks tab lists them' : 'Tasks in the list below'}
+      {listOnly ? ' (the search, category, agency and Agency requests boxes narrow the list only)' : ''}
+    </>
+  );
+
   const markFollowupDone = async (id: string) => {
     try { await api.patch(`/followups/${id}/done`); loadFollowups(); }
     catch (e) { setFollowupMsg(errMsg(e)); }
@@ -536,44 +613,66 @@ export default function TasksPage() {
       {msg && <Alert severity={msg.startsWith('Generated') ? 'success' : 'error'} sx={{ mb: 2 }} onClose={() => setMsg('')}>{msg}</Alert>}
 
       {/*
-        The task figures, above the tabs so they show on Today too. Each opens the Tasks tab filtered
-        to what it counts; on the Tasks tab a second click clears the filter, as before.
+        The task figures, above the tabs so they show on every tab, counting what the tab on screen shows
+        (owner, 2027-01-01; tileFilters): the line above them says what that is. Late is PART of the open
+        work, not extra. Each opens the list of what it counts: on Today, the Tasks tab for the same
+        person and days; on Assigned by me, that tab's own status; on the Tasks tab a second click clears
+        the filter, as before.
       */}
-      {summary && (
-        <Stack direction="row" spacing={2} mb={2} flexWrap="wrap" useFlexGap>
-          {[
-            { label: t('tk.pending'), value: summary.pending, color: '#6366f1', key: 'pending' },
-            { label: t('tk.in_progress'), value: summary.inProgress, color: '#0ea5e9', key: 'in_progress' },
-            { label: t('tk.done'), value: summary.done, color: '#22c55e', key: 'done' },
-            { label: t('tk.overdue'), value: summary.overdue, color: '#ef4444', key: 'overdue' },
-          ].map((c) => (
-            <Paper key={c.key} sx={{ minWidth: 110, flex: '1 1 110px', borderTop: `3px solid ${c.color}`,
-              outline: tab === 'tasks' && filterStatus === c.key ? `2px solid ${c.color}` : 'none' }}>
-              <ButtonBase sx={{ p: 2, width: '100%', display: 'block', textAlign: 'left', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}
-                aria-label={`${c.label} tasks: ${c.value} - open the list`}
-                onClick={() => {
-                  if (tab !== 'tasks') { setFilterStatus(c.key); setTab('tasks'); return; }
-                  setFilterStatus((f) => (f === c.key ? '' : c.key));
-                }}>
-                <Typography variant="h4" fontWeight={700} color={c.color}>{c.value}</Typography>
-                <Typography variant="caption" color="text.secondary">{c.label}</Typography>
-              </ButtonBase>
-            </Paper>
-          ))}
-        </Stack>
+      {tileFilters && (
+        <Box mb={2}>
+          <Typography variant="caption" color="text.secondary" component="div" mb={0.75} role="status">
+            {tileCaption}
+          </Typography>
+          <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+            {[
+              { label: t('tk.pending'), value: summary ? summary.pending : '…', color: '#6366f1', key: 'pending' },
+              { label: t('tk.in_progress'), value: summary ? summary.inProgress : '…', color: '#0ea5e9', key: 'in_progress' },
+              { label: t('tk.done'), value: summary ? summary.done : '…', color: '#22c55e', key: 'done' },
+              // of which late: a part of the open tasks, so the figures add up
+              { label: summary?.open != null ? `${t('tk.overdue')} · of the ${summary.open} open` : t('tk.overdue'), value: summary ? summary.overdue : '…', color: '#ef4444', key: 'overdue' },
+            ].map((c) => (
+              <Paper key={c.key} sx={{ minWidth: 110, flex: '1 1 110px', borderTop: `3px solid ${c.color}`,
+                outline: (tab === 'tasks' && filterStatus === c.key) || (tab === 'assigned' && assignedStatus === ASSIGNED_OF_TILE[c.key]) ? `2px solid ${c.color}` : 'none' }}>
+                <ButtonBase sx={{ p: 2, width: '100%', display: 'block', textAlign: 'left', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}
+                  aria-label={`${c.label} tasks: ${c.value} - open the list`}
+                  onClick={() => {
+                    if (tab === 'assigned') { const s = ASSIGNED_OF_TILE[c.key]; setAssignedStatus((f) => (f === s ? '' : s)); return; }
+                    if (tab === 'today' && todayScope) {
+                      // the list opens on what the tile counted: the same person and days, and nothing else
+                      setFilterCategory(''); setFilterWords(''); setFilterAgency(''); setFilterCustomer(''); setFilterTag(''); setFilterRequests(false);
+                      setFilterEmployee(todayScope.all ? '' : todayScope.employeeId ?? '');
+                      setFilterFrom(todayScope.from); setFilterTo(todayScope.to);
+                    }
+                    if (tab !== 'tasks') { setFilterStatus(c.key); setTab('tasks'); return; }
+                    setFilterStatus((f) => (f === c.key ? '' : c.key));
+                  }}>
+                  <Typography variant="h4" fontWeight={700} color={c.color}>{c.value}</Typography>
+                  <Typography variant="caption" color="text.secondary">{c.label}</Typography>
+                </ButtonBase>
+              </Paper>
+            ))}
+          </Stack>
+          {summary?.open != null && summary.open !== summary.pending + summary.inProgress && (
+            <Typography variant="caption" color="text.secondary" component="div" mt={0.5}>
+              {summary.open} open: {summary.pending} pending, {summary.inProgress} in progress, {summary.open - summary.pending - summary.inProgress} waiting
+            </Typography>
+          )}
+        </Box>
       )}
 
       <Tabs value={tab} onChange={(_, v: TabKey) => setTab(v)} sx={{ mb: 2 }} variant="scrollable" allowScrollButtonsMobile>
         <Tab value="today" label={t('tk.tabToday')} />
         <Tab value="tasks" label={t('tk.tabTasks')} />
         <Tab value="followups" label={t('tk.tabFollowups')} />
+        <Tab value="assigned" label={t('tk.tabAssigned')} />
       </Tabs>
 
       {/* ===== Today Tab: My Day ===== */}
       {todayOpened && (
         <Box sx={{ display: tab === 'today' ? 'block' : 'none' }}>
           <Suspense fallback={<LinearProgress />}>
-            <MyDayPage embedded refreshKey={todayKey} />
+            <MyDayPage embedded refreshKey={todayKey} onScope={setTodayScope} />
           </Suspense>
         </Box>
       )}
@@ -811,6 +910,12 @@ export default function TasksPage() {
             {!loadError && <TablePager {...taskPg.pager} />}
           </Stack>
         </>
+      )}
+
+      {/* ===== Assigned by me Tab (owner, 2027-01-01) ===== */}
+      {tab === 'assigned' && (
+        <AssignedByMe choice={assignedChoice} status={assignedStatus}
+          onChoice={setAssignedChoice} onStatus={setAssignedStatus} onChanged={() => void loadSummary()} />
       )}
 
       {/* ===== Follow-ups Tab ===== */}

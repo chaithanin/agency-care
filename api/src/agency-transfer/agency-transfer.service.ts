@@ -7,7 +7,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { ADMIN_ROLES, can } from '../common/role-access';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
-import { SELLERS_FULL, addSeller, giveToMain, orderSellers, sellerRoles } from '../assignment/agency-sellers.rules';
+import { addSeller, giveToMain, orderSellers, sellerRoles } from '../assignment/agency-sellers.rules';
 import { applySellerChange, readSellerRows } from '../assignment/agency-sellers';
 
 /**
@@ -59,15 +59,15 @@ export class AgencyTransferService {
 
     // A transfer is FROM the main seller (owner, 2026-12-22: a main seller and a co-seller). It used
     // to be whichever active row came first, which could be a support manager.
-    const { main, co } = sellerRoles(agency.assignments);
+    const { main } = sellerRoles(agency.assignments);
     const currentOwner = main?.employeeId ?? null;
     if (currentOwner === toEmployeeId) throw new BadRequestException('That seller already owns this agency');
     if (dto.kind === 'share') {
-      // Sharing makes them the co-seller: not somebody already on it, and not when both seats are taken.
+      // Sharing makes them a co-seller - as many as are shared (2026-12-28) - but not somebody who
+      // already looks after it.
       if (orderSellers(agency.assignments).some((r) => r.employeeId === toEmployeeId)) {
         throw new BadRequestException('That seller already looks after this agency');
       }
-      if (main && co) throw new BadRequestException(SELLERS_FULL);
     }
 
     // กันขอซ้ำที่ยังค้าง

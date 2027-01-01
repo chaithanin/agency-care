@@ -318,8 +318,8 @@ describe('the figures, from the service', () => {
 });
 
 describe('a target typed into the form', () => {
-  it('the three the owner named are saved beside the two KPI already had', () => {
-    expect([...TARGET_KEYS]).toEqual(['salesTarget', 'visitTarget', 'callTarget', 'newAgencyTarget', 'followupTarget']);
+  it('the five topics the owner named are saved beside the two KPI already had (2026-12-27)', () => {
+    expect([...TARGET_KEYS]).toEqual(['salesTarget', 'visitTarget', 'callTarget', 'visitedUsTarget', 'customerTarget', 'newAgencyTarget', 'followupTarget']);
   });
 
   it('a number is kept; sales keeps satang, counts are whole', () => {
@@ -468,7 +468,9 @@ describe('the page', () => {
     expect(dialog).toContain('save: `/kpi/target/${s.employeeId}`');
     expect(dialog).toContain('save: `/manager-report/team-targets/${t.teamKey}`');
     expect(dialog).toContain('api.post(s.save, body, { params: { period } })');
-    expect(dialog).toContain("key: 'callTarget'");
+    // one box per target topic, from the report's own list (2026-12-27: five topics)
+    expect(dialog).toContain('TARGETS.map((x) => ({');
+    expect(dialog).toContain('key: x.field');
     expect(dialog).toContain('Promise.allSettled');
   });
 });

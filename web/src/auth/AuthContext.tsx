@@ -19,7 +19,7 @@ export interface AuthUser {
   impersonatorName?: string;
   // `lineUserId` is already in the /auth/me payload; the type simply did not carry it.
   // Null or absent means this person has not linked LINE and gets no notifications there.
-  employee?: { id: string; code: string; zone?: string; position?: string; lineUserId?: string | null } | null;
+  employee?: { id: string; code: string; zone?: string; position?: string; lineUserId?: string | null; department?: { code: string } | null } | null;
   /**
    * What is switched off on the server (owner, 2026-10-26). Absent on an old cached payload, so
    * every reader must default to SHOWING — a flag that goes missing should not blank a feature,

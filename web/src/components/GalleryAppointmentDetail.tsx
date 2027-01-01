@@ -19,6 +19,7 @@ import StaffName, { StaffNames } from './StaffName';
 import ReasonDialog from './ReasonDialog';
 import GalleryAppointmentDialog from './GalleryAppointmentDialog';
 import { toast } from './toast';
+import AppointmentVisitReport from './AppointmentVisitReport';
 
 export const GALLERY_STATUS: Record<string, { label: string; color: string; bg: string }> = {
   pending: { label: 'Upcoming', color: '#2563EB', bg: '#EFF6FF' },
@@ -182,6 +183,18 @@ export default function GalleryAppointmentDetail({
                 </Row>
                 {a.notes && <Row label="Note"><Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{a.notes}</Typography></Row>}
               </Stack>
+
+              {/* what the arrival's visit report says, not only that it was done (owner, 2026-12-30);
+                  never for a customer who is not yours: the box has blanked who they are */}
+              {a.visit && !a.identityHidden && (
+                <>
+                  <Divider />
+                  <Box>
+                    <Typography variant="subtitle2" fontWeight={700} mb={1}>Visit report</Typography>
+                    <AppointmentVisitReport visitId={a.visit.id} />
+                  </Box>
+                </>
+              )}
 
               <Divider />
               <Box>

@@ -36,6 +36,7 @@ import {
 import {
   AgenciesSection, HoldingsSection, ProjectsSection, SalesSection, SellersSection,
 } from '../components/intelligence/sectionsBusiness';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * The Management Dashboard (owner, 2026-12-24): one page over every activity, customer, holding,
@@ -147,7 +148,7 @@ export default function ManagementDashboardPage() {
               <IconButton aria-label="Refresh" onClick={reload} disabled={loading}><RefreshRoundedIcon /></IconButton>
             </span>
           </Tooltip>
-          <ReportExports data={data} filters={settled} meta={meta} />
+          <ExportOnly><ReportExports data={data} filters={settled} meta={meta} /></ExportOnly>
         </Stack>
       </Stack>
 

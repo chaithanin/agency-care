@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Post, Put, Query, Res, UseGuards } from '@nestjs/common';
 import { RequisitionReportService } from './reports.service';
-import { Roles } from '../auth/guards';
+import { Roles, ExportOnly } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { InternalOnlyGuard } from '../common/internal-only.guard';
 import { InventoryService } from '../inventory/inventory.service';
@@ -103,6 +103,7 @@ export class RequisitionReportController {
   @Get('summary')
   async summary(@CurrentUser() u: RequestUser, @Query('from') from?: string, @Query('to') to?: string) { return this.svc.summary(await staffActor(this.inv, u), from, to); }
 
+  @ExportOnly()
   @Get('export.xlsx')
   async export(@CurrentUser() u: RequestUser, @Query('kind') kind: string, @Query('from') from: string | undefined, @Query('to') to: string | undefined,
     @Res() res: { setHeader(k: string, v: string): unknown; send(b: Buffer): unknown }) {

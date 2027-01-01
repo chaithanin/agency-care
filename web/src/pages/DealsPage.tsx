@@ -84,6 +84,7 @@ import { usePageState } from '../hooks/usePageState';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoneyShort } from '../utils/format';
 import PhotoStrip from '../components/PhotoStrip';
+import VisitPlacePin, { type VisitPlace } from '../components/deal/VisitPlacePin';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import DealPrintSheet, { DEAL_PRINT_STYLE } from '../components/DealPrintSheet';
@@ -103,6 +104,7 @@ import OnlineSummaryButton from './online-sale/OnlineSummaryButton';
 import { ChannelChip, ChannelPicker } from '../components/ActivityChannel';
 import { isActivityChannel } from '../utils/activityChannel';
 import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
+import { ExportOnly, useCanExport } from '../auth/exportAccess';
 import { usePageScope } from '../components/pageBar/PageScope';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
@@ -138,7 +140,7 @@ type Deal = {
   /** When the customer was put on the board (owner, 2026-11-26). */
   createdAt?: string | null;
   /** The latest visit — the deal's own, else the customer's: its photos and report. */
-  latestVisit?: { id: string; at: string; photos: string[]; report: string | null; completed: boolean } | null;
+  latestVisit?: { id: string; at: string; photos: string[]; report: string | null; completed: boolean; place?: VisitPlace | null } | null;
   /** The newest thing a seller wrote about this deal or its customer, wherever it was written (2026-12-08). */
   sellerReport?: { kind: SellerReportKind; text: string; at: string; by: string | null } | null;
   /** The earliest open follow-up, wherever it was set, and how late (2026-12-10). */
@@ -262,49 +264,61 @@ function AssigneeStack({ sales, closers, names }: { sales?: Person[]; closers?: 
 }
 
 /**
- * The right side of a board card (2026-12-08: "in all pipeline please show the seller report here,
- * it need to be visible and also photo of seller face need to be bigger"): whose deal it is, by face,
- * and the last thing a seller wrote about it. It says so when nobody has written anything, because a
- * quiet card and an unreported one look the same otherwise.
+ * Whose deal it is, by face, and when somebody last worked on it - the top of the card's one box.
+ * The faces stay large (2026-12-08: "photo of seller face need to be bigger"); since 2026-12-30 they
+ * sit in the same box as the visit and the report instead of a column of their own, so the card
+ * reads as one thing on a phone too.
  */
-function SellerPanel({ deal, names }: { deal: Deal; names?: Map<string, string> }) {
+function SellerFaces({ deal, names }: { deal: Deal; names?: Map<string, string> }) {
   const photos = useStaffPhotos();
   const people = [
     ...(deal.assignedSales ?? []).map((p) => ({ ...p, role: 'Sales' as const })),
     ...(deal.assignedClosers ?? []).map((p) => ({ ...p, role: 'Closer' as const })),
   ];
   const shown = people.slice(0, MAX_NAME_CHIPS);
-  const r = deal.sellerReport;
   return (
-    <Box sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover', minWidth: 0 }}>
-      {deal.lastActivity && <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.5 }}><DealLastActivity last={deal.lastActivity} /></Box>}
-      {people.length === 0
-        ? <Typography fontSize={12} color="text.secondary">No seller assigned</Typography>
-        : (
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-            {shown.map((p) => (
-              <Tooltip key={`${p.role}-${p.id}`} title={`${p.role}: ${p.name}`}>
-                <Box sx={{ width: 56, textAlign: 'center' }}>
-                  <Avatar src={staffPhotoFor(photos, { name: p.name })} alt={p.name}
-                    sx={{ width: 52, height: 52, mx: 'auto', fontSize: 18, border: '2px solid', borderColor: p.role === 'Sales' ? 'primary.main' : 'success.main' }}>
-                    {initialsOf(p.name)}
-                  </Avatar>
-                  <Typography fontSize={11} fontWeight={700} noWrap sx={{ mt: 0.25 }}>{shortName(names, p.name)}</Typography>
+    <Stack direction="row" alignItems="flex-start" spacing={1} sx={{ minWidth: 0 }}>
+      <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+        {people.length === 0
+          ? <Typography fontSize={12} color="text.secondary">No seller assigned</Typography>
+          : shown.map((p) => (
+            <Tooltip key={`${p.role}-${p.id}`} title={`${p.role}: ${p.name}`}>
+              <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0, maxWidth: '100%' }}>
+                <Avatar src={staffPhotoFor(photos, { name: p.name })} alt={p.name}
+                  sx={{ width: 44, height: 44, fontSize: 16, flex: 'none', border: '2px solid', borderColor: p.role === 'Sales' ? 'primary.main' : 'success.main' }}>
+                  {initialsOf(p.name)}
+                </Avatar>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography fontSize={12.5} fontWeight={700} noWrap>{shortName(names, p.name)}</Typography>
+                  <Typography fontSize={10.5} color="text.secondary" noWrap>{p.role}</Typography>
                 </Box>
-              </Tooltip>
-            ))}
-            {people.length > shown.length && (
-              <Tooltip title={people.slice(shown.length).map((p) => `${p.role}: ${p.name}`).join(', ')}>
-                <Typography fontSize={12} fontWeight={700} color="text.secondary" sx={{ alignSelf: 'center' }}>+{people.length - shown.length}</Typography>
-              </Tooltip>
-            )}
-          </Box>
+              </Stack>
+            </Tooltip>
+          ))}
+        {people.length > shown.length && (
+          <Tooltip title={people.slice(shown.length).map((p) => `${p.role}: ${p.name}`).join(', ')}>
+            <Typography fontSize={12} fontWeight={700} color="text.secondary">+{people.length - shown.length}</Typography>
+          </Tooltip>
         )}
-      <Typography fontSize={12} fontWeight={800} sx={{ mt: 1 }}>Seller report</Typography>
+      </Box>
+      {deal.lastActivity && <Box sx={{ flex: 'none' }}><DealLastActivity last={deal.lastActivity} /></Box>}
+    </Stack>
+  );
+}
+
+/**
+ * The last thing a seller wrote about the deal or its customer, wherever it was written, and who and
+ * when (2026-12-08). It says so when nobody has written anything, because a quiet card and an
+ * unreported one look the same otherwise.
+ */
+function SellerReportText({ report: r, names }: { report: Deal['sellerReport']; names?: Map<string, string> }) {
+  return (
+    <Box sx={{ mt: 1, pt: 1, borderTop: '1px solid', borderColor: 'divider', minWidth: 0 }}>
+      <Typography fontSize={11} fontWeight={800} color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: 0.4 }}>Seller report</Typography>
       {r ? (
         <>
-          <Typography fontSize={12.5} title={r.text}
-            sx={{ mt: 0.25, lineHeight: 1.4, wordBreak: 'break-word', display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+          <Typography fontSize={13} title={r.text}
+            sx={{ mt: 0.25, lineHeight: 1.45, wordBreak: 'break-word', display: '-webkit-box', WebkitLineClamp: 5, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
             {r.text}
           </Typography>
           <Typography fontSize={11} color="text.secondary" sx={{ mt: 0.25 }}>
@@ -813,14 +827,19 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                   '&:hover': { borderColor: 'primary.main' },
                                 }}
                               >
-                                <CardContent sx={{
-                                  p: 1.25, '&:last-child': { pb: 1.25 },
-                                  display: 'grid', gap: 1.25, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'minmax(0, 1fr) 200px' },
-                                }}>
-                                 <Box sx={{ minWidth: 0 }}>
-                                  <Typography fontWeight={600} fontSize={13} noWrap>
-                                    {d.lead?.name || d.customerName || d.dealName || d.bookingNo || '(no name)'}
-                                  </Typography>
+                                {/* One card in three parts (owner, 2026-12-30: "fix this to be a more nicer
+                                    visual and clear as 1 thing and clear information organise view
+                                    professionals"): who and how much; what happened - the seller, where
+                                    the visit was, its photos and the report, in one box; what is next. */}
+                                <CardContent sx={{ p: 1.25, '&:last-child': { pb: 1.25 }, minWidth: 0 }}>
+                                  <Stack direction="row" alignItems="baseline" spacing={1} sx={{ minWidth: 0 }}>
+                                    <Typography fontWeight={700} fontSize={14} noWrap sx={{ flex: 1, minWidth: 0 }}>
+                                      {d.lead?.name || d.customerName || d.dealName || d.bookingNo || '(no name)'}
+                                    </Typography>
+                                    <Typography fontSize={12} fontWeight={700} color="text.secondary" noWrap sx={{ flex: 'none' }}>
+                                      {d.value > 0 ? `${money(d.value)} · ` : ''}{d.unitCount} {d.unitCount === 1 ? 'unit' : 'units'}
+                                    </Typography>
+                                  </Stack>
                                   {/* Agency · its salesperson. A freelancer has no agency company, so the
                                       salesperson's name stands alone rather than disappearing. */}
                                   {(d.agencyName || d.agentName) && (
@@ -881,32 +900,36 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                     <Chip size="small" label={sourceMeta(d.source).label} color={sourceMeta(d.source).color}
                                       sx={{ height: 18, fontSize: 10, flex: 'none' }} />
                                   </Stack>
-                                  <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.75 }}>
-                                    <Chip size="small" label={`${d.unitCount} u`} sx={{ height: 18, fontSize: 10 }} />
-                                    {d.value > 0 && (
-                                      <Typography fontSize={11} fontWeight={700} color="text.secondary">{money(d.value)}</Typography>
+                                  {/* What happened, as one thing: whose deal it is, by face; the latest visit
+                                      - where (a pin that opens the map), when, its photos (owner, 2026-11-26);
+                                      and the last thing a seller wrote (2026-12-08). */}
+                                  <Box sx={{ mt: 1, p: 1, borderRadius: 1.5, bgcolor: 'action.hover', minWidth: 0 }}>
+                                    <SellerFaces deal={d} names={names} />
+                                    {d.latestVisit && (
+                                      <Box sx={{ mt: 1, minWidth: 0 }}>
+                                        <Stack direction="row" alignItems="center" flexWrap="wrap" useFlexGap sx={{ gap: 0.75, minWidth: 0 }}>
+                                          <VisitPlacePin place={d.latestVisit.place} />
+                                          <Typography fontSize={11.5} color="text.secondary" noWrap>Visit {fmtDateTime(d.latestVisit.at)}</Typography>
+                                          {d.latestVisit.completed && (
+                                            <Chip size="small" color="success" variant="outlined" label="Reported" sx={{ height: 18, fontSize: 10 }} />
+                                          )}
+                                        </Stack>
+                                        {d.latestVisit.photos.length > 0 && (
+                                          <Box sx={{ mt: 0.75 }}><PhotoStrip photos={d.latestVisit.photos} size={52} limit={3} label={d.customerName ?? 'Visit'} /></Box>
+                                        )}
+                                        {/* the visit's own words, unless they are the seller report below */}
+                                        {d.latestVisit.report && d.sellerReport?.kind !== 'visit' && (
+                                          <Typography fontSize={12} color="text.primary" sx={{ mt: 0.5, lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                                            {d.latestVisit.report}
+                                          </Typography>
+                                        )}
+                                      </Box>
                                     )}
-                                  </Stack>
-                                  {/* When, and what happened (owner, 2026-11-26): the time the customer was
-                                      recorded, and the latest visit's photos and report — on the card,
-                                      so a seller does not open every deal to see where it stands. */}
-                                  <DealAdded at={d.createdAt} />
-                                  {d.latestVisit && (
-                                    <Box sx={{ mt: 0.5, p: 0.5, borderRadius: 1, bgcolor: 'action.hover' }}>
-                                      <Typography fontSize={10.5} fontWeight={700} color="text.secondary">
-                                        Visit {fmtDateTime(d.latestVisit.at)}{d.latestVisit.completed ? ' · reported' : ''}
-                                      </Typography>
-                                      {d.latestVisit.photos.length > 0 && (
-                                        <Box sx={{ mt: 0.5 }}><PhotoStrip photos={d.latestVisit.photos} size={40} limit={3} label={d.customerName ?? 'Visit'} /></Box>
-                                      )}
-                                      {/* the visit's own words, unless they are the seller report beside it */}
-                                      {d.latestVisit.report && d.sellerReport?.kind !== 'visit' && (
-                                        <Typography fontSize={10.5} color="text.primary" sx={{ mt: 0.25, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                                          {d.latestVisit.report}
-                                        </Typography>
-                                      )}
-                                    </Box>
-                                  )}
+                                    <SellerReportText report={d.sellerReport} names={names} />
+                                  </Box>
+                                  {/* What is next: the follow-up and how late it is, what is still blank, and
+                                      when the customer was put on the board. */}
+                                  <Box sx={{ mt: 0.5 }}>
                                   <DealFollowUp followUp={d.followUp} />
                                   {/* What is still blank, named. A count alone ("3 missing") sends
                                       somebody hunting; the names are what gets them filled in. */}
@@ -921,8 +944,8 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                       </Stack>
                                     </Tooltip>
                                   )}
-                                 </Box>
-                                 <SellerPanel deal={d} names={names} />
+                                  <DealAdded at={d.createdAt} />
+                                  </Box>
                                 </CardContent>
                               </Card>
                             )}
@@ -1150,6 +1173,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
   const [rowMenu, setRowMenu] = useState<{ anchor: HTMLElement; deal: typeof rows[number] } | null>(null);
   const closeRow = () => setRowMenu(null);
   const copyPhone = (p: string) => { navigator.clipboard?.writeText(p).then(() => toast.success('Phone copied')).catch(() => {}); };
+  const canExport = useCanExport();
 
   // stage lookups: exclude Lost stages from quick moves — those need a reason (use the board to mark Lost)
   const stageByKey = new Map(board.columns.map((c) => [c.key, c]));
@@ -1335,7 +1359,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
           <MenuItem key="open" onClick={() => { onOpen(rowMenu.deal.id); closeRow(); }}>Open deal</MenuItem>,
           rowMenu.deal.leadId ? <MenuItem key="cust" onClick={() => { navigate(`/customers/${rowMenu.deal.leadId}`); closeRow(); }}>Open customer</MenuItem> : null,
           rowMenu.deal.customerPhone ? <MenuItem key="call" component="a" href={`tel:${rowMenu.deal.customerPhone}`} onClick={closeRow}>Call {rowMenu.deal.customerPhone}</MenuItem> : null,
-          rowMenu.deal.customerPhone ? <MenuItem key="copy" onClick={() => { copyPhone(rowMenu.deal.customerPhone!); closeRow(); }}>Copy phone</MenuItem> : null,
+          canExport && rowMenu.deal.customerPhone ? <MenuItem key="copy" onClick={() => { copyPhone(rowMenu.deal.customerPhone!); closeRow(); }}>Copy phone</MenuItem> : null,
           <Divider key="d1" />,
           <Typography key="hdr" variant="caption" color="text.secondary" sx={{ px: 2, py: 0.5, display: 'block' }}>Move to stage</Typography>,
           ...moveTargets.map((c) => (
@@ -2300,6 +2324,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
             printing the saved deal while the form shows something else hands somebody a page that
             disagrees with the screen, and paper outlives the tab it came from. */}
         {d && (
+          <ExportOnly>
           <Tooltip title={dirty ? 'Save first — printing would show the saved deal, not your edits' : 'Print this deal on one A4 page'}>
             <span>
               <Button variant="outlined" startIcon={<PrintRoundedIcon fontSize="small" />}
@@ -2308,6 +2333,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
               </Button>
             </span>
           </Tooltip>
+          </ExportOnly>
         )}
         <Button onClick={guard(onClose)}>Close</Button>
         {d && <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>}
@@ -2570,8 +2596,10 @@ function DealReport({ owners, initialOwner, dateField: boardDateField, dateFrom:
           <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
             <AssessmentIcon color="primary" />
             <Typography variant="h6" fontWeight={700} sx={{ flex: 1, minWidth: 220 }}>Lead Status Quantitative Report</Typography>
+            <ExportOnly>
             <Button size="small" variant="outlined" onClick={() => exportTableToPdf('deal-activity-print', 'lead-status-quantitative-report', 'Lead Status Quantitative Report')} disabled={!data}>Export PDF</Button>
             <Button size="small" variant="outlined" onClick={exportCsv} disabled={!data}>Export CSV</Button>
+            </ExportOnly>
             <Autocomplete
               multiple size="small" disableCloseOnSelect options={owners} getOptionLabel={(o) => o.name}
               renderOption={(props, o, { selected }) => (<li {...props} key={o.id}><Checkbox checked={selected} size="small" sx={{ mr: 1, p: 0.25 }} />{o.name}</li>)}

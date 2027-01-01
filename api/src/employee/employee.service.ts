@@ -380,9 +380,9 @@ export class EmployeeService {
       orderBy: { agency: { name: 'asc' } },
     });
     const agencyIds = rows.map((r) => r.agencyId);
-    // Main and co-seller (owner, 2026-12-22): an agency can take this person back while it has a free
-    // seat - as main seller if it has none, as co-seller beside its main seller. Only an agency that
-    // has both is a conflict now; `conflictWith` names its main seller.
+    // Main and co-sellers (owner, 2026-12-22; several co-sellers 2026-12-28): an agency always takes
+    // this person back - as main seller if it has none, as a co-seller beside its main seller. Nothing
+    // is a conflict any more; `conflict`/`conflictWith` stay in the answer for the page's sake.
     const current = agencyIds.length ? await readSellerRows(this.prisma, agencyIds) : [];
     const holders = current.length
       ? await this.prisma.employee.findMany({ where: { id: { in: [...new Set(current.map((r) => r.employeeId))] } }, select: { id: true, name: true } })

@@ -29,6 +29,7 @@ import { exportCsv } from '../utils/csvExport';
 import StaffName from '../components/StaffName';
 import { useAuth } from '../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * Sale Status — agencies per salesperson, and what each has booked (owner, 2026-10-26).
@@ -322,10 +323,12 @@ export default function SaleStatusPage() {
           {/* CSV rather than .xlsx (owner, 2026-10-27): no spreadsheet library is installed and the
               file opens in Excel either way. Counts and money are exported as NUMBERS so the
               columns can be summed — which is most of why anyone exports a report at all. */}
+          <ExportOnly>
           <Button size="small" variant="outlined" startIcon={<DownloadRoundedIcon />}
             disabled={!groups.length} onClick={onExportCsv}>Export CSV</Button>
           <Button size="small" variant="outlined" startIcon={<PictureAsPdfRoundedIcon />}
             disabled={!groups.length} onClick={onExportPdf}>Export PDF</Button>
+          </ExportOnly>
         </Stack>
       </Stack>
 

@@ -170,6 +170,9 @@ export const galleryApi = {
   today: () => api.get<GalleryToday>('/gallery-appointments/today').then((r) => r.data),
   stats: (from?: string, to?: string) =>
     api.get<GalleryStats>('/gallery-appointments/stats', { params: { from, to } }).then((r) => r.data),
+  /** The appointments one period figure counted — the list a figure on the Dashboard opens. */
+  statsRecords: (figure: string, from: string, to: string) =>
+    api.get<GalleryFigureRecords>('/gallery-appointments/stats/records', { params: { figure, from, to } }).then((r) => r.data),
   myDay: (saleId?: string) =>
     api.get<GalleryAppointment[]>('/gallery-appointments/my-day', { params: saleId ? { saleId } : {} }).then((r) => r.data),
 };
@@ -203,6 +206,28 @@ export interface GalleryStats {
   bySale: { saleId: string; name: string; booked: number; arrived: number }[];
   funnel: { booked: number; arrived: number; arrivedWithLead: number; deal: number; sold: number };
   latestReasons: { action: string; reason: string | null; at: string; apptNo: string | null; by: string }[];
+}
+
+/**
+ * The visit report of an appointment in a figure list (api gallery-stats.rules.ts `figureReport`).
+ * Its words are only there for someone who may open the visit itself (`mayRead`).
+ */
+export interface FigureReport {
+  visitId: string; visitNo: string;
+  /** completed on My Day */
+  done: boolean;
+  mayRead: boolean;
+  topics: string | null; result: string | null; nextPlan: string | null;
+  /** yyyy-mm-dd */
+  nextDate: string | null;
+  photoCount: number;
+}
+
+/** The appointments behind one period figure; `total` can pass `items.length` past the newest 500. */
+export interface GalleryFigureRecords {
+  from: string; to: string; figure: string; total: number;
+  /** `report` is null when there is no visit (not arrived) or the customer is not one of yours */
+  items: (GalleryAppointment & { display: DisplayStatus; report: FigureReport | null })[];
 }
 
 /** Arrival can be recorded on the appointment's own day, while it is still open. */

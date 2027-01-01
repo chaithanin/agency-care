@@ -1,0 +1,498 @@
+import { MarketingContentService } from '../../src/marketing-content/marketing-content.service';
+import { MarketingContentController } from '../../src/marketing-content/marketing-content.controller';
+import { bangkok } from '../../src/social-center/social-plan.rules';
+import {
+  DEFAULT_CATEGORIES, MAX_LINKS, WORKING_WEEKDAYS, afterAction, cleanPlan, itemOfPlan, missingFor, monthlyDay, planDays, publishedLinks,
+} from '../../src/marketing-content/marketing-content.rules';
+import { ROLE_DESIGNS_ON, handOver, roleOfSection } from '../../src/marketing-content/marketing-team.rules';
+import {
+  MONTHLY_PLAN, OLD_CATEGORY_COLORS, PAID_PROJECTS, PLAN_CATEGORIES, PROJECTS, categoryColor, contrast, countOfTitle, inkOn, plansFor,
+  templateOfTitle, whenText,
+} from '../../src/marketing-content/marketing-monthly-plan';
+
+/**
+ * The GTG Online Marketing Plan 2026 in the Content Planner (owner, 2027-01-01), against an in-memory
+ * database: nothing here reaches a real one.
+ *
+ *   "every category need to have different color this is a repeated plan that we need to do monthly
+ *    plan set recurring task under each position related to the content"
+ */
+
+// ── a small in-memory Prisma: just the filters the service uses ────────────────────────────────
+type Rec = Record<string, any>;
+function matches(row: Rec, where: Rec | undefined): boolean {
+  if (!where) return true;
+  return Object.entries(where).every(([k, cond]) => {
+    if (k === 'AND') return (cond as Rec[]).every((c) => matches(row, c));
+    if (k === 'OR') return (cond as Rec[]).some((c) => matches(row, c));
+    if (k === 'NOT') return !matches(row, cond);
+    const v = row[k];
+    if (cond === null) return v === null || v === undefined;
+    if (cond instanceof Date) return v instanceof Date && v.getTime() === cond.getTime();
+    if (typeof cond !== 'object' || Array.isArray(cond)) return v === cond;
+    return Object.entries(cond as Rec).every(([op, x]) => {
+      switch (op) {
+        case 'in': return (x as unknown[]).includes(v);
+        case 'notIn': return !(x as unknown[]).includes(v);
+        case 'has': return Array.isArray(v) && v.includes(x);
+        case 'hasSome': return Array.isArray(v) && (x as unknown[]).some((y) => v.includes(y));
+        case 'not': return x === null ? v != null : v !== x;
+        case 'gte': return v != null && v >= x;
+        case 'lte': return v != null && v <= x;
+        case 'lt': return v != null && v < x;
+        default: return matches(v ?? {}, { [op]: x });
+      }
+    });
+  });
+}
+let seq = 0;
+function table(rows: Rec[] = [], unique?: (a: Rec, b: Rec) => boolean) {
+  const apply = (r: Rec, data: Rec) => { for (const [k, v] of Object.entries(data)) r[k] = v; r.updatedAt = new Date(); };
+  const make = (data: Rec) => ({ id: `id${++seq}`, createdAt: new Date(), updatedAt: new Date(), version: 1, remindersSent: [], channels: [], ...data });
+  return {
+    rows,
+    findUnique: async ({ where }: Rec) => { const r = rows.find((x) => x.id === where.id); return r ? { ...r } : null; },
+    findFirst: async ({ where }: Rec = {}) => { const r = rows.find((x) => matches(x, where)); return r ? { ...r } : null; },
+    findMany: async (q: Rec = {}) => rows.filter((r) => matches(r, q.where)).map((r) => ({ ...r })),
+    count: async ({ where }: Rec = {}) => rows.filter((r) => matches(r, where)).length,
+    create: async ({ data }: Rec) => {
+      const row = make(data);
+      if (unique && rows.some((r) => unique(r, row))) throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+      rows.push(row);
+      return row;
+    },
+    createMany: async ({ data, skipDuplicates }: Rec) => {
+      let count = 0;
+      for (const d of data as Rec[]) {
+        const row = make(d);
+        if (unique && rows.some((r) => unique(r, row))) { if (skipDuplicates) continue; throw Object.assign(new Error('dup'), { code: 'P2002' }); }
+        rows.push(row); count += 1;
+      }
+      return { count };
+    },
+    update: async ({ where, data }: Rec) => { const r = rows.find((x) => x.id === where.id)!; apply(r, data); return r; },
+    updateMany: async ({ where, data }: Rec) => { const hit = rows.filter((r) => matches(r, where)); hit.forEach((r) => apply(r, data)); return { count: hit.length }; },
+    groupBy: async () => [],
+  };
+}
+
+// made-up people: Freya, Thom and Pook in three of the five roles, the Graphic Designer and Video Creation open
+const USERS = [
+  { id: 'freya', name: 'Freya', role: 'marketing', additionalRoles: [], isActive: true, photoUrl: null, employee: null },
+  { id: 'thom', name: 'Thom', role: 'marketing', additionalRoles: [], isActive: true, photoUrl: null, employee: null },
+  { id: 'pook', name: 'Pook', role: 'marketing', additionalRoles: [], isActive: true, photoUrl: null, employee: null },
+  { id: 'gina', name: 'Gina', role: 'marketing', additionalRoles: [], isActive: true, photoUrl: null, employee: null },
+  { id: 'boss', name: 'Khun Boss', role: 'manager', additionalRoles: [], isActive: true, photoUrl: null, employee: null },
+  { id: 'nok', name: 'Nok', role: 'marketing', additionalRoles: [], isActive: true, photoUrl: null, employee: null },
+];
+const T0 = new Date('2026-12-31T02:00:00Z');
+const HOLDERS: [string, string][] = [['marketing_manager', 'freya'], ['seo_web_email', 'thom'], ['online_analyst', 'pook']];
+
+function setup(holders = HOLDERS, masterData: Rec[] = []) {
+  const db: Rec = {
+    marketingContentItem: table([], (a, b) => !!a.planId && a.planId === b.planId && a.planDay === b.planDay),
+    marketingContentPlan: table(),
+    marketingApproval: table(),
+    marketingContentStep: table(),
+    marketingRoleHolder: table(holders.map(([role, userId], i) => ({ id: `h${i}`, role, userId, fromAt: T0, toAt: null, setById: 'boss', endedById: null })), (a, b) => a.role === b.role && a.toAt == null && b.toAt == null),
+    attachment: table(),
+    taskComment: table(),
+    auditLog: table(),
+    user: table(USERS.map((u) => ({ ...u }))),
+    employee: table(),
+    masterData: table(masterData, (a, b) => a.category === b.category && a.code === b.code),
+    marketingBudget: table(),
+  };
+  db.$transaction = async (fn: (tx: Rec) => Promise<unknown>) => fn(db);
+  const sent: { key: string; to: string; title: string; body: string }[] = [];
+  const notif = { createInAppFor: jest.fn(async (key: string, to: string, title: string, body: string) => { sent.push({ key, to, title, body }); return { id: 'n' }; }) };
+  const audit = { log: jest.fn(async () => undefined) };
+  return { db, sent, audit, svc: new MarketingContentService(db as any, audit as any, notif as any) };
+}
+const me = (id: string, role = 'marketing') => ({ id, name: USERS.find((u) => u.id === id)?.name ?? id, role, activeRole: role, additionalRoles: [], isImpersonated: false, email: '' }) as any;
+const today = () => bangkok(Date.now()).day;
+const nextMonth = () => { const [y, m] = today().split('-').map(Number); return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10); };
+const ALL_CATS = [...PLAN_CATEGORIES.map((c) => c.code), ...DEFAULT_CATEGORIES.map((c) => c.code)];
+
+// ── the categories and their colours ─────────────────────────────────────────────────────────────
+
+describe('every category has a colour of its own', () => {
+  it('the plan\'s 14 task types and the 9 from before: 23 colours, none the same', () => {
+    expect(PLAN_CATEGORIES.map((c) => c.code)).toEqual([
+      'stories', 'posts', 'video', 'group_shares', 'marketplace', 'gmb', 'blog', 'pr', 'agency_promo', 'price_list', 'construction', 'investment_video', 'newsletter', 'ads',
+    ]);
+    const colours = ALL_CATS.map((c) => categoryColor(c));
+    expect(new Set(colours).size).toBe(23);
+    expect(Object.keys(OLD_CATEGORY_COLORS).sort()).toEqual(DEFAULT_CATEGORIES.map((c) => c.code).sort());
+  });
+
+  it('the words on every colour read well (at least 4.5 : 1)', () => {
+    for (const code of ALL_CATS) {
+      const c = categoryColor(code);
+      expect(contrast(c, inkOn(c))).toBeGreaterThanOrEqual(4.5);
+    }
+    // the plan's types are strong colours with white words; the older ones light, with dark words
+    expect(PLAN_CATEGORIES.every((c) => inkOn(c.color) === '#FFFFFF')).toBe(true);
+    expect(Object.values(OLD_CATEGORY_COLORS).every((c) => inkOn(c) === '#1A1A1A')).toBe(true);
+  });
+
+  it('a Master Data colour wins; a category with none gets a steady spare one', () => {
+    expect(categoryColor('stories', '#00ff00')).toBe('#00FF00');
+    expect(categoryColor('stories', 'green')).toBe('#C2185B');
+    expect(categoryColor('team_own')).toBe(categoryColor('team_own'));
+    expect(categoryColor('team_own')).toMatch(/^#[0-9A-F]{6}$/);
+  });
+});
+
+// ── the plan itself ─────────────────────────────────────────────────────────────────────────────
+
+describe('the monthly plan follows the GTG plan and the owner\'s split', () => {
+  const by = (key: string) => MONTHLY_PLAN.find((t) => t.key === key)!;
+
+  it('16 repeat plans, one card per task per day, each under its position', () => {
+    expect(MONTHLY_PLAN).toHaveLength(16);
+    expect(new Set(MONTHLY_PLAN.map((t) => t.title)).size).toBe(16);
+    const under = Object.fromEntries(MONTHLY_PLAN.map((t) => [t.key, t.writer]));
+    expect(under).toEqual({
+      stories_main: 'marketing_manager', stories_projects: 'marketing_manager', posts_main: 'marketing_manager', construction: 'marketing_manager',
+      agency_promo: 'marketing_manager', price_list: 'marketing_manager',
+      video_main: 'video_creation', investment_video: 'video_creation', ad_videos: 'video_creation',
+      gmb: 'seo_web_email', blogs: 'seo_web_email', pr_1: 'seo_web_email', pr_2: 'seo_web_email', newsletter: 'seo_web_email',
+      photo_ads: 'online_analyst', ads_check: 'online_analyst',
+    });
+    // each plan's type of work is its position's own, so it moves when the person changes
+    for (const t of MONTHLY_PLAN) expect(roleOfSection(t.section)).toBe(t.writer);
+    // the pictures for posts and ads are the Graphic Designer's, and that place moves with them too
+    for (const t of MONTHLY_PLAN.filter((x) => x.designer === 'graphic_designer')) expect(ROLE_DESIGNS_ON.graphic_designer).toContain(t.section);
+    expect(by('posts_main').designer).toBe('graphic_designer');
+    expect(by('photo_ads').designer).toBe('graphic_designer');
+  });
+
+  it('Marketing\'s jobs only: no plan for group shares or Marketplace, which are Online sales\'', () => {
+    const cats = new Set(MONTHLY_PLAN.map((t) => t.category));
+    expect(cats.has('group_shares')).toBe(false);
+    expect(cats.has('marketplace')).toBe(false);
+    for (const t of MONTHLY_PLAN) expect(PLAN_CATEGORIES.some((c) => c.code === t.category)).toBe(true);
+  });
+
+  it('the counts and days of the plan\'s table', () => {
+    expect(by('stories_main')).toMatchObject({ repeat: 'weekly', weekdays: [0, 1, 2, 3, 4, 5, 6] });
+    expect(by('stories_projects').brief).toContain(PROJECTS.join(', '));
+    expect(PROJECTS).toHaveLength(11);
+    expect(by('posts_main').weekdays).toHaveLength(2); // 2 a week per page
+    expect(by('video_main').weekdays).toHaveLength(1); // 1 a week per page
+    expect(by('gmb').weekdays).toHaveLength(2); // 2 a week per profile, 13 profiles
+    expect(by('blogs').weekdays).toHaveLength(3); // 3 a week per site, 3 sites
+    expect(by('agency_promo').weekdays).toEqual([2]); // every Tuesday
+    expect([by('pr_1').monthDay, by('pr_2').monthDay]).toEqual([8, 22]); // 2 a month
+    expect(by('construction')).toMatchObject({ repeat: 'monthly', monthDay: 15, weekdays: [] });
+    expect(by('price_list')).toMatchObject({ repeat: 'monthly', monthDay: 1, weekdays: [...WORKING_WEEKDAYS] });
+    expect(by('ads_check')).toMatchObject({ repeat: 'monthly', monthDay: 31 });
+    expect(by('photo_ads').brief).toContain(PAID_PROJECTS.join(', '));
+    expect(whenText(by('stories_main'))).toBe('Every day at 09:00');
+    expect(whenText(by('posts_main'))).toBe('Every Mon, Thu at 11:00');
+    expect(whenText(by('price_list'))).toBe('Every month on the first working day at 09:00');
+    expect(whenText(by('investment_video'))).toBe('Every month on day 25 (or the next working day) at 17:00');
+    expect(whenText(by('ads_check'))).toBe('Every month on the last day at 16:00');
+  });
+
+  it('sent for approval a week before it goes out: the design (with the request) 7 days before, the copy 9', () => {
+    for (const t of MONTHLY_PLAN.filter((x) => x.key !== 'ads_check')) expect([t.copyLeadDays, t.designLeadDays]).toEqual([9, 7]);
+    // the month-end ads check is judged on the day, after the month
+    expect([by('ads_check').copyLeadDays, by('ads_check').designLeadDays]).toEqual([0, 0]);
+  });
+
+  it('every plan is a plan the planner accepts, the brief in its guideline box and the copy left to write', () => {
+    for (const r of plansFor({ marketing_manager: 'freya', seo_web_email: 'thom', online_analyst: 'pook' }, { startsOn: '2027-02-01', approverId: 'boss', loaderId: 'boss' })) {
+      const { value, problems } = cleanPlan({ ...r.plan!, workingDay: r.plan!.weekdays.length > 0 && r.plan!.repeat === 'monthly' }, ALL_CATS);
+      expect(problems).toEqual([]);
+      expect(value!.copyText).toBe('');
+      expect(value!.visualGuide).toBe(r.template.brief);
+      expect(value!.weekdays).toEqual(r.template.weekdays);
+    }
+  });
+});
+
+describe('who gets each plan today', () => {
+  const holders = { marketing_manager: 'freya', seo_web_email: 'thom', online_analyst: 'pook' };
+  const rows = plansFor(holders, { startsOn: '2027-02-01', approverId: 'boss', loaderId: 'boss' });
+  const of = (key: string) => rows.find((r) => r.template.key === key)!;
+
+  it('a position\'s holder; an open position\'s work with the Marketing manager', () => {
+    expect(of('gmb').writer).toEqual({ userId: 'thom', via: 'holder' });
+    expect(of('photo_ads').writer).toEqual({ userId: 'pook', via: 'holder' });
+    // the Graphic Designer and Video Creation are open: their places are Freya's until someone holds them
+    expect(of('photo_ads').designer).toEqual({ userId: 'freya', via: 'manager' });
+    expect(of('video_main').writer).toEqual({ userId: 'freya', via: 'manager' });
+    expect(of('posts_main').plan).toMatchObject({ ownerId: 'freya', designerId: 'freya' });
+    expect(of('stories_main').plan).toMatchObject({ ownerId: 'freya', designerId: null });
+  });
+
+  it('nobody in the position or as Marketing manager: the person loading it, until they hand it on', () => {
+    const r = plansFor({}, { startsOn: '2027-02-01', approverId: null, loaderId: 'boss' });
+    expect(r.every((x) => x.writer.userId === 'boss' && x.writer.via === 'you')).toBe(true);
+  });
+
+  it('the approver goes on every plan but the ones they write', () => {
+    expect(of('gmb').plan!.approverId).toBe('boss');
+    const self = plansFor(holders, { startsOn: '2027-02-01', approverId: 'freya', loaderId: 'boss' });
+    expect(self.find((r) => r.template.key === 'stories_main')!.plan!.approverId).toBeNull();
+    expect(self.find((r) => r.template.key === 'gmb')!.plan!.approverId).toBe('freya');
+  });
+});
+
+// ── what one card counts, for the Reports ────────────────────────────────────────────────────
+
+describe('each task says how many pieces one card is, and a card finds its task by its title', () => {
+  it('counts the "· N" of the title, else one', () => {
+    const count = Object.fromEntries(MONTHLY_PLAN.map((t) => [t.key, t.count]));
+    expect(count).toEqual({
+      stories_main: 6, stories_projects: 11, posts_main: 2, construction: 1, agency_promo: 1, price_list: 1,
+      video_main: 2, investment_video: 1, ad_videos: 8, gmb: 13, blogs: 3, pr_1: 1, pr_2: 1, newsletter: 1, photo_ads: 12, ads_check: 1,
+    });
+    expect(countOfTitle('Something · 0x')).toBe(1);
+    expect(countOfTitle('  Blogs · 3  ')).toBe(3);
+  });
+
+  it('finds the task of a plan, and of a card made from it (" · 5 Jan", " · 5 Sept"), and nothing for a plan made by hand', () => {
+    expect(templateOfTitle('Google My Business · 13')?.key).toBe('gmb');
+    expect(templateOfTitle('Google My Business · 13 · 5 Jan')?.key).toBe('gmb');
+    expect(templateOfTitle('Stories – project pages · 11 · 25 Sept')?.key).toBe('stories_projects');
+    expect(templateOfTitle('stories – MAIN pages · 6 · 1 Feb')?.key).toBe('stories_main');
+    expect(templateOfTitle('PR / press release (2 of 2) · 22 Feb')?.key).toBe('pr_2');
+    expect(templateOfTitle('Weekly project spotlight · 4 Jan')).toBeNull();
+    // a card's title is made by itemOfPlan: the same lookup reads it back for every task and every month
+    for (const t of MONTHLY_PLAN) {
+      for (const day of ['2027-01-05', '2027-09-25', '2027-12-31']) {
+        const card = itemOfPlan({ ...plansFor([], { startsOn: '2027-01-01', approverId: null, loaderId: 'u-me' }).find((x) => x.template.key === t.key)!.plan!, id: 'p1' }, day);
+        expect(templateOfTitle(card.title)?.key).toBe(t.key);
+      }
+    }
+  });
+});
+
+// ── a monthly plan on a working day ────────────────────────────────────────────────────────────
+
+describe('"1st working day" and "last week of the month" with no new kind of repeat', () => {
+  it('the 1st, or the next Monday to Friday', () => {
+    const W = [...WORKING_WEEKDAYS];
+    expect(monthlyDay(2027, 1, 1, W)).toBe(1); // Mon 1 Feb 2027
+    expect(monthlyDay(2027, 4, 1, W)).toBe(3); // Sat 1 May 2027 → Mon 3
+    expect(monthlyDay(2028, 0, 1, W)).toBe(3); // Sat 1 Jan 2028 → Mon 3
+    expect(monthlyDay(2027, 4, 1, [])).toBe(1); // no working day asked: the 1st, whatever it is
+    // past the month's end it stays in its month: the last working day before
+    expect(monthlyDay(2027, 6, 31, W)).toBe(30); // Sat 31 Jul 2027 → Fri 30
+  });
+
+  it('the 25th or the next working day is always in the month\'s last week', () => {
+    for (let i = 0; i < 36; i += 1) {
+      const y = 2027 + Math.floor(i / 12), m0 = i % 12;
+      const last = new Date(Date.UTC(y, m0 + 1, 0)).getUTCDate();
+      const d = monthlyDay(y, m0, 25, [...WORKING_WEEKDAYS]);
+      expect(d).toBeGreaterThan(last - 7);
+      expect([1, 2, 3, 4, 5]).toContain(new Date(Date.UTC(y, m0, d)).getUTCDay());
+    }
+  });
+
+  it('planDays follows it; a weekly plan turned monthly does not carry its weekdays over', () => {
+    const base = { title: 'Price list', category: 'price_list', ownerId: 'freya', channels: [], repeat: 'monthly', monthDay: 1, time: '09:00', startsOn: '2027-04-01' };
+    const wd = cleanPlan({ ...base, workingDay: true }, ALL_CATS).value!;
+    expect(wd.weekdays).toEqual([1, 2, 3, 4, 5]);
+    expect(planDays(wd, '2027-04-01', '2027-06-30')).toEqual(['2027-04-01', '2027-05-03', '2027-06-01']);
+    const plain = cleanPlan(base, ALL_CATS).value!;
+    expect(planDays(plain, '2027-04-01', '2027-06-30')).toEqual(['2027-04-01', '2027-05-01', '2027-06-01']);
+    // a weekly Mon + Thu plan switched to monthly: the weekdays go, it is not a working-day plan
+    expect(cleanPlan({ ...base, weekdays: [1, 4] }, ALL_CATS).value!.weekdays).toEqual([]);
+    // an edit that does not say keeps what the plan had; one that says off, turns it off
+    expect(cleanPlan({ time: '10:00' }, ALL_CATS, wd).value!.weekdays).toEqual([1, 2, 3, 4, 5]);
+    expect(cleanPlan({ workingDay: false }, ALL_CATS, wd).value!.weekdays).toEqual([]);
+  });
+});
+
+// ── the links of one card ──────────────────────────────────────────────────────────────────────
+
+describe('one card, several links ("Stories – project pages · 11")', () => {
+  it('one per line, or split by spaces or commas; each once; each https', () => {
+    expect(publishedLinks('https://fb.com/s/1\nhttps://fb.com/s/2 , https://fb.com/s/1 https://ig.com/s/3')).toEqual({ links: ['https://fb.com/s/1', 'https://fb.com/s/2', 'https://ig.com/s/3'], problem: null });
+    expect(publishedLinks('https://fb.com/s/1\nhttp://fb.com/s/2').problem).toMatch(/Every link must start with https/);
+    expect(publishedLinks('https://fb.com/s/1\nnot-a-link').problem).toBe('"not-a-link" is not a link');
+    expect(publishedLinks('not-a-link').problem).toBe('That is not a link');
+    const many = Array.from({ length: MAX_LINKS + 1 }, (_, i) => `https://fb.com/s/${i}`).join('\n');
+    expect(publishedLinks(many).problem).toBe(`Paste at most ${MAX_LINKS} links`);
+  });
+
+  it('publishing asks for at least one, and keeps them all', () => {
+    const item = { title: 'Stories', category: 'stories', approverId: 'boss', copyText: 'x', canvaUrl: null, channels: ['facebook'], section: 'post', status: 'approved' } as any;
+    expect(missingFor('publish', item, { url: '' })).toBe('Paste the link to what was published');
+    expect(missingFor('publish', item, { url: 'https://fb.com/s/1\nhttps://fb.com/s/2' })).toBeNull();
+    const now = new Date('2027-02-01T05:00:00Z');
+    expect(afterAction('publish', { version: 1 }, 'freya', { url: ' https://fb.com/s/1\nhttps://fb.com/s/2 ' }, now)).toMatchObject({ publishedUrl: 'https://fb.com/s/1\nhttps://fb.com/s/2' });
+    // a card with no online channel keeps a note as it was typed, as before
+    expect(afterAction('publish', { version: 1 }, 'freya', { url: 'Handed to Agency Support' }, now)).toMatchObject({ publishedUrl: 'Handed to Agency Support' });
+  });
+});
+
+// ── the Graphic Designer's place moves with the person ────────────────────────────────────────
+
+describe('the pictures of posts and ads move when the Graphic Designer changes', () => {
+  it('only the designer place moves; the writer stays', () => {
+    const it = { id: 'a', status: 'draft', ownerId: 'freya', designerId: 'gina', approverId: 'boss' };
+    expect(handOver(it, 'gina', 'nok', false, 'design')).toEqual({ patch: { designerId: 'nok' } });
+  });
+
+  it('setRole moves a post\'s and an ad\'s designer (items and plans), not the work of other types', async () => {
+    const { db, svc } = setup([...HOLDERS, ['graphic_designer', 'gina']]);
+    const base = { status: 'draft', approverId: 'boss', publishAt: new Date('2027-02-10T04:00:00Z'), copyDueOn: null, designDueOn: null, taggedIds: [], version: 1 };
+    db.marketingContentItem.rows.push(
+      { id: 'post', title: 'Post', section: 'post', ownerId: 'freya', designerId: 'gina', ...base },
+      { id: 'ad', title: 'Ad', section: 'ads', ownerId: 'pook', designerId: 'gina', ...base },
+      { id: 'blog', title: 'Blog', section: 'seo_blog', ownerId: 'thom', designerId: 'gina', ...base },
+      { id: 'done', title: 'Old post', section: 'post', ownerId: 'freya', designerId: 'gina', ...base, status: 'published' },
+    );
+    db.marketingContentPlan.rows.push({ id: 'pl', title: 'Posts', section: 'post', ownerId: 'freya', designerId: 'gina', approverId: 'boss', active: true });
+    const r = await svc.setRole(me('boss', 'manager'), 'graphic_designer', { userId: 'nok' });
+    const row = (id: string) => db.marketingContentItem.rows.find((x: Rec) => x.id === id);
+    expect([row('post').designerId, row('ad').designerId, row('blog').designerId, row('done').designerId]).toEqual(['nok', 'nok', 'gina', 'gina']);
+    expect([row('post').ownerId, row('ad').ownerId]).toEqual(['freya', 'pook']);
+    expect(db.marketingContentPlan.rows[0].designerId).toBe('nok');
+    expect(r).toMatchObject({ moved: 2, plans: 1 });
+  });
+
+  it('filling the open position takes the pictures the Marketing manager held for it', async () => {
+    const { db, svc } = setup();
+    db.marketingContentPlan.rows.push({ id: 'pl', title: 'Posts', section: 'post', ownerId: 'freya', designerId: 'freya', approverId: 'boss', active: true });
+    await svc.setRole(me('freya'), 'graphic_designer', { userId: 'gina' });
+    expect(db.marketingContentPlan.rows[0]).toMatchObject({ ownerId: 'freya', designerId: 'gina' });
+  });
+});
+
+// ── the service: preview, load, the calendar's planned days ───────────────────────────────────
+
+describe('loading the monthly plan', () => {
+  it('the preview: every plan with its position, its person, its colour and its first days', async () => {
+    const { svc } = setup();
+    const t = await svc.monthlyTemplate(me('freya'), {});
+    expect(t.startsOn).toBe(nextMonth());
+    expect(t.canLoad).toBe(true);
+    expect(t.plans).toHaveLength(16);
+    const gmb = t.plans.find((p) => p.key === 'gmb')!;
+    expect(gmb).toMatchObject({ roleName: 'SEO / Website / Email marketing', writer: { person: { id: 'thom', name: 'Thom' }, via: 'holder' }, color: '#00695C', ink: '#FFFFFF', exists: false });
+    expect(gmb.first).toHaveLength(3);
+    expect(t.plans.find((p) => p.key === 'video_main')!.writer).toMatchObject({ person: { id: 'freya' }, via: 'manager' });
+    expect(t.categories.every((c) => !c.missing)).toBe(true);
+    // a start in the past is not offered: next month's first day instead
+    expect((await svc.monthlyTemplate(me('freya'), { startsOn: '2020-01-01' })).startsOn).toBe(nextMonth());
+  });
+
+  it('only a manager or the Marketing manager loads it', async () => {
+    const { svc } = setup();
+    expect((await svc.monthlyTemplate(me('thom'), {})).canLoad).toBe(false);
+    await expect(svc.loadMonthly(me('thom'), { startsOn: nextMonth() })).rejects.toThrow('Only a manager or the Marketing manager can load the monthly plan');
+  });
+
+  it('makes the 16 repeat plans once: pressing again adds nothing', async () => {
+    const { db, svc, audit } = setup();
+    const r = await svc.loadMonthly(me('boss', 'manager'), { startsOn: nextMonth(), approverId: 'boss' });
+    expect(r.created).toHaveLength(16);
+    expect(r.skipped).toEqual([]);
+    expect(db.marketingContentPlan.rows).toHaveLength(16);
+    const plan = (title: string) => db.marketingContentPlan.rows.find((p: Rec) => p.title === title);
+    expect(plan('Price list to agencies – sale + rent')).toMatchObject({ repeat: 'monthly', monthDay: 1, weekdays: [1, 2, 3, 4, 5], category: 'price_list', ownerId: 'freya', designerId: 'freya', approverId: 'boss', createdById: 'boss' });
+    expect(plan('Google My Business · 13')).toMatchObject({ section: 'seo_blog', ownerId: 'thom', copyLeadDays: 9, designLeadDays: 7 });
+    expect(audit.log).toHaveBeenCalledWith('boss', 'create', 'marketing_content_plan', expect.any(String), expect.objectContaining({ from: 'monthly_plan' }));
+    const again = await svc.loadMonthly(me('boss', 'manager'), { startsOn: nextMonth() });
+    expect(again.created).toEqual([]);
+    expect(again.skipped).toHaveLength(16);
+    expect(again.skipped[0].why).toBe('Already a repeat plan');
+    expect(db.marketingContentPlan.rows).toHaveLength(16);
+  });
+
+  it('only the plans ticked; a start before today or a non-manager approver is refused', async () => {
+    const { db, svc } = setup();
+    await expect(svc.loadMonthly(me('freya'), { startsOn: '2020-01-01' })).rejects.toThrow('The plan cannot start before today');
+    await expect(svc.loadMonthly(me('freya'), { startsOn: nextMonth(), approverId: 'thom' })).rejects.toThrow('The approver must be a manager');
+    const r = await svc.loadMonthly(me('freya'), { startsOn: nextMonth(), keys: ['gmb', 'blogs'] });
+    expect(r.created.map((c) => c.key)).toEqual(['gmb', 'blogs']);
+    expect(db.marketingContentPlan.rows).toHaveLength(2);
+  });
+
+  it('starting today makes the first three weeks of cards at once, with one note a person', async () => {
+    const { db, svc, sent } = setup();
+    const r = await svc.loadMonthly(me('boss', 'manager'), { startsOn: today(), keys: ['stories_main', 'stories_projects', 'gmb'] });
+    expect(r.made).toBeGreaterThan(40); // two daily plans and two days a week, for 22 days
+    expect(db.marketingContentItem.rows.every((i: Rec) => i.status === 'draft')).toBe(true);
+    const stories = db.marketingContentItem.rows.filter((i: Rec) => i.category === 'stories');
+    expect(stories[0].title).toMatch(/^Stories – (main|project) pages · (6|11) · /);
+    // each plan was loaded on its own: each makes its own note ("from a repeat plan")
+    const toFreya = sent.filter((s) => s.to === 'freya');
+    expect(toFreya.length).toBe(2);
+    expect(toFreya[0].title).toMatch(/new content items from a repeat plan$/);
+  });
+
+  it('the nightly run tells each person once, however many plans made cards', async () => {
+    const { db, svc, sent } = setup();
+    await svc.loadMonthly(me('boss', 'manager'), { startsOn: nextMonth(), keys: ['stories_main', 'stories_projects', 'posts_main'] });
+    // the night: the plans were made up to yesterday, and make their next day now
+    for (const p of db.marketingContentPlan.rows) { p.madeUntil = null; p.startsOn = new Date(`${today()}T00:00:00Z`); }
+    db.marketingContentItem.rows.length = 0;
+    sent.length = 0;
+    await svc.makeFromPlans();
+    const toFreya = sent.filter((s) => s.to === 'freya');
+    expect(toFreya).toHaveLength(1);
+    expect(toFreya[0].title).toMatch(/new content items from 3 repeat plans$/);
+    expect(toFreya[0].body).toContain('Stories – main pages · 6');
+  });
+
+  it('a team that keeps its categories in Master Data gets the plan\'s task types added there, with their colours', async () => {
+    const { db, svc } = setup(HOLDERS, [{ id: 'm1', category: 'marketing_content_category', code: 'project', nameEn: 'Projects', nameTh: 'Projects', sortOrder: 0, isActive: true, metadata: null }]);
+    expect((await svc.monthlyTemplate(me('freya'), {})).categories.filter((c) => c.missing)).toHaveLength(14);
+    const r = await svc.loadMonthly(me('freya'), { startsOn: nextMonth() });
+    expect(r.categoriesAdded).toHaveLength(14);
+    expect(r.created).toHaveLength(16);
+    expect(db.masterData.rows.find((m: Rec) => m.code === 'stories')).toMatchObject({ nameEn: 'Stories', isActive: true, metadata: { color: '#C2185B' } });
+    const meta = await svc.meta(me('freya'));
+    expect(meta.categories.find((c) => c.code === 'stories')).toMatchObject({ color: '#C2185B', ink: '#FFFFFF' });
+    expect(meta.categories.find((c) => c.code === 'project')).toMatchObject({ name: 'Projects', color: '#BBDEFB', ink: '#1A1A1A' });
+  });
+
+  it('a category the team switched off stays off, and its plans say why', async () => {
+    const { svc } = setup(HOLDERS, [
+      { id: 'm1', category: 'marketing_content_category', code: 'project', nameEn: 'Projects', nameTh: 'Projects', sortOrder: 0, isActive: true, metadata: null },
+      { id: 'm2', category: 'marketing_content_category', code: 'gmb', nameEn: 'GMB', nameTh: 'GMB', sortOrder: 1, isActive: false, metadata: null },
+    ]);
+    const r = await svc.loadMonthly(me('freya'), { startsOn: nextMonth() });
+    expect(r.created).toHaveLength(15);
+    expect(r.skipped).toEqual([{ key: 'gmb', title: 'Google My Business · 13', why: 'Choose one of the categories' }]);
+  });
+
+  it('the calendar sees the days of the plan whose cards are not made yet', async () => {
+    const { svc } = setup();
+    await svc.loadMonthly(me('freya'), { startsOn: nextMonth(), keys: ['construction', 'pr_1'] });
+    const start = nextMonth();
+    const end = new Date(Date.parse(`${start}T00:00:00Z`) + 27 * 86_400_000).toISOString().slice(0, 10);
+    const r = await svc.plannedDays({ from: start, to: end });
+    expect(r.days.map((d) => `${d.day.slice(8)} ${d.title}`)).toEqual(['08 PR / press release (1 of 2)', '15 Construction update']);
+    expect(r.days[0]).toMatchObject({ category: 'pr', time: '10:00', section: 'seo_blog' });
+  });
+
+  it('the meta says who may load it, and each category\'s colour', async () => {
+    const { svc } = setup();
+    const m = await svc.meta(me('freya'));
+    expect(m.canLoadPlan).toBe(true);
+    expect(m.categories.slice(0, 2)).toEqual([
+      { code: 'stories', name: 'Stories', color: '#C2185B', ink: '#FFFFFF' },
+      { code: 'posts', name: 'Posts', color: '#1565C0', ink: '#FFFFFF' },
+    ]);
+    expect(m.categories).toHaveLength(23);
+    expect((await svc.meta(me('thom'))).canLoadPlan).toBe(false);
+  });
+});
+
+describe('the routes', () => {
+  it('the preview, the load and the planned days are planner routes', () => {
+    const names = Object.getOwnPropertyNames(MarketingContentController.prototype);
+    expect(names).toEqual(expect.arrayContaining(['template', 'loadTemplate', 'planDays']));
+    const path = (m: string) => Reflect.getMetadata('path', (MarketingContentController.prototype as any)[m]);
+    expect([path('template'), path('loadTemplate'), path('planDays')]).toEqual(['plans/template', 'plans/template', 'plans/days']);
+  });
+});

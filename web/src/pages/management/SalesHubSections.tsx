@@ -16,6 +16,7 @@ import { useMgmtSearch } from './MgmtSearchBar';
 import {
   type HubRow, type HubSection, sectionFrom, sectionRequest, sectionRows, sectionsFor, templateCampaigns, templateRows,
 } from './salesHub';
+import { ExportOnly } from '../../auth/exportAccess';
 
 /**
  * The sales team's other shelves on Sales Team Tasks (owner, 2026-12-15, #13) - Files, Memo SOP,
@@ -108,11 +109,11 @@ function SectionPanel({ section }: { section: HubSection }) {
                       {row.chip && <Chip size="small" label={row.chip} variant="outlined" sx={{ ml: 1, flexShrink: 0 }} />}
                     </ListItemButton>
                     {row.copy !== undefined && (
-                      <Tooltip title={copied === row.id ? 'Copied' : 'Copy the text'}>
+                      <ExportOnly><Tooltip title={copied === row.id ? 'Copied' : 'Copy the text'}>
                         <IconButton aria-label={`Copy the text of ${row.title}`} onClick={() => void copy(row)}>
                           {copied === row.id ? <CheckRoundedIcon color="success" /> : <ContentCopyRoundedIcon />}
                         </IconButton>
-                      </Tooltip>
+                      </Tooltip></ExportOnly>
                     )}
                   </Stack>
                 ))}

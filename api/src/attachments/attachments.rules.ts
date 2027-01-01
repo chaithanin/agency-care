@@ -59,6 +59,10 @@ export const ATTACHABLE = [
   'posm_item',
   'inventory_asset',
   'inventory_damage',
+  // A Marketing Content Planner item (owner, 2026-12-30: "we need to add photos and content"): its
+  // photos, the design files and anything else for it. The planner's own people - marketing staff,
+  // managers and the people on the item - see marketing-content/marketing-content.rules.ts.
+  'marketing_content',
   // NOT help_request: it already has its own uploader with an auth-checked download, and two ways
   // to attach a file to one record is worse than one. What it was missing - WHO attached the file
   // and WHEN (FR-05) - is now stamped on its own attachment entries instead.

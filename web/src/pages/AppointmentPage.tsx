@@ -63,6 +63,7 @@ import PlanCardInfo, { usePlanCards } from '../components/PlanCardInfo';
 import CalendarOfficeVisitDialog from '../components/CalendarOfficeVisitDialog';
 import CompleteTaskDialog, { completeTask } from '../components/task/CompleteTaskDialog';
 import { type MoveWhat } from '../utils/officeVisitMove';
+import { ExportOnly } from '../auth/exportAccess';
 import { usePageScope } from '../components/pageBar/PageScope';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -1259,7 +1260,7 @@ export default function AppointmentPage() {
                 <ToggleButton value="day">Day</ToggleButton>
               </ToggleButtonGroup>
               <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh calendar" onClick={fetchEvents}><Refresh /></IconButton></Tooltip>
-              <Button size="small" variant="outlined" startIcon={<Download />} onClick={() => setExportDialogOpen(true)}>Export</Button>
+              <ExportOnly><Button size="small" variant="outlined" startIcon={<Download />} onClick={() => setExportDialogOpen(true)}>Export</Button></ExportOnly>
             </Box>
           </Box>
 
@@ -1524,7 +1525,7 @@ export default function AppointmentPage() {
                 {/* Action Buttons */}
                 <Button variant="contained" size="small" onClick={fetchList}>Search</Button>
                 <IconButton size="small" aria-label="Refresh appointments" onClick={fetchList} title="Refresh"><Refresh /></IconButton>
-                <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportAppointmentReport}>Export PDF</Button>
+                <ExportOnly><Button size="small" variant="outlined" startIcon={<Download />} onClick={exportAppointmentReport}>Export PDF</Button></ExportOnly>
 
                 {/* Clear/Reset Button - Show if any filters are active */}
                 {(filterStatus || filterSearch || filterFrom || filterTo || filterSellers.length || filterAgency || filterCategories.length) && (

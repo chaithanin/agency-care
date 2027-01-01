@@ -27,6 +27,7 @@ import { useDebounced } from '../hooks/useDebounced';
 import { usePageState } from '../hooks/usePageState';
 import { useRealtime } from '../realtime/realtime';
 import DateRangeFilter, { presetRange, type DateRange } from '../components/DateRangeFilter';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * Meeting Log — every recorded meeting or contact in the period, from every place the team records
@@ -231,9 +232,11 @@ export default function MeetingLogView() {
             Every recorded meeting and contact — appointments, site visits, calls / texts, office visits and phone calls{summary ? ` — ${summary}` : ''}
           </Typography>
         </Box>
+        <ExportOnly>
         <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!shown.length}>
           Export CSV
         </Button>
+        </ExportOnly>
       </Stack>
 
       <Paper sx={{ p: 1.5, mb: 1.5 }}>

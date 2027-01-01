@@ -17,6 +17,7 @@ import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 import { openStyledReport } from '../utils/saleReports';
 import SellerMaterials from '../components/inventory/SellerMaterials';
 import { usePageState } from '../hooks/usePageState';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface SellerRow extends WorkSums { employeeId: string; name: string; code: string | null; position: string | null; team: string | null; teamId: string | null; photoUrl: string | null }
 interface Report extends WorkHead { sellers: SellerRow[]; rest: WorkSums & { names: string[] } }
@@ -100,10 +101,10 @@ export default function SellerReportPage() {
 
           <Section title="Each seller" hint="Work that two sellers did together is in both rows, and once in the totals above."
             right={(
-              <Stack direction="row" gap={1}>
+              <ExportOnly><Stack direction="row" gap={1}>
                 <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={onCsv} disabled={!rows.length}>Export CSV</Button>
                 <Button size="small" variant="outlined" onClick={onPrint} disabled={!rows.length}>Print / PDF</Button>
-              </Stack>
+              </Stack></ExportOnly>
             )}>
             <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 1.5 }}>
               <SearchField value={search.query} onChange={search.setQuery} placeholder="Search seller, code or team" />

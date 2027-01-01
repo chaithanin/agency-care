@@ -79,7 +79,24 @@ describe('the web follows the same list', () => {
   it('every Marketing page route is wrapped, so an old link explains instead of failing', () => {
     const app = WEB('App.tsx');
     const routes = [...app.matchAll(/<Route path="(\/social[^"]*|\/marketing\/[^"]+|\/settings\/integrations\/social)" element=\{([^}]*)\}/g)];
-    expect(routes.length).toBeGreaterThanOrEqual(11);
-    for (const [, path, el] of routes) expect(`${path} ${el}`).toMatch(/<MarketingOnly>/);
+    // The owner's exceptions, for marketing staff and managers, each with its own wrapper: the Content
+    // Planner (2026-12-30) and the SEO ranking report (2026-12-31). Every other Marketing page is still
+    // the system administrator's alone.
+    const OWN: Record<string, RegExp> = { '/marketing/content': /<ContentPlannerOnly>/, '/marketing/seo-ranking': /<SeoRankingOnly>/ };
+    expect(routes.filter(([, path]) => !OWN[path]).length).toBeGreaterThanOrEqual(11);
+    for (const [, path, el] of routes) {
+      expect(`${path} ${el}`).toMatch(OWN[path] ?? /<MarketingOnly>/);
+    }
+    expect(routes.filter(([, , el]) => el.includes('<ContentPlannerOnly>')).map(([, path]) => path)).toEqual(['/marketing/content']);
+    expect(routes.filter(([, , el]) => el.includes('<SeoRankingOnly>')).map(([, path]) => path)).toEqual(['/marketing/seo-ranking']);
+  });
+  it("the Content Planner's wrapper reads its own list, and asks the server about anyone else", () => {
+    const access = WEB('auth', 'marketingAccess.tsx');
+    expect(access).toContain("export const CONTENT_PLANNER_ROLES = ['admin', 'super_admin', 'manager', 'marketing'] as const;");
+    const wrapper = access.slice(access.indexOf('export function ContentPlannerOnly'));
+    expect(wrapper).toContain('can(user, CONTENT_PLANNER_ROLES)');
+    // a Marketing-department member whose role is `staff` is let in by the server only: the page must ask it
+    expect(wrapper).toContain("api.get('/marketing-content/meta')");
+    expect(wrapper).toContain('status === 403');
   });
 });

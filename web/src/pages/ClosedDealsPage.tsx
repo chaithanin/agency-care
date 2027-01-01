@@ -22,6 +22,7 @@ import { usePagination } from '../hooks/usePagination';
 import { usePageState } from '../hooks/usePageState';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface ClosedDeal {
   id: string; bookingNo: string; dealName?: string | null; stage: string; outcome: 'won' | 'lost';
@@ -225,7 +226,7 @@ export default function ClosedDealsPage({ embedded = false }: { embedded?: boole
         <TextField size="small" type="date" label="Closed from" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
         <TextField size="small" type="date" label="to" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
         <Box flexGrow={1} />
-        <Button variant="outlined" onClick={exportCsv} disabled={!shown.length}>Export CSV</Button>
+        <ExportOnly><Button variant="outlined" onClick={exportCsv} disabled={!shown.length}>Export CSV</Button></ExportOnly>
       </Stack>
 
       {err && <Typography color="error" sx={{ mb: 1 }}>{err}</Typography>}

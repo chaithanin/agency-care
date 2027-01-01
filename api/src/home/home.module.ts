@@ -12,5 +12,7 @@ import { RealtimeModule } from '../realtime/realtime.module';
   imports: [PrismaModule, NotificationModule, RealtimeModule],
   controllers: [HomeController],
   providers: [HomeService, PerformanceWeekService],
+  // the search box's agent reads "Your Performance This Week" through the same service
+  exports: [PerformanceWeekService],
 })
 export class HomeModule {}

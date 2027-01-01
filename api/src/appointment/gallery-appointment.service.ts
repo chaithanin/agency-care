@@ -16,7 +16,11 @@ import {
   Message, alarmDue, alarmMessage, alarmRecipients, arrivedMessage, assignedMessage, cancelledMessage,
   changeRecipients, newlyAssigned, postponedMessage, ALARM_LEAD_MIN,
 } from './gallery-notify.rules';
-import { displayStatus, periodFigures, statsRange, todayFigures } from './gallery-stats.rules';
+import {
+  displayStatus, figureNeedsDeals, figureReport, figureRows, parseFigure, periodFigures, statsRange, todayFigures,
+  type FigureReport, type StatsRow,
+} from './gallery-stats.rules';
+import { OFFICE_VISIT_ADMINS, mayOpenOfficeVisit } from '../office-visit/office-visit-access';
 import { dayRangeFilter } from '../common/day-range';
 import {
   ArrivalInput,
@@ -45,6 +49,9 @@ const ROW_INCLUDE = {
   createdBy: { select: { id: true, name: true } },
 } satisfies Prisma.AppointmentInclude;
 type Row = Prisma.AppointmentGetPayload<{ include: typeof ROW_INCLUDE }>;
+
+/** The most appointments one figure's list returns (a period is at most a year); the total is said beside it. */
+const STATS_RECORDS_MAX = 500;
 
 /** Fields an edit may change. Date and time are not among them — moving an appointment is a postpone. */
 const EDITABLE: (keyof GalleryFields)[] = [
@@ -607,42 +614,11 @@ export class GalleryAppointmentService {
   /** Figures for a period (Bangkok dates, at most a year; default the last 30 days). */
   async stats(user: RequestUser, q: { from?: string; to?: string }) {
     assertInternal(user, 'Appointments');
-    const range = statsRange(q.from, q.to);
-    /**
-     * The SAME set as the Today block above it, on purpose.
-     *
-     * These two sit one under the other on one page and answer the same question over different
-     * periods. Leaving this one on gallery-only while Today counted every appointment would print
-     * "Today 12" above "last 30 days: 3 booked" — two numbers that cannot both be right, with
-     * nothing on screen to say they are measuring different things. The 30-day figures and the
-     * funnel below them will move as a result, and they should: they were a slice all along.
-     */
-    const sight = await this.sightOf(user);
-    const visible = appointmentReadOr(sight);
-    const scoped = visible ? { OR: visible } : {};
-    const rows = await this.prisma.appointment.findMany({
-      where: {
-        ...scoped, deletedAt: null,
-        // `statsRange` has already defaulted and clamped, so this cannot be refused — but it goes
-        // through the shared rule anyway, so the period here is the same half-open shape as the list.
-        apptDate: dayRangeFilter(range.from, range.to),
-      },
-      select: {
-        id: true, apptNo: true, status: true, source: true, directChannel: true, meetingMode: true, saleId: true,
-        startTime: true, checkInAt: true, postponeCount: true, leadId: true,
-        closerId: true, createdById: true, coSaleIds: true, participantIds: true, agencyId: true,
-      },
-    });
+    const { range, sight, rows } = await this.periodRows(user, q);
     // the reasons are free text about the customer: only those of appointments in sight
     const reasonIds = rows.filter((r) => appointmentInSight(sight, r)).map((r) => r.id);
-    const leadIds = [...new Set(rows.filter((r) => r.leadId && (r.status === 'checked_in' || r.status === 'completed')).map((r) => r.leadId as string))];
     const [deals, events] = await Promise.all([
-      leadIds.length
-        ? this.prisma.booking.findMany({
-            where: { leadId: { in: leadIds }, deletedAt: null, dataScope: { not: 'legacy' } },
-            select: { leadId: true, createdAt: true, soldAt: true },
-          })
-        : [],
+      this.dealsOfArrivals(rows),
       reasonIds.length
         ? this.prisma.appointmentEvent.findMany({
             where: { appointmentId: { in: reasonIds }, action: { in: ['postponed', 'cancelled'] }, reason: { not: null } },
@@ -664,6 +640,102 @@ export class GalleryAppointmentService {
         by: names.get(e.byUserId) ?? 'Unknown user',
       })),
     };
+  }
+
+  /**
+   * The appointments one figure of the period block counted (owner, 2026-12-29: "when we click it
+   * show us the data information and report list of the figures we click on").
+   *
+   * Read from the same rows, through the same tests, as `stats` counts them (figureRows), so the
+   * list a figure opens holds exactly its number. Rows come as the Today list shows them: in full
+   * when the customer is in sight, blanked when only the slot is.
+   */
+  async statsRecords(user: RequestUser, q: { from?: string; to?: string; figure?: string }) {
+    assertInternal(user, 'Appointments');
+    const figure = parseFigure(q.figure);
+    if (!figure) throw new BadRequestException('Unknown figure.');
+    const { range, sight, rows } = await this.periodRows(user, q);
+    const deals = figureNeedsDeals(figure) ? await this.dealsOfArrivals(rows) : [];
+    const ids = figureRows(rows, deals, figure).map((r) => r.id);
+    const picked = ids.length
+      ? await this.prisma.appointment.findMany({
+          where: { id: { in: ids } }, include: ROW_INCLUDE,
+          orderBy: [{ startTime: 'desc' }, { id: 'asc' }], take: STATS_RECORDS_MAX,
+        })
+      : [];
+    const now = new Date();
+    const [views, reports] = await Promise.all([this.views(picked), this.reportsOf(user, picked)]);
+    // `report` is one of the fields a row out of sight has blanked, so it goes on before shownTo
+    const shown = this.shownTo(sight, picked, views.map((v, i) => ({ ...v, report: reports.get(picked[i].id) ?? null })));
+    return {
+      ...range,
+      figure,
+      total: ids.length,
+      items: shown.map((v, i) => ({ ...v, display: displayStatus(picked[i], now) })),
+    };
+  }
+
+  /**
+   * The visit report of each appointment that has one, by appointment id. Its words only for someone
+   * who may open that visit (the visit page's rule); the rest get whether it is done.
+   */
+  private async reportsOf(user: RequestUser, rows: { id: string }[]): Promise<Map<string, FigureReport>> {
+    if (!rows.length) return new Map();
+    const visits = await this.prisma.officeVisit.findMany({
+      where: { appointmentId: { in: rows.map((r) => r.id) }, deletedAt: null },
+      select: {
+        id: true, appointmentId: true, visitNo: true, status: true, note: true, result: true, discussionTopics: true,
+        nextAction: true, nextVisitDate: true, photos: true, createdById: true, saleId: true, saleIds: true,
+      },
+    });
+    if (!visits.length) return new Map();
+    // the position only matters below the admin roles (Agency Support Manager, Businessman open every visit)
+    const position = OFFICE_VISIT_ADMINS.includes(user.role)
+      ? null
+      : (await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } }).catch(() => null))?.position ?? null;
+    const actor = { userId: user.id, role: user.role, position };
+    return new Map(visits.map((v) => [v.appointmentId as string, figureReport(v, mayOpenOfficeVisit(actor, v))]));
+  }
+
+  /**
+   * The appointments of a period, as the period figures read them.
+   *
+   * The SAME set as the Today block above them, on purpose. These two sit one under the other on one
+   * page and answer the same question over different periods. Leaving this one on gallery-only while
+   * Today counted every appointment would print "Today 12" above "last 30 days: 3 booked" — two
+   * numbers that cannot both be right, with nothing on screen to say they are measuring different
+   * things.
+   */
+  private async periodRows(user: RequestUser, q: { from?: string; to?: string }) {
+    const range = statsRange(q.from, q.to);
+    const sight = await this.sightOf(user);
+    const visible = appointmentReadOr(sight);
+    const scoped = visible ? { OR: visible } : {};
+    const rows = await this.prisma.appointment.findMany({
+      where: {
+        ...scoped, deletedAt: null,
+        // `statsRange` has already defaulted and clamped, so this cannot be refused — but it goes
+        // through the shared rule anyway, so the period here is the same half-open shape as the list.
+        apptDate: dayRangeFilter(range.from, range.to),
+      },
+      select: {
+        id: true, apptNo: true, status: true, source: true, directChannel: true, meetingMode: true, saleId: true,
+        startTime: true, checkInAt: true, postponeCount: true, leadId: true,
+        closerId: true, createdById: true, coSaleIds: true, participantIds: true, agencyId: true,
+      },
+    });
+    return { range, sight, rows };
+  }
+
+  /** The deals on the leads of the period's arrivals: the funnel's "deal opened after arrival" and "sold". */
+  private dealsOfArrivals(rows: StatsRow[]) {
+    const leadIds = [...new Set(rows.filter((r) => r.leadId && (r.status === 'checked_in' || r.status === 'completed')).map((r) => r.leadId as string))];
+    return leadIds.length
+      ? this.prisma.booking.findMany({
+          where: { leadId: { in: leadIds }, deletedAt: null, dataScope: { not: 'legacy' } },
+          select: { leadId: true, createdAt: true, soldAt: true },
+        })
+      : Promise.resolve([]);
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────────

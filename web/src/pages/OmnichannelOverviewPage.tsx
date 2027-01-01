@@ -25,6 +25,7 @@ import { motionProps } from '../components/ui/chartMotion';
 import DrillDown from '../components/DrillDown';
 import { usePageState } from '../hooks/usePageState';
 import NameTick from '../components/NameTick';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * Which direction is good news, per headline figure.
@@ -276,7 +277,7 @@ export default function OmnichannelOverviewPage() {
           <MenuItem value="yearAgo">Same period last year</MenuItem>
         </TextField>
         <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>Refresh</Button>
-        <Button size="small" variant="outlined" onClick={exportCsv} disabled={!exportRows.length}>Export CSV</Button>
+        <ExportOnly><Button size="small" variant="outlined" onClick={exportCsv} disabled={!exportRows.length}>Export CSV</Button></ExportOnly>
         <ExportPdfButton tableId="omni-overview" filename="omnichannel-overview" title="Omnichannel Overview" />
       </Stack>
 

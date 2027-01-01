@@ -37,7 +37,11 @@ export interface MyDayManagementWork {
 
 const MEETING_TYPE: Record<string, string> = { morning: 'Morning meeting', weekly: 'Weekly meeting', other: 'Meeting' };
 
-export default function MyDayManagement({ work, onChanged }: { work: MyDayManagementWork; onChanged?: () => void }) {
+/**
+ * `management` false: the day of somebody who is not management, opened by someone else (a manager
+ * picking a salesperson, 2027-01-01) - their tasks of any kind, not only the Management board's.
+ */
+export default function MyDayManagement({ work, onChanged, management = true }: { work: MyDayManagementWork; onChanged?: () => void; management?: boolean }) {
   const nav = useNavigate();
   const tasks = work.tasks;
   return (
@@ -48,7 +52,7 @@ export default function MyDayManagement({ work, onChanged }: { work: MyDayManage
             Tasks ({tasks.length}) — open work due in this range, late first, and work finished in it
           </Typography>
           {tasks.length === 0 ? (
-            <EmptyState title="No tasks" message="Management tasks due in this date range will appear here." />
+            <EmptyState title="No tasks" message={management ? 'Management tasks due in this date range will appear here.' : 'Tasks given to this person and due in this date range will appear here.'} />
           ) : (
             <List>
               {tasks.map((t) => (
@@ -78,7 +82,7 @@ export default function MyDayManagement({ work, onChanged }: { work: MyDayManage
           Meetings ({work.meetings.length})
         </Typography>
         {work.meetings.length === 0 ? (
-          <EmptyState title="No meetings" message="Meetings you attend or recorded in this date range will appear here." />
+          <EmptyState title="No meetings" message={management ? 'Meetings you attend or recorded in this date range will appear here.' : 'Meetings this person attends or recorded in this date range will appear here.'} />
         ) : (
           <List>
             {work.meetings.map((m) => (

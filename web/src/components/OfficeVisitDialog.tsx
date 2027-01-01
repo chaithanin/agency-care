@@ -12,7 +12,7 @@ import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, channelOptions, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits'
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, PICKABLE_LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, channelOptions, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits'
 import { NEXT_PLAN_STATUSES, PurchasedUnit, isOldCustomerVisit } from '../api/officeVisits';
 import OldCustomerVisitSection, { FollowUpAnswer } from './OldCustomerVisitSection';
 import RecordChat from './RecordChat';
@@ -533,9 +533,9 @@ export default function OfficeVisitDialog({
           {/* Location — Branch retired; choosing Project requires picking one project */}
           <Box>
             <Typography variant="subtitle2" gutterBottom>Location</Typography>
-            <ToggleButtonGroup size="small" exclusive value={location}
+            <ToggleButtonGroup size="small" exclusive value={location} sx={{ flexWrap: 'wrap' }}
               onChange={(_, v) => { if (!v) return; setLocation(v); if (v !== 'project') setLocationDetail(''); }}>
-              {LOCATIONS.filter((l) => l.key !== 'branch').map((l) => <ToggleButton key={l.key} value={l.key}>{l.label}</ToggleButton>)}
+              {PICKABLE_LOCATIONS.map((l) => <ToggleButton key={l.key} value={l.key}>{l.label}</ToggleButton>)}
             </ToggleButtonGroup>
             {location === 'project' && (
               <TextField select label="Project *" size="small" fullWidth sx={{ mt: 1.5 }}

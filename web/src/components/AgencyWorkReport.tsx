@@ -19,6 +19,7 @@ import { CardSkeleton } from './Skeletons';
 import TablePager from './TablePager';
 import { WorkListDialog, type WorkListOpen } from './WorkList';
 import { WorkFilters, WorkNotes, anyWork, compare, nextSort, sumValue, times, useWorkReport, type Sort, type WorkHead, type WorkSums } from './workReport';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface AgencyRow extends WorkSums {
   agencyId: string; code: string; name: string; active: boolean; zone: string | null; level: string | number | null; assigned: string[]; workedBy: string[];
@@ -111,10 +112,12 @@ export default function AgencyWorkReport() {
             <Typography variant="body2" color="text.secondary" role="status">
               {rows.length === data.rows.length ? times(rows.length, 'agency', 'agencies') : `${num(rows.length)} of ${times(data.rows.length, 'agency', 'agencies')}`} · {period}
             </Typography>
+            <ExportOnly>
             <Stack direction="row" gap={1}>
               <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={onCsv} disabled={!rows.length}>Export CSV</Button>
               <Button size="small" variant="outlined" onClick={onPrint} disabled={!rows.length}>Print / PDF</Button>
             </Stack>
+            </ExportOnly>
           </Stack>
           {!rows.length ? <Paper variant="outlined"><EmptyState title="No agency to show" message="Try other words, other dates or another seller." /></Paper> : phone ? (
             <Stack spacing={1}>

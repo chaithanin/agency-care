@@ -38,6 +38,7 @@ import { RowNoCell, RowNoHead } from '../components/RowNo';
 import { usePageState } from '../hooks/usePageState';
 import { useOnChange } from '../hooks/useOnChange';
 import { useBackTo } from '../hooks/useBackTo';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * Special tasks: calling customers to invite them to an event (owner's spec, 2026-12-06: "Special
@@ -262,9 +263,9 @@ export default function CallCampaignsPage() {
         <Typography variant="h5" fontWeight={800}>📣 Special tasks</Typography>
         <Box flexGrow={1} />
         {report && (
-          <Button variant="outlined" startIcon={<FileDownloadRoundedIcon />} onClick={exportExcel} disabled={exporting}>
+          <ExportOnly><Button variant="outlined" startIcon={<FileDownloadRoundedIcon />} onClick={exportExcel} disabled={exporting}>
             {exporting ? 'Preparing…' : 'Excel'}
-          </Button>
+          </Button></ExportOnly>
         )}
         {isAdmin && current && (
           <Button variant="outlined" startIcon={<PersonAddAltRoundedIcon />} onClick={() => setAdding(true)}>Add customers</Button>

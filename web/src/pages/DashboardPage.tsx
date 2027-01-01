@@ -314,6 +314,7 @@ export default function DashboardPage() {
   const [salesNarrowing, setSalesNarrowing] = usePageState('dashboard.salesNarrowing', '');
   const openSales = (d: Drill, narrowing = '') => { setSalesQ(''); setSalesPages(1); setSalesNarrowing(narrowing); setSalesDrill(d); };
   const soldOf = (id: string) => sales.data?.bySeller[id] ?? 0;
+  const holdingOf = (id: string) => sales.data?.holdingBySeller[id] ?? 0;
   const showSold = !sales.hidden;
 
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -655,7 +656,7 @@ export default function DashboardPage() {
                 Done / planned · {rangeWords} · done = made; a missing report is marked in the list · click a number to see what it counts
               </Typography>
               <Box sx={{ maxHeight: 340, overflowY: 'auto', overflowX: 'auto' }}>
-                <Table size="small" stickyHeader sx={{ minWidth: showSold ? 840 : 760 }}>
+                <Table size="small" stickyHeader sx={{ minWidth: showSold ? 920 : 760 }}>
                   <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover', whiteSpace: 'nowrap' } }}>
                     <TableCell>Salesperson</TableCell><TableCell align="center">Agency</TableCell>
                     {SELLER_COLUMNS.map((c) => (
@@ -666,11 +667,17 @@ export default function DashboardPage() {
                         <Tooltip title="Units sold in these dates, counted like the Management Dashboard. A sale counts for its salesperson and its closer."><span>Sold</span></Tooltip>
                       </TableCell>
                     )}
+                    {/* Holding (owner, 2026-12-30): units on hold on the deal board now, which Sold never counts */}
+                    {showSold && (
+                      <TableCell align="center">
+                        <Tooltip title="Deals on the Holding side of the Holding / Reservation stage now, counted like the Management Dashboard. The dates do not hide them. A deal counts for its salesperson and its closer."><span>Holding</span></Tooltip>
+                      </TableCell>
+                    )}
                     <TableCell align="center">Status</TableCell>
                   </TableRow></TableHead>
                   <TableBody>
                     {sellersFiltered.length === 0 ? (
-                      <TableRow><TableCell colSpan={SELLER_COLUMNS.length + (showSold ? 4 : 3)} sx={{ p: 0 }}>
+                      <TableRow><TableCell colSpan={SELLER_COLUMNS.length + (showSold ? 5 : 3)} sx={{ p: 0 }}>
                         {words.length
                           ? <EmptyState title="No matching salespeople" message="Try different search words, or clear the search." />
                           : <EmptyState title="No salespeople yet" message="Salespeople in the selected team appear here." />}
@@ -714,6 +721,14 @@ export default function DashboardPage() {
                             {!sales.data ? <Typography component="span" color="text.disabled">…</Typography> : (
                               <DrillFigure text={int(soldOf(s.id))} label={`units ${s.name} sold`}
                                 onClick={soldOf(s.id) > 0 ? () => openSales({ figure: 'sales', key: null, title: `Units sold · ${s.name}`, narrow: { sellerId: s.id } }, s.name) : undefined} />
+                            )}
+                          </TableCell>
+                        )}
+                        {showSold && (
+                          <TableCell align="center">
+                            {!sales.data ? <Typography component="span" color="text.disabled">…</Typography> : (
+                              <DrillFigure text={int(holdingOf(s.id))} label={`deals ${s.name} has on Holding`}
+                                onClick={holdingOf(s.id) > 0 ? () => openSales({ figure: 'holdings', key: null, title: `Holding · ${s.name}`, narrow: { sellerId: s.id } }, s.name) : undefined} />
                             )}
                           </TableCell>
                         )}

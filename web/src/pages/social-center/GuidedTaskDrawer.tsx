@@ -6,7 +6,8 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { api, errMsg } from '../../api/client';
 import { toast } from '../../components/toast';
 import AuthImg from '../../components/AuthImg';
-import { saveAuthedFile } from '../../utils/download';
+import { useMayPostByHand } from '../../auth/exportAccess';
+import { approvedCopy, approvedSave } from '../../utils/dataLock';
 import { formatDateTime } from '../../utils/format';
 
 /**
@@ -27,17 +28,24 @@ export const STATUS_COLOR: Record<string, 'default' | 'info' | 'success' | 'erro
   ready: 'info', in_progress: 'warning', confirmed: 'success', failed: 'error', cancelled: 'default', queued: 'info', published: 'primary',
 };
 
-/** Copy that still works where the browser refuses the clipboard: select the text instead. */
+/**
+ * Copy a caption to post by hand. Only Marketing staff and Admin accounts get the button (owner,
+ * 2027-01-01); it goes through the lock's one approved way out (utils/dataLock.ts).
+ */
 export async function copyText(text: string, what: string) {
-  try { await navigator.clipboard.writeText(text); toast.success(`${what} copied`); return; } catch { /* fall back */ }
-  const ta = document.createElement('textarea');
-  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-  document.body.appendChild(ta); ta.select();
-  try { document.execCommand('copy'); toast.success(`${what} copied`); } catch { toast.info('Select the text and copy it'); } finally { ta.remove(); }
+  try { await approvedCopy(text); toast.success(`${what} copied`); } catch { toast.info('This browser would not copy it. Select the text and copy it'); }
+}
+
+/** Save a post's picture or video to post by hand, as copyText. */
+async function saveMedia(url: string, filename: string) {
+  const r = await api.get(url, { responseType: 'blob' });
+  approvedSave(r.data as Blob, filename);
 }
 
 export default function GuidedTaskDrawer({ taskId, onClose, onChanged }: { taskId: string | null; onClose: () => void; onChanged: () => void }) {
   const [t, setT] = useState<TaskDetail | null>(null);
+  // Marketing staff post by hand: they keep Copy caption / hashtags and the media Download here (owner, 2027-01-01)
+  const postByHand = useMayPostByHand();
   const [error, setError] = useState('');
   const [link, setLink] = useState('');
   const [note, setNote] = useState('');
@@ -108,10 +116,10 @@ export default function GuidedTaskDrawer({ taskId, onClose, onChanged }: { taskI
           <Box>
             <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
               <Typography variant="subtitle2" fontWeight={700}>Caption</Typography>
-              <Stack direction="row" gap={0.5}>
+              {postByHand && <Stack direction="row" gap={0.5}>
                 <Button size="small" onClick={() => copyText(t.caption, 'Caption')}>Copy caption</Button>
                 {t.hashtags && <Button size="small" onClick={() => copyText(t.hashtags!, 'Hashtags')}>Copy hashtags</Button>}
-              </Stack>
+              </Stack>}
             </Stack>
             <Box sx={{ p: 1.5, borderRadius: 1, bgcolor: 'action.hover', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 14 }}>{t.caption || '(no text)'}</Box>
           </Box>
@@ -125,7 +133,7 @@ export default function GuidedTaskDrawer({ taskId, onClose, onChanged }: { taskI
                     <Box sx={{ width: 96, height: 96, borderRadius: 1, overflow: 'hidden', bgcolor: 'action.hover', display: 'grid', placeItems: 'center' }}>
                       {m.kind === 'image' ? <AuthImg path={m.url} alt={m.name ?? `file ${i + 1}`} sx={{ width: 96, height: 96, objectFit: 'cover' }} /> : <Typography variant="caption">Video {i + 1}</Typography>}
                     </Box>
-                    <Button size="small" onClick={() => saveAuthedFile(m.url, m.name || `post-${i + 1}.${m.mime.split('/')[1] ?? 'jpg'}`).catch((e) => toast.error(errMsg(e)))}>Download</Button>
+                    {postByHand && <Button size="small" onClick={() => saveMedia(m.url, m.name || `post-${i + 1}.${m.mime.split('/')[1] ?? 'jpg'}`).catch((e) => toast.error(errMsg(e)))}>Download</Button>}
                   </Stack>
                 ))}
               </Stack>

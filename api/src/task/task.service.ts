@@ -32,7 +32,8 @@ import type {
 } from '../task-link/task-link.rules';
 import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
 import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
-import { canSeeTask, taskScopeFor, taskScopeWhere } from './task-sight';
+import { canSeeTask, taskScopeFor } from './task-sight';
+import { taskViewWhere, type TaskViewQuery } from './task-view';
 import { TASK_KINDS, taskKind } from '../management/task-category.rules';
 import { ADMIN_ROLES, can, isAboveSales } from '../common/role-access';
 import {
@@ -366,24 +367,32 @@ export class TaskService {
       this.prisma.employee.findMany({ where: { OR: [{ id: { in: staffIds } }, { userId: { in: staffIds } }] }, select: { id: true, userId: true, name: true } }),
       this.prisma.attachment.groupBy({ by: ['entityId'], where: { entity: 'task', entityId: { in: tasks.map((t) => t.id) } }, _count: { _all: true } }),
     ]);
-    const nameOf = new Map(staff.flatMap((e) => [[e.id, e.name], [e.userId, e.name]] as [string | null, string][]));
+    // by either id, so the page can put each person's face beside their name (owner, 2026-12-28)
+    const staffOf = new Map(staff.flatMap((e) => [[e.id, e], [e.userId, e]] as [string | null, (typeof staff)[number]][]));
     const filesOf = new Map(files.map((f) => [f.entityId, f._count._all]));
     const today = bangkokToday();
     return groups.map((g) => {
       const first = g.tasks[0];
+      const asker = first.createdById ? staffOf.get(first.createdById) : undefined;
       return {
         id: g.id, title: first.title, details: first.description, tag: first.tag, priority: first.priority,
         agency: first.agency, createdAt: first.createdAt,
-        askedBy: (first.createdById && nameOf.get(first.createdById)) || null,
+        askedBy: asker?.name ?? null,
+        askedByEmployeeId: asker?.id ?? null,
         ...teamRequestProgress(g.tasks, today),
         // the same files are attached to each person's task, so they are counted once
         fileCount: Math.max(...g.tasks.map((t) => filesOf.get(t.id) ?? 0)),
-        people: g.tasks.map((t) => ({
-          taskId: t.id, status: t.status, doneAt: t.doneAt, reason: t.status === 'cancelled' ? t.reason : null,
-          overdueDays: taskDaysOverdue(t, today),
-          name: [t.assignedTo.name, ...t.assigneeIds.filter((id) => id !== t.assignedToId).map((id) => nameOf.get(id))].filter(Boolean).join(', '),
-          canOpen: mayOpenTask(user, me.employeeId, t),
-        })),
+        people: g.tasks.map((t) => {
+          const others = t.assigneeIds.filter((id) => id !== t.assignedToId).map((id) => staffOf.get(id)).filter((e): e is NonNullable<typeof e> => !!e);
+          const on = [{ name: t.assignedTo.name, employeeId: t.assignedTo.id }, ...others.map((e) => ({ name: e.name, employeeId: e.id }))];
+          return {
+            taskId: t.id, status: t.status, doneAt: t.doneAt, reason: t.status === 'cancelled' ? t.reason : null,
+            overdueDays: taskDaysOverdue(t, today),
+            name: on.map((p) => p.name).filter(Boolean).join(', '),
+            staff: on,
+            canOpen: mayOpenTask(user, me.employeeId, t),
+          };
+        }),
       };
     });
   }
@@ -473,36 +482,15 @@ export class TaskService {
     status?: string; assignedToId?: string; agencyId?: string;
     tag?: string; customerName?: string; from?: string; to?: string;
   }) {
-    const where: Prisma.TaskWhereInput = {};
-
-    // งานชิ้นเดียวมีได้หลายผู้รับผิดชอบ — "เกี่ยวข้องกับคนนี้" = เจ้าของหลัก หรืออยู่ใน assigneeIds
-    const involves = (empId: string): Prisma.TaskWhereInput => ({
-      OR: [{ assignedToId: empId }, { assigneeIds: { has: empId } }],
-    });
-    // เก็บเงื่อนไขเป็น AND — ถ้าเขียน where.OR ทับกัน ขอบเขตสิทธิ์จะถูกล้างโดยตัวกรอง
-    const and: Prisma.TaskWhereInput[] = [seenTaskWhere(await taskViewer(this.prisma, user.id))];
-
-    // Whose tasks: task-sight.ts (owner, 2026-12-10). Management sees every task; every other role
-    // is scoped. Before, only `sales` and `closer` were, and staff, read_only, hr and the rest fell
-    // through to every task in the company, with its customer and its agency.
-    const scope = await taskScopeFor(this.prisma, user);
-    if (scope) and.push(taskScopeWhere(scope));
-
-    // `?status=overdue` (the Overdue counter on this page links here) means the one definition of
-    // overdue, not the stored status: the nightly roll-over turns that status back into `pending`
-    // and moves the due date onto today, so `status = 'overdue'` found nothing (owner, 2026-12-01).
-    if (params.status === 'overdue') and.push(overdueTaskWhere(bangkokToday()));
-    else if (params.status) where.status = params.status as any;
-    if (params.assignedToId && user.role !== 'sales') and.push(involves(params.assignedToId));
-    if (and.length) where.AND = and;
-    if (params.agencyId) where.agencyId = params.agencyId;
-    if (params.tag) where.tag = params.tag;
-    if (params.customerName) where.customerName = { contains: params.customerName, mode: 'insensitive' };
-    if (params.from || params.to) {
-      where.dueDate = {};
-      if (params.from) (where.dueDate as Prisma.DateTimeFilter).gte = new Date(params.from);
-      if (params.to) (where.dueDate as Prisma.DateTimeFilter).lte = new Date(params.to);
-    }
+    // Whose tasks and which filters: task-view.ts, the one copy the tiles above the list
+    // (GET /tasks/summary) read too, so a figure and the list under it count the same tasks. It starts
+    // from task-sight.ts (management sees every task, every other role is scoped - owner, 2026-12-10)
+    // and the private-task rule; `?status=overdue` is the one definition of overdue (2026-12-01).
+    // createdBy / people are not this route's: they belong to the tiles and the Assigned by me tab.
+    const { where } = await taskViewWhere(this.prisma, user, {
+      status: params.status, assignedToId: params.assignedToId, agencyId: params.agencyId, tag: params.tag,
+      customerName: params.customerName, from: params.from, to: params.to,
+    }, { withStatus: true });
 
     const rows = await this.prisma.task.findMany({
       where,
@@ -810,29 +798,38 @@ export class TaskService {
     return deleted;
   }
 
-  // Dashboard summary by role
-  async summary(user: RequestUser) {
-    let where: Prisma.TaskWhereInput = {};
-    if (user.activeRole === 'sales') {
-      const emp = await this.callerEmployee(user.id);
-      where = { assignedToId: emp.id };
-    } else if (user.activeRole === 'closer') {
-      const emp = await this.callerEmployee(user.id);
-      where = emp.teamId ? { assignedTo: { teamId: emp.teamId } } : { assignedToId: emp.id };
-    }
-    where = { AND: [where, seenTaskWhere(await taskViewer(this.prisma, user.id))] }; // as the list counts them
-
-    // `overdue` is the one definition (task-overdue.rules.ts), not the stored status, which the
-    // roll-over clears every night - so it overlaps pending / in progress, and `total` is still the
-    // four statuses it always added up (owner, 2026-12-01).
-    const [pending, inProgress, done, overdueStatus, overdue] = await Promise.all([
-      this.prisma.task.count({ where: { ...where, status: 'pending' } }),
-      this.prisma.task.count({ where: { ...where, status: 'in_progress' } }),
-      this.prisma.task.count({ where: { ...where, status: 'done' } }),
-      this.prisma.task.count({ where: { ...where, status: 'overdue' } }),
-      this.prisma.task.count({ where: { AND: [where, overdueTaskWhere(bangkokToday())] } }),
+  /**
+   * The four tiles above My Day & Tasks (owner, 2027-01-01: "follow what's on screen").
+   *
+   * They used to count by role alone: every task in the company for a manager, HR or Marketing, a
+   * closer's whole team, whatever the list under them showed - the Pending 1358 over one person's day.
+   * Now they count the tasks of the view on screen, by the view's own rule (task-view.ts), which is
+   * the list's: whose tasks this person may see (task-sight.ts) and the private-task rule first, then
+   * the view's filters - the person on it, the due days, the type, the customer, or `createdBy=me` and
+   * `people` for the Assigned by me tab. No parameter ever widens it. With none it is the list's
+   * default: a manager's is still the company's, a salesperson's is still their own.
+   *
+   * `overdue` (= `late`) is the one definition (task-overdue.rules.ts) and is PART of the open work,
+   * never extra: `open` is every task not done or cancelled, so "late of open" adds up. `total` is the
+   * four statuses it always added up (2026-12-01), kept for older callers.
+   */
+  async summary(user: RequestUser, params: TaskViewQuery = {}) {
+    const { where } = await taskViewWhere(this.prisma, user, { ...params, status: undefined }, { withStatus: false });
+    const of = (extra: Prisma.TaskWhereInput) => this.prisma.task.count({ where: { AND: [where, extra] } });
+    const [pending, inProgress, waiting, done, overdueStatus, cancelled, open, overdue] = await Promise.all([
+      of({ status: 'pending' }),
+      of({ status: 'in_progress' }),
+      of({ status: { in: ['waiting', 'submitted'] } }),
+      of({ status: 'done' }),
+      of({ status: 'overdue' }),
+      of({ status: 'cancelled' }),
+      of({ status: { notIn: ['done', 'cancelled'] } }),
+      of(overdueTaskWhere(bangkokToday())),
     ]);
-    return { pending, inProgress, done, overdue, total: pending + inProgress + done + overdueStatus };
+    return {
+      pending, inProgress, done, overdue, total: pending + inProgress + done + overdueStatus,
+      open, waiting, cancelled, late: overdue,
+    };
   }
 
   // Auto-create follow-up task after visit checkout

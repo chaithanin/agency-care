@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
 import { formatDateTime } from '../utils/format';
 import { businessToday } from '../utils/today';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * Numbers on more than one agency (owner, 2026-11-19). A call is linked to an agency only when ONE
@@ -89,7 +90,7 @@ export default function SharedNumbersDialog({ open, onClose, rows }: { open: boo
         </Table>
       </DialogContent>
       <DialogActions>
-        <Button startIcon={<FileDownloadRoundedIcon />} onClick={exportCsv} disabled={!rows.length}>Export CSV</Button>
+        <ExportOnly><Button startIcon={<FileDownloadRoundedIcon />} onClick={exportCsv} disabled={!rows.length}>Export CSV</Button></ExportOnly>
         <Button onClick={onClose}>Close</Button>
       </DialogActions>
     </Dialog>

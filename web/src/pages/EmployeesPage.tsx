@@ -519,9 +519,9 @@ function StaffList() {
     setError('');
     try {
       const { data } = await api.post(`/employees/${restoreFor.id}/restore-agencies`, { agencyIds });
-      const skipped = Number(data?.skipped ?? 0);
-      setNotifyMsg(`${restoreFor.name} (${restoreFor.code}) — restored ${data?.restored ?? 0} agencies`
-        + (skipped ? ` · ${skipped} skipped: they already have a main seller and a co-seller` : ''));
+      // Every agency takes the person back now (several co-sellers, owner 2026-12-28), so none is skipped
+      // for having a main seller and a co-seller already.
+      setNotifyMsg(`${restoreFor.name} (${restoreFor.code}) — restored ${data?.restored ?? 0} agencies`);
       setRestoreFor(null);
       load();
     } catch (err) {
@@ -1157,10 +1157,6 @@ function StaffList() {
                         <span className="notranslate" translate="no">
                           {r.agencyName ?? r.agencyId}{r.agencyCode ? ` (${r.agencyCode})` : ''}
                         </span>
-                        {r.conflict && (
-                          <Chip size="small" color="warning" variant="outlined"
-                            label={`Has a main seller (${r.conflictWith?.name ?? 'someone else'}) and a co-seller`} />
-                        )}
                         {!r.conflict && r.seat === 'co' && (
                           <Chip size="small" variant="outlined" label="Back as co-seller" />
                         )}

@@ -20,6 +20,33 @@ export function showsManagementWork(person: RoleHolder | null | undefined, posit
 }
 
 /**
+ * Somebody else's day that is not management's (owner, 2027-01-01: a manager picks a salesperson on
+ * Today and "the Tasks and Meetings tiles vanish"). It shows that person's own tasks and meetings
+ * instead of nothing. A person's own day that is not management's is unchanged: their tasks are the
+ * tiles above the tabs, which now follow the person on screen.
+ */
+export function showsPersonWork(management: boolean, viewerUserId: string, targetUserId: string): boolean {
+  return !management && viewerUserId !== targetUserId;
+}
+
+/**
+ * The tasks on such a day: every task given to them by a person - any manual kind, not only the
+ * Management board's - and not the system's automatic reminders (`type` auto / ai), which have their
+ * own sections and pages.
+ */
+export const PERSON_TASKS = { type: 'manual' } satisfies Prisma.TaskWhereInput;
+
+/**
+ * The month's New Agency Target (owner, 2027-01-01: a manager with no plan was shown "New Agency
+ * Target 2", the sales default). A target set in the person's monthly plan always shows; without one
+ * the default is a salesperson's only. null = no figure.
+ */
+export function newAgencyTargetOf(planTarget: number | null | undefined, position: string | null | undefined, salesDefault: number): number | null {
+  if (planTarget != null) return planTarget;
+  return position === 'sales' ? salesDefault : null;
+}
+
+/**
  * May the VIEWER see the task list on this day? The task page's own read rule
  * (ManagementService.assertTaskAccess): the person themself, or a manager / admin / super_admin.
  * Anyone else who may open the day (a closer looking at a teammate) gets the meetings, which every
