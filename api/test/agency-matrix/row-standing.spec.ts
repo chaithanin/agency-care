@@ -79,6 +79,43 @@ describe('where each Matrix row stands — rowStandings', () => {
     expect(out.get('ag-1')).toEqual({ standing: 'own', sellers: [{ employeeId: 'me', name: 'Thomas', seat: 'main' }] });
   });
 
+  it('several co-sellers (owner, 2026-12-28): every one is named, in order, and the 2nd or 3rd co-seller\'s row says co too', () => {
+    const at = (d: string) => ({ role: 'co', assignedAt: new Date(d) });
+    const sellerRows = [
+      row('ag-many', 'main-1'),
+      row('ag-many', 'co-2', at('2026-02-01')),
+      row('ag-many', 'me', at('2026-04-01')),
+      row('ag-many', 'co-3', at('2026-03-01')),
+    ];
+    const out = rowStandings({ viewerId: 'me', agencyIds: ['ag-many'], listed: new Set(['ag-many']), names, tasks: [], sellerRows });
+    expect(out.get('ag-many')).toEqual({
+      standing: 'co',
+      sellers: [
+        { employeeId: 'main-1', name: 'Nok', seat: 'main' },
+        { employeeId: 'co-2', name: 'Bee', seat: 'co' },
+        { employeeId: 'co-3', name: SELLER_UNKNOWN_NAME, seat: 'co' },
+        { employeeId: 'me', name: 'Thomas', seat: 'co' },
+      ],
+    });
+    // The main seller of the same agency: their own.
+    expect(rowStandings({ viewerId: 'main-1', agencyIds: ['ag-many'], listed: new Set(['ag-many']), names, tasks: [], sellerRows }).get('ag-many')!.standing).toBe('own');
+    // Not on the list: all of them are still named as the ones who look after it.
+    const follow = rowStandings({ viewerId: 'x', agencyIds: ['ag-many'], listed: new Set(), names, tasks: [], sellerRows }).get('ag-many')!;
+    expect(follow.standing).toBe('follow');
+    expect(follow.sellers!.map((x) => x.employeeId)).toEqual(['main-1', 'co-2', 'co-3', 'me']);
+  });
+
+  it('NEGATIVE - a person with two rows on one agency is named once, as main seller, and their row is their own', () => {
+    const out = rowStandings({
+      viewerId: 'me', agencyIds: ['ag-dup'], listed: new Set(['ag-dup']), names, tasks: [],
+      sellerRows: [row('ag-dup', 'me'), row('ag-dup', 'me', { role: 'co', assignedAt: new Date('2026-05-01') }), row('ag-dup', 'co-2', { role: 'co' })],
+    });
+    expect(out.get('ag-dup')).toEqual({
+      standing: 'own',
+      sellers: [{ employeeId: 'me', name: 'Thomas', seat: 'main' }, { employeeId: 'co-2', name: 'Bee', seat: 'co' }],
+    });
+  });
+
   it('NEGATIVE - when the sellers could not be read, no row claims that nobody looks after it', () => {
     const out = rowStandings({ viewerId: 'me', agencyIds: ['ag-1', 'ag-2'], listed: new Set(['ag-1']), sellerRows: null, names, tasks: [task('ag-2', 't1')] });
     expect(out.get('ag-1')).toEqual({ standing: 'own' });
