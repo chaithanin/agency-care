@@ -39,7 +39,7 @@ import { taskDaysOverdue } from '../task/task-overdue.rules';
 import { physicalVisitWhere } from '../common/reporting-metrics';
 import { keyedAsWhere } from '../common/activity-label';
 import {
-  managementTasksWhere, meetingsWhere, orderTasks, showsManagementWork, viewerMayReadTasks,
+  PERSON_TASKS, managementTasksWhere, meetingsWhere, newAgencyTargetOf, orderTasks, showsManagementWork, showsPersonWork, viewerMayReadTasks,
 } from './my-day-management.rules';
 
 // Re-exported: these moved to calendar-merge.rules.ts when appointments joined the merge (FR11),
@@ -420,8 +420,10 @@ export class SchedulingService {
       }))
       .sort((a, b) => Number(a.status === 'completed') - Number(b.status === 'completed'));
     // Management Tasks and Meetings, for a person who runs the business rather than visits agencies
-    // (2026-12-04) - see my-day-management.rules.ts. Absent for everyone else.
-    const management = await this.managementWork(
+    // (2026-12-04) - see my-day-management.rules.ts. For somebody else's day that is not management's
+    // (a manager picking a salesperson, 2027-01-01), that person's tasks and meetings as `personWork`.
+    // Absent on a salesperson's own day.
+    const work = await this.managementWork(
       emp, effectiveUserId, { id: userId, role, activeRole }, rangeFrom, rangeToDay, rangeInstants,
     );
     // route order (nearest-neighbor); show each plan's EXECUTION date (planDate), not a synthetic time slot
@@ -454,18 +456,21 @@ export class SchedulingService {
       inOffice: !!standby?.inOffice,
       visits: items,
       officeVisits,
-      ...(management ? { management } : {}),
+      ...(work ? (work.management ? { management: work.lists } : { personWork: work.lists }) : {}),
       month: {
         year: y, month: m, assigned,
         visitTarget: plannedCount || plan?.visitTarget || assigned * RULES.VISITS_PER_AGENCY,
         visitDone: doneCount,
-        newAgencyTarget: plan?.newAgencyTarget ?? RULES.NEW_AGENCY_TARGET,
+        // the plan's target, else the sales default for a salesperson only; null = no figure (2027-01-01)
+        newAgencyTarget: newAgencyTargetOf(plan?.newAgencyTarget, emp.position, RULES.NEW_AGENCY_TARGET),
       },
     };
   }
 
   /**
-   * A manager's Tasks and Meetings for My Day, or null when this person is not management.
+   * A manager's Tasks and Meetings for My Day (`management: true`, the Management board's tasks), or
+   * somebody else's day that is not management's (`management: false`, their tasks of any manual kind -
+   * showsPersonWork), or null: a non-management person's own day.
    * `tasks` is null when the VIEWER could not open them (viewerMayReadTasks). Either query failing
    * leaves its list empty and logs why: the rest of the day must still load.
    */
@@ -477,7 +482,9 @@ export class SchedulingService {
     lastDay: Date,
     doneIn: { gte: Date; lt: Date },
   ) {
-    if (!showsManagementWork(emp.user, emp.position)) return null;
+    const management = showsManagementWork(emp.user, emp.position);
+    if (!management && !showsPersonWork(management, viewer.id, targetUserId)) return null;
+    const board = management ? MGMT_TASKS : PERSON_TASKS;
     const readTasks = viewerMayReadTasks(viewer, targetUserId);
     const failed = (what: string) => (e: unknown) => {
       this.logger.warn(`My Day ${what} for employee ${emp.id} failed: ${(e as Error)?.message ?? e}`);
@@ -487,7 +494,7 @@ export class SchedulingService {
     const [tasks, meetings] = await Promise.all([
       readTasks
         ? this.prisma.task.findMany({
-            where: { AND: [managementTasksWhere(emp.id, MGMT_TASKS, lastDay, doneIn), seenTasks] },
+            where: { AND: [managementTasksWhere(emp.id, board, lastDay, doneIn), seenTasks] },
             select: { id: true, title: true, status: true, priority: true, dueDate: true, carryCount: true, customerName: true, projectName: true },
             take: 100,
           }).catch(failed('tasks'))
@@ -501,18 +508,21 @@ export class SchedulingService {
     ]);
     const today = businessDay().dateKey;
     return {
-      tasks: tasks
-        ? orderTasks(tasks, today).map((t) => ({
-            id: t.id, title: t.title, status: t.status, priority: t.priority,
-            dueDate: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : null,
-            overdueDays: t.status === 'done' ? 0 : taskDaysOverdue(t, today),
-            customerName: t.customerName, projectName: t.projectName,
-          }))
-        : null,
-      meetings: meetings.map((m) => ({
-        id: m.id, type: m.type, title: m.title,
-        meetingDate: m.meetingDate.toISOString().slice(0, 10), startTime: m.startTime,
-      })),
+      management,
+      lists: {
+        tasks: tasks
+          ? orderTasks(tasks, today).map((t) => ({
+              id: t.id, title: t.title, status: t.status, priority: t.priority,
+              dueDate: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : null,
+              overdueDays: t.status === 'done' ? 0 : taskDaysOverdue(t, today),
+              customerName: t.customerName, projectName: t.projectName,
+            }))
+          : null,
+        meetings: meetings.map((m) => ({
+          id: m.id, type: m.type, title: m.title,
+          meetingDate: m.meetingDate.toISOString().slice(0, 10), startTime: m.startTime,
+        })),
+      },
     };
   }
 

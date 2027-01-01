@@ -297,6 +297,7 @@ describe('every reader of tasks', () => {
     'sales-support/sales-support.service.ts': 'the tasks of its own request, which the system made for the people it asked and are never private; the banner lists only the caller\'s own',
     'seller-follow-up/seller-follow-up.service.ts': 'the task of its own follow-up, named after the agency the report is on',
     'task/task-private.rules.ts': 'the rule itself',
+    'task/assigned-by-me.service.ts': 'asks through task-view.ts, which puts seenTaskWhere first as GET /tasks does; its second read is of the ids the first found - test/task/tasks-assigned-by-me.spec.ts',
     'task-link/linked-task.service.ts': 'the task of a record, which is never private',
     'viewing-journey/viewing-journey.service.ts': 'the tasks of its own journey steps, which it made and are never private; their status and due time only, never a title',
     'workflow/workflow.service.ts': 'workflow steps, which are never private',
