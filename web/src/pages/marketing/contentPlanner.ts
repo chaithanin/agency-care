@@ -85,13 +85,19 @@ export interface ListResult { from: string; to: string; items: ContentItem[]; bu
 
 export interface Duty {
   itemId: string; title: string; status: Status; kind: string; label: string; due: string | null; overdue: boolean; today: boolean;
+  /** The item's type of work (post, design, video, SEO...), when it has one. */
+  section?: string;
+  /** The item's category: the duty's colour, as on the Calendar. */
+  category?: string;
+  /** The item's project, when it has one. */
+  project?: string;
   /** The item's time, on the one line of theirs that carries its work; null: not said yet; absent: no hours on this line. */
   minutes?: number | null;
 }
 export type TimeWindow = 'today' | 'week' | 'plan';
 export interface DutiesResult {
   person: PersonRef | null; today: string; overdue: Duty[]; dueToday: Duty[]; upcoming: Duty[]; later: Duty[];
-  /** Today / This week / This plan (owner, 2026-12-31): late first, then by due day */
+  /** Today / This week / This month (owner, 2026-12-31; "This plan" until 2027-01-02): late first, then by due day */
   window?: { kind: TimeWindow; today: string; from: string; to: string };
   time?: {
     list: Duty[]; late: number; count: number; undated: Duty[];
