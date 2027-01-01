@@ -38,6 +38,7 @@ import TeamView from './ContentTeam';
 import ReportsView from './ContentReports';
 import { BoardView, Face } from './ContentBoard';
 import { CoverThumb } from './ContentFiles';
+import { NO_PROJECT, projectMatches, projectOptions } from './contentProjects';
 import {
   BOARD, STATUS_COLOR, anyLate, baht, cardMedia, categoryLook, longDay, monthRange, planSeedOfDay, plansByPosition, repeatWords, shortDay, todayBkk,
   type CategoryOption, type ContentItem, type ListResult, type Plan, type PlannedDay, type PlannerMeta, type Status,
@@ -372,6 +373,8 @@ export default function ContentPlannerPage() {
   const [channel, setChannel] = usePageState('content.channel', '');
   const [personId, setPersonId] = usePageState('content.person', '');
   const [status, setStatus] = usePageState('content.status', '');
+  // the project the work is made under (owner, 2027-01-02: "add projects filter or all projects - very important")
+  const [project, setProject] = usePageState('content.project', '');
   const [month, setMonth] = usePageState('content.month', () => todayBkk().slice(0, 7), { url: 'month' });
   const [who, setWho] = usePageState('content.dutiesOf', '');
   // the item open is a step: Back closes it, and Back from a page opened out of it finds it open
@@ -430,10 +433,10 @@ export default function ContentPlannerPage() {
   }, [shownView, range, tick]);
   const shownPlanned = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    // a plan's day has no person, channel or status yet: with one of those filters on it is not shown
-    if (channel || personId || status) return [];
+    // a plan's day has no person, channel, status or project yet: with one of those filters on it is not shown
+    if (channel || personId || status || project) return [];
     return planned.filter((d) => (!category || d.category === category) && (!needle || d.title.toLowerCase().includes(needle)));
-  }, [planned, q, category, channel, personId, status]);
+  }, [planned, q, category, channel, personId, status, project]);
   // a repeat plan opened where it was pressed (a calendar day, a position), or a new one filled in: a form, so plain state
   const [planBox, setPlanBox] = useState<{ plan: Plan | null; seed?: Partial<PlanForm> } | null>(null);
   const openPlan = useCallback((id: string) => {
@@ -449,9 +452,16 @@ export default function ContentPlannerPage() {
       if (channel && !it.channels.includes(channel)) return false;
       if (personId && ![it.owner?.id, it.designer?.id, it.approver?.id].includes(personId)) return false;
       if (status ? it.status !== status : it.status === 'cancelled') return false;
+      if (!projectMatches(it.project, project)) return false;
       return true;
     });
-  }, [list, q, category, channel, personId, status]);
+  }, [list, q, category, channel, personId, status, project]);
+  // the projects of the month's work, A to Z; the one chosen stays a choice
+  const projects = useMemo(() => {
+    const o = projectOptions((list?.items ?? []).filter((it) => it.status !== 'cancelled').map((it) => it.project));
+    if (project && project !== NO_PROJECT && !o.some((x) => x.key === project)) o.push({ key: project, name: project, n: 0 });
+    return o;
+  }, [list, project]);
 
   const today = todayBkk();
   const counts = useMemo(() => {
@@ -464,14 +474,21 @@ export default function ContentPlannerPage() {
     };
   }, [list, today]);
 
-  const filtersOn = countActive(category, channel, personId, status);
-  const clearFilters = () => { setCategory(''); setChannel(''); setPersonId(''); setStatus(''); };
+  const filtersOn = countActive(category, channel, personId, status, project);
+  const clearFilters = () => { setCategory(''); setChannel(''); setPersonId(''); setStatus(''); setProject(''); };
   const withFilters = shownView === 'board' || shownView === 'calendar';
   const setView = (v: View) => setViewRaw(v);
 
   const filterControls = meta && (
     <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} useFlexGap flexWrap="wrap" sx={{ mb: { md: 1.5 } }}>
       {!hasBar && <SearchField value={q} onChange={setQ} placeholder="Search titles, projects, copy" width={280} />}
+      <TextField select size="small" label="Project" value={project} onChange={(e) => setProject(e.target.value)} sx={{ minWidth: 190 }}
+        SelectProps={{ displayEmpty: true, renderValue: (v) => (!v ? 'All projects' : v === NO_PROJECT ? 'No project' : projects.find((x) => x.key === v)?.name ?? String(v)) }}
+        InputLabelProps={{ shrink: true }}>
+        <MenuItem value="">All projects</MenuItem>
+        {projects.map((x) => <MenuItem key={x.key} value={x.key}>{x.name}{x.n ? ` · ${x.n}` : ''}</MenuItem>)}
+        <MenuItem value={NO_PROJECT}>No project</MenuItem>
+      </TextField>
       <TextField select size="small" label="Category" value={category} onChange={(e) => setCategory(e.target.value)} sx={{ minWidth: 170 }}>
         <MenuItem value="">All categories</MenuItem>
         {meta.categories.map((c) => (
@@ -519,7 +536,7 @@ export default function ContentPlannerPage() {
       onPlan={openPlan} onCategory={(c) => setCategory(category === c ? '' : c)}
       onNewItem={(seed) => setOpen({ id: null, seed })} onNewPlan={(seed) => setPlanBox({ plan: null, seed })} />;
   } else if (shownView === 'duties') {
-    body = <DutiesView meta={meta} meId={meId} tick={tick} onOpen={(id) => setOpen({ id })} who={who} setWho={setWho} />;
+    body = <DutiesView meta={meta} meId={meId} tick={tick} onOpen={(id) => setOpen({ id })} onPlan={openPlan} who={who} setWho={setWho} />;
   } else if (shownView === 'team') {
     body = <TeamView meta={meta} meId={meId} month={month} tick={tick} onOpen={(id) => setOpen({ id })} onDuties={(id) => { setWho(id === meId ? '' : id); setView('duties'); }}
       onBoard={(id, s) => { setPersonId(id); setStatus(s); setView('board'); }} onChanged={() => { loadMeta(); reload(); }}

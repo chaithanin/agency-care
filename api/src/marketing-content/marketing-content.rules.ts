@@ -811,6 +811,10 @@ export interface DutyItem {
   publishAt: Date | null; copyDueOn: Date | null; designDueOn: Date | null;
   /** Its type of work (flowOf); empty: every step. */
   section?: string | null;
+  /** Its category: the colour of its duties. */
+  category?: string | null;
+  /** Its project, as typed on it. */
+  project?: string | null;
   /** How long its work takes, in minutes; null: not said. */
   estimateMinutes?: number | null;
 }
@@ -818,6 +822,12 @@ export interface DutyItem {
 export type DutyLineKind = DutyKind | 'tagged';
 export interface Duty {
   itemId: string; title: string; status: string; kind: DutyLineKind; label: string; due: string | null; overdue: boolean; today: boolean;
+  /** The item's type of work (post, design, video, SEO...), when it has one. */
+  section?: string;
+  /** The item's category (its colour on My duties), when it has one. */
+  category?: string;
+  /** The item's project (The Panora Pattaya...), when it has one. */
+  project?: string;
   /**
    * The item's time (estimate_minutes), on the one line of theirs that carries the work: their first
    * line on it that is not approving (a writer who designs it too counts it once). null: not said yet.
@@ -921,6 +931,12 @@ export function dutiesOf(userId: string, items: DutyItem[], today: string, opts:
   const out: Duty[] = [];
   const line = (it: DutyItem, kind: DutyLineKind, label: string, due: string | null): Duty => ({
     itemId: it.id, title: it.title, status: it.status, kind, label, due, overdue: !!due && due < today, today: due === today,
+    // its type of work, so My duties can show one type only, and its category, for its colour (owner,
+    // 2027-01-02: "every category needs a different colour"); none said: not sent
+    ...(it.section ? { section: it.section } : {}),
+    ...(it.category ? { category: it.category } : {}),
+    // its project, for the Project filter (owner, 2027-01-02: "we make design and creative under different projects")
+    ...(it.project?.trim() ? { project: it.project.trim() } : {}),
   });
   for (const it of items) {
     const own = dutiesOn(userId, it);
