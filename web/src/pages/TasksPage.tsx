@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, ButtonBase, Checkbox, Chip, Dialog, DialogActions,
+  Alert, Autocomplete, Box, Button, ButtonBase, Checkbox, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, IconButton,
   InputLabel, LinearProgress, Link, Menu, MenuItem, Paper, Select, Stack, Switch, Tab, Table,
   TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
@@ -31,6 +31,7 @@ import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import Attachments from '../components/Attachments';
 import StaffName from '../components/StaffName';
+import { StaffMultiPicker, StaffPicker } from '../components/StaffPicker';
 import { usePagination } from '../hooks/usePagination';
 import { usePageState } from '../hooks/usePageState';
 import TablePager from '../components/TablePager';
@@ -105,6 +106,19 @@ interface FollowUp {
 }
 
 interface Opt { id: string; code: string; name: string; }
+interface AgencyOpt { id: string; code?: string | null; name?: string | null }
+/**
+ * What New Task tells the manager about the person picked (owner, 2027-01-01: "so he knows he needs
+ * to do it and follow this task ... ringing sounds when we assign them"). Assigning already rings the
+ * person's app like a phone (task_assigned in NotificationToaster's RING_TYPES); a dated task is on
+ * their My Day, Activity Plan and calendar; a time rings them again then ("Task Time Reached").
+ */
+function taskGoesTo(name: string, dated: boolean, timed: boolean): string {
+  const now = `${name} gets a ringing alert now.`;
+  if (!dated) return `${now} Add a due date to put it on their My Day, Activity Plan and calendar.`;
+  return `${now} It goes on their My Day, Activity Plan and calendar on that day${timed ? ', and rings them again at that time' : ''}.`;
+}
+const agencyLabel = (a: AgencyOpt) => `${a.name ?? a.code ?? ''}${a.code && a.name ? ` (${a.code})` : ''}`;
 /**
  * GET /tasks/summary. `overdue` (= `late`) is PART of `open` - every task not done or cancelled - never
  * extra; `waiting` is Waiting + Waiting for approval. Older servers send only the first five.
@@ -125,7 +139,7 @@ const agingColor = (d: number) => d >= 6 ? '#B04A38' : d >= 4 ? '#E4762B' : d >=
 const typeIcon = (tp: string) => tp === 'ai' ? <SmartToyIcon fontSize="small" /> : tp === 'auto' ? <AutoAwesomeIcon fontSize="small" /> : <PersonIcon fontSize="small" />;
 
 const EMPTY_TASK_FORM = {
-  title: '', description: '', dueDate: '', priority: 'medium',
+  title: '', description: '', dueDate: '', dueTime: '', priority: 'medium',
   tag: '', customerName: '', agencyId: '', assignedToId: '', assigneeIds: [] as string[],
   isRecurring: false, recurringFreq: 'weekly', recurringUntil: '',
 };
@@ -253,6 +267,15 @@ export default function TasksPage() {
   const taskDraft = useDraft<TaskForm>('new-task', form, createOpen);
   const [draftHandled, setDraftHandled] = useState(false);
   const showRestore = createOpen && !draftHandled && !!taskDraft.saved && !createDirty;
+  // The agencies this person may see, for New Task's Agency box (owner, 2027-01-01: "add option to
+  // choose agency so the task will also reflect in the agency data"). Read once, when it first opens.
+  const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[] | null>(null);
+  useEffect(() => {
+    if (!createOpen || agencyOpts !== null) return;
+    api.get<{ items: AgencyOpt[] }>('/agencies/picker').then((r) => setAgencyOpts(r.data?.items ?? [])).catch(() => setAgencyOpts([]));
+  }, [createOpen, agencyOpts]);
+  const pickedAgency = agencyOpts?.find((a) => a.id === form.agencyId) ?? null;
+  const assignee = employees.find((e) => e.id === form.assignedToId);
 
   // ─── Edit dialog ──────────────────────────────────────────────────────────
   const [editOpen, setEditOpen] = useState(false);
@@ -391,6 +414,8 @@ export default function TasksPage() {
         title: form.title,
         description: form.description || undefined,
         dueDate: form.dueDate || undefined,
+        // the time rings everybody on the task ("Task Time Reached"); it needs its day
+        ...(form.dueDate && form.dueTime ? { dueTime: form.dueTime } : {}),
         priority: form.priority,
         tag: form.tag || undefined,
         customerName: form.customerName || undefined,
@@ -1084,11 +1109,15 @@ export default function TasksPage() {
               <TextField label={t('tk.due')} type="date" value={form.dueDate}
                 onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
                 InputLabelProps={{ shrink: true }} size="small" fullWidth />
-              <TextField select label={t('tk.priority')} value={form.priority}
-                onChange={(e) => setForm({ ...form, priority: e.target.value })} size="small" fullWidth>
-                {PRIORITY_OPTIONS.map((o) => <MenuItem key={o.v} value={o.v}>{o.label}</MenuItem>)}
-              </TextField>
+              {/* the time rings everybody on the task, like a phone ("Task Time Reached") */}
+              <TextField label="Time" type="time" value={form.dueTime} disabled={!form.dueDate}
+                onChange={(e) => setForm({ ...form, dueTime: e.target.value })}
+                InputLabelProps={{ shrink: true }} size="small" sx={{ minWidth: 118, flex: 'none' }} />
             </Stack>
+            <TextField select label={t('tk.priority')} value={form.priority}
+              onChange={(e) => setForm({ ...form, priority: e.target.value })} size="small" fullWidth>
+              {PRIORITY_OPTIONS.map((o) => <MenuItem key={o.v} value={o.v}>{o.label}</MenuItem>)}
+            </TextField>
             <Stack direction="row" spacing={2}>
               <FormControl size="small" fullWidth>
                 <InputLabel>{t('task.tag')}</InputLabel>
@@ -1102,41 +1131,31 @@ export default function TasksPage() {
                 onChange={(e) => setForm({ ...form, customerName: e.target.value })} fullWidth />
             </Stack>
 
+            <Autocomplete size="small" fullWidth options={agencyOpts ?? []} loading={agencyOpts === null}
+              value={pickedAgency} onChange={(_, a) => setForm({ ...form, agencyId: a?.id ?? '' })}
+              getOptionLabel={agencyLabel} isOptionEqualToValue={(a, b) => a.id === b.id}
+              noOptionsText="No agency by that name"
+              renderInput={(params) => (
+                <TextField {...params} label="Agency (optional)" placeholder="Type the agency name or code"
+                  helperText={pickedAgency ? 'The task shows on this agency and on the Agency Matrix' : 'Choose the agency this task is about'} />
+              )} />
+
             {isManager && employees.length > 0 && (
-              <FormControl size="small" fullWidth>
-                <InputLabel>Assign To</InputLabel>
-                <Select value={form.assignedToId} label="Assign To"
-                  onChange={(e) => setForm({ ...form, assignedToId: e.target.value })}>
-                  <MenuItem value="">— Unassigned (Self) —</MenuItem>
-                  {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
-                </Select>
-              </FormControl>
+              <StaffPicker label="Assign To" people={employees} emptyLabel="— Unassigned (Self) —"
+                value={form.assignedToId}
+                onChange={(id) => setForm({ ...form, assignedToId: id, assigneeIds: form.assigneeIds.filter((x) => x !== id) })}
+                helperText={assignee
+                  ? taskGoesTo(assignee.name, !!form.dueDate, !!(form.dueDate && form.dueTime))
+                  : 'Leave it to keep the task yourself'} />
             )}
 
             {/* งานชิ้นเดียวกัน หลายคนรับผิดชอบร่วม — ใครกดเสร็จก็จบทั้งใบ */}
             {isManager && employees.length > 0 && (
-              <FormControl size="small" fullWidth>
-                <InputLabel>Share with (optional)</InputLabel>
-                <Select
-                  multiple
-                  value={form.assigneeIds}
-                  label="Share with (optional)"
-                  onChange={(e) => setForm({ ...form, assigneeIds: e.target.value as string[] })}
-                  renderValue={(sel) => (
-                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                      {(sel as string[]).map((id) => (
-                        <Chip key={id} size="small" label={employees.find((e) => e.id === id)?.name ?? id} />
-                      ))}
-                    </Stack>
-                  )}>
-                  {employees
-                    .filter((e) => e.id !== form.assignedToId)
-                    .map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
-                </Select>
-                <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
-                  One shared task — everyone selected sees it, anyone can complete it.
-                </Typography>
-              </FormControl>
+              <StaffMultiPicker label="Share with (optional)"
+                people={employees.filter((e) => e.id !== form.assignedToId)}
+                value={form.assigneeIds}
+                onChange={(ids) => setForm({ ...form, assigneeIds: ids })}
+                helperText="One shared task — everyone selected sees it, anyone can complete it. Each of them gets the ringing alert too." />
             )}
 
             <Divider />
@@ -1233,14 +1252,9 @@ export default function TasksPage() {
                 onChange={(e) => setEditForm({ ...editForm, customerName: e.target.value })} fullWidth />
             </Stack>
             {isManager && employees.length > 0 && (editTask?.managedIn !== 'management' || isAdmin) && (
-              <FormControl size="small" fullWidth>
-                <InputLabel>Assign To</InputLabel>
-                <Select value={editForm.assignedToId} label="Assign To"
-                  onChange={(e) => setEditForm({ ...editForm, assignedToId: e.target.value })}>
-                  <MenuItem value="">— Keep Unchanged —</MenuItem>
-                  {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
-                </Select>
-              </FormControl>
+              <StaffPicker label="Assign To" people={employees} emptyLabel="— Keep Unchanged —"
+                value={editForm.assignedToId}
+                onChange={(id) => setEditForm({ ...editForm, assignedToId: id })} />
             )}
             {/*
               Files on the task itself (owner, 2026-10-02). Management asked to attach a photo or a
