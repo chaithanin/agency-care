@@ -131,6 +131,7 @@ import { ChatModule } from './chat/chat.module';
 import { RecordChatModule } from './record-chat/record-chat.module';
 import { DataNoticeModule } from './data-notice/data-notice.module';
 import { AssistantModule } from './assistant/assistant.module';
+import { SearchAgentModule } from './search-agent/search-agent.module';
 import { MarketingReportModule } from './marketing-report/marketing-report.module';
 import { ZohoModule } from './integrations/zoho/zoho.module';
 import { OnlineSaleModule } from './online-sale/online-sale.module';
@@ -282,6 +283,7 @@ import { SeoRankingModule } from './seo-ranking/seo-ranking.module';
     CallingModule,
     SearchModule,
     AssistantModule,
+    SearchAgentModule,
     MarketingReportModule,
     ZohoModule,
     OnlineSaleModule,

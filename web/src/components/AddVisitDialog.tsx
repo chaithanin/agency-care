@@ -62,13 +62,16 @@ export interface AddVisitDialogProps {
   open: boolean;
   /** Prefill and lock the agency (used from an agency's own page). */
   agencyId?: string | null;
+  /** The type and the note to start with: the search agent's Confirm opens the form filled in (owner, 2027-01-01). */
+  defaultType?: string;
+  defaultNote?: string;
   onCancel: () => void;
   onSaved: () => void;
 }
 
 const TOPICS = ['Price', 'Promotion', 'Payment plan', 'Unit selection', 'Investment', 'Site visit', 'Booking', 'Competitor'];
 
-export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: AddVisitDialogProps) {
+export default function AddVisitDialog({ open, agencyId, defaultType, defaultNote, onCancel, onSaved }: AddVisitDialogProps) {
   const { user } = useAuth();
   const navigate = useNavigate();
   // Nothing is pre-selected: "Agency Visits Us" means the agency came to us, and a default would file
@@ -118,11 +121,11 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
 
   useEffect(() => {
     if (!open) return;
-    setType(''); setAppointment(''); setEmployeeId(''); setNewAgencyName(''); setCustomerPhone('');
+    setType(reportTypeByKey(defaultType ?? '') ? (defaultType as string) : ''); setAppointment(''); setEmployeeId(''); setNewAgencyName(''); setCustomerPhone('');
     if (!agencyId) setAgency(null);
     setVisitAt(businessNowInput());
     setSaleId(''); setAgent(null); setCustomerName(''); setProject(null); setUnitNo(''); setPlace('office');
-    setTopics([]); setNote(''); setFeedback(''); setNextAction(''); setNextVisitDate(''); setPhotos([]);
+    setTopics([]); setNote(defaultNote ?? ''); setFeedback(''); setNextAction(''); setNextVisitDate(''); setPhotos([]);
     setAgencyPhone(''); setAgentName(''); setAgentPhone(''); setLinks({}); setShowLinks(false); setCertificate(null); made.current = null;
 
     void Promise.all([

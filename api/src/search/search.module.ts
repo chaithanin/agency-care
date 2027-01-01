@@ -7,5 +7,7 @@ import { PrismaModule } from '../prisma/prisma.module';
   imports: [PrismaModule],
   controllers: [SearchController],
   providers: [SearchService],
+  // the search box's agent finds records through this same search (api/src/search-agent)
+  exports: [SearchService],
 })
 export class SearchModule {}
