@@ -26,6 +26,7 @@ import { CRON_LEASE_TABLE, useCronLockDb } from '../common/cron-lock';
 import { runCallAgencyBackfill } from '../calling/agency-phone-index';
 import { runHoldingExpiryBangkokFix } from '../holding/holding-expiry-fixup';
 import { applyMaterialsInventoryMigrations } from '../inventory/materials-inventory.migrations';
+import { isSkippingClient, loadSkipper, skippingClient } from './startup-skip';
 
 /** The pool, in one place so a test can read it without a database. */
 export const POOL_SIZE = 3;
@@ -184,7 +185,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
           `Database changes are still running after ${Math.round(SLOW_AFTER_MS / 1000)}s. `
           + 'They have NOT failed and nothing is cancelled - the instance will serve normally and '
           + 'scheduled jobs that wait for them resume when they finish. A slow boot usually means '
-          + 'the database is busy, not that there is more work to do.',
+          + 'the instance had little CPU (a revision with CPU throttling that is serving no requests) '
+          + 'or the database is busy, not that there is more work to do.',
         );
       }, SLOW_AFTER_MS);
       // Never let the watchdog hold the process open, and always clear it.
@@ -1202,7 +1204,30 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     else this.logger.log('Data notice table ready');
   }
 
+  /**
+   * Read the catalog, then run applyPendingMigrations() with the skipping client as `this`.
+   * STARTUP_SKIP_APPLIED=off, or a catalog that cannot be read, gives a client that skips nothing.
+   */
+  private async runStartupSteps() {
+    const skipper = await loadSkipper(this, this.logger);
+    try {
+      await this.applyPendingMigrations.call(skippingClient(this, skipper));
+    } finally {
+      if (skipper) this.logger.log(skipper.summary());
+    }
+  }
+
+  /**
+   * Every start-up database step, in order.
+   *
+   * The steps run through a client that skips what the database already has (owner, 2027-01-01). On
+   * the first call, `this` is the service itself, and runStartupSteps() reads the catalog once and
+   * calls this method again with the skipping client as `this`. A statement then runs unless it only
+   * creates something that is already there. See startup-skip.ts for exactly which statements may be
+   * skipped, and why a fresh database still runs every one.
+   */
   private async applyPendingMigrations() {
+    if (!isSkippingClient(this)) return this.runStartupSteps();
     // Events module (CEMS): additive-only, and ONLY when explicitly enabled — production is untouched until then.
     if (process.env.EVENTS_ENABLED === '1') await applyEventsMigrations(this);
 
