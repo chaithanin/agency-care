@@ -353,6 +353,12 @@ export type AgencyChartKey = (typeof AGENCY_CHARTS)[number];
 
 /** The bars a chart shows: the largest, as Top performers shows ten. */
 export const AGENCY_CHART_BARS = 10;
+/**
+ * The bars of one box when its "See more" is pressed (owner, 2026-12-26: "add option in each report
+ * graph that we could click to see more and see the full list"): every agency or project it counts.
+ * A guard only - the company has about 700 agencies.
+ */
+export const AGENCY_CHART_ALL_BARS = 3000;
 /** The people (or agencies) a bar names one by one; the rest are summed as `more`. */
 export const AGENCY_CHART_PARTS = 12;
 
@@ -439,18 +445,24 @@ export function getOverview(filters: IntelFilters, signal?: AbortSignal): Promis
  * (agency:<id> or project:<name>) marks one bar wherever it ranks, `only` answers one chart.
  */
 export function getAgencyCharts(
-  filters: IntelFilters, signal?: AbortSignal, opt: { find?: string; only?: AgencyChartKey } = {},
+  filters: IntelFilters, signal?: AbortSignal, opt: { find?: string; only?: AgencyChartKey; all?: boolean } = {},
 ): Promise<AgencyChartsAnswer> {
   const params: Record<string, string> = filterParams(filters);
   if (opt.find) params.find = opt.find;
   if (opt.only) params.only = opt.only;
+  // every bar of that one box, for its See more
+  if (opt.only && opt.all) params.all = '1';
   return api.get<AgencyChartsAnswer>('/intelligence/agency-charts', { params, signal }).then((r) => r.data);
 }
 
 /** GET /intelligence/records - the records behind one figure, a page of RECORDS_PAGE at a time. */
-export function getRecords(figure: Figure, key: string | null | undefined, filters: IntelFilters, skip = 0, signal?: AbortSignal): Promise<RecordsAnswer> {
+export function getRecords(
+  figure: Figure, key: string | null | undefined, filters: IntelFilters, skip = 0, signal?: AbortSignal, chart?: AgencyChartKey | null,
+): Promise<RecordsAnswer> {
   const params: Record<string, string | number> = { figure, ...filterParams(filters), skip };
   if (key) params.key = key;
+  // a chart box's records: only the ones it counts
+  if (chart) params.chart = chart;
   return api.get<RecordsAnswer>('/intelligence/records', { params, signal }).then((r) => r.data);
 }
 
@@ -473,9 +485,12 @@ export function getCustomerReports(customerId: string, signal?: AbortSignal): Pr
 export type ExportFigure = Figure | 'summary';
 export type ExportFormat = 'xlsx' | 'csv';
 
-export function exportParams(format: ExportFormat, figure: ExportFigure, key: string | null | undefined, filters: IntelFilters): Record<string, string> {
+export function exportParams(
+  format: ExportFormat, figure: ExportFigure, key: string | null | undefined, filters: IntelFilters, chart?: AgencyChartKey | null,
+): Record<string, string> {
   const params: Record<string, string> = { format, figure, ...filterParams(filters) };
   if (key) params.key = key;
+  if (chart) params.chart = chart;
   return params;
 }
 
@@ -485,23 +500,27 @@ export function exportUrl(format: ExportFormat, figure: ExportFigure, key: strin
 }
 
 /** GET /intelligence/export, saved under `filename` (the API is behind a bearer token, so not a plain link). */
-export function downloadExport(format: ExportFormat, figure: ExportFigure, key: string | null | undefined, filters: IntelFilters, filename: string): Promise<void> {
+export function downloadExport(
+  format: ExportFormat, figure: ExportFigure, key: string | null | undefined, filters: IntelFilters, filename: string, chart?: AgencyChartKey | null,
+): Promise<void> {
   const name = filename.endsWith(`.${format}`) ? filename : `${filename}.${format}`;
-  return saveAuthedFile('/intelligence/export', name, exportParams(format, figure, key, filters));
+  return saveAuthedFile('/intelligence/export', name, exportParams(format, figure, key, filters, chart));
 }
 
 /**
  * Every row behind a figure, up to EXPORT_LIMIT, read a page at a time - for a PDF or a printout
  * made in the browser. `onProgress` hears how many have been read.
  */
-export async function getAllRecords(figure: Figure, key: string | null | undefined, filters: IntelFilters, onProgress?: (read: number, total: number) => void): Promise<RecordsAnswer> {
-  const first = await getRecords(figure, key, filters, 0);
+export async function getAllRecords(
+  figure: Figure, key: string | null | undefined, filters: IntelFilters, onProgress?: (read: number, total: number) => void, chart?: AgencyChartKey | null,
+): Promise<RecordsAnswer> {
+  const first = await getRecords(figure, key, filters, 0, undefined, chart);
   const rows = [...first.rows];
   const seen = new Set(rows.map((r) => r.id));
   const want = Math.min(first.total, EXPORT_LIMIT);
   onProgress?.(rows.length, want);
   while (rows.length < want) {
-    const next = await getRecords(figure, key, filters, rows.length);
+    const next = await getRecords(figure, key, filters, rows.length, undefined, chart);
     const fresh = next.rows.filter((r) => !seen.has(r.id));
     if (!fresh.length) break;
     for (const r of fresh) { seen.add(r.id); rows.push(r); }

@@ -1,5 +1,5 @@
 import type {
-  AgencyClass, Bar, Channel, ColumnKind, CustomerStatus, Figure, IntelFilters, OverviewAnswer, ReservationStatus, SaleStatus,
+  AgencyChartKey, AgencyClass, Bar, Channel, ColumnKind, CustomerStatus, Figure, IntelFilters, OverviewAnswer, ReservationStatus, SaleStatus,
 } from '../../api/intelligence';
 import { formatDate, formatDateTime, formatMoney } from '../../utils/format';
 
@@ -23,6 +23,12 @@ export interface Drill {
    * the page's instead of narrowing them.
    */
   dates?: 'within' | 'own';
+  /**
+   * Opened from a chart box on Agency Report & Score: only the records that chart counts (a chart by
+   * agency leaves out the ones with no agency, by project those with no project), so the list has
+   * the box's number.
+   */
+  chart?: AgencyChartKey;
 }
 
 const later = (a?: string, b?: string) => (!a ? b : !b ? a : a > b ? a : b);

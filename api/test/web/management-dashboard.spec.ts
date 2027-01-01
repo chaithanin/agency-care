@@ -217,7 +217,8 @@ describe('the records behind a number', () => {
   const records = intel('IntelRecords.tsx');
 
   it('read a page at a time, with the totals of every money and number column', () => {
-    expect(records).toMatch(/getRecords\(drill\.figure, drill\.key, filters, rows\.length\)/);
+    // the next page; a chart box's list asks for its own records (drill.chart)
+    expect(records).toMatch(/getRecords\(drill\.figure, drill\.key, filters, rows\.length, undefined, drill\.chart\)/);
     expect(records).toContain('RECORDS_PAGE');
     expect(records).toMatch(/isSummed\(c\.kind\)/);
     expect(records).toMatch(/answer\.totals\[c\.key\]/);
