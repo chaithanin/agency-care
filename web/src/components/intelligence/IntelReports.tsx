@@ -46,7 +46,8 @@ const clamp = (lines: number) => ({
 
 /**
  * The "Latest report" cell of a records table. A row whose reports could not be read shows a dash, not
- * "nothing written": the table says why above it.
+ * "nothing written": the table says why above it. On a deal that names no customer the report is what
+ * was written on the deal itself (2026-12-30), and its link opens the deal.
  */
 export function ReportCell({ row, onOpen }: { row: IntelRow; onOpen: (row: IntelRow) => void }) {
   const r = row.report;
@@ -58,7 +59,7 @@ export function ReportCell({ row, onOpen }: { row: IntelRow; onOpen: (row: Intel
       <Typography variant="body2" sx={{ mt: 0.25, ...clamp(3) }}>{r.text}</Typography>
       <Link component="button" type="button" variant="body2" underline="hover" sx={{ mt: 0.25, fontWeight: 600 }}
         onClick={(e) => { e.stopPropagation(); onOpen(row); }} onKeyDown={(e) => e.stopPropagation()}>
-        {r.total > 1 ? `All ${num(r.total)} reports` : 'Open the report'}
+        {row.leadId ? (r.total > 1 ? `All ${num(r.total)} reports` : 'Open the report') : r.total > 1 ? `All ${num(r.total)} notes on the deal` : 'Open the deal'}
       </Link>
     </Box>
   );

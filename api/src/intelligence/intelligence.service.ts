@@ -4,12 +4,12 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { RequestUser } from '../common/current-user.decorator';
 import { workedWhere } from '../common/activity-progress';
 import { CustomerSightService, NOT_YOUR_CUSTOMER, leadSightWhere, type Sight } from '../common/customer-sight';
-import { readLeadBriefs, type LeadReader } from '../common/lead-brief';
+import { readDealTalks, readLeadBriefs, type LeadReader } from '../common/lead-brief';
 import { bangkokToday, businessDayStart } from '../common/day-range';
 import { nextActionLabel } from '../common/next-actions';
 import { SELLING_POSITIONS } from '../common/positions';
 import { can } from '../common/role-access';
-import { sightIds, type SightIds } from '../common/sight-ids';
+import { dealSightWhere, sightIds, type SightIds } from '../common/sight-ids';
 import { NOT_ALLOWED_MESSAGE, NOT_YOUR_TEAM_MESSAGE, NO_TEAM_MESSAGE, WorkVisibilityService } from '../common/work-visibility';
 import { ReadTally } from '../common/partial-read';
 import { connectedCallWhere } from '../calling/agency-phone-match.rules';
@@ -48,7 +48,7 @@ import { indexMango, matchDeal } from '../integrations/mango-re/deal-match.rules
 import { contractValueOf, isRental, rentalValueOf, salesValueOf } from '../deals/deal-kind';
 import { agencyChartsOf, chartAllOf, chartFindOf, chartOnlyOf, chartRecordsOf, narrowToChart } from './intelligence.agency-charts';
 import { summaryWorkbook } from './intelligence.export';
-import { REPORTS_UNREAD, REPORT_TEXT_MAX, hasReportColumn, withReports } from './intelligence.reports';
+import { REPORTS_UNREAD, REPORT_TEXT_MAX, dealReportIds, hasReportColumn, withReports } from './intelligence.reports';
 
 /** A guard on the reads summed in memory, not a working limit; the answer says when one was reached. */
 const READ_GUARD = 50_000;
@@ -216,12 +216,26 @@ export class IntelligenceService {
    */
   private async reportsOn(user: RequestUser, rows: IntelRow[], max = Infinity): Promise<{ rows: IntelRow[]; error?: string }> {
     const ids = [...new Set(rows.map((r) => r.leadId).filter((x): x is string => !!x))];
-    if (!ids.length) return { rows: withReports(rows, new Map(), max) };
+    const dealIds = dealReportIds(rows);
+    if (!ids.length && !dealIds.length) return { rows: withReports(rows, new Map(), max) };
     try {
-      const [seenTasks, reader] = await Promise.all([seenBy(this.prisma, user.id), this.leadReaderOf(user)]);
+      const sight = await this.sights.sightFor(user);
       // the newest one is all a row shows; `discussedTotal` still counts them all
-      const briefs = await readLeadBriefs(this.prisma, ids, { seenTasks, reader, talks: 1 });
-      return { rows: withReports(rows, briefs, max) };
+      const [briefs, dealTalks] = await Promise.all([
+        ids.length
+          ? seenBy(this.prisma, user.id).then((seenTasks) => readLeadBriefs(this.prisma, ids, { seenTasks, reader: { everything: sight.all, sight }, talks: 1 }))
+          : new Map(),
+        // a deal with no customer at all: what was written on the deal itself (owner, 2026-12-30), on
+        // the deals the reader may open (a Mango room's deal can be another seller's). With no customer,
+        // only the people on the deal put it in sight, so the customers' ids are not read.
+        dealIds.length
+          ? readDealTalks(this.prisma, dealIds, {
+            talks: 1,
+            where: dealSightWhere(sight.all ? { all: true } : { all: false, leadIds: [], agencyIds: [], userIds: sight.userIds, employeeIds: sight.employeeIds }),
+          })
+          : new Map(),
+      ]);
+      return { rows: withReports(rows, briefs, max, dealTalks) };
     } catch (e) {
       this.logger.warn(`Management Dashboard: the customers' reports could not be read: ${(e as Error).message}`);
       return { rows, error: REPORTS_UNREAD };
@@ -437,7 +451,10 @@ export class IntelligenceService {
       this.userNames(userIdsNeeded.filter((u) => !empOfUser(u)), reads),
       roomDealIds.length
         ? this.prisma.booking.findMany({
-          where: { id: { in: roomDealIds } }, select: { id: true, bookingNo: true, agencyId: true, agentName: true, saleId: true, closerId: true, leadId: true },
+          where: { id: { in: roomDealIds } },
+          select: {
+            id: true, bookingNo: true, agencyId: true, agentName: true, saleId: true, closerId: true, createdById: true, leadId: true, floor: true, customerPhone: true,
+          },
         }).catch(reads.emptyOn('the deals on the rooms Mango sold'))
         : [],
       soldRooms.length
@@ -544,8 +561,9 @@ export class IntelligenceService {
         ?? unit?.project ?? d.interestedProjects?.[0] ?? null;
       const f: SaleFact = {
         ...NO_FACT, id: d.id, source: 'deal', date: on.date, basis: on.basis, dealId: d.id, number: null, bookingNo: d.bookingNo, project,
-        roomType: d.roomType ?? unit?.roomType ?? null, size: unit?.size ?? null,
+        floor: d.floor || unit?.floor || null, roomType: d.roomType ?? unit?.roomType ?? null, size: unit?.size ?? null,
         units: d.unitCount ?? 1, value: salesValueOf(d), rentalValue: rentalValueOf(d), rental: isRental(d),
+        priceMissing: isRental(d) ? !((d.rentMonthly ?? 0) > 0) : !((d.sellingPrice ?? 0) > 0),
         agencyName: agencyName(d.agencyId), agentName: d.agentName?.trim() || null, agencyFrom: d.agencyId ? 'deal' : null,
         sellerName: userName(d.saleId), closerName: userName(d.closerId),
         customerName: d.customerName, leadId: leadShown(d.leadId), stage: stageByKey.get(d.status)?.label ?? d.status, sellerId: sale,
@@ -579,20 +597,22 @@ export class IntelligenceService {
       const unlinkedSeller = who.length ? null
         : unlinkedSellerOf(r.seller, r.userId ? 'no_profile' : !r.seller || r.seller === NO_MANGO_SELLER ? 'no_seller' : 'not_linked');
       const buyer = leadShown(deal?.leadId ?? ev?.leadIds[0]);
+      // the buyer's phone is on our deal, and only for a reader who may open that deal
+      const phone = deal && dealInSight(deal) ? deal.customerPhone?.trim() || null : null;
       const m: MangoFact = {
-        ...NO_FACT, id: i.id, date: i.date, project: r.project, roomType: r.type, size: r.size, value: r.value ?? 0, sellerName: seller,
+        ...NO_FACT, id: i.id, date: i.date, project: r.project, floor: deal?.floor?.trim() || null, roomType: r.type, size: r.size, value: r.value ?? 0, sellerName: seller,
         agencyName: agency, agentName: hit?.agentName?.trim() || null, agencyFrom: hit?.from ?? null, number: r.number, bookingId: r.bookingId, leadId: buyer,
         agencyId: hit?.agencyId ?? null, people: who, teams: teamsOf(who), projects: [r.project], building: r.building, unit: r.room, customer: r.customer,
-        saleStatuses: ['won'], texts: [], unlinkedSeller,
+        phone, saleStatuses: ['won'], texts: [], unlinkedSeller,
       };
       m.texts = [m.project, m.unit, m.roomType, m.sellerName, m.agencyName, m.agentName, m.customer, m.number, m.date];
       mango.push(m);
       const s: SaleFact = {
         ...NO_FACT, id: i.id, source: 'mango', date: i.date, basis: 'book', dealId: r.bookingId, number: r.number, bookingNo: deal?.bookingNo ?? null,
-        project: r.project, roomType: r.type, size: r.size != null ? String(r.size) : null, units: r.units || 1, value: r.value ?? 0, rentalValue: 0, rental: false,
+        project: r.project, floor: m.floor, roomType: r.type, size: r.size != null ? String(r.size) : null, units: r.units || 1, value: r.value ?? 0, rentalValue: 0, rental: false,
         agencyName: agency, agentName: m.agentName, agencyFrom: m.agencyFrom, sellerName: seller,
         closerName: r.closer ?? userName(deal?.closerId), customerName: r.customer, leadId: buyer, stage: 'Sold in Mango', sellerId: i.people[0] ?? null,
-        agencyId: m.agencyId, people: who, teams: m.teams, projects: [r.project], building: r.building, unit: r.room, customer: r.customer, saleStatuses: ['won'], texts: [],
+        agencyId: m.agencyId, people: who, teams: m.teams, projects: [r.project], building: r.building, unit: r.room, customer: r.customer, phone, saleStatuses: ['won'], texts: [],
         unlinkedSeller,
       };
       s.texts = [s.project, s.building, s.unit, s.roomType, s.agencyName, s.agentName, s.sellerName, s.closerName, s.customerName, s.number, s.stage, s.date];

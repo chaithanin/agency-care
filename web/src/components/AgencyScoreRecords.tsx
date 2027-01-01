@@ -253,7 +253,7 @@ function HistoryView({ of }: { of: RecordRow }) {
             </Box>
           );
         })}
-        {!data.entries.length && <Typography variant="body1" color="text.secondary">Nothing has been recorded with this customer yet.</Typography>}
+        {!data.entries.length && <Typography variant="body1" color="text.secondary">Nothing has been recorded {data.customer ? 'with this customer' : 'on this deal'} yet.</Typography>}
         {data.entries.length > 0 && !found.length && <Typography variant="body1" color="text.secondary">Nothing here matches. <Button size="small" onClick={clear}>Show everything</Button></Typography>}
         {found.length > FEW && <Button variant="outlined" onClick={() => setAll((v) => !v)} sx={{ alignSelf: 'flex-start', textTransform: 'none' }}>{all ? 'Show fewer' : `Show all ${num(found.length)}`}</Button>}
       </Stack>

@@ -22,7 +22,7 @@ import { TableSkeleton } from '../Skeletons';
 import { toast } from '../toast';
 import { num } from '../reportBlocks';
 import { StaffNames } from '../StaffName';
-import { cellText, drillFilters, isEmptyCell, isSummed, isWideCell, leadColumn, peopleOf, type Drill } from './intelModel';
+import { NOT_ENTERED, cellText, drillFilters, isEmptyCell, isSummed, isWideCell, leadColumn, peopleOf, type Drill } from './intelModel';
 import { THAI_PDF_NOTE, exportRecordsPdf, printRecords } from './intelExports';
 import RowActions from './RowActions';
 import TaskQuickUpdate from '../task/TaskQuickUpdate';
@@ -117,9 +117,11 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
   // a customer's every report, over this list; `from` keeps another list on the page from opening it too
   const [reportsOf, setReportsOf] = useReportsOpen();
   const from = `${embedded ? 'in' : 'box'}:${drill.figure}:${drill.key ?? ''}`;
+  // a deal that names no customer keeps its notes on the deal itself (2026-12-30): they open there
   const openReports = useCallback((r: IntelRow) => {
     if (r.leadId) setReportsOf({ id: r.leadId, name: String(r.cells.customer ?? '') || 'the customer', from });
-  }, [from, setReportsOf]);
+    else if (r.dealId) nav(`/deals?open=${encodeURIComponent(r.dealId)}`);
+  }, [from, setReportsOf, nav]);
 
   const cols = answer?.columns ?? [];
   const total = answer?.total ?? 0;
@@ -184,7 +186,7 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
                 {rows.map((r, i) => (
                   <TableRow key={r.id} hover={!!r.to} onClick={r.to ? () => nav(r.to!) : undefined} sx={r.to ? { cursor: 'pointer' } : undefined}
                     tabIndex={r.to ? 0 : undefined} onKeyDown={r.to ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) nav(r.to!); } : undefined}
-                    aria-label={r.to ? `Open ${String(r.cells[cols[0]?.key] ?? 'the record')}` : undefined}>
+                    aria-label={r.to ? `Open ${String((lead && r.cells[lead.key]) ?? 'the record')}` : undefined}>
                     <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{i + 1}</TableCell>
                     {cols.map((c, j) => (
                       <TableCell key={c.key} align={right(c)} sx={{ fontSize: 14, fontWeight: j === 0 ? 600 : undefined, fontVariantNumeric: isSummed(c.kind) ? 'tabular-nums' : undefined, whiteSpace: isSummed(c.kind) || c.kind === 'date' ? 'nowrap' : undefined, minWidth: textWidth(c), maxWidth: 360 }}>
@@ -254,7 +256,10 @@ function PhoneRecords({ cols, rows, summed, totals, total, onOpen, onReports, on
     <Stack spacing={1}>
       {rows.map((r, i) => {
         const go = r.to;
-        const shown = fields.filter((c) => c.kind === 'report' || !isEmptyCell(r.cells[c.key]) || isSummed(c.kind) || c.kind === 'percent');
+        // the details nobody keyed into the deal, in one line rather than a line each
+        const notEntered = fields.filter((c) => r.cells[c.key] === NOT_ENTERED);
+        const shown = fields.filter((c) => r.cells[c.key] !== NOT_ENTERED
+          && (c.kind === 'report' || !isEmptyCell(r.cells[c.key]) || isSummed(c.kind) || c.kind === 'percent'));
         return (
           <Paper key={r.id} variant="outlined" onClick={go ? () => onOpen(go) : undefined}
             role={go ? 'link' : undefined} tabIndex={go ? 0 : undefined}
@@ -281,6 +286,11 @@ function PhoneRecords({ cols, rows, summed, totals, total, onOpen, onReports, on
                 </Box>
               ))}
             </Box>
+            {notEntered.length > 0 && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
+                <Box component="span" sx={{ fontWeight: 600 }}>{NOT_ENTERED}:</Box> {notEntered.map((c) => c.label).join(', ')}
+              </Typography>
+            )}
             {(r.agencyId || r.leadId || r.dealId || r.taskId || r.to) && (
               <Box sx={{ mt: 0.75, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 0.5 }}>
                 {r.taskId && !besideStatus(r, statusCol) && <TaskQuickUpdate taskId={r.taskId} title={taskTitleOf(r)} onChanged={onChanged} />}
@@ -331,6 +341,7 @@ function Cell({ v, c }: { v: string | number | null | undefined; c: IntelColumn 
   if (c.kind === 'status' && v != null && v !== '') return <Chip size="small" label={String(v)} variant="outlined" sx={{ fontWeight: 600 }} />;
   // our staff with their faces, so the reader knows who it was at a glance (owner, 2026-12-26)
   if (c.kind === 'person' && peopleOf(v).length) return <StaffNames people={peopleOf(v)} size={22} />;
+  if (v === NOT_ENTERED) return <Typography component="span" variant="body2" color="text.secondary" sx={{ fontStyle: 'italic' }}>{v}</Typography>;
   const text = cellText(v, c.kind);
   if (text === '—') return <Typography component="span" color="text.disabled">—</Typography>;
   return <>{text}</>;

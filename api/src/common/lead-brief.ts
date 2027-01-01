@@ -81,6 +81,20 @@ export interface LeadTalk { at: string; how: string; by: string | null; text: st
 /** Entries one lead carries; `discussedTotal` is how many there are. */
 export const LEAD_TALKS_MAX = 5;
 
+/** A deal's follow-up as one thing discussed: the same words for a customer's brief and a deal's own notes. */
+export function followUpTalk(
+  f: { createdAt: Date; channel: string | null; note: string | null; byId: string | null }, who: (id?: string | null) => string | null,
+): LeadTalk {
+  return { at: iso(f.createdAt)!, how: f.channel ? `Follow-up, ${f.channel}` : 'Follow-up', by: who(f.byId), text: clean(f.note) };
+}
+
+/** A deal's hold note as one thing discussed (only a deal with `holdNoteAt` has one). */
+export function holdTalk(
+  d: { holdNoteAt: Date | null; holdNote: string | null; holdNoteById: string | null }, who: (id?: string | null) => string | null,
+): LeadTalk {
+  return { at: iso(d.holdNoteAt)!, how: 'On hold', by: who(d.holdNoteById), text: clean(d.holdNote) };
+}
+
 /** Newest first, empty ones dropped, and the same words saved in two places shown once. */
 export function talksOf(talks: LeadTalk[]): LeadTalk[] {
   const seen = new Set<string>();
@@ -505,8 +519,8 @@ async function readChunk(
         at: iso(a.report!.createdAt)!, how: 'Meeting', by: who(a.report!.createdById),
         text: [a.report!.topics, a.report!.result, a.report!.nextAction, a.report!.remarks].map(clean).filter(Boolean).join(' · '),
       })),
-      ...of('followUps').map((f) => ({ at: iso(f.createdAt)!, how: f.channel ? `Follow-up, ${f.channel}` : 'Follow-up', by: who(f.byId), text: clean(f.note) })),
-      ...of('deals').filter((d) => d.holdNoteAt).map((d) => ({ at: iso(d.holdNoteAt)!, how: 'On hold', by: who(d.holdNoteById), text: clean(d.holdNote) })),
+      ...of('followUps').map((f) => followUpTalk(f, who)),
+      ...of('deals').filter((d) => d.holdNoteAt).map((d) => holdTalk(d, who)),
       { at: iso(l.createdAt)!, how: 'Registration', by: null, text: clean(l.note) },
     ]);
     brief.discussed = talks.slice(0, talksMax);
@@ -575,6 +589,56 @@ export async function readAssigned(
       { ownerIds: l.ownerIds ?? [], ownerName: l.ownerName ?? null, dataSource: l.dataSource ?? null },
       employee, zohoOwnerOf.get(l.id), auditOf.get(l.id) ?? [], who,
     ));
+  }
+  return out;
+}
+
+// ─── a deal with no customer: what was written on the deal itself ──────────────────────────────────
+
+/** What was written on one deal, newest first, and how many entries there are. */
+export interface DealTalks { discussed: LeadTalk[]; discussedTotal: number }
+
+/** How the deal's own note is labelled: it has no date of its own, so it stands on the day the deal was made. */
+export const DEAL_NOTE_HOW = 'Note on the deal';
+
+/**
+ * What was written on each deal in `dealIds` that has NO customer at all (owner, 2026-12-30, the Units
+ * sold box: a won deal with nobody linked showed no report although its notes said what was agreed):
+ * its note, its hold note and its follow-ups, worded as in a customer's brief.
+ *
+ * A deal that names a customer is left out on purpose, whether or not the reader may see that
+ * customer: its reports are the customer's (readLeadBriefs), and a customer outside the reader's sight
+ * must not leak through the deal. A deleted deal is left out too, and so is one outside `where` (the
+ * reader's deal sight, common/sight-ids.ts `dealSightWhere`; null = no limit). A failed query THROWS,
+ * as readLeadBriefs does.
+ */
+export async function readDealTalks(
+  db: Pick<PrismaClient, 'booking' | 'dealFollowUp' | 'user'>, dealIds: string[],
+  opts: { talks?: number; where?: Prisma.BookingWhereInput | null } = {},
+): Promise<Map<string, DealTalks>> {
+  const out = new Map<string, DealTalks>();
+  const ids = [...new Set(dealIds.filter(Boolean))];
+  if (!ids.length) return out;
+  const deals = await db.booking.findMany({
+    where: { AND: [{ id: { in: ids }, leadId: null, deletedAt: null }, ...(opts.where ? [opts.where] : [])] },
+    select: { id: true, note: true, createdAt: true, createdById: true, holdNote: true, holdNoteAt: true, holdNoteById: true },
+  });
+  if (!deals.length) return out;
+  const followUps = await db.dealFollowUp.findMany({
+    where: { bookingId: { in: deals.map((d) => d.id) } }, select: { bookingId: true, channel: true, note: true, byId: true, createdAt: true },
+  });
+  const userIds = [...new Set([...deals.flatMap((d) => [d.createdById, d.holdNoteById]), ...followUps.map((f) => f.byId)].filter(Boolean))] as string[];
+  const users = userIds.length ? names(await db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } })) : new Map<string, string>();
+  const who = (id?: string | null) => (id ? users.get(id) ?? null : null);
+  const ups = group(followUps, (f) => f.bookingId);
+  const max = opts.talks ?? LEAD_TALKS_MAX;
+  for (const d of deals) {
+    const talks = talksOf([
+      ...(ups.get(d.id) ?? []).map((f) => followUpTalk(f, who)),
+      ...(d.holdNoteAt ? [holdTalk(d, who)] : []),
+      { at: iso(d.createdAt)!, how: DEAL_NOTE_HOW, by: who(d.createdById), text: clean(d.note) },
+    ]);
+    if (talks.length) out.set(d.id, { discussed: talks.slice(0, max), discussedTotal: talks.length });
   }
   return out;
 }

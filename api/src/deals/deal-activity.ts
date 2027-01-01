@@ -1,10 +1,12 @@
-import type { Booking, Prisma } from '@prisma/client';
+import { Prisma, type Booking } from '@prisma/client';
 import { ReadTally } from '../common/partial-read';
 import { officeVisitWritten } from '../common/written-report';
 import type { PrismaService } from '../prisma/prisma.service';
 import { holdingSideOf } from './holding-bucket.rules';
 import { noteText } from './seller-report';
 import { photoUrls } from '../home/feed.rules';
+import { taskReportText } from '../management/task-board.rules';
+import { completionOf } from '../task/task-completion.rules';
 import { ActivityEntry, Names, boxes, dealLate, describeDealEvent, foldBareEdits, followUpTitle, plainKey } from './deal-activity.rules';
 
 /** Rows of one source. A history longer than this says so on the page. */
@@ -210,17 +212,118 @@ export async function loadDealActivity(
   prisma: PrismaService, d: DealRow, seenTasks: Prisma.TaskWhereInput, stage: { isWon?: boolean; isLost?: boolean } | null, now = new Date(),
 ) {
   const { tally, read } = activityReads();
-  const rows = await readActivityRows(prisma, read, { dealIds: [d.id], leadIds: d.leadId ? [d.leadId] : [], take: READ_MAX });
+  const scope = { dealIds: [d.id], leadIds: d.leadId ? [d.leadId] : [], take: READ_MAX };
+  const [rows, written] = await Promise.all([readActivityRows(prisma, read, scope), readWritten(prisma, read, scope, seenTasks)]);
   const ctx = await activityContext(prisma, read, rows, [d], seenTasks, d.unitIds ?? []);
-  const history = foldBareEdits(activityEntries(d, rows, ctx));
+  const history = foldBareEdits([...activityEntries(d, rows, ctx), ...written.entries]);
   return {
     entries: history,
     reports: history.filter((e) => e.type === 'report').length,
     /** One of the sources was read up to its limit: there is more than is shown. */
-    cut: activityCut(rows, READ_MAX),
+    cut: activityCut(rows, READ_MAX) || written.cut,
     missing: tally.missing,
     late: dealLate({ ...d, onHold: !!holdingSideOf(d.status, d.subStatus), closed: !!stage?.isWon || !!stage?.isLost }, now),
     /** The units of the deal by name, for its key facts. */
     units: (d.unitIds ?? []).flatMap((id) => ctx.room.get(id) ?? []),
   };
+}
+
+// ── What else the sellers wrote ─────────────────────────────────────────────
+
+/** A written entry, and the deal it belongs to: null for the customer's own. */
+export type WrittenEntry = ActivityEntry & { dealId: string | null };
+
+const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+/**
+ * What else the sellers wrote about a deal and its customer, beside the visits, follow-ups, notes,
+ * conversations and calls of `readActivityRows` (owner, 2026-12-30, the history of a unit sold on the
+ * Agency Report, "0 activities": "Please show also seller reports here we need to see clear data and
+ * information"):
+ *
+ *   - the deal's own note, as it was keyed in when the deal was made
+ *   - the report handed in when a task on the deal or its customer was done, and the Management
+ *     flow's work report on it, with its photos (a task private to others is not read: `seenTasks`)
+ *   - the meeting report of the customer's appointments
+ *   - the note the customer was registered with
+ *
+ * Each says what it is, what was written, who wrote it and when. The deal dialog and the Agency
+ * Report's history both show them, so the two tell the same story. The board's calendar does not.
+ * A source that cannot be read is named in `missing` by `read`, as the others are.
+ */
+export async function readWritten(
+  prisma: PrismaService, read: ActivityRead, s: Pick<ActivityScope, 'dealIds' | 'leadIds' | 'take'>, seenTasks: Prisma.TaskWhereInput,
+): Promise<{ entries: WrittenEntry[]; cut: boolean }> {
+  const leads = s.leadIds.length ? { in: s.leadIds } : null;
+  const onTasks = [...(s.dealIds.length ? [{ dealId: { in: s.dealIds } }] : []), ...(leads ? [{ customerLeadId: leads }] : [])];
+  const [deals, tasks, meetings, registered] = await Promise.all([
+    read('deal notes', async () => (s.dealIds.length ? prisma.booking.findMany({
+      where: { id: { in: s.dealIds } }, select: { id: true, note: true, createdAt: true, createdById: true },
+    }) : [])),
+    read('task reports', async () => (onTasks.length ? prisma.task.findMany({
+      where: { AND: [seenTasks, { OR: onTasks }], report: { not: Prisma.DbNull } },
+      orderBy: { updatedAt: 'desc' }, take: s.take,
+      select: {
+        id: true, title: true, dealId: true, customerLeadId: true, report: true, submittedAt: true, doneAt: true, updatedAt: true,
+        assignedTo: { select: { userId: true, name: true } },
+      },
+    }) : [])),
+    read('meeting reports', async () => (leads ? prisma.appointment.findMany({
+      where: { leadId: leads, deletedAt: null, report: { isNot: null } }, orderBy: { apptDate: 'desc' }, take: s.take,
+      select: { id: true, report: { select: { purpose: true, topics: true, result: true, nextAction: true, remarks: true, createdById: true, createdAt: true } } },
+    }) : [])),
+    read('registration notes', async () => (leads ? prisma.customerLead.findMany({ where: { id: leads }, select: { id: true, note: true, createdAt: true } }) : [])),
+  ]);
+
+  const completions = tasks.map((t) => ({ t, done: completionOf(t.report) }));
+  const writers = [...new Set([
+    ...deals.map((d) => d.createdById), ...completions.map((c) => c.done?.byUserId), ...tasks.map((t) => t.assignedTo?.userId),
+    ...meetings.map((m) => m.report?.createdById),
+  ].filter((x): x is string => !!x))];
+  const users = writers.length
+    ? await read('names', () => prisma.user.findMany({ where: { id: { in: writers } }, select: { id: true, name: true, photoUrl: true } }))
+    : [];
+  const person = new Map(users.map((u) => [u.id, u]));
+  const by = (id: string | null | undefined, name?: string | null) => {
+    const u = id ? person.get(id) : undefined;
+    return { byId: u?.id ?? id ?? null, byName: u?.name ?? (name?.trim() || (id ? 'Former staff member' : null)), byPhoto: u?.photoUrl ?? null };
+  };
+  const listed = new Set(s.dealIds);
+  const dealOf = (id: string | null | undefined) => (id && listed.has(id) ? id : null);
+  const when = (iso: string, or: Date) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? or : d; };
+
+  const entries: WrittenEntry[] = [
+    ...deals.flatMap((d): WrittenEntry[] => (text(d.note)
+      ? [{ id: `deal-note-${d.id}`, type: 'report', title: 'Note on the deal', lines: [], text: text(d.note), at: d.createdAt, ...by(d.createdById), dealId: d.id }]
+      : [])),
+    ...completions.flatMap(({ t, done }): WrittenEntry[] => {
+      const out: WrittenEntry[] = [];
+      const dealId = dealOf(t.dealId);
+      const task = t.title?.trim() || 'a task';
+      if (done?.text) {
+        out.push({
+          id: `task-done-${t.id}`, type: 'report', title: `Task done: ${task}`, lines: [], text: done.text,
+          at: when(done.at, t.doneAt ?? t.updatedAt), ...by(done.byUserId || null, done.byName), dealId,
+        });
+      }
+      const work = taskReportText(t.report);
+      const photos = photoUrls((t.report as { photos?: unknown } | null)?.photos, 6);
+      if (work || photos.length) {
+        out.push({
+          id: `task-report-${t.id}`, type: work ? 'report' : 'record', title: work ? `Task report: ${task}` : `Task report: ${task}: photos`, lines: [],
+          text: work, at: t.submittedAt ?? t.doneAt ?? t.updatedAt, ...by(t.assignedTo?.userId, t.assignedTo?.name), dealId, ...(photos.length ? { photos } : {}),
+        });
+      }
+      return out;
+    }),
+    ...meetings.flatMap((m): WrittenEntry[] => {
+      const r = m.report;
+      const said = r ? boxes([['Purpose', r.purpose], ['Talked about', r.topics], ['Result', r.result], ['Next action', r.nextAction], ['Remarks', r.remarks]]) : null;
+      return r && said ? [{ id: `meeting-${m.id}`, type: 'report', title: 'Meeting report', lines: [], text: said, at: r.createdAt, ...by(r.createdById), dealId: null }] : [];
+    }),
+    ...registered.flatMap((l): WrittenEntry[] => (text(l.note)
+      ? [{ id: `registration-${l.id}`, type: 'report', title: 'Registered with the note', lines: [], text: text(l.note), at: l.createdAt, byId: null, byName: null, byPhoto: null, dealId: null }]
+      : [])),
+  ];
+  return { entries, cut: tasks.length >= s.take || meetings.length >= s.take };
 }

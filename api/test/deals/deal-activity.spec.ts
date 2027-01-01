@@ -133,6 +133,7 @@ function world(over: Row = {}) {
     user: table([{ id: 'u-ann', name: 'Ann', photoUrl: 'ann.jpg' }, { id: 'u-ben', name: 'Ben', photoUrl: null }]),
     employee: table([{ id: 'e-ann', userId: 'u-ann', name: 'Ann', photoUrl: 'ann.jpg', user: null }]),
     agency: table([]), customerLead: table([]), unit: table([{ id: 'un1', project: 'Samui', room: 'B12' }]),
+    booking: table([{ id: 'd1', note: null, createdAt: t(0), createdById: 'u-ann' }]), appointment: table([]),
     task: table([{ id: 't-private', title: 'Talk to the lawyer', privateOwnerId: 'e-boss', assignedToId: 'e-boss', assigneeIds: ['e-boss'], createdById: 'u-boss' }]),
     ...over,
   } as never;
@@ -164,6 +165,67 @@ describe('everything of one deal', () => {
     const a = await loadDealActivity(world({ callHistory: { findMany: async () => { throw new Error('down'); } } }), DEAL, viewer('ann'), null);
     expect(a.missing).toEqual(['calls']);
     expect(a.entries).toHaveLength(4);
+  });
+});
+
+describe('the other seller reports on a deal (owner, 2026-12-30: "Please show also seller reports here")', () => {
+  const PHOTO = 'https://storage.example.test/task/p1.jpg';
+  const more = () => world({
+    booking: table([{ id: 'd1', note: 'Paid the deposit in cash at the office', createdAt: t(0), createdById: 'u-ben' }]),
+    task: table([
+      { id: 't-private', title: 'Talk to the lawyer', privateOwnerId: 'e-boss', assignedToId: 'e-boss', assigneeIds: ['e-boss'], createdById: 'u-boss', dealId: 'd1',
+        report: { completion: { text: 'The lawyer says yes', at: t(9).toISOString(), byUserId: 'u-boss', byName: 'Boss' } } },
+      { id: 'tk1', title: 'Send the contract', dealId: 'd1', customerLeadId: null, privateOwnerId: null, assignedToId: 'e-ann', assigneeIds: [], createdById: 'u-ann',
+        report: {
+          completion: { text: 'Contract signed at the office', at: t(8).toISOString(), byUserId: 'u-ann', byName: 'Ann' },
+          discussionSummary: 'Agreed the payment plan', visitResult: 'Signed', photos: [{ url: PHOTO }, { url: PHOTO }],
+        },
+        submittedAt: t(7), doneAt: t(8), updatedAt: t(8), assignedTo: { userId: 'u-ann', name: 'Ann' } },
+      { id: 'tk2', title: 'Call back', dealId: null, customerLeadId: 'l1', privateOwnerId: null, assignedToId: 'e-ann', assigneeIds: [], createdById: 'u-ann',
+        report: null, submittedAt: null, doneAt: null, updatedAt: t(1), assignedTo: { userId: 'u-ann', name: 'Ann' } },
+      { id: 'tk3', title: 'Another customer', dealId: null, customerLeadId: 'l9', privateOwnerId: null, assignedToId: 'e-ann', assigneeIds: [], createdById: 'u-ann',
+        report: { completion: { text: 'Not this customer', at: t(8).toISOString(), byUserId: 'u-ann', byName: 'Ann' } }, updatedAt: t(8), assignedTo: { userId: 'u-ann', name: 'Ann' } },
+    ]),
+    appointment: table([
+      { id: 'a1', leadId: 'l1', deletedAt: null, apptDate: t(6), report: { purpose: 'Second viewing', topics: 'Payment plan', result: 'Will book', nextAction: 'Send the form', remarks: null, createdById: 'u-ben', createdAt: t(6) } },
+      { id: 'a2', leadId: 'l1', deletedAt: null, apptDate: t(6), report: null },
+    ]),
+    customerLead: table([{ id: 'l1', name: 'Irina', note: 'Came from Facebook', createdAt: t(0) }]),
+  });
+
+  it('shows the deal\'s note, the task reports with their photos, the meeting report and the registration note, with who and when', async () => {
+    const a = await loadDealActivity(more(), DEAL, viewer('ann'), null);
+    const by = Object.fromEntries(a.entries.map((e) => [e.id, e]));
+    expect(by['deal-note-d1']).toMatchObject({ type: 'report', title: 'Note on the deal', text: 'Paid the deposit in cash at the office', byName: 'Ben', at: t(0) });
+    expect(by['task-done-tk1']).toMatchObject({ type: 'report', title: 'Task done: Send the contract', text: 'Contract signed at the office', byName: 'Ann', at: t(8) });
+    expect(by['task-report-tk1']).toMatchObject({
+      type: 'report', title: 'Task report: Send the contract', text: 'Summary: Agreed the payment plan\nResult: Signed', byName: 'Ann', byPhoto: 'ann.jpg', at: t(7), photos: [PHOTO],
+    });
+    expect(by['meeting-a1']).toMatchObject({
+      type: 'report', title: 'Meeting report', text: 'Purpose: Second viewing\nTalked about: Payment plan\nResult: Will book\nNext action: Send the form', byName: 'Ben',
+    });
+    expect(by['registration-l1']).toMatchObject({ title: 'Registered with the note', text: 'Came from Facebook', byName: null });
+    expect(a.reports).toBe(3 + 5);
+    expect(a.missing).toEqual([]);
+  });
+
+  it('NEGATIVE: a task private to somebody else, a task with no report, another customer\'s task and an appointment with no report are not shown', async () => {
+    const a = await loadDealActivity(more(), DEAL, viewer('ann'), null);
+    const ids = a.entries.map((e) => e.id);
+    expect(ids.filter((id) => /t-private|tk2|tk3|a2/.test(id))).toEqual([]);
+    expect(a.entries.some((e) => /lawyer|Not this customer/.test(`${e.title} ${e.text}`))).toBe(false);
+  });
+
+  it('a deal with no customer still shows its own note and the reports of its tasks', async () => {
+    const a = await loadDealActivity(more(), { ...(DEAL as object), leadId: null } as never, viewer('ann'), null);
+    expect(a.entries.map((e) => e.id).filter((id) => /deal-note|task-|meeting|registration/.test(id)).sort())
+      .toEqual(['deal-note-d1', 'task-done-tk1', 'task-report-tk1']);
+  });
+
+  it('a source that cannot be read is named, and the others stand', async () => {
+    const a = await loadDealActivity(world({ task: { findMany: async () => { throw new Error('down'); } } }), DEAL, viewer('ann'), null);
+    expect(a.missing).toEqual(expect.arrayContaining(['task reports']));
+    expect(a.entries.some((e) => e.id === 'visit-v1')).toBe(true);
   });
 });
 

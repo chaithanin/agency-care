@@ -38,8 +38,9 @@ const PEEK_COLUMNS: Partial<Record<Figure, string[]>> = {
   journey: ['registered', 'customer', 'agency', 'seller', 'lastReport', 'step'],
   reservations: ['project', 'unit', 'agency', 'customer', 'lastReport', 'price', 'status'],
   holdings: ['project', 'unit', 'agency', 'customer', 'lastReport', 'price', 'status'],
-  sales: ['date', 'project', 'unit', 'agency', 'agent', 'customer', 'lastReport', 'seller', 'value'],
-  mango_sales: ['date', 'project', 'room', 'agency', 'agent', 'customer', 'lastReport', 'seller', 'value'],
+  // the box's own order, so the price is among the seven shown (2026-12-30)
+  sales: ['date', 'customer', 'project', 'unit', 'value', 'agency', 'lastReport', 'agent', 'seller'],
+  mango_sales: ['date', 'customer', 'project', 'room', 'value', 'agency', 'lastReport', 'agent', 'seller'],
   tasks: ['due', 'title', 'assignee', 'state', 'customer', 'lastReport', 'agency'],
   agencies: ['rank', 'agency', 'score', 'customers', 'sales'],
   sellers: ['seller', 'calls', 'visits', 'customers', 'sales'],

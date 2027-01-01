@@ -239,6 +239,13 @@ export function leadColumn<C extends { key: string; kind: string }>(cols: readon
   return cols.find((c) => LEAD_KEYS.includes(c.key) && c.kind !== 'number' && c.kind !== 'money') ?? cols[0];
 }
 
+/**
+ * What a "Deal board only" row of the units sold says in a detail of the room nobody keyed into the deal
+ * (the API's words, api/src/intelligence/intelligence.rows.ts NOT_ENTERED). Shown in grey on a
+ * computer; a phone card gathers them into one line.
+ */
+export const NOT_ENTERED = 'Not entered on the deal';
+
 /** Nothing in the cell: a phone card leaves the line out (a number, even 0, is always shown). */
 export const isEmptyCell = (v: unknown): boolean => v === null || v === undefined || v === '';
 
