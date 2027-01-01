@@ -6,6 +6,9 @@ import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
+import AddCircleOutlineRoundedIcon from '@mui/icons-material/AddCircleOutlineRounded';
+import PostAddRoundedIcon from '@mui/icons-material/PostAddRounded';
+import RepeatRoundedIcon from '@mui/icons-material/RepeatRounded';
 import { api, errMsg } from '../../api/client';
 import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
@@ -14,7 +17,13 @@ import StaffName from '../../components/StaffName';
 import { toast } from '../../components/toast';
 import { usePageState } from '../../hooks/usePageState';
 import { DUTY_ICON } from './ContentDuties';
-import { monthRange, shortDay, type PersonRef, type PlannerMeta, type Status, type TeamLine, type TeamResult } from './contentPlanner';
+import AddWorkMenu from './AddWorkMenu';
+import type { Form as ItemForm } from './ContentItemDialog';
+import type { Form as PlanForm } from './ContentPlanDialog';
+import {
+  categoryLook, monthRange, repeatWords, sectionSeed, shortDay,
+  type Plan, type PersonRef, type PlannerMeta, type Status, type TeamLine, type TeamResult,
+} from './contentPlanner';
 
 /**
  * The Team tab (owner, 2026-12-31): "My team here need to be Marketing team: Freya - Marketing manager,
@@ -100,9 +109,11 @@ function RoleHistory({ role, label, onClose }: { role: string; label: string; on
   );
 }
 
-export default function TeamView({ meta, month, tick, onOpen, onDuties, onBoard, onChanged }: {
-  meta: PlannerMeta; month: string; tick: number; onOpen: (id: string) => void; onDuties: (id: string) => void;
+export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, onBoard, onChanged, onNewItem, onNewPlan, onOpenPlan }: {
+  meta: PlannerMeta; meId: string; month: string; tick: number; onOpen: (id: string) => void; onDuties: (id: string) => void;
   onBoard: (personId: string, status: Status | '') => void; onChanged: () => void;
+  /** New content or a new repeat plan opened for a position, and one of its plans opened (owner, 2027-01-01). */
+  onNewItem: (seed: Partial<ItemForm>) => void; onNewPlan: (seed: Partial<PlanForm>) => void; onOpenPlan: (plan: Plan) => void;
 }) {
   const [data, setData] = useState<TeamResult | null>(null);
   const [err, setErr] = useState('');
@@ -113,6 +124,15 @@ export default function TeamView({ meta, month, tick, onOpen, onDuties, onBoard,
   const [assignRole, setAssignRole] = useState<{ role: string; label: string; userId: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [left, setLeft] = useState<{ title: string; why: string }[]>([]);
+  // the position card pressed (owner, 2027-01-01: "if I click in the position it will open for me to add task or plan")
+  const [roleMenu, setRoleMenu] = useState<{ role: string; el: HTMLElement } | null>(null);
+  const [plans, setPlans] = useState<Plan[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.get<{ plans: Plan[] }>('/marketing-content/plans').then((r) => { if (live) setPlans(r.data.plans); }).catch(() => { if (live) setPlans([]); });
+    return () => { live = false; };
+  }, [tick]);
+  const categories = useMemo(() => new Map(meta.categories.map((c) => [c.code, c])), [meta.categories]);
   useEffect(() => {
     let live = true;
     api.get<TeamResult>('/marketing-content/team', { params: range })
@@ -160,7 +180,10 @@ export default function TeamView({ meta, month, tick, onOpen, onDuties, onBoard,
           const routes = personOf(r.routesToId);
           const l = r.holderId ? lineOf.get(r.holderId) : undefined;
           return (
-            <Paper key={r.role} variant="outlined" sx={{ p: 1.5, borderRadius: 2, borderColor: l?.overdue ? 'error.light' : 'divider', borderTop: 3, borderTopColor: holder ? 'primary.main' : 'warning.main' }}>
+            <Paper key={r.role} variant="outlined"
+              // a press on the card itself, not on its buttons or figures (they do what they say)
+              onClick={(e) => { if (!(e.target as HTMLElement).closest('button, a, [role="button"]')) setRoleMenu({ role: r.role, el: e.currentTarget }); }}
+              sx={{ p: 1.5, borderRadius: 2, cursor: 'pointer', borderColor: l?.overdue ? 'error.light' : 'divider', borderTop: 3, borderTopColor: holder ? 'primary.main' : 'warning.main', '&:hover': { boxShadow: 2 } }}>
               <Stack direction="row" alignItems="flex-start" spacing={1}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                   <Typography variant="overline" sx={{ fontWeight: 800, lineHeight: 1.4, display: 'block', color: 'text.secondary' }}>{r.label}</Typography>
@@ -173,6 +196,7 @@ export default function TeamView({ meta, month, tick, onOpen, onDuties, onBoard,
                     </Stack>
                   )}
                 </Box>
+                <IconButton size="small" aria-label={`Add work for ${r.label}`} onClick={(e) => setRoleMenu({ role: r.role, el: e.currentTarget })}><AddCircleOutlineRoundedIcon fontSize="small" /></IconButton>
                 <IconButton size="small" aria-label={`Who held ${r.label}`} onClick={() => setHistory({ role: r.role, label: r.label })}><HistoryRoundedIcon fontSize="small" /></IconButton>
                 {can.has(r.role) && (
                   <Button size="small" startIcon={<SwapHorizRoundedIcon />} onClick={() => setAssignRole({ role: r.role, label: r.label, userId: r.holderId ?? '' })} sx={{ textTransform: 'none', fontWeight: 700, flexShrink: 0 }}>
@@ -207,6 +231,32 @@ export default function TeamView({ meta, month, tick, onOpen, onDuties, onBoard,
       )}
       {!roles.length && !others.length && <EmptyState icon={<GroupsRoundedIcon />} title="Nobody on the team yet" message="The five marketing roles show here once the server has them." />}
 
+      {roleMenu && (() => {
+        const r = roles.find((x) => x.role === roleMenu.role);
+        if (!r) return null;
+        const holder = personOf(r.holderId);
+        const routes = personOf(r.routesToId);
+        const codes = r.sections.map((x) => x.code);
+        const first = codes[0];
+        // its own active plans: of its types of work, and those it makes the pictures of (not the work that only
+        // reaches its person while another position is open)
+        const designsOn = meta.roles?.find((x) => x.code === r.role)?.designsOn ?? [];
+        const mine = (plans ?? []).filter((p) => p.active && !!p.section && (codes.includes(p.section) || (designsOn.includes(p.section) && !!p.designerId)));
+        return (
+          <AddWorkMenu open anchorEl={roleMenu.el} onClose={() => setRoleMenu(null)} title={r.label}
+            subtitle={holder ? `${holder.name} holds it` : routes ? `Open: its work goes to ${routes.name} for now` : 'Open: its work waits for a Marketing manager'}
+            actions={[
+              { key: 'item', label: 'New content for this position', icon: <PostAddRoundedIcon />, onClick: () => onNewItem(first ? sectionSeed(meta, first) : {}) },
+              { key: 'plan', label: 'New repeat plan for this position', icon: <RepeatRoundedIcon />, onClick: () => onNewPlan(first ? { ...sectionSeed(meta, first), ownerId: sectionSeed(meta, first).ownerId ?? meId } : {}) },
+            ]}
+            work={mine.map((p) => {
+              const look = categoryLook(categories, p.category);
+              return { key: p.id, label: p.title, sub: designsOn.includes(p.section ?? '') ? `${repeatWords(p)} · its pictures` : repeatWords(p), color: look.color, onClick: () => onOpenPlan(p) };
+            })}
+            workTitle={`Its active repeat plans${mine.length ? ` · ${mine.length}` : ''}`}
+            workEmpty={plans ? 'No active repeat plan yet.' : 'Reading its plans…'} />
+        );
+      })()}
       {history && <RoleHistory role={history.role} label={history.label} onClose={() => setHistory(null)} />}
       {assignRole && (
         <Dialog open onClose={() => !busy && setAssignRole(null)} fullWidth maxWidth="xs" aria-labelledby="role-assign-title">

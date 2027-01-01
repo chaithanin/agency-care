@@ -9,6 +9,8 @@ import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ChecklistRoundedIcon from '@mui/icons-material/ChecklistRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import RepeatRoundedIcon from '@mui/icons-material/RepeatRounded';
+import PlaylistAddRoundedIcon from '@mui/icons-material/PlaylistAddRounded';
+import PostAddRoundedIcon from '@mui/icons-material/PostAddRounded';
 import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import PaletteRoundedIcon from '@mui/icons-material/PaletteRounded';
 import EventRoundedIcon from '@mui/icons-material/EventRounded';
@@ -25,16 +27,18 @@ import StaffName from '../../components/StaffName';
 import { InPageBar, useHasPageBar, useTabInView } from '../../components/pageBar/PageBar';
 import { usePageState } from '../../hooks/usePageState';
 import { useRealtime } from '../../realtime/realtime';
-import ContentItemDialog from './ContentItemDialog';
-import ContentPlanDialog from './ContentPlanDialog';
+import ContentItemDialog, { type Form as ItemForm } from './ContentItemDialog';
+import ContentPlanDialog, { type Form as PlanForm } from './ContentPlanDialog';
+import AddWorkMenu, { type AddWorkLine } from './AddWorkMenu';
+import MonthlyPlanDialog from './MonthlyPlanDialog';
 import DutiesView from './ContentDuties';
 import TeamView from './ContentTeam';
 import ReportsView from './ContentReports';
 import { BoardView, Face } from './ContentBoard';
 import { CoverThumb } from './ContentFiles';
 import {
-  BOARD, STATUS_COLOR, WEEKDAYS, anyLate, baht, cardMedia, longDay, monthRange, shortDay, todayBkk,
-  type ContentItem, type ListResult, type Plan, type PlannerMeta, type Status,
+  BOARD, STATUS_COLOR, anyLate, baht, cardMedia, categoryLook, longDay, monthRange, planSeedOfDay, plansByPosition, repeatWords, shortDay, todayBkk,
+  type CategoryOption, type ContentItem, type ListResult, type Plan, type PlannedDay, type PlannerMeta, type Status,
 } from './contentPlanner';
 
 type View = 'board' | 'calendar' | 'duties' | 'team' | 'plans' | 'reports';
@@ -59,24 +63,53 @@ const MONTH_LABEL = (ym: string) => {
 const tone = (s: Status): CalendarItem['color'] =>
   s === 'published' || s === 'approved' ? 'success' : s === 'waiting_approval' ? 'warning' : s === 'changes_asked' ? 'error' : s === 'cancelled' ? 'default' : 'primary';
 
-function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
-  items: ContentItem[]; month: string; setMonth: (m: string) => void; onOpen: (id: string) => void; phone: boolean; categories: Map<string, string>;
+type CalEntry = CalendarItem & { itemId: string; kind: 'publish' | 'copy' | 'design' | 'planned'; status: Status | null };
+
+/**
+ * The Creation & Posting Calendar (owner, 2027-01-01: "every category need to have different color"):
+ * each day a piece goes out, in its category's colour; the days of the repeat plans whose cards are not
+ * made yet, dashed in theirs; the copy and design due days when asked for.
+ */
+function CalendarView({ items, planned, month, setMonth, onOpen, onPlan, onCategory, onNewItem, onNewPlan, phone, categories }: {
+  items: ContentItem[]; planned: PlannedDay[]; month: string; setMonth: (m: string) => void; onOpen: (id: string) => void; onPlan: (planId: string) => void;
+  onCategory: (code: string) => void; phone: boolean; categories: Map<string, CategoryOption>;
+  /** New content, or a new repeat plan, opened with the day filled in (owner, 2027-01-01). */
+  onNewItem: (seed: Partial<ItemForm>) => void; onNewPlan: (seed: Partial<PlanForm>) => void;
 }) {
+  // the day pressed, and its cell for the menu to open beside
+  const [dayMenu, setDayMenu] = useState<{ day: string; el: HTMLElement | null } | null>(null);
   // on a phone a day's cell has room for two names: the due days are in the list under it, and one tap away
   const [showDue, setShowDue] = usePageState('content.calendarDue', !phone);
   const { from, to } = monthRange(month);
   const all = useMemo(() => {
-    const out: (CalendarItem & { itemId: string; kind: 'publish' | 'copy' | 'design'; status: Status })[] = [];
+    const out: CalEntry[] = [];
     for (const it of items) {
       // the day it goes out shows its cover where a cell has room for it: not on a phone
       const cover = !phone && (cardMedia(it.attachments).cover || it.canvaUrl) ? <CoverThumb it={it} size={16} /> : undefined;
-      if (it.publishDay) out.push({ id: `p:${it.id}`, itemId: it.id, kind: 'publish', status: it.status, date: it.publishDay, label: it.title, sub: `${it.statusLabel}${it.publishTime ? ` · ${it.publishTime}` : ''}`, color: tone(it.status), avatar: cover });
+      const look = it.category ? categoryLook(categories, it.category, { color: it.categoryColor, ink: it.categoryInk }) : null;
+      if (it.publishDay) out.push({
+        id: `p:${it.id}`, itemId: it.id, kind: 'publish', status: it.status, date: it.publishDay,
+        label: `${it.status === 'published' ? '✓ ' : ''}${it.title}`, sub: `${it.categoryName} · ${it.statusLabel}${it.publishTime ? ` · ${it.publishTime}` : ''}`,
+        color: tone(it.status), hue: look?.color, ink: look?.ink, avatar: cover,
+      });
       if (it.copyDueOn && (it.status === 'draft' || it.status === 'changes_asked')) out.push({ id: `c:${it.id}`, itemId: it.id, kind: 'copy', status: it.status, date: it.copyDueOn, label: `Copy · ${it.title}`, sub: it.late.copy ? 'Copy late' : 'Copy due', color: it.late.copy ? 'error' : 'default' });
       if (it.designDueOn && ['draft', 'copy_ready', 'changes_asked'].includes(it.status)) out.push({ id: `d:${it.id}`, itemId: it.id, kind: 'design', status: it.status, date: it.designDueOn, label: `Design · ${it.title}`, sub: it.late.design ? 'Design late' : 'Design due', color: it.late.design ? 'error' : 'default' });
     }
+    // a repeat plan's day before its card is made (three weeks ahead): the whole month's plan shows now
+    for (const d of planned) {
+      const look = categoryLook(categories, d.category);
+      out.push({ id: `x:${d.planId}:${d.day}`, itemId: d.planId, kind: 'planned', status: null, date: d.day, label: d.title, sub: `${look.name} · planned ${d.time} · its card is made three weeks before`, hue: look.color, ink: look.ink, planned: true });
+    }
     return out;
-  }, [items, phone]);
-  const entries = useMemo(() => (showDue ? all : all.filter((e) => e.kind === 'publish')), [all, showDue]);
+  }, [items, planned, phone, categories]);
+  const entries = useMemo(() => (showDue ? all : all.filter((e) => e.kind === 'publish' || e.kind === 'planned')), [all, showDue]);
+  // the colours of this month, for the key under the calendar: each opens its category
+  const key = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const it of items) if (it.category && it.publishDay && it.publishDay >= from && it.publishDay <= to) seen.set(it.category, (seen.get(it.category) ?? 0) + 1);
+    for (const d of planned) if (d.day >= from && d.day <= to) seen.set(d.category, (seen.get(d.category) ?? 0) + 1);
+    return [...categories.values()].filter((c) => seen.has(c.code)).map((c) => ({ ...categoryLook(categories, c.code), code: c.code, n: seen.get(c.code)! }));
+  }, [items, planned, categories, from, to]);
 
   // the money: what this month's posts cost, by category (owner: "if there is any budget involved show it")
   const spend = useMemo(() => {
@@ -98,7 +131,7 @@ function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
   // the lists show each item's cover where there is room (owner, 2026-12-31: every uploaded file shows)
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const today = todayBkk();
-  const KIND_ICON = { publish: <EventRoundedIcon sx={{ fontSize: 16 }} />, copy: <EditNoteRoundedIcon sx={{ fontSize: 16 }} />, design: <PaletteRoundedIcon sx={{ fontSize: 16 }} /> };
+  const KIND_ICON = { publish: <EventRoundedIcon sx={{ fontSize: 16 }} />, copy: <EditNoteRoundedIcon sx={{ fontSize: 16 }} />, design: <PaletteRoundedIcon sx={{ fontSize: 16 }} />, planned: <RepeatRoundedIcon sx={{ fontSize: 16 }} /> };
 
   return (
     <Stack spacing={1.5}>
@@ -112,7 +145,7 @@ function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
           <Stack spacing={0.5} sx={{ mt: 1 }}>
             {spend.by.map(([cat, n]) => (
               <Stack key={cat} direction="row" alignItems="center" spacing={1}>
-                <Typography variant="caption" sx={{ width: 110, flexShrink: 0 }} noWrap>{cat ? categories.get(cat) ?? cat : 'No category yet'}</Typography>
+                <Typography variant="caption" sx={{ width: 110, flexShrink: 0 }} noWrap>{cat ? categories.get(cat)?.name ?? cat : 'No category yet'}</Typography>
                 <Box sx={{ flex: 1, height: 8, borderRadius: 4, bgcolor: 'action.hover', overflow: 'hidden' }}>
                   <Box sx={{ width: `${Math.max(4, (n / spend.total) * 100)}%`, height: '100%', bgcolor: 'secondary.main', borderRadius: 4 }} />
                 </Box>
@@ -123,8 +156,9 @@ function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
         )}
       </Paper>
 
-      <Stack direction="row" spacing={1} alignItems="center">
-        <Chip size="small" label="Goes out" color="primary" />
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Chip size="small" label="Goes out: its category's colour" color="primary" />
+        <Chip size="small" label="Planned: card not made yet" variant="outlined" sx={{ borderStyle: 'dashed', borderWidth: 1.5, bgcolor: 'action.hover' }} />
         <Chip size="small" label="Copy / design due" variant={showDue ? 'filled' : 'outlined'} onClick={() => setShowDue(!showDue)} aria-pressed={showDue}
           icon={<EditNoteRoundedIcon />} sx={{ fontWeight: 700 }} />
         <Typography variant="caption" color="text.secondary">{showDue ? 'Due days on the calendar' : 'Due days in the list below'}</Typography>
@@ -152,9 +186,53 @@ function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
       )}
 
       <MonthCalendar month={month} onMonthChange={setMonth} items={entries} perDay={phone ? 2 : 3} dense={phone} todayLabel="Today"
-        onItemClick={(c) => onOpen(c.id.slice(2))}
-        onMore={(day) => document.getElementById(`content-day-${day}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+        // on a phone a day is one place for a finger: its chips are two letters wide, so the day opens, with all its work in the menu
+        onItemClick={phone ? undefined : (c) => (c.id.startsWith('x:') ? onPlan(c.id.split(':')[1]) : onOpen(c.id.slice(2)))}
+        onDayClick={(day, el) => setDayMenu({ day, el })} dayActionLabel="add work or open its repeat plans"
+        onMore={phone ? (day) => setDayMenu({ day, el: null }) : (day) => document.getElementById(`content-day-${day}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
         emptyHint="Nothing goes out or falls due this month." />
+
+      {dayMenu && (() => {
+        const { day } = dayMenu;
+        const past = day < todayBkk();
+        // what goes out that day, the repeat plans' cards first, then the plans' days whose cards are not made yet
+        const thatDay = items.filter((it) => it.publishDay === day)
+          .sort((a, b) => Number(!a.planId) - Number(!b.planId) || (a.publishTime ?? '').localeCompare(b.publishTime ?? ''));
+        const work: AddWorkLine[] = [
+          ...thatDay.map((it) => {
+            const look = categoryLook(categories, it.category, { color: it.categoryColor, ink: it.categoryInk });
+            return {
+              key: `i:${it.id}`, label: it.title, color: it.category ? look.color : undefined, onClick: () => onOpen(it.id),
+              sub: `${it.categoryName} · ${it.statusLabel}${it.publishTime ? ` · ${it.publishTime}` : ''}${it.planId ? ' · repeat plan' : ''}`,
+            };
+          }),
+          ...planned.filter((d) => d.day === day).map((d) => ({
+            key: `x:${d.planId}`, label: d.title, sub: `${categoryLook(categories, d.category).name} · planned ${d.time} · card not made yet`,
+            color: categoryLook(categories, d.category).color, planned: true, onClick: () => onPlan(d.planId),
+          })),
+        ];
+        return (
+          <AddWorkMenu open anchorEl={dayMenu.el} onClose={() => setDayMenu(null)} title={longDay(day)}
+            subtitle={past ? 'A day gone by' : day === todayBkk() ? 'Today' : undefined}
+            actions={[
+              { key: 'item', label: 'New content on this day', icon: <PostAddRoundedIcon />, onClick: () => onNewItem({ publishAt: `${day}T10:00` }) },
+              {
+                key: 'plan', label: 'New repeat plan from this day', icon: <RepeatRoundedIcon />,
+                onClick: () => onNewPlan(planSeedOfDay(day)), disabled: past ? 'A repeat plan starts today or later' : undefined,
+              },
+            ]}
+            work={work} workTitle={`On this day${work.length ? ` · ${work.length}` : ''}`} workEmpty="Nothing goes out this day yet, and no repeat plan falls on it." />
+        );
+      })()}
+
+      {key.length > 0 && (
+        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap aria-label="Colours: the categories of this month">
+          {key.map((c) => (
+            <Chip key={c.code} size="small" label={`${c.name} · ${c.n}`} onClick={() => onCategory(c.code)}
+              sx={{ bgcolor: c.color, color: c.ink, fontWeight: 700, height: 22, '&:hover': { bgcolor: c.color, filter: 'brightness(0.92)' } }} />
+          ))}
+        </Stack>
+      )}
 
       {days.length > 0 && (
         <Box>
@@ -166,15 +244,20 @@ function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
                   {longDay(day)}{day === today ? ' · Today' : ''}
                 </Typography>
                 <Stack spacing={0.5} sx={{ mt: 0.5 }}>
-                  {list.map((e) => (
-                    <Stack key={e.id} direction="row" spacing={1} alignItems="center" role="button" tabIndex={0} onClick={() => onOpen(e.itemId)}
-                      onKeyDown={(k) => { if (k.key === 'Enter') onOpen(e.itemId); }} sx={{ cursor: 'pointer', py: 0.25, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
-                      <Box sx={{ color: e.kind === 'publish' ? STATUS_COLOR[e.status] : e.color === 'error' ? 'error.main' : 'text.secondary', display: 'flex' }}>{KIND_ICON[e.kind]}</Box>
-                      {e.kind === 'publish' && byId.get(e.itemId) && <CoverThumb it={byId.get(e.itemId)!} size={32} />}
-                      <Typography variant="body2" sx={{ flex: 1, minWidth: 0, fontWeight: e.kind === 'publish' ? 700 : 400 }} noWrap>{e.label}</Typography>
-                      <Typography variant="caption" sx={{ color: e.color === 'error' ? 'error.main' : 'text.secondary', flexShrink: 0 }}>{e.sub}</Typography>
-                    </Stack>
-                  ))}
+                  {list.map((e) => {
+                    const go = () => (e.kind === 'planned' ? onPlan(e.itemId) : onOpen(e.itemId));
+                    return (
+                      <Stack key={e.id} direction="row" spacing={1} alignItems="center" role="button" tabIndex={0} onClick={go}
+                        onKeyDown={(k) => { if (k.key === 'Enter') go(); }} sx={{ cursor: 'pointer', py: 0.25, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
+                        <Box sx={{ color: e.kind === 'publish' && e.status ? STATUS_COLOR[e.status] : e.kind === 'planned' ? e.hue : e.color === 'error' ? 'error.main' : 'text.secondary', display: 'flex' }}>{KIND_ICON[e.kind]}</Box>
+                        {/* the category's colour, beside the name (dashed: planned, its card not made yet) */}
+                        {e.hue && <Box aria-hidden sx={{ width: 10, height: 10, borderRadius: '50%', flexShrink: 0, ...(e.planned ? { border: '2px dashed', borderColor: e.hue } : { bgcolor: e.hue }) }} />}
+                        {e.kind === 'publish' && byId.get(e.itemId) && <CoverThumb it={byId.get(e.itemId)!} size={32} />}
+                        <Typography variant="body2" sx={{ flex: 1, minWidth: 0, fontWeight: e.kind === 'publish' ? 700 : 400, color: e.planned ? 'text.secondary' : undefined }} noWrap>{e.label}</Typography>
+                        <Typography variant="caption" sx={{ color: e.color === 'error' ? 'error.main' : 'text.secondary', flexShrink: 0 }}>{e.kind === 'planned' ? 'Planned' : e.sub}</Typography>
+                      </Stack>
+                    );
+                  })}
                 </Stack>
               </Paper>
             ))}
@@ -185,55 +268,84 @@ function CalendarView({ items, month, setMonth, onOpen, phone, categories }: {
   );
 }
 
-const repeatText = (p: Plan) => p.repeat === 'weekly'
-  ? `Every ${[...p.weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => WEEKDAYS[d]).join(', ')} at ${p.time}`
-  : `Every month on day ${p.monthDay} at ${p.time}`;
-
-function PlansView({ meta, meId, tick, onChanged, categories }: { meta: PlannerMeta; meId: string; tick: number; onChanged: () => void; categories: Map<string, string> }) {
+/**
+ * The repeat plans under the position each belongs to (owner, 2027-01-01: "set recurring task under
+ * each position related to the content"), each in its category's colour; the monthly plan loads from here.
+ */
+function PlansView({ meta, meId, tick, onChanged, categories }: {
+  meta: PlannerMeta; meId: string; tick: number; onChanged: () => void; categories: Map<string, CategoryOption>;
+}) {
   const [plans, setPlans] = useState<Plan[] | null>(null);
   const [err, setErr] = useState('');
   const [edit, setEdit] = useState<Plan | 'new' | null>(null);
+  const [monthly, setMonthly] = useState(false);
   const [mine, setMine] = useState(0);
   const load = useCallback(() => {
     api.get<{ plans: Plan[] }>('/marketing-content/plans').then((r) => { setPlans(r.data.plans); setErr(''); }).catch((e) => setErr(errMsg(e)));
   }, []);
   useEffect(() => { load(); }, [load, tick, mine]);
+  const groups = useMemo(() => plansByPosition(plans ?? [], meta.sections, meta.roles), [plans, meta.sections, meta.roles]);
+  const holder = (id: string | null) => (id ? meta.people.find((p) => p.id === id) ?? null : null);
 
   return (
     <Stack spacing={1.5}>
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>The same kind of post every week or month: its items come onto the board by themselves, three weeks ahead.</Typography>
-        <Button variant="outlined" startIcon={<AddRoundedIcon />} onClick={() => setEdit('new')} sx={{ textTransform: 'none', fontWeight: 700, flexShrink: 0 }}>New plan</Button>
+      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} spacing={1}>
+        <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>The same kind of work every week or month, under the position it belongs to: its cards come onto the board by themselves, three weeks ahead.</Typography>
+        <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+          {meta.canLoadPlan && (
+            <Button variant="contained" startIcon={<PlaylistAddRoundedIcon />} onClick={() => setMonthly(true)} sx={{ textTransform: 'none', fontWeight: 700 }}>Load the monthly plan</Button>
+          )}
+          <Button variant="outlined" startIcon={<AddRoundedIcon />} onClick={() => setEdit('new')} sx={{ textTransform: 'none', fontWeight: 700 }}>New plan</Button>
+        </Stack>
       </Stack>
       {err && <LoadError what="the repeat plans" error={err} onRetry={load} />}
       {!plans && !err && <CardSkeleton count={2} height={110} />}
-      {plans && !plans.length && <EmptyState icon={<RepeatRoundedIcon />} title="No repeat plans yet" message="e.g. a project spotlight every Monday and Thursday at 10:00, copy due 3 days before." onCreate={() => setEdit('new')} createLabel="New plan" />}
-      <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' } }}>
-        {plans?.map((p) => (
-          <Paper key={p.id} variant="outlined" role="button" tabIndex={0} onClick={() => setEdit(p)} onKeyDown={(e) => { if (e.key === 'Enter') setEdit(p); }}
-            sx={{ p: 1.5, borderRadius: 2, cursor: 'pointer', opacity: p.active ? 1 : 0.65, '&:hover': { boxShadow: 2 } }}>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <RepeatRoundedIcon color={p.active ? 'primary' : 'disabled'} />
-              <Typography variant="subtitle2" sx={{ fontWeight: 800, flex: 1, minWidth: 0 }} noWrap>{p.title}</Typography>
-              <Chip size="small" label={p.active ? 'On' : 'Paused'} color={p.active ? 'success' : 'default'} sx={{ fontWeight: 700 }} />
+      {plans && !plans.length && <EmptyState icon={<RepeatRoundedIcon />} title="No repeat plans yet" message={meta.canLoadPlan ? 'Load the monthly plan, or make one: e.g. a project spotlight every Monday and Thursday at 10:00.' : 'e.g. a project spotlight every Monday and Thursday at 10:00, copy due 3 days before.'} onCreate={() => setEdit('new')} createLabel="New plan" />}
+      {groups.map((g) => {
+        const h = holder(g.holderId);
+        return (
+          <Box key={g.role ?? 'none'} component="section" aria-label={g.name}>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.75 }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>{g.name}</Typography>
+              {g.role && (h ? <StaffName name={h.name} userId={h.id} photoUrl={h.photoUrl} size={22} variant="caption" /> : <Chip size="small" variant="outlined" label="Open" sx={{ height: 20, fontSize: 11 }} />)}
+              <Typography variant="caption" color="text.secondary">{g.plans.length} plan{g.plans.length === 1 ? '' : 's'}</Typography>
             </Stack>
-            <Typography variant="body2" sx={{ mt: 0.5, fontWeight: 600 }}>{repeatText(p)}</Typography>
-            <Typography variant="caption" color="text.secondary" display="block">
-              {categories.get(p.category) ?? p.category} · copy {p.copyLeadDays} days before · design {p.designLeadDays} days before{p.budget != null ? ` · ${baht(p.budget)} each` : ''}
-            </Typography>
-            {p.active && p.next.length > 0 && <Typography variant="caption" display="block" sx={{ mt: 0.5 }}>Next: {p.next.map(shortDay).join(', ')}</Typography>}
-            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 1 }}>
-              <Face p={p.owner} title="Writes the copy" />
-              <Face p={p.designer} title="Makes the design" />
-              <Face p={p.approver} title="Approves it" />
-              <Box sx={{ flex: 1 }} />
-              <Typography variant="caption" color="text.secondary">{p.items} made so far</Typography>
-            </Stack>
-          </Paper>
-        ))}
-      </Box>
+            <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' } }}>
+              {g.plans.map((p) => {
+                const look = categoryLook(categories, p.category);
+                return (
+                  <Paper key={p.id} variant="outlined" role="button" tabIndex={0} onClick={() => setEdit(p)} onKeyDown={(e) => { if (e.key === 'Enter') setEdit(p); }}
+                    sx={{ p: 1.5, borderRadius: 2, cursor: 'pointer', opacity: p.active ? 1 : 0.65, borderLeft: `5px solid ${look.color}`, '&:hover': { boxShadow: 2 } }}>
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <RepeatRoundedIcon color={p.active ? 'primary' : 'disabled'} />
+                      <Typography variant="subtitle2" sx={{ fontWeight: 800, flex: 1, minWidth: 0 }} noWrap>{p.title}</Typography>
+                      <Chip size="small" label={p.active ? 'On' : 'Paused'} color={p.active ? 'success' : 'default'} sx={{ fontWeight: 700 }} />
+                    </Stack>
+                    <Typography variant="body2" sx={{ mt: 0.5, fontWeight: 600 }}>{repeatWords(p)}</Typography>
+                    <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
+                      <Chip size="small" label={look.name || p.category} sx={{ bgcolor: look.color, color: look.ink, fontWeight: 700, height: 20, fontSize: 11 }} />
+                      <Typography variant="caption" color="text.secondary">
+                        copy {p.copyLeadDays} days before · design {p.designLeadDays} days before{p.budget != null ? ` · ${baht(p.budget)} each` : ''}
+                      </Typography>
+                    </Stack>
+                    {p.active && p.next.length > 0 && <Typography variant="caption" display="block" sx={{ mt: 0.5 }}>Next: {p.next.map(shortDay).join(', ')}</Typography>}
+                    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 1 }}>
+                      <Face p={p.owner} title="Writes the copy" />
+                      <Face p={p.designer} title="Makes the design" />
+                      <Face p={p.approver} title="Approves it" />
+                      <Box sx={{ flex: 1 }} />
+                      <Typography variant="caption" color="text.secondary">{p.items} made so far</Typography>
+                    </Stack>
+                  </Paper>
+                );
+              })}
+            </Box>
+          </Box>
+        );
+      })}
       {edit && <ContentPlanDialog plan={edit === 'new' ? null : edit} meta={meta} meId={meId} onClose={() => setEdit(null)}
         onSaved={() => { setEdit(null); setMine((n) => n + 1); onChanged(); }} />}
+      {monthly && <MonthlyPlanDialog meta={meta} onClose={() => setMonthly(false)} onLoaded={() => { setMine((n) => n + 1); onChanged(); }} />}
     </Stack>
   );
 }
@@ -261,7 +373,7 @@ export default function ContentPlannerPage() {
   const [month, setMonth] = usePageState('content.month', () => todayBkk().slice(0, 7), { url: 'month' });
   const [who, setWho] = usePageState('content.dutiesOf', '');
   // the item open is a step: Back closes it, and Back from a page opened out of it finds it open
-  const [open, setOpen, setOpenHere] = usePageState<{ id: string | null } | null>('content.open', null, { step: true });
+  const [open, setOpen, setOpenHere] = usePageState<{ id: string | null; seed?: Partial<ItemForm> } | null>('content.open', null, { step: true });
   // a reminder or a chat message links here with ?item=<id>: open that item where it is
   const [params, setParams] = useSearchParams();
   const itemParam = params.get('item');
@@ -301,7 +413,30 @@ export default function ContentPlannerPage() {
   };
 
   const channels = useMemo(() => new Map((meta?.channels ?? []).map((c) => [c.code, c.name])), [meta]);
-  const categories = useMemo(() => new Map((meta?.categories ?? []).map((c) => [c.code, c.name])), [meta]);
+  const categories = useMemo(() => new Map((meta?.categories ?? []).map((c) => [c.code, c])), [meta]);
+  // the repeat plans' days whose cards are not made yet, for the month on the calendar
+  const [planned, setPlanned] = useState<PlannedDay[]>([]);
+  useEffect(() => {
+    if (shownView !== 'calendar') return;
+    let live = true;
+    api.get<{ days: PlannedDay[] }>('/marketing-content/plans/days', { params: range })
+      .then((r) => { if (live) setPlanned(r.data.days); })
+      .catch(() => { if (live) setPlanned([]); }); // an older server: the calendar shows the cards only
+    return () => { live = false; };
+  }, [shownView, range, tick]);
+  const shownPlanned = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    // a plan's day has no person, channel or status yet: with one of those filters on it is not shown
+    if (channel || personId || status) return [];
+    return planned.filter((d) => (!category || d.category === category) && (!needle || d.title.toLowerCase().includes(needle)));
+  }, [planned, q, category, channel, personId, status]);
+  // a repeat plan opened where it was pressed (a calendar day, a position), or a new one filled in: a form, so plain state
+  const [planBox, setPlanBox] = useState<{ plan: Plan | null; seed?: Partial<PlanForm> } | null>(null);
+  const openPlan = useCallback((id: string) => {
+    api.get<{ plans: Plan[] }>('/marketing-content/plans')
+      .then((r) => { const p = r.data.plans.find((x) => x.id === id); if (p) setPlanBox({ plan: p }); else setErr('That repeat plan is not there any more'); })
+      .catch((e) => setErr(errMsg(e)));
+  }, []);
   const items = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return (list?.items ?? []).filter((it) => {
@@ -335,7 +470,11 @@ export default function ContentPlannerPage() {
       {!hasBar && <SearchField value={q} onChange={setQ} placeholder="Search titles, projects, copy" width={280} />}
       <TextField select size="small" label="Category" value={category} onChange={(e) => setCategory(e.target.value)} sx={{ minWidth: 170 }}>
         <MenuItem value="">All categories</MenuItem>
-        {meta.categories.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
+        {meta.categories.map((c) => (
+          <MenuItem key={c.code} value={c.code}>
+            <Box aria-hidden sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: c.color ?? 'action.disabled', mr: 1, flexShrink: 0 }} />{c.name}
+          </MenuItem>
+        ))}
       </TextField>
       <TextField select size="small" label="Channel" value={channel} onChange={(e) => setChannel(e.target.value)} sx={{ minWidth: 150 }}>
         <MenuItem value="">All channels</MenuItem>
@@ -372,12 +511,15 @@ export default function ContentPlannerPage() {
       : <BoardView items={items} statuses={status ? [status as Status] : BOARD} channels={channels} onOpen={(id) => setOpen({ id })} phone={phone}
         onLocal={replace} onSaved={changed} />;
   } else if (shownView === 'calendar') {
-    body = <CalendarView items={items} month={month} setMonth={setMonth} onOpen={(id) => setOpen({ id })} phone={phone} categories={categories} />;
+    body = <CalendarView items={items} planned={shownPlanned} month={month} setMonth={setMonth} onOpen={(id) => setOpen({ id })} phone={phone} categories={categories}
+      onPlan={openPlan} onCategory={(c) => setCategory(category === c ? '' : c)}
+      onNewItem={(seed) => setOpen({ id: null, seed })} onNewPlan={(seed) => setPlanBox({ plan: null, seed })} />;
   } else if (shownView === 'duties') {
     body = <DutiesView meta={meta} meId={meId} tick={tick} onOpen={(id) => setOpen({ id })} who={who} setWho={setWho} />;
   } else if (shownView === 'team') {
-    body = <TeamView meta={meta} month={month} tick={tick} onOpen={(id) => setOpen({ id })} onDuties={(id) => { setWho(id === meId ? '' : id); setView('duties'); }}
-      onBoard={(id, s) => { setPersonId(id); setStatus(s); setView('board'); }} onChanged={() => { loadMeta(); reload(); }} />;
+    body = <TeamView meta={meta} meId={meId} month={month} tick={tick} onOpen={(id) => setOpen({ id })} onDuties={(id) => { setWho(id === meId ? '' : id); setView('duties'); }}
+      onBoard={(id, s) => { setPersonId(id); setStatus(s); setView('board'); }} onChanged={() => { loadMeta(); reload(); }}
+      onNewItem={(seed) => setOpen({ id: null, seed })} onNewPlan={(seed) => setPlanBox({ plan: null, seed })} onOpenPlan={(p) => setPlanBox({ plan: p })} />;
   } else if (shownView === 'reports') {
     body = <ReportsView meta={meta} onOpen={(id) => setOpen({ id })} />;
   } else {
@@ -433,7 +575,11 @@ export default function ContentPlannerPage() {
       <Box id="content-view" role="tabpanel" aria-labelledby={`content-tab-${shownView}`}>{body}</Box>
 
       {open && meta && (
-        <ContentItemDialog key={open.id ?? 'new'} id={open.id} meta={meta} meId={meId} onClose={closeItem} onChanged={changed} />
+        <ContentItemDialog key={open.id ?? `new:${JSON.stringify(open.seed ?? {})}`} id={open.id} meta={meta} meId={meId} onClose={closeItem} onChanged={changed} seed={open.id ? undefined : open.seed} />
+      )}
+      {planBox && meta && (
+        <ContentPlanDialog key={planBox.plan?.id ?? `new:${JSON.stringify(planBox.seed ?? {})}`} plan={planBox.plan} meta={meta} meId={meId} seed={planBox.seed}
+          onClose={() => setPlanBox(null)} onSaved={() => { setPlanBox(null); reload(); }} />
       )}
     </Box>
   );

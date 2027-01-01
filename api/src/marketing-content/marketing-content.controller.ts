@@ -73,6 +73,18 @@ export class MarketingContentController {
   @Get('plans')
   plans() { return this.svc.plans(); }
 
+  /** The GTG monthly plan as it would be loaded now (owner, 2027-01-01): `startsOn`, `approverId`. */
+  @Get('plans/template')
+  template(@CurrentUser() me: RequestUser, @Query() q: Record<string, unknown>) { return this.svc.monthlyTemplate(me, qs(q)); }
+
+  /** Loads it: { startsOn, approverId?, keys? }. A manager or the Marketing manager; a plan already there is skipped. */
+  @Post('plans/template')
+  loadTemplate(@CurrentUser() me: RequestUser, @Body() b: unknown) { return this.svc.loadMonthly(me, body(b)); }
+
+  /** The days the repeat plans go out between `from` and `to` whose cards are not made yet, for the calendar. */
+  @Get('plans/days')
+  planDays(@Query() q: Record<string, unknown>) { return this.svc.plannedDays(qs(q)); }
+
   @Post('plans')
   createPlan(@CurrentUser() me: RequestUser, @Body() b: unknown) { return this.svc.savePlan(me, null, body(b)); }
 

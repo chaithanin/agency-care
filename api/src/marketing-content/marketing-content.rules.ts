@@ -163,14 +163,33 @@ export function canvaLink(raw: unknown): { url: string | null; embed: string | n
   return { url: `https://www.canva.com${u.pathname}${u.search}`, embed, problem: null };
 }
 
-/** The link to the published piece: https, any host (it may be on any of the channels). */
+/** At most this many links on one published card ("Stories – project pages · 11" has eleven). */
+export const MAX_LINKS = 30;
+
+/**
+ * The links to what was published: https, any host (it may be on any of the channels). One card can
+ * carry several (owner, 2027-01-01: one card per task per day, its person pasting the links when done),
+ * one per line or split by spaces or commas; each once, in the order pasted.
+ */
+export function publishedLinks(raw: unknown): { links: string[]; problem: string | null } {
+  const parts = (typeof raw === 'string' ? raw : '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  const links: string[] = [];
+  for (const s of parts) {
+    let u: URL;
+    try { u = new URL(s); } catch { return { links: [], problem: parts.length > 1 ? `"${s.slice(0, 40)}" is not a link` : 'That is not a link' }; }
+    if (u.protocol !== 'https:') return { links: [], problem: parts.length > 1 ? `Every link must start with https:// ("${s.slice(0, 40)}")` : 'The link must start with https://' };
+    if (s.length > 600) return { links: [], problem: 'One of the links is too long' };
+    if (!links.includes(s)) links.push(s);
+  }
+  if (links.length > MAX_LINKS) return { links: [], problem: `Paste at most ${MAX_LINKS} links` };
+  return { links, problem: null };
+}
+
+/** What the published links lack, when the channel has links: at least one, each a real https link. */
 export function publishedLinkProblem(raw: unknown): string | null {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return 'Paste the link to what was published';
-  let u: URL;
-  try { u = new URL(s); } catch { return 'That is not a link'; }
-  if (u.protocol !== 'https:') return 'The link must start with https://';
-  return s.length > 600 ? 'The link is too long' : null;
+  const r = publishedLinks(raw);
+  if (r.problem) return r.problem;
+  return r.links.length ? null : 'Paste the link to what was published';
 }
 
 // ── money ────────────────────────────────────────────────────────────────────────────────────────
@@ -491,8 +510,11 @@ export function afterAction(
     case 'approve': return { decidedAt: now, decidedById: actorId, decisionNote: note };
     case 'ask_changes': return { decidedAt: now, decidedById: actorId, decisionNote: note, version: item.version + 1 };
     case 'publish': {
-      const url = (opts.url ?? '').trim();
-      return { publishedAt: now, publishedUrl: url ? url.slice(0, 600) : null };
+      // every link pasted, one per line (a card of eleven Stories has eleven); a channel with no link
+      // keeps what was typed, as before, when it is not a list of links
+      const r = publishedLinks(opts.url);
+      const url = r.links.length ? r.links.join('\n') : (opts.url ?? '').trim().slice(0, 600);
+      return { publishedAt: now, publishedUrl: url || null };
     }
     case 'reopen': return { submittedAt: null, decidedAt: null, decidedById: null, decisionNote: null, publishedAt: null, publishedUrl: null };
     default: return {};
@@ -990,6 +1012,8 @@ export const REMINDER_TEXT: Record<ReminderKind, (title: string) => { title: str
 /** How far ahead a plan makes its items. */
 export const PLAN_HORIZON_DAYS = 21;
 export const REPEATS = ['weekly', 'monthly'] as const;
+/** Monday to Friday: a monthly plan "on a working day" moves to the next of these (public holidays are not known). */
+export const WORKING_WEEKDAYS: readonly number[] = [1, 2, 3, 4, 5];
 export type Repeat = (typeof REPEATS)[number];
 
 export interface PlanShape {
@@ -1026,6 +1050,10 @@ export function cleanPlan(raw: unknown, categories: string[], cur: Partial<Clean
   const monthDay = mdRaw === null || mdRaw === '' || mdRaw === undefined ? null : Number(mdRaw);
   if (repeat === 'weekly' && !weekdays.length) p.push('Choose at least one day of the week');
   if (repeat === 'monthly' && !(monthDay !== null && Number.isInteger(monthDay) && monthDay >= 1 && monthDay <= 31)) p.push('Choose a day of the month (1-31)');
+  // a monthly plan on a working day (owner, 2027-01-01: "1st working day", "last week of the month"): its
+  // day moves to the next Monday to Friday. Said with `workingDay`; an edit that does not say keeps what
+  // the plan had. The weekdays of a weekly plan never carry over to a monthly one
+  const workingDay = has('workingDay') ? r.workingDay === true : cur.repeat === 'monthly' && (cur.weekdays ?? []).length > 0;
   const time = pick('time', '') as string;
   if (typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) p.push('Choose the publish time (HH:MM)');
   const lead = (k: 'copyLeadDays' | 'designLeadDays', fallback: number, what: string) => {
@@ -1049,7 +1077,8 @@ export function cleanPlan(raw: unknown, categories: string[], cur: Partial<Clean
     value: {
       title: b.title, category: b.category, approach: b.approach, channels: b.channels, project: b.project, section: b.section,
       ownerId: b.ownerId, designerId: b.designerId, approverId: b.approverId, copyText: b.copyText, visualGuide: b.visualGuide, budgetSatang: b.budgetSatang,
-      repeat: repeat as Repeat, weekdays: repeat === 'weekly' ? weekdays : [], monthDay: repeat === 'monthly' ? monthDay : null, time,
+      repeat: repeat as Repeat, weekdays: repeat === 'weekly' ? weekdays : workingDay ? [...WORKING_WEEKDAYS] : [],
+      monthDay: repeat === 'monthly' ? monthDay : null, time,
       copyLeadDays, designLeadDays, startsOn, endsOn, active,
     },
     problems: [],
@@ -1057,6 +1086,21 @@ export function cleanPlan(raw: unknown, categories: string[], cur: Partial<Clean
 }
 
 const daysInMonth = (y: number, m0: number) => new Date(Date.UTC(y, m0 + 1, 0)).getUTCDate();
+
+/**
+ * The day of a month a monthly plan goes out: its day (the last day of a shorter month), moved to the
+ * next of its weekdays when it has any - "the 1st, or the next working day". It stays in its month: past
+ * the month's end it is the last of those weekdays before. Public holidays are not known here.
+ */
+export function monthlyDay(y: number, m0: number, monthDay: number, weekdays: number[]): number {
+  const last = daysInMonth(y, m0);
+  const base = Math.min(monthDay, last);
+  if (!weekdays.length) return base;
+  const wd = (d: number) => new Date(Date.UTC(y, m0, d)).getUTCDay();
+  for (let d = base; d <= last; d += 1) if (weekdays.includes(wd(d))) return d;
+  for (let d = base - 1; d >= 1; d -= 1) if (weekdays.includes(wd(d))) return d;
+  return base;
+}
 
 /** The publish days of a plan between two days, both included, in order. At most 400. */
 export function planDays(plan: PlanShape, from: string, to: string): string[] {
@@ -1067,10 +1111,7 @@ export function planDays(plan: PlanShape, from: string, to: string): string[] {
   for (let d = start; d <= end && out.length < 400; d = addDays(d, 1)) {
     const t = new Date(`${d}T00:00:00Z`);
     if (plan.repeat === 'weekly' && plan.weekdays.includes(t.getUTCDay())) out.push(d);
-    if (plan.repeat === 'monthly' && plan.monthDay) {
-      const last = daysInMonth(t.getUTCFullYear(), t.getUTCMonth());
-      if (t.getUTCDate() === Math.min(plan.monthDay, last)) out.push(d);
-    }
+    if (plan.repeat === 'monthly' && plan.monthDay && t.getUTCDate() === monthlyDay(t.getUTCFullYear(), t.getUTCMonth(), plan.monthDay, plan.weekdays)) out.push(d);
   }
   return out;
 }

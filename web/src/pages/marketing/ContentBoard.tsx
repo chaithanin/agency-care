@@ -22,7 +22,7 @@ import { confirmAction } from '../../components/confirm';
 import { toast } from '../../components/toast';
 import { FileRows, FileViewer, ItemCover, ItemFiles } from './ContentFiles';
 import {
-  MIN_DELAY_REASON, SHORT_STATUS, STATUS_COLOR, anyLate, backToDraftWarning, baht, cardMedia, dropOutcome, lateWords, longDay, needsLink, seeMoreRows, shortDay, whenShort,
+  MIN_DELAY_REASON, SHORT_STATUS, STATUS_COLOR, anyLate, backToDraftWarning, baht, cardMedia, dropOutcome, lateWords, linkCount, longDay, needsLink, seeMoreRows, shortDay, whenShort,
   type ContentItem, type PersonRef, type Status,
 } from './contentPlanner';
 
@@ -110,7 +110,8 @@ function ItemCard({ it, channels, columns, onMoveTo, onView }: {
       <ItemCover it={it} onView={(i) => onView(it, i)} />
       <ItemFiles it={it} onView={(i) => onView(it, i)} />
       <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 0.5 }}>
-        <Chip size="small" label={it.categoryName} variant={it.category ? 'filled' : 'outlined'} sx={{ height: 20, fontSize: 11, fontWeight: it.category ? 700 : 500 }} />
+        <Chip size="small" label={it.categoryName} variant={it.category ? 'filled' : 'outlined'}
+          sx={{ height: 20, fontSize: 11, fontWeight: it.category ? 700 : 500, ...(it.category && it.categoryColor ? { bgcolor: it.categoryColor, color: it.categoryInk ?? '#fff' } : {}) }} />
         {it.approach !== 'organic' && <Chip size="small" variant="outlined" label={it.approachLabel} sx={{ height: 20, fontSize: 11 }} />}
         {it.planId && <Tooltip title="From a repeat plan"><RepeatRoundedIcon sx={{ fontSize: 16, color: 'text.secondary' }} /></Tooltip>}
         <Box sx={{ flex: 1 }} />
@@ -363,9 +364,10 @@ export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, o
                   value={ask.reason} onChange={(e) => setAsk({ ...ask, reason: e.target.value })} />
               )}
               {ask.kind && (
-                <TextField autoFocus={!ask.late} fullWidth size="small" multiline={ask.kind === 'note'} minRows={2} value={ask.text} onChange={(e) => setAsk({ ...ask, text: e.target.value })}
-                  label={ask.kind === 'note' ? 'What needs to change?' : needsLink(ask.it.channels) ? 'Link to the published post' : 'Link (optional for print / offline)'}
-                  placeholder={ask.kind === 'note' ? 'e.g. Bigger price, use the sea-view photo' : 'https://www.facebook.com/...'} />
+                <TextField autoFocus={!ask.late} fullWidth size="small" multiline minRows={2} value={ask.text} onChange={(e) => setAsk({ ...ask, text: e.target.value })}
+                  label={ask.kind === 'note' ? 'What needs to change?' : needsLink(ask.it.channels) ? 'Links to what was published' : 'Links (optional for print / offline)'}
+                  placeholder={ask.kind === 'note' ? 'e.g. Bigger price, use the sea-view photo' : 'https://www.facebook.com/...\nhttps://www.instagram.com/...'}
+                  helperText={ask.kind === 'url' ? `One per line: every post, story or page of this card${linkCount(ask.text) ? ` · ${linkCount(ask.text)} link${linkCount(ask.text) === 1 ? '' : 's'}` : ''}` : undefined} />
               )}
             </DialogContent>
             <DialogActions sx={{ px: 3, pb: 2 }}>

@@ -6,6 +6,8 @@
 export interface PersonRef { id: string; name: string; photoUrl: string | null }
 export interface PlannerPerson extends PersonRef { role: string; team: boolean; approver: boolean }
 export interface Option { code: string; name: string }
+/** A category with its colour and the words on it (owner, 2027-01-01: "every category need to have different color"). */
+export interface CategoryOption extends Option { color?: string; ink?: string }
 
 export type Status = 'draft' | 'copy_ready' | 'design_ready' | 'waiting_approval' | 'changes_asked' | 'approved' | 'published' | 'cancelled';
 export type Action = 'copy_ready' | 'design_ready' | 'submit' | 'approve' | 'ask_changes' | 'publish' | 'cancel' | 'reopen' | 'to_draft';
@@ -24,6 +26,8 @@ export interface CardFile { id: string; name: string; kind: FileKind; type: stri
 
 export interface ContentItem {
   id: string; title: string; category: string; categoryName: string; approach: string; approachLabel: string;
+  /** Its category's colour and the words on it; optional: an older server sends none. */
+  categoryColor?: string | null; categoryInk?: string | null;
   channels: string[]; project: string | null; status: Status; statusLabel: string;
   publishAt: string | null; publishDay: string | null; publishTime: string | null; copyDueOn: string | null; designDueOn: string | null;
   owner: PersonRef | null; designer: PersonRef | null; approver: PersonRef | null; createdBy: PersonRef | null;
@@ -55,7 +59,9 @@ export interface ContentItem {
 }
 
 export interface PlannerMeta {
-  categories: Option[]; approaches: Option[]; channels: Option[]; statuses: Option[];
+  categories: CategoryOption[]; approaches: Option[]; channels: Option[]; statuses: Option[];
+  /** Whether this person may load the monthly plan (a manager or the Marketing manager). */
+  canLoadPlan?: boolean;
   people: PlannerPerson[]; budgets: { id: string; name: string; approved: number | null }[];
   canva: { connected: boolean; note: string };
   /** The types of work and the role slots (owner, 2026-12-31): see contentTeam.ts. */
@@ -66,7 +72,11 @@ export interface SectionInfo {
   /** where its work goes now: the role's holder, or the Marketing manager while the role is open */
   routeTo: { userId: string; as: 'design' | 'write' } | null;
 }
-export interface RoleInfo { code: string; name: string; sections: string[]; holderId: string | null }
+export interface RoleInfo {
+  code: string; name: string; sections: string[]; holderId: string | null;
+  /** The other types of work whose pictures it makes (the Graphic Designer: posts and ads); optional: an older server sends none. */
+  designsOn?: string[];
+}
 
 export interface ListResult { from: string; to: string; items: ContentItem[]; budget: { total: number; items: number }; more: boolean }
 
@@ -103,6 +113,88 @@ export interface Plan {
   copyLeadDays: number; designLeadDays: number; startsOn: string; endsOn: string | null; active: boolean; madeUntil: string | null;
   owner: PersonRef | null; designer: PersonRef | null; approver: PersonRef | null; next: string[]; items: number;
 }
+
+/** A plan's day that has no card yet (the calendar draws it dashed until its card is made). */
+export interface PlannedDay { planId: string; day: string; time: string; title: string; category: string; section: string | null }
+
+/** The GTG monthly plan, as it would be loaded now (GET /marketing-content/plans/template). */
+export interface TemplatePlan {
+  key: string; title: string; category: string; categoryName: string; color: string; ink: string;
+  section: string; sectionName: string; role: string; roleName: string; designerRole: string | null; designerRoleName: string | null;
+  writer: { person: PersonRef | null; via: 'holder' | 'manager' | 'nobody' | 'you' } | null;
+  designer: { person: PersonRef | null; via: 'holder' | 'manager' | 'nobody' | 'you' } | null;
+  when: string; channels: string[]; brief: string; copyLeadDays: number; designLeadDays: number; exists: boolean; first: string[];
+}
+export interface MonthlyTemplate {
+  startsOn: string; today: string; nextMonth: string; canLoad: boolean; plans: TemplatePlan[];
+  categories: (CategoryOption & { missing: boolean })[];
+}
+
+/** The colour a category is drawn in; grey for one with none (or an older server). */
+export const NO_COLOR = '#9E9E9E';
+export function categoryLook(cats: Map<string, CategoryOption>, code: string | null | undefined, own?: { color?: string | null; ink?: string | null }) {
+  const c = code ? cats.get(code) : undefined;
+  const color = own?.color || c?.color || NO_COLOR;
+  return { color, ink: own?.ink || c?.ink || '#FFFFFF', name: c?.name ?? code ?? '' };
+}
+
+/** "Every Mon, Thu at 10:00", "Every month on day 1 (or the next working day) at 09:00". */
+export function repeatWords(p: Pick<Plan, 'repeat' | 'weekdays' | 'monthDay' | 'time'>): string {
+  if (p.repeat === 'weekly') {
+    if (p.weekdays.length === 7) return `Every day at ${p.time}`;
+    return `Every ${[...p.weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => WEEKDAYS[d]).join(', ')} at ${p.time}`;
+  }
+  const working = p.weekdays.length > 0;
+  const day = p.monthDay === 31 ? 'the last day' : p.monthDay === 1 && working ? 'the first working day' : `day ${p.monthDay}`;
+  return `Every month on ${day}${working && p.monthDay !== 1 ? ' (or the next working day)' : ''} at ${p.time}`;
+}
+
+/**
+ * The repeat plans under the position each belongs to (owner, 2027-01-01: "set recurring task under
+ * each position"): the role of its type of work, in the role slots' order; plans with no type last.
+ */
+export function plansByPosition<P extends { section?: string | null }>(plans: P[], sections: SectionInfo[] = [], roles: RoleInfo[] = []) {
+  const roleOf = new Map(sections.map((s) => [s.code, s.role]));
+  const groups = roles.map((r) => ({ role: r.code as string | null, name: r.name, holderId: r.holderId, plans: [] as P[] }));
+  const none = { role: null as string | null, name: 'No type of work yet', holderId: null as string | null, plans: [] as P[] };
+  for (const p of plans) {
+    const role = p.section ? roleOf.get(p.section) ?? null : null;
+    (groups.find((g) => g.role === role) ?? none).plans.push(p);
+  }
+  return [...groups, none].filter((g) => g.plans.length);
+}
+
+/**
+ * A new repeat plan opened from a calendar day (owner, 2027-01-01): it starts that day, every week on
+ * that weekday; switched to every month, it is that day of the month.
+ */
+export function planSeedOfDay(day: string): { startsOn: string; repeat: 'weekly'; weekdays: number[]; monthDay: string } {
+  return { startsOn: day, repeat: 'weekly', weekdays: [new Date(`${day}T00:00:00Z`).getUTCDay()], monthDay: String(Number(day.slice(8))) };
+}
+
+/**
+ * A new item or plan opened for a position (owner, 2027-01-01): its first type of work (the form can
+ * change it), and its person as the server routes it: the holder, or the Marketing manager while it is
+ * open, as writer, or as designer for a position that designs.
+ */
+export function sectionSeed(meta: Pick<PlannerMeta, 'sections'>, section: string): { section: string; ownerId?: string; designerId?: string } {
+  const route = meta.sections?.find((x) => x.code === section)?.routeTo;
+  if (route?.as === 'write') return { section, ownerId: route.userId };
+  if (route?.as === 'design') return { section, designerId: route.userId };
+  return { section };
+}
+
+/**
+ * The links of a published card, one per line (owner, 2027-01-01: a card of eleven Stories has eleven);
+ * a note typed for print or offline is not a link, and is returned as the note.
+ */
+export function linksOf(publishedUrl: string | null | undefined): { links: string[]; note: string | null } {
+  const lines = (publishedUrl ?? '').split(/\s+/).map((x) => x.trim()).filter(Boolean);
+  const links = lines.filter((l) => /^https:\/\/\S+$/i.test(l));
+  return links.length && links.length === lines.length ? { links, note: null } : { links: [], note: (publishedUrl ?? '').trim() || null };
+}
+/** How many links are in what was typed so far, for the field's helper. */
+export const linkCount = (typed: string) => typed.split(/[\s,]+/).filter((x) => /^https:\/\/\S+$/i.test(x)).length;
 
 /** A column's name, short enough for a phone's chip. */
 export const SHORT_STATUS: Record<Status, string> = {

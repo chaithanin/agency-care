@@ -45,6 +45,12 @@ export const ROLE_SECTIONS: Record<RoleSlot, readonly Section[]> = {
   video_creation: ['video'],
 };
 
+/**
+ * The pictures for posts and ads are the Graphic Designer's (owner, 2027-01-01): besides its own type
+ * of work, the role holds the designer place on these types, and that place moves with the person.
+ */
+export const ROLE_DESIGNS_ON: Partial<Record<RoleSlot, readonly Section[]>> = { graphic_designer: ['post', 'ads'] };
+
 /** What the role does on its items: designers and video makers do the design step, the rest write. */
 export const ROLE_DOES: Record<RoleSlot, 'design' | 'write'> = {
   marketing_manager: 'write', seo_web_email: 'write', online_analyst: 'write', graphic_designer: 'design', video_creation: 'design',
