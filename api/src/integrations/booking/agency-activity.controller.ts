@@ -4,6 +4,7 @@ import { CurrentUser, Roles } from '../../auth/guards';
 import { AgencyActivityService } from './agency-activity.service';
 import { DiscountRequestService } from './discount-request.service';
 import { canDecideDiscount, canViewAgencyActivity } from './agency-activity.permissions';
+import { EXPORT_REFUSAL, mayExport } from '../../common/export-access';
 
 type User = { id: string; name?: string; role?: string; deptCode?: string };
 
@@ -94,6 +95,8 @@ export class AgencyActivityController {
   ) {
     this.assertView(user);
     if (format === 'csv') {
+      // the month on screen stays open to its viewers; the file is for Admin accounts only (owner, 2027-01-01)
+      if (!mayExport(user)) throw new ForbiddenException(EXPORT_REFUSAL);
       const { filename, body } = await this.activity.monthlyCsv({ month, agencyId, q });
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

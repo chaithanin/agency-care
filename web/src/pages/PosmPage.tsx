@@ -13,6 +13,7 @@ import {
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { ExportOnly } from '../auth/exportAccess';
 import { ddmmyy } from '../utils/exportName';
 import { formatDate } from '../utils/format';
 import { businessDateAnchor, businessToday, ymdOf } from '../utils/today';
@@ -561,7 +562,7 @@ function LogTab() {
           </FormControl>
           <Button variant="contained" onClick={handleSearch} startIcon={<Refresh />}>{t('posm.viewData')}</Button>
           {rows.length > 0 && (
-            <Button variant="outlined" startIcon={<Download />} onClick={exportCsv}>{t('pl.exportCsv')}</Button>
+            <ExportOnly><Button variant="outlined" startIcon={<Download />} onClick={exportCsv}>{t('pl.exportCsv')}</Button></ExportOnly>
           )}
           {rows.length > 0 && (
             <ExportPdfButton tableId="posm-distribution-table" filename="posm-distribution-log" title="POSM Distribution Log" size="small" variant="outlined" />

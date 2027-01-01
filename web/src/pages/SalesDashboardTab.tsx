@@ -28,6 +28,7 @@ import CountUp from '../components/ui/CountUp';
 import { CROSSHAIR, motionProps, usePrefersReducedMotion } from '../components/ui/chartMotion';
 import DrillDown from '../components/DrillDown';
 import NameTick from '../components/NameTick';
+import { ExportOnly } from '../auth/exportAccess';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -298,7 +299,7 @@ export default function SalesDashboardTab() {
           <Button variant="contained" startIcon={<Refresh />} onClick={load} disabled={loading}>
             Refresh
           </Button>
-          <Button variant="outlined" size="small" startIcon={<Download />} onClick={exportSalesCsv} disabled={!data}>Export CSV</Button>
+          <ExportOnly><Button variant="outlined" size="small" startIcon={<Download />} onClick={exportSalesCsv} disabled={!data}>Export CSV</Button></ExportOnly>
           <ExportPdfButton tableId="sales-dashboard-report" filename="SalesDashboard" title="Sales Dashboard" />
         </Stack>
       </Paper>

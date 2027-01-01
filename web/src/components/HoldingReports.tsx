@@ -11,6 +11,7 @@ import LoadError from './LoadError';
 import { exportCsv } from '../utils/csvExport';
 import { ddmmyy } from '../utils/exportName';
 import { formatMoney } from '../utils/format';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * The six reports of section 11.
@@ -147,10 +148,12 @@ export default function HoldingReports({ open, onClose, project }: {
           <TextField size="small" type="date" label="Started to" value={to} InputLabelProps={{ shrink: true }}
             onChange={(e) => setTo(e.target.value)} />
           <Box flexGrow={1} />
+          <ExportOnly>
           <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={download}
             disabled={loading || (!rows.length && !data?.totals)}>
             Export CSV
           </Button>
+          </ExportOnly>
         </Stack>
 
         {project && (

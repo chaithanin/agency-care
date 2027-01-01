@@ -37,6 +37,7 @@ import StaffName from '../components/StaffName';
 import { telHref } from '../utils/agencyRequests';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import { NO_DATES, chosenDates, datesApply, datesParams, type FromTo } from '../utils/listFilters';
+import { ExportOnly, useCanExport, EXPORT_REFUSAL } from '../auth/exportAccess';
 
 interface HelpEvent { id: string; type: string; message?: string; actorId?: string | null; actorName?: string; createdAt: string }
 interface HelpAttachment { path: string; name: string; type?: string | null; size?: number | null }
@@ -95,6 +96,7 @@ const label = (s: string) => STATUS_LABEL[s] ?? (s ?? '').replace(/_/g, ' ').rep
 
 export default function HelpRequestsPage() {
   const { user } = useAuth();
+  const canExport = useCanExport();
   const isMobile = useMediaQuery('(max-width:600px)');
   const isHandler = ['closer', 'manager', 'admin', 'super_admin'].includes(user?.role ?? '');
   const [sp, setSp] = useSearchParams();
@@ -289,7 +291,7 @@ export default function HelpRequestsPage() {
             {shown.length} of {rows.length}
           </Typography>
         )}
-        <Button size="small" variant="outlined" onClick={exportCsv} disabled={!shown.length}>Export CSV</Button>
+        <ExportOnly><Button size="small" variant="outlined" onClick={exportCsv} disabled={!shown.length}>Export CSV</Button></ExportOnly>
       </Stack>
 
       <Paper>
@@ -469,7 +471,7 @@ export default function HelpRequestsPage() {
                         } catch (e) { toast.error(errMsg(e)); }
                       };
                       return (
-                        <Paper key={f.path} variant="outlined" onClick={() => (isImg(f.type) ? openImage(apiPath, f.name, 'image') : isPdf(f.type, f.name) ? openImage(apiPath, f.name, 'pdf') : download())}
+                        <Paper key={f.path} variant="outlined" onClick={() => (isImg(f.type) ? openImage(apiPath, f.name, 'image') : isPdf(f.type, f.name) ? openImage(apiPath, f.name, 'pdf') : canExport ? download() : toast.info(EXPORT_REFUSAL))}
                           sx={{ width: 96, p: 0.5, textAlign: 'center', cursor: 'pointer', color: 'inherit' }}>
                           <Box sx={{ height: 56, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 1, mb: 0.3 }}>
                             {isImg(f.type)
@@ -612,7 +614,7 @@ export default function HelpRequestsPage() {
             <Typography variant="caption" sx={{ width: 44, textAlign: 'center' }}>{Math.round(zoom * 100)}%</Typography>
             <IconButton size="small" sx={{ color: '#fff' }} aria-label="Zoom in" title="Zoom in" onClick={() => setZoom((z) => Math.min(5, +(z + 0.5).toFixed(1)))} disabled={zoom >= 5}><ZoomInIcon /></IconButton>
           </>}
-          {lightbox && (
+          {lightbox && canExport && (
             <Tooltip title="Download"><IconButton size="small" sx={{ color: '#fff' }} aria-label="Download attachment" component="a" href={lightbox.url} download={lightbox.name}><FileDownloadIcon /></IconButton></Tooltip>
           )}
           <Tooltip title="Close"><IconButton size="small" sx={{ color: '#fff' }} aria-label="Close preview" onClick={closeLightbox}><CloseIcon /></IconButton></Tooltip>

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, Res, UseFilters, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
-import { Roles } from '../auth/guards';
+import { Roles, ExportOnly } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
 import { InvitationsService, Invitee } from './invitations.service';
@@ -77,6 +77,7 @@ export class EventsSalesController {
   sales(@CurrentUser() u: RequestUser, @Param('id') id: string) { return this.reports.sales(u, id); }
 
   // ---- reports (managers/admins; exports audited)
+  @ExportOnly()
   @Roles('admin') @Get('reports/compare')
   async compare(@CurrentUser() u: RequestUser, @Query() q: any, @Res() res: Response) {
     const format = fmtOf(q.format);
@@ -85,6 +86,7 @@ export class EventsSalesController {
     return this.send(res, u, format, 'event-comparison', cols, rows, 'compare');
   }
 
+  @ExportOnly()
   @Roles('admin') @Get(':id/reports/attendance')
   async attendance(@CurrentUser() u: RequestUser, @Param('id') id: string, @Query() q: any, @Res() res: Response) {
     const format = fmtOf(q.format);

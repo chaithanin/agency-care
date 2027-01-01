@@ -29,6 +29,7 @@ import AgencyBulkActions from '../components/agency/AgencyBulkActions';
 import { inListOrder, mayActOnAgencies } from '../utils/agencyBulk';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useAuth } from '../auth/AuthContext';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * Salesperson Agency List (Items 1g–1h).
@@ -263,9 +264,11 @@ export default function SalesAgencyListPage() {
         <Stack direction="row" alignItems="center" gap={1.5}>
           <Typography variant="body2" color="text.secondary">{filtered.length} of {rows.length}</Typography>
           <PageHistoryButton />
+          <ExportOnly>
           <Button size="small" variant="outlined" startIcon={<DownloadRoundedIcon />} onClick={handleExportPdf} disabled={!sorted.length}>
             Export PDF
           </Button>
+          </ExportOnly>
         </Stack>
       </Stack>
 

@@ -59,6 +59,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import StaffName from '../components/StaffName';
 import { isPlanMonth, nextPlanMonth } from '../utils/planMonth';
+import { ExportOnly } from '../auth/exportAccess';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type PlanStatus = 'draft' | 'pending_approval' | 'approved' | 'published' | 'active' | 'closed';
@@ -391,7 +392,8 @@ function PlanDetailPanel({
             size="small"
           />
         )}
-        {/* Print button — always visible when items exist */}
+        {/* Print button — always visible when items exist (to an export account) */}
+        <ExportOnly>
         {items.length > 0 && (
           <Button
             variant="outlined"
@@ -402,6 +404,7 @@ function PlanDetailPanel({
             Print Plan
           </Button>
         )}
+        </ExportOnly>
         {plan.status === 'draft' && (
           <Button
             variant="outlined"

@@ -34,6 +34,7 @@ import {
   ANY_MISSED, MISSED_STATUSES, fmtTalk, groupsFor, hasNextPeriod, periodRange, shiftPeriod, statusMatches, totalsOf,
   type CallGroup, type PeriodKind, type PersonSort,
 } from '../utils/callStats';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface Call {
   id: string; leadId?: string | null; agencyId?: string | null; direction: string;
@@ -277,9 +278,9 @@ export default function CallsPage() {
         <Button variant="outlined" startIcon={<CampaignRoundedIcon />} onClick={() => navigate(CAMPAIGN_REPORT_PATH)} sx={{ mr: 1 }}>
           Special tasks
         </Button>
-        <Button variant="outlined" startIcon={<FileDownloadRoundedIcon />} onClick={exportCsv} disabled={!filtered.length} sx={{ mr: 1 }}>
+        <ExportOnly><Button variant="outlined" startIcon={<FileDownloadRoundedIcon />} onClick={exportCsv} disabled={!filtered.length} sx={{ mr: 1 }}>
           Export ({filtered.length.toLocaleString()})
-        </Button>
+        </Button></ExportOnly>
         <Button variant="contained" startIcon={<CallRoundedIcon />} onClick={() => setLogOpen(true)}>Log a call</Button>
       </Stack>
 

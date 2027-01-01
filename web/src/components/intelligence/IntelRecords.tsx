@@ -27,6 +27,7 @@ import { THAI_PDF_NOTE, exportRecordsPdf, printRecords } from './intelExports';
 import RowActions from './RowActions';
 import TaskQuickUpdate from '../task/TaskQuickUpdate';
 import { CustomerReportsDialog, ReportCell, useReportsOpen } from './IntelReports';
+import { ExportOnly } from '../../auth/exportAccess';
 
 /**
  * The records behind a number (GET /intelligence/records): what is counted in one sentence, a search
@@ -149,7 +150,7 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
         <Typography variant="body2" color="text.secondary" role="status" sx={{ flex: 1, minWidth: 140 }}>
           {answer ? (rows.length < total ? `Showing ${num(rows.length)} of ${num(total)}` : `${num(total)} record${total === 1 ? '' : 's'}`) : ' '}
         </Typography>
-        <RecordsExport drill={drill} filters={filters} answer={answer} />
+        <ExportOnly><RecordsExport drill={drill} filters={filters} answer={answer} /></ExportOnly>
       </Stack>
       {loading && answer && <LinearProgress sx={{ mb: 0.5 }} />}
       {error && <LoadError what="the records" error={error} compact onRetry={() => setNonce((x) => x + 1)} />}

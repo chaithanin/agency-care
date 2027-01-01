@@ -1,6 +1,6 @@
 import { CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Injectable, Query, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
-import { Roles } from '../auth/guards';
+import { Roles, ExportOnly } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guard';
 import { can } from '../common/role-access';
@@ -67,6 +67,7 @@ export class IntelligenceController {
   }
 
   /** The same rows as a file (`format=xlsx|csv`, `chart=` as the records), or `figure=summary` for the management workbook. */
+  @ExportOnly()
   @Get('export')
   async export(@CurrentUser() user: RequestUser, @Query() q: Q, @Res() res: Response) {
     const file = await this.service.exportFile(user, q);

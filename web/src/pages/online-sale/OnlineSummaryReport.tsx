@@ -28,6 +28,7 @@ import type { Channel } from '../../utils/inbox';
 import { ChannelIcon } from './inbox/ChannelAvatar';
 import { dayLabel, leadsLink, originLabel, presetOf } from './onlineLeads';
 import NameTick from '../../components/NameTick';
+import { ExportOnly } from '../../auth/exportAccess';
 
 /**
  * The Online Pipeline's Summary report (owner, 2026-12-10). The figures and their definitions come from
@@ -349,7 +350,7 @@ export default function OnlineSummaryReport({ onClose }: { onClose: () => void }
             Online Pipeline · Summary report
           </Typography>
           <Box className="no-print">
-            <Tooltip title="Print or save as PDF"><span><IconButton aria-label="Print" onClick={() => window.print()} disabled={!data}><PrintRoundedIcon /></IconButton></span></Tooltip>
+            <ExportOnly><Tooltip title="Print or save as PDF"><span><IconButton aria-label="Print" onClick={() => window.print()} disabled={!data}><PrintRoundedIcon /></IconButton></span></Tooltip></ExportOnly>
             <Tooltip title="Read again"><IconButton aria-label="Refresh" onClick={load}><RefreshRoundedIcon /></IconButton></Tooltip>
             <Tooltip title="Close"><IconButton aria-label="Close" onClick={onClose}><CloseRoundedIcon /></IconButton></Tooltip>
           </Box>

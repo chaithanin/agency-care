@@ -12,6 +12,7 @@ import LoadError from '../LoadError';
 import { TableSkeleton } from '../Skeletons';
 import { toast } from '../toast';
 import { saveAuthedFile } from '../../utils/download';
+import { ExportOnly } from '../../auth/exportAccess';
 
 const FIELDS: { key: keyof Supplier; label: string; wide?: boolean }[] = [
   { key: 'name', label: 'Name' }, { key: 'code', label: 'Code' }, { key: 'contactName', label: 'Contact name' },
@@ -33,7 +34,7 @@ export default function SuppliersTab({ can }: { can: MaterialsCaps }) {
     <Box>
       <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
         {can.editCatalogue && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setEditing('new')}>New supplier</Button>}
-        <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => saveAuthedFile('/inventory/export', 'inventory-suppliers.xlsx', { what: 'suppliers', format: 'xlsx' }).catch((e) => toast.error(errMsg(e)))}>Excel</Button>
+        <ExportOnly><Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => saveAuthedFile('/inventory/export', 'inventory-suppliers.xlsx', { what: 'suppliers', format: 'xlsx' }).catch((e) => toast.error(errMsg(e)))}>Excel</Button></ExportOnly>
       </Stack>
       {error ? <LoadError what="suppliers" error={error} onRetry={load} /> : (
         <Paper sx={{ borderRadius: 3, overflowX: 'auto' }}>

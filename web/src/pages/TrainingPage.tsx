@@ -13,6 +13,7 @@ import {
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { ExportOnly } from '../auth/exportAccess';
 import { ddmmyy } from '../utils/exportName';
 import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
@@ -258,7 +259,7 @@ export default function TrainingPage() {
         <Box display="flex" gap={1} flexWrap="wrap">
           <Button size="small" variant="outlined" color="secondary" startIcon={<Hub />} href="/blueprint">Company Blueprint</Button>
           <Tooltip title="Refresh"><IconButton aria-label="Refresh" onClick={load}><Refresh /></IconButton></Tooltip>
-          <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportCsv}>Export CSV</Button>
+          <ExportOnly><Button size="small" variant="outlined" startIcon={<Download />} onClick={exportCsv}>Export CSV</Button></ExportOnly>
           {isManager && (
             <Button size="small" variant="outlined" startIcon={<UploadFile />} onClick={() => importRef.current?.click()}>Import CSV</Button>
           )}

@@ -12,6 +12,7 @@ import { businessToday } from '../../utils/today';
 import { BIG, LATE_TEXT, delayText } from './mgmt';
 import { Face } from './TaskCard';
 import TaskQuickUpdate from '../../components/task/TaskQuickUpdate';
+import { ExportOnly } from '../../auth/exportAccess';
 
 /**
  * The managers' day, one card each, and the same as a printable page (owner, 2026-12-10: "Make report:
@@ -88,7 +89,7 @@ export default function DailyReportPage() {
         <Stack direction="row" spacing={1.5} alignItems="center">
           <TextField type="date" label="Day" value={day} InputLabelProps={{ shrink: true }} inputProps={{ max: today, 'aria-label': 'Day of the report' }}
             onChange={(e) => setSp(e.target.value && e.target.value !== today ? { day: e.target.value } : {}, { replace: true })} />
-          <Button variant="contained" startIcon={<PrintRoundedIcon />} disabled={!data?.people.length} onClick={print} sx={{ ...btn, px: 3 }}>Print / Save as PDF</Button>
+          <ExportOnly><Button variant="contained" startIcon={<PrintRoundedIcon />} disabled={!data?.people.length} onClick={print} sx={{ ...btn, px: 3 }}>Print / Save as PDF</Button></ExportOnly>
         </Stack>
       </Stack>
       <Typography color="text.secondary" sx={{ fontSize: 16, mb: 2 }}>

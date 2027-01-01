@@ -11,6 +11,7 @@ import { toast } from '../../../components/toast';
 import { saveAuthedFile } from '../../../utils/download';
 import { INBOX_PAGE, bangkokTime, spaceParams, type InboxSpace } from '../../../utils/inbox';
 import DayField from './DayField';
+import { ExportOnly } from '../../../auth/exportAccess';
 
 interface Item { id: string; at: string; staff: string; activity: string; record: string; details: string }
 interface Page { total: number; capped: boolean; page: number; size: number; items: Item[] }
@@ -55,7 +56,7 @@ export default function InboxHistoryDialog({ space, onClose }: { space: InboxSpa
           <TextField size="small" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Staff, customer or change" inputProps={{ 'aria-label': 'Search the history' }} sx={{ flex: '1 1 200px', maxWidth: 340 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
           <Box sx={{ flex: 1 }} />
-          <Button variant="outlined" startIcon={<FileDownloadOutlinedIcon />} onClick={excel} disabled={saving || !data?.total}>{saving ? 'Exporting…' : 'Export Excel'}</Button>
+          <ExportOnly><Button variant="outlined" startIcon={<FileDownloadOutlinedIcon />} onClick={excel} disabled={saving || !data?.total}>{saving ? 'Exporting…' : 'Export Excel'}</Button></ExportOnly>
         </Stack>
         <Box sx={{ height: 4 }}>{loading && <LinearProgress aria-label="Loading the history" />}</Box>
         {error && <LoadError what="the history" error={error} onRetry={load} compact />}

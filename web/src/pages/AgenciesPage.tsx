@@ -80,6 +80,7 @@ import { useRealtime } from '../realtime/realtime';
 import { businessToday } from '../utils/today';
 import { eventHref, planUpdateOf, withUpcoming } from '../utils/timelineEvents';
 import { ActivityFacts, ActivityFrom, factsNotShown, type ActivityFact } from '../components/ActivityFacts';
+import { ExportOnly } from '../auth/exportAccess';
 import {
   LAST_ACTIVITY_FILTERS, LAST_KIND_COLOR, LAST_KIND_LABEL, matchesLastActivity, noteByline, sinceLabel,
   type LastActivity, type LatestNote,
@@ -1202,9 +1203,11 @@ export default function AgenciesPage() {
             </Button>
           )}
           {seesMaster && (
+            <ExportOnly>
             <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={handleExportPdf}>
               Export PDF
             </Button>
+            </ExportOnly>
           )}
           {seesMaster && (
             <Button variant="outlined" size="small" startIcon={<ImageSearchIcon />} onClick={fillMissingLogos} disabled={logosChecked !== null}>

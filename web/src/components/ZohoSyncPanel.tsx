@@ -4,6 +4,7 @@ import { api, errMsg } from '../api/client';
 import { confirmAction } from './confirm';
 import { toast } from './toast';
 import { formatDateTime } from '../utils/format';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * Zoho stages 3 and 4 (owner, 2026-11-27), on Settings → Zoho CRM.
@@ -253,7 +254,7 @@ function WebhookSetup({ w }: { w: NonNullable<SyncState['webhook']> }) {
           </Typography>
           <Stack direction="row" alignItems="center" gap={1} mt={1}>
             <Typography variant="body2" sx={{ fontFamily: 'monospace', wordBreak: 'break-all', flex: 1 }}>{url}</Typography>
-            <Button size="small" variant="outlined" onClick={copy}>Copy</Button>
+            <ExportOnly><Button size="small" variant="outlined" onClick={copy}>Copy</Button></ExportOnly>
           </Stack>
           <Box component="ol" sx={{ pl: 2.5, my: 1, '& li': { mb: 0.5 } }}>
             <Typography component="li" variant="caption">

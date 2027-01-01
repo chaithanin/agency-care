@@ -51,6 +51,7 @@ const VisitsPage = lazy(() => import('./pages/VisitsPage'));
 import FoldedRoute from './components/FoldedRoute';
 import { AfterSignIn, ToSignIn } from './components/SignInReturn';
 import { isPublicEventsPath } from './utils/eventsHost';
+import DataGuard from './components/DataGuard';
 const SchedulingPage = lazy(() => import('./pages/SchedulingPage'));
 const MyDayPage = lazy(() => import('./pages/MyDayPage'));
 const SellerPerformancePage = lazy(() => import('./pages/SellerPerformancePage'));
@@ -255,6 +256,8 @@ export default function App() {
 
   const tree = (
     <AppThemeProvider>
+      {/* Exports, prints, downloads and copying out: Admin accounts only (owner, 2027-01-01). */}
+      <DataGuard />
       {/* The daily data-property warning: nothing below mounts until it is accepted (2026-12-10). */}
       <DataNoticeGate>
       <PermissionGate>

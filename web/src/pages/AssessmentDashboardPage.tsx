@@ -29,6 +29,7 @@ import { usePageState } from '../hooks/usePageState';
 import { exportCsv } from '../utils/csvExport';
 import { businessMonth, businessToday } from '../utils/today';
 import DrillDown from '../components/DrillDown';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface Category { key: string; label: string }
 
@@ -147,9 +148,9 @@ export default function AssessmentDashboardPage() {
             {categories.map((c) => <MenuItem key={c.key} value={c.key}>{c.label}</MenuItem>)}
           </TextField>
           <Box flexGrow={1} />
-          <Button size="small" variant="outlined" startIcon={<DownloadRounded />} onClick={download} disabled={!data?.bySubject.length}>
+          <ExportOnly><Button size="small" variant="outlined" startIcon={<DownloadRounded />} onClick={download} disabled={!data?.bySubject.length}>
             Export CSV
-          </Button>
+          </Button></ExportOnly>
         </Stack>
       </Paper>
 

@@ -8,6 +8,7 @@ import { exportCsv } from '../../utils/csvExport';
 import { TableSkeletonBlock } from '../Skeletons';
 import LoadError from '../LoadError';
 import EmptyState from '../EmptyState';
+import { ExportOnly } from '../../auth/exportAccess';
 
 export interface SellerRow {
   employeeId: string; name: string; code: string; position: string; team: string | null;
@@ -61,7 +62,7 @@ export default function PerformanceBySeller({ years, project, onPick }: {
           so the rows do not add up to the report's Grand Total ({num(data.grandTotal.total) || 0}).
           {data.sellersWithNone > 0 && ` ${data.sellersWithNone} active seller(s) have nothing in this selection and are not listed.`}
         </Typography>
-        <Button size="small" startIcon={<DownloadIcon />} onClick={download}>Export CSV</Button>
+        <ExportOnly><Button size="small" startIcon={<DownloadIcon />} onClick={download}>Export CSV</Button></ExportOnly>
       </Stack>
       {data.years.length === 0 && <Alert severity="info" sx={{ mb: 1 }}>No year column in this selection.</Alert>}
       <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 640 }}>

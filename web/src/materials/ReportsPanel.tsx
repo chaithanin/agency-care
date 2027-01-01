@@ -5,6 +5,7 @@ import { usePageState } from '../hooks/usePageState';
 import { reports, type ReportKind, type ReportSummary } from './api';
 import { baht, stageColor } from './format';
 import { useM } from './text';
+import { ExportOnly } from '../auth/exportAccess';
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const KINDS: { kind: ReportKind; label: string }[] = [
@@ -38,7 +39,7 @@ export default function ReportsPanel() {
         <TextField id="rep-from" size="small" type="date" label={m('rep.from')} value={from} onChange={(e) => setFrom(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
         <TextField id="rep-to" size="small" type="date" label={m('rep.to')} value={to} onChange={(e) => setTo(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
         <Box sx={{ flex: 1 }} />
-        {KINDS.map((k) => <Button key={k.kind} variant="outlined" size="small" disabled={busy !== null} onClick={() => get(k.kind)}>{busy === k.kind ? '…' : `${m('rep.download')} ${m(k.label)}`}</Button>)}
+        <ExportOnly>{KINDS.map((k) => <Button key={k.kind} variant="outlined" size="small" disabled={busy !== null} onClick={() => get(k.kind)}>{busy === k.kind ? '…' : `${m('rep.download')} ${m(k.label)}`}</Button>)}</ExportOnly>
       </Stack>
       {err && <Alert severity="error" onClose={() => setErr('')}>{err}</Alert>}
       {!data && !err && <CircularProgress />}

@@ -165,7 +165,8 @@ export class AuthService {
         activeRole: true,
         additionalRoles: true,
         photoUrl: true,
-        employee: { select: { id: true, code: true, zone: true, position: true, lineUserId: true, telegramChatId: true, whatsappNumber: true, wecomUserId: true } },
+        // the department's code: the pages let Marketing staff copy a caption to post by hand (owner, 2027-01-01)
+        employee: { select: { id: true, code: true, zone: true, position: true, lineUserId: true, telegramChatId: true, whatsappNumber: true, wecomUserId: true, department: { select: { code: true } } } },
       },
     });
     if (!user) throw new UnauthorizedException();

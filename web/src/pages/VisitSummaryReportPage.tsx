@@ -25,6 +25,7 @@ import ScopeNotice from '../components/ScopeNotice';
 import DrillDown from '../components/DrillDown';
 import { usePageState } from '../hooks/usePageState';
 import { useNavigate } from 'react-router-dom';
+import { ExportOnly } from '../auth/exportAccess';
 
 type Row = {
   planId: string; visitDate: string; agency: string; agencyCode: string; sales: string;
@@ -156,8 +157,10 @@ export default function VisitSummaryReportPage() {
         <TextField size="small" placeholder="Search agency / sales / summary" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
         </ResponsiveFilters>
         <Box sx={{ flex: 1 }} />
+        <ExportOnly>
         <Button variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!rows.length}>Export CSV</Button>
         <Button variant="contained" color="error" startIcon={<PictureAsPdfIcon />} onClick={exportPdf} disabled={!rows.length}>Export PDF</Button>
+        </ExportOnly>
       </Stack>
 
       {err && !loading && <LoadError what="the visit summary" error={err} onRetry={load} />}

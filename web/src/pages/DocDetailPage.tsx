@@ -22,6 +22,7 @@ import Attachments from '../components/Attachments';
 import StaffName from '../components/StaffName';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
+import { ExportOnly } from '../auth/exportAccess';
 
 // 'pending_review' and 'signing' are not in utils/status.ts yet: review is moving along (like
 // under_review), a document waiting for signatures needs someone's attention (like pending).
@@ -213,9 +214,11 @@ export default function DocDetailPage() {
               {NEXT_LABEL[nextStatuses[0]] ?? nextStatuses[0]}
             </Button>
           )}
+          <ExportOnly>
           <Tooltip title="Print / Export PDF">
             <Button size="small" variant="outlined" startIcon={<Print />} onClick={() => window.open(`/docs/${id}/print`, '_blank')}>PDF</Button>
           </Tooltip>
+          </ExportOnly>
           {isManager && (
             <Tooltip title="Create New Version">
               <Button size="small" variant="outlined" startIcon={<History />} onClick={() => { setDialogError(''); setVersionDialog(true); }}>New Version</Button>

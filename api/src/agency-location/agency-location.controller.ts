@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Body, Query, Param, UseGuards, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { JwtAuthGuard, CurrentUser, Roles } from '../auth/guards';
+import { JwtAuthGuard, CurrentUser, Roles, ExportOnly } from '../auth/guards';
 import { AgencyLocationService } from './agency-location.service';
 import type { RequestUser } from '../common/current-user.decorator';
 
@@ -43,6 +43,7 @@ export class AgencyLocationController {
   }
 
   @Roles('admin', 'super_admin', 'manager')
+  @ExportOnly()
   @Get('export')
   async export(
     @Res() res: Response,

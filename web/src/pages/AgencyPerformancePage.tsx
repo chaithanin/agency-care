@@ -25,6 +25,7 @@ import { useAuth } from '../auth/AuthContext';
 import { usePageState } from '../hooks/usePageState';
 import PerformanceBySeller from '../components/agency/PerformanceBySeller';
 import StaffName, { StaffNames, type StaffRef } from '../components/StaffName';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * Agency Performance — the customers each agency brought, per year.
@@ -288,9 +289,11 @@ export default function AgencyPerformancePage() {
         </ToggleButtonGroup>
         <Box flex={1} />
         {by === 'agency' && (
+          <ExportOnly>
           <Button size="small" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!data?.agencies.length}>
             Export CSV
           </Button>
+          </ExportOnly>
         )}
       </Stack>
 
