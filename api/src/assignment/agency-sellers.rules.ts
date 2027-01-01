@@ -7,24 +7,25 @@ import { isSupportManagerPosition } from '../common/positions';
  * - main + co, not two equals. The main seller gets the sales credit and commission, the
  *   onboarding, the visit plans, tasks and visit target, and is the one a transfer is "from";
  * - the co-seller sees and works the agency AND its customers (common/customer-sight.ts);
- * - visits are planned for the main seller only, but a visit by either counts for the agency.
+ * - visits are planned for the main seller only, but a visit by any of them counts for the agency.
+ *
+ * Several co-sellers (owner, 2026-12-28: "we can add another seller or multiply seller on each
+ * agency"): ONE main seller and any number of co-sellers. Everything above holds for each co-seller;
+ * the cap of two from 2026-12-22 is gone, so nothing here refuses a seller for want of a seat.
  *
  * Who looks after an agency was already rows of `agency_assignments`, and the table already allowed
- * several active rows per agency - nothing capped it, so a few agencies may have two sellers from
- * before. Those rows all read 'main' (seller-role.migrations.ts): the earlier one is main and the
- * next one acts as co. Support managers (Agency Support Manager, businessman) also have rows there;
- * they are never a seller here, never counted towards the two, and nothing below ends them.
+ * several active rows per agency. Rows from before the role column all read 'main'
+ * (seller-role.migrations.ts): the earliest is main and the others act as co. Support managers
+ * (Agency Support Manager, businessman) also have rows there; they are never a seller here, and
+ * nothing below ends them.
  *
  * Pure: the services read the rows (with the employee's position) and write what these return.
  */
 
 export type SellerRole = 'main' | 'co';
 export const SELLER_ROLES: readonly SellerRole[] = ['main', 'co'];
-/** A main seller and a co-seller. */
-export const MAX_SELLERS = 2;
 
-export const SELLERS_FULL = 'This agency already has a main seller and a co-seller. Take one of them off first.';
-export const SELLERS_SAME_PERSON = 'The main seller and the co-seller must be two different people.';
+export const SELLERS_SAME_PERSON = 'The main seller cannot also be a co-seller.';
 
 export interface SellerRow {
   employeeId: string;
@@ -48,9 +49,8 @@ export function isSellerRow(r: SellerRow): boolean {
 export const roleOf = (r: SellerRow): SellerRole => (r.role === 'co' ? 'co' : 'main');
 
 /**
- * The agency's sellers in order: the main seller first, then the co-seller, then anybody else (only
- * data from before the rule can have more than two). Ties go to whoever was assigned first, then to
- * the id, so every screen and report picks the same person.
+ * The agency's sellers in order: the main seller first, then the co-sellers. Ties go to whoever was
+ * assigned first, then to the id, so every screen and report picks the same person.
  */
 export function orderSellers<T extends SellerRow>(rows: readonly T[]): T[] {
   return rows
@@ -61,14 +61,17 @@ export function orderSellers<T extends SellerRow>(rows: readonly T[]): T[] {
       || a.employeeId.localeCompare(b.employeeId));
 }
 
-/** Main, co and the rest. A lone co-seller is the main seller: somebody has to be. */
-export function sellerRoles<T extends SellerRow>(rows: readonly T[]): { main: T | null; co: T | null; others: T[] } {
+/**
+ * The main seller and the co-sellers, in order. A co-seller with no main seller is the main seller:
+ * somebody has to be. `co` is the first co-seller, for the places that name one.
+ */
+export function sellerRoles<T extends SellerRow>(rows: readonly T[]): { main: T | null; co: T | null; cos: T[] } {
   const o = orderSellers(rows);
-  return { main: o[0] ?? null, co: o[1] ?? null, others: o.slice(2) };
+  return { main: o[0] ?? null, co: o[1] ?? null, cos: o.slice(1) };
 }
 
 export const mainSellerId = (rows: readonly SellerRow[]): string | null => sellerRoles(rows).main?.employeeId ?? null;
-export const coSellerId = (rows: readonly SellerRow[]): string | null => sellerRoles(rows).co?.employeeId ?? null;
+export const coSellerIds = (rows: readonly SellerRow[]): string[] => sellerRoles(rows).cos.map((r) => r.employeeId);
 
 /** Each agency's main seller, from rows of many agencies. */
 export function mainSellerByAgency<T extends SellerRow & { agencyId: string }>(rows: readonly T[]): Map<string, string> {
@@ -94,10 +97,11 @@ export interface SellerWrite { employeeId: string; role: SellerRole }
 export interface SellerChange { end: string[]; set: SellerWrite[] }
 
 /**
- * Somebody is ADDED to the agency (Add seller, bulk upload, a restored person, a shared transfer):
- * main if it has none, co if it has no co, refused when both are there. Adding somebody who is
- * already one of its sellers keeps their role. A support manager is added beside the sellers and
- * takes no seat.
+ * Somebody is ADDED to the agency (Add seller, the list's "+", bulk upload, a restored person, a
+ * shared transfer): the main seller if it has none, a co-seller beside the main seller otherwise -
+ * as many as are added (2026-12-28). `wanted` 'main' makes them the main seller and the one before a
+ * co-seller. Adding somebody who is already one of its sellers keeps their role. A support manager is
+ * added beside the sellers and is never one. Never refuses: kept as a union for the callers' sake.
  */
 export function addSeller(
   rows: readonly SellerRow[],
@@ -105,58 +109,56 @@ export function addSeller(
   wanted?: SellerRole,
 ): SellerChange | { error: string } {
   if (isSupportManagerPosition(person.position)) return { end: [], set: [{ employeeId: person.employeeId, role: 'main' }] };
-  const { main, co } = sellerRoles(rows);
+  const { main, cos } = sellerRoles(rows);
   if (main?.employeeId === person.employeeId) return { end: [], set: [{ employeeId: person.employeeId, role: 'main' }] };
-  if (co?.employeeId === person.employeeId) {
-    if (wanted === 'main') return setSellers(rows, { mainId: person.employeeId, coId: main?.employeeId ?? null });
-    return { end: [], set: [{ employeeId: person.employeeId, role: 'co' }] };
-  }
   if (!main) return { end: [], set: [{ employeeId: person.employeeId, role: 'main' }] };
-  if (!co) {
-    if (wanted === 'main') return { end: [], set: [{ employeeId: person.employeeId, role: 'main' }, { employeeId: main.employeeId, role: 'co' }] };
-    return { end: [], set: [{ employeeId: person.employeeId, role: 'co' }] };
+  if (wanted === 'main') {
+    const others = cos.map((r) => r.employeeId).filter((id) => id !== person.employeeId);
+    return setSellers(rows, { mainId: person.employeeId, coIds: [main.employeeId, ...others] });
   }
-  return { error: SELLERS_FULL };
+  return { end: [], set: [{ employeeId: person.employeeId, role: 'co' }] };
 }
 
 /**
- * The agency form says who the two are. Sellers not named are taken off; a co-seller without a main
- * seller becomes the main seller. Support managers are not sellers and are left alone.
+ * The agency form says who they are: one main seller and its co-sellers. Sellers not named are taken
+ * off; with no main seller named, the first co-seller becomes the main seller. Support managers are
+ * not sellers and are left alone. `coId` is the form of before 2026-12-28 (one co-seller).
  */
 export function setSellers(
   rows: readonly SellerRow[],
-  next: { mainId: string | null; coId: string | null },
+  next: { mainId: string | null; coId?: string | null; coIds?: readonly (string | null | undefined)[] | null },
 ): SellerChange | { error: string } {
   let mainId = next.mainId || null;
-  let coId = next.coId || null;
-  if (mainId && mainId === coId) return { error: SELLERS_SAME_PERSON };
-  if (!mainId && coId) { mainId = coId; coId = null; }
-  const keep = new Set([mainId, coId].filter(Boolean) as string[]);
+  const asked = next.coIds ?? (next.coId ? [next.coId] : []);
+  if (mainId && asked.includes(mainId)) return { error: SELLERS_SAME_PERSON };
+  let coIds = [...new Set(asked.filter((x): x is string => !!x))];
+  if (!mainId && coIds.length) { mainId = coIds[0]; coIds = coIds.slice(1); }
+  const keep = new Set([mainId, ...coIds].filter(Boolean) as string[]);
   const end = orderSellers(rows).map((r) => r.employeeId).filter((id) => !keep.has(id));
   const set: SellerWrite[] = [];
   if (mainId) set.push({ employeeId: mainId, role: 'main' });
-  if (coId) set.push({ employeeId: coId, role: 'co' });
+  for (const id of coIds) set.push({ employeeId: id, role: 'co' });
   return { end, set };
 }
 
 /**
  * The agency is GIVEN to somebody as its main seller (a published monthly plan, Quick Auto-Assign,
- * a transfer, set-exact): the main seller before them is taken off and the co-seller stays. Before
+ * a transfer, set-exact): the main seller before them is taken off and the co-sellers stay. Before
  * 2026-12-22 these ended every row of the agency, which would have dropped the co-seller - and a
  * support manager - every time a plan was published.
  */
 export function giveToMain(rows: readonly SellerRow[], employeeId: string): SellerChange {
-  const { main, co } = sellerRoles(rows);
+  const { main, cos } = sellerRoles(rows);
   const end = main && main.employeeId !== employeeId ? [main.employeeId] : [];
   const set: SellerWrite[] = [{ employeeId, role: 'main' }];
-  // The co-seller who becomes main leaves the co seat empty; anybody else keeps it.
-  if (co && co.employeeId !== employeeId) set.push({ employeeId: co.employeeId, role: 'co' });
+  // A co-seller who becomes main leaves the co-sellers; the others stay co-sellers.
+  for (const c of cos) if (c.employeeId !== employeeId) set.push({ employeeId: c.employeeId, role: 'co' });
   return { end, set };
 }
 
 /**
- * Somebody is taken off. When the main seller goes, the co-seller becomes the main seller, so the
- * agency's credit, plans and onboarding have somebody.
+ * Somebody is taken off. When the main seller goes, the first co-seller becomes the main seller, so
+ * the agency's credit, plans and onboarding have somebody; the other co-sellers stay co-sellers.
  */
 export function removeSeller(rows: readonly SellerRow[], employeeId: string): SellerChange {
   const { main, co } = sellerRoles(rows);
@@ -164,17 +166,15 @@ export function removeSeller(rows: readonly SellerRow[], employeeId: string): Se
   return { end: [employeeId], set: [] };
 }
 
-/** How many seats are free (0, 1 or 2). */
-export const freeSeats = (rows: readonly SellerRow[]): number => Math.max(0, MAX_SELLERS - orderSellers(rows).length);
-
 /**
- * The rows as a screen shows them: main seller, co-seller, anybody else, then support managers - each
- * with its `seat` ('main', 'co' or null), so every page names the same two people the same way.
+ * The rows as a screen shows them: main seller, the co-sellers, then support managers - each with its
+ * `seat` ('main', 'co', or null for a support manager), so every page names the same people the same way.
  */
 export function withSeats<T extends SellerRow>(rows: readonly T[]): (T & { seat: SellerRole | null })[] {
-  const { main, co } = sellerRoles(rows);
-  const order = (r: T) => (r === main ? 0 : r === co ? 1 : isSellerRow(r) ? 2 : 3);
+  const { main, cos } = sellerRoles(rows);
+  const coAt = new Map(cos.map((r, i) => [r, i]));
+  const order = (r: T) => (r === main ? -1 : coAt.has(r) ? coAt.get(r)! : Number.MAX_SAFE_INTEGER);
   return [...rows]
     .sort((a, b) => order(a) - order(b))
-    .map((r) => ({ ...r, seat: r === main ? 'main' as const : r === co ? 'co' as const : null }));
+    .map((r) => ({ ...r, seat: r === main ? 'main' as const : coAt.has(r) ? 'co' as const : null }));
 }
