@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Box, Button, ButtonBase, Chip, Dialog, DialogContent, DialogTitle, IconButton, MenuItem, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
+  useMediaQuery, useTheme,
 } from '@mui/material';
 import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
+import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
+import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
+import PaletteRoundedIcon from '@mui/icons-material/PaletteRounded';
 import { Link as RouterLink } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import EmptyState from '../../components/EmptyState';
@@ -14,6 +18,8 @@ import { CardSkeleton } from '../../components/Skeletons';
 import StaffName from '../../components/StaffName';
 import { usePageState } from '../../hooks/usePageState';
 import { SHORT_STATUS, STATUS_COLOR, monthRange, shortDay, todayBkk, type PersonRef, type PlannerMeta, type Status } from './contentPlanner';
+import { WORK_STAGES, postLinks, stageLists } from './contentStages';
+import { Picture } from './ContentFiles';
 
 /**
  * The Marketing reports (owner, 2026-12-31): "we need to have ads reports, design report, seo blog
@@ -35,7 +41,11 @@ interface PersonReport {
   person: PersonRef; roles: { code: string; name: string }[]; steps: number; onTime: number; late: number;
   onTimeRate: number | null; avgDelay: number | null; open: string[]; lateNow: string[]; stepItems: string[]; lateItems: string[]; reasons: Reason[];
 }
-interface ReportItem { id: string; title: string; status: Status; statusLabel: string; section: string | null; publishDay: string | null; owner: PersonRef | null; designer: PersonRef | null }
+interface ReportItem { id: string; title: string; status: Status; statusLabel: string; section: string | null; publishDay: string | null; owner: PersonRef | null; designer: PersonRef | null; publishedUrl?: string | null;
+  /** what its list line shows to guide (api report-line.rules.ts); optional: an older server sends none */
+  category?: string | null; channels?: string[]; guide?: string | null; guideIs?: 'copy' | 'brief' | null; files?: number;
+  cover?: { id: string; name: string } | null; canva?: boolean;
+}
 interface ReportResult {
   from: string; to: string; today: string; sections: SectionReport[]; people: PersonReport[]; items: Record<string, ReportItem>;
   who: Record<string, PersonRef>; recordedFrom: string | null;
@@ -50,12 +60,78 @@ const STEP_WORD: Record<string, string> = {
 const longDate = (d: string | undefined) => (d ? new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
 
 /** A figure: its number and what it counts; pressing it opens those items. */
-function Num({ n, label, color, onClick }: { n: number; label: string; color?: string; onClick: () => void }) {
+function Num({ n, label, color, onClick, hint }: { n: number; label: string; color?: string; onClick: () => void; hint?: string }) {
   return (
-    <ButtonBase onClick={onClick} disabled={!n} aria-label={`${label}: ${n}`} sx={{ flexDirection: 'column', alignItems: 'flex-start', minWidth: 0, borderRadius: 1, px: 1, py: 0.5, '&:hover': { bgcolor: 'action.hover' } }}>
+    <ButtonBase onClick={onClick} disabled={!n} aria-label={`${label}: ${n}`} title={hint} sx={{ flexDirection: 'column', alignItems: 'flex-start', minWidth: 0, borderRadius: 1, px: 1, py: 0.5, '&:hover': { bgcolor: 'action.hover' } }}>
       <Typography variant="h6" sx={{ fontWeight: 800, lineHeight: 1.1, color: n && color ? color : n ? 'text.primary' : 'text.disabled' }}>{n}</Typography>
       <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: 11, lineHeight: 1.2, maxWidth: '100%' }}>{label}</Typography>
     </ButtonBase>
+  );
+}
+
+/**
+ * One line of a list a figure opens, made to be read without opening it (owner, 2027-01-02: "show
+ * some data list report to guide, and the photo if something is attached ... look smart, view list
+ * easy information"): its visual, its title and stage, the kind of content, where and when it goes
+ * out, who writes and designs it, a piece of its copy or brief, its files, and the post's link.
+ */
+function ReportLine({ it, meta, late, onOpen }: { it: ReportItem; meta: PlannerMeta; late: boolean; onOpen: (id: string) => void }) {
+  const cat = it.category ? meta.categories.find((c) => c.code === it.category) : undefined;
+  const channels = (it.channels ?? []).map((c) => meta.channels.find((x) => x.code === c)?.name ?? c);
+  const links = postLinks(it.publishedUrl);
+  const people = [it.owner, it.designer && it.designer.id !== it.owner?.id ? it.designer : null].filter((p): p is PersonRef => !!p);
+  return (
+    <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden', borderColor: late ? 'error.light' : 'divider', borderLeft: 4, borderLeftColor: cat?.color ?? 'divider' }}>
+      <ButtonBase onClick={() => onOpen(it.id)} sx={{ display: 'flex', alignItems: 'flex-start', width: '100%', textAlign: 'left', gap: 1.25, p: 1.25, '&:hover': { bgcolor: 'action.hover' } }}>
+        {/* the visual: the first photo, else the Canva mark, else a quiet "no visual yet" */}
+        <Box sx={{ width: { xs: 64, sm: 84 }, height: { xs: 64, sm: 84 }, borderRadius: 1.5, overflow: 'hidden', flexShrink: 0, bgcolor: 'action.hover', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          aria-label={it.cover ? `Visual of ${it.title}` : it.canva ? 'Canva design' : 'No visual yet'} role="img">
+          {it.cover ? <Picture id={it.cover.id} alt={`Visual of ${it.title}`} />
+            : it.canva ? <PaletteRoundedIcon sx={{ fontSize: 28, color: '#00C4CC' }} />
+              : <ImageRoundedIcon sx={{ fontSize: 26, color: 'text.disabled' }} />}
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Stack direction="row" spacing={1} alignItems="flex-start">
+            <Typography variant="body2" sx={{ fontWeight: 800, flex: 1, minWidth: 0, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{it.title}</Typography>
+            <Chip size="small" label={SHORT_STATUS[it.status] ?? it.statusLabel} sx={{ flexShrink: 0, height: 20, fontSize: 11, bgcolor: STATUS_COLOR[it.status], color: '#fff', fontWeight: 700 }} />
+          </Stack>
+          <Typography variant="caption" color="text.secondary" component="div" noWrap>
+            {[cat?.name, channels.join(', ') || null, it.publishDay ? shortDay(it.publishDay) : 'No day yet'].filter(Boolean).join(' · ')}
+          </Typography>
+          {people.length > 0 && (
+            <Stack direction="row" spacing={1.25} useFlexGap flexWrap="wrap" sx={{ mt: 0.5 }}>
+              {people.map((p) => <StaffName key={p.id} name={p.name} userId={p.id} photoUrl={p.photoUrl} size={20} variant="caption" />)}
+            </Stack>
+          )}
+          {it.guide && (
+            <Typography variant="caption" component="div" sx={{ mt: 0.5, color: 'text.primary', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+              <Box component="span" sx={{ fontWeight: 700, color: 'text.secondary' }}>{it.guideIs === 'brief' ? 'Brief: ' : 'Copy: '}</Box>{it.guide}
+            </Typography>
+          )}
+          {((it.files ?? 0) > 0 || late) && (
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
+              {(it.files ?? 0) > 0 && (
+                <Stack direction="row" alignItems="center" spacing={0.25} sx={{ color: 'text.secondary' }}>
+                  <AttachFileRoundedIcon sx={{ fontSize: 14 }} /><Typography variant="caption">{it.files} file{it.files === 1 ? '' : 's'}</Typography>
+                </Stack>
+              )}
+              {late && <Typography variant="caption" sx={{ color: 'error.main', fontWeight: 700 }}>Late now</Typography>}
+            </Stack>
+          )}
+        </Box>
+      </ButtonBase>
+      {/* the post on the social media, beside the line and not inside its button */}
+      {links.length > 0 && (
+        <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" justifyContent="flex-end" sx={{ px: 1.25, pb: 1 }}>
+          {links.map((href, n) => (
+            <Button key={href} component="a" href={href} target="_blank" rel="noopener noreferrer" size="small" variant="outlined" endIcon={<OpenInNewRoundedIcon />}
+              sx={{ textTransform: 'none', fontWeight: 700 }}>
+              {links.length > 1 ? `Open post ${n + 1}` : 'Open post'}
+            </Button>
+          ))}
+        </Stack>
+      )}
+    </Paper>
   );
 }
 
@@ -83,7 +159,7 @@ export default function ReportsView({ meta, onOpen }: { meta: PlannerMeta; onOpe
   // one channel (Email is its own since 2026-12-31: "Yes, add Email")
   const [channel, setChannel] = usePageState('content.reportChannel', '');
   // the items behind a figure: a box you read, so a step
-  const [shown, setShown] = usePageState<{ title: string; ids: string[] } | null>('content.reportItems', null, { step: true });
+  const [shown, setShown] = usePageState<{ title: string; ids: string[]; links?: boolean } | null>('content.reportItems', null, { step: true });
   const [data, setData] = useState<ReportResult | null>(null);
   const [err, setErr] = useState('');
   const [snap, setSnap] = useState<Snapshot | null>(null);
@@ -105,7 +181,12 @@ export default function ReportsView({ meta, onOpen }: { meta: PlannerMeta; onOpe
 
   const view: By = isBy(by) ? by : 'section';
   const people = useMemo(() => new Map([...(meta.people ?? []).map((p) => [p.id, p as PersonRef] as const), ...Object.entries(data?.who ?? {})]), [meta, data]);
-  const open = (title: string, ids: string[]) => { if (ids.length) setShown({ title, ids }); };
+  const phone = useMediaQuery(useTheme().breakpoints.down('sm'));
+  // what is late now, in any section: a list line says so
+  const lateIds = useMemo(() => new Set((data?.sections ?? []).flatMap((s) => s.late)), [data]);
+  const open = (title: string, ids: string[], links = false) => { if (ids.length) setShown({ title, ids, ...(links ? { links } : {}) }); };
+  // each section's items by stage of the work
+  const stages = useMemo(() => new Map((data?.sections ?? []).map((s) => [s.code ?? 'none', stageLists(s.open, s.posted, data?.items ?? {})] as const)), [data]);
   const name = (id: string | null) => (id ? people.get(id)?.name ?? 'Someone' : '');
 
   return (
@@ -163,14 +244,26 @@ export default function ReportsView({ meta, onOpen }: { meta: PlannerMeta; onOpe
                   </Box>
                   {s.steps > 0 && <Chip size="small" label={`${Math.round(((s.steps - s.stepsLate) / s.steps) * 100)}% on time`} color={s.stepsLate ? 'warning' : 'success'} sx={{ fontWeight: 700 }} />}
                 </Stack>
+                {/* the stages of the work, in the order it moves (owner, 2027-01-02) - web/.../contentStages.ts */}
                 <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', mt: 1, py: 0.5, borderRadius: 1.5, bgcolor: 'action.hover' }}>
-                  <Num n={s.open.length} label="Pending" onClick={() => open(`${s.name}: pending`, s.open)} />
-                  <Num n={s.late.length} label="Late now" color="error.main" onClick={() => open(`${s.name}: late now`, s.late)} />
-                  <Num n={s.toPost.length} label="To go out" onClick={() => open(`${s.name}: to go out in this time`, s.toPost)} />
-                  <Num n={s.posted.length} label="Done / posted" color="success.main" onClick={() => open(`${s.name}: done in this time`, s.posted)} />
-                  <Num n={s.postedLate.length} label="Out after its day" color="warning.dark" onClick={() => open(`${s.name}: out after its day`, s.postedLate)} />
-                  <Num n={s.stepsLate} label={`Late steps of ${s.steps}`} color="error.main" onClick={() => open(`${s.name}: items with late steps`, s.lateStepItems)} />
+                  {WORK_STAGES.map((st) => {
+                    const ids = stages.get(s.code ?? 'none')?.[st.key] ?? [];
+                    return (
+                      <Num key={st.key} n={ids.length} label={st.label} hint={st.hint}
+                        color={st.key === 'published' || st.key === 'postReport' ? 'success.main' : st.key === 'approval' ? 'warning.dark' : undefined}
+                        onClick={() => open(`${s.name}: ${st.label.toLowerCase()}`, ids, st.key === 'postReport')} />
+                    );
+                  })}
                 </Box>
+                {/* how late it runs: the figures that were boxes before, now one line under the stages */}
+                {(s.late.length > 0 || s.postedLate.length > 0 || s.steps > 0) && (
+                  <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ mt: 0.75 }}>
+                    {s.late.length > 0 && <Chip size="small" color="error" variant="outlined" label={`${s.late.length} late now`} onClick={() => open(`${s.name}: late now`, s.late)} />}
+                    {s.postedLate.length > 0 && <Chip size="small" color="warning" variant="outlined" label={`${s.postedLate.length} out after its day`} onClick={() => open(`${s.name}: out after its day`, s.postedLate)} />}
+                    {s.steps > 0 && <Chip size="small" variant="outlined" label={`Late steps ${s.stepsLate} of ${s.steps}`} onClick={s.stepsLate ? () => open(`${s.name}: items with late steps`, s.lateStepItems) : undefined} />}
+                    {s.toPost.length > 0 && <Chip size="small" variant="outlined" label={`${s.toPost.length} due to go out in these dates`} onClick={() => open(`${s.name}: due to go out in these dates`, s.toPost)} />}
+                  </Stack>
+                )}
                 {s.reasons.length > 0 && (
                   <Box sx={{ mt: 1 }}>
                     <Typography variant="overline" sx={{ fontWeight: 800, color: 'text.secondary', lineHeight: 1.6 }}>Why late</Typography>
@@ -219,21 +312,20 @@ export default function ReportsView({ meta, onOpen }: { meta: PlannerMeta; onOpe
       )}
 
       {shown && data && (
-        <Dialog open onClose={() => setShown(null)} fullWidth maxWidth="sm" scroll="paper" aria-labelledby="report-items-title">
+        <Dialog open onClose={() => setShown(null)} fullWidth maxWidth="md" fullScreen={phone} scroll="paper" aria-labelledby="report-items-title">
           <DialogTitle id="report-items-title" sx={{ pr: 6 }}>{shown.title} · {shown.ids.length}</DialogTitle>
           <IconButton aria-label="Close" onClick={() => setShown(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
-          <DialogContent dividers sx={{ p: 1 }}>
-            {shown.ids.map((id) => data.items[id]).filter(Boolean).map((it) => (
-              <ButtonBase key={it.id} onClick={() => onOpen(it.id)} sx={{ display: 'flex', width: '100%', textAlign: 'left', gap: 1, p: 1, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 700 }} noWrap>{it.title}</Typography>
-                  <Typography variant="caption" color="text.secondary" noWrap component="div">
-                    {[it.owner?.name, it.designer && it.designer.id !== it.owner?.id ? it.designer.name : null].filter(Boolean).join(' · ')}{it.publishDay ? ` · ${shortDay(it.publishDay)}` : ''}
-                  </Typography>
-                </Box>
-                <Chip size="small" label={SHORT_STATUS[it.status] ?? it.statusLabel} sx={{ flexShrink: 0, height: 20, fontSize: 11, bgcolor: STATUS_COLOR[it.status], color: '#fff', fontWeight: 700 }} />
-              </ButtonBase>
-            ))}
+          <DialogContent dividers sx={{ p: { xs: 1, sm: 1.5 } }}>
+            <Stack spacing={1}>
+              {shown.ids.map((id) => data.items[id]).filter(Boolean).map((it) => (
+                <ReportLine key={it.id} it={it} meta={meta} late={lateIds.has(it.id)} onOpen={onOpen} />
+              ))}
+            </Stack>
+            {shown.links && (
+              <Typography variant="caption" color="text.secondary" component="div" sx={{ p: 1 }}>
+                Figures for each post (reactions, comments, messages) are not connected yet: the planner keeps each post's link, and Open post shows it on the social media.
+              </Typography>
+            )}
           </DialogContent>
         </Dialog>
       )}

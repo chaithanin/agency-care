@@ -16,6 +16,7 @@ import {
   isDay, mayWorkOnContent, moveOptions, movePath, personLine, planDays, planWindow, publishDay, rangeOf, remindersFor, stepDone, stepsOfMove,
   type Actor, type CleanItem, type CleanPlan, type FileKind, type ItemValues, type KindedFile, type LatestLine, type Section, type Status,
 } from './marketing-content.rules';
+import { reportLineOf } from './report-line.rules';
 import {
   FIRST_POSITIONS, MANAGER_SLOT, activePositions, applyMoves, cleanPosition, designsOnOf, handOver, holdersDuring, isTimeWindow, mayAddPosition,
   mayChangeRole, mayEditPosition, newPositionId, openWorkOf, personFigures, positionName, positionOf, retireRefusal, roleOfSection,
@@ -982,10 +983,21 @@ export class MarketingContentService {
 
     // the items every figure opens: enough to list them and open one
     const names = await this.names(items.flatMap((i) => [i.ownerId, i.designerId]));
+    // their files, so each line of a list shows the visual (owner, 2027-01-02: "the photo if something is
+    // attached, it needs to show the visual as we are doing creative"): the first photo is the cover, as on a card
+    const fileRows = items.length ? await this.prisma.attachment.findMany({
+      where: { entity: CONTENT_ENTITY, entityId: { in: items.map((i) => i.id) } },
+      orderBy: { createdAt: 'asc' }, select: { id: true, entityId: true, name: true, contentType: true, size: true, uploadedById: true, createdAt: true },
+    }) : [];
+    const filesOf = cardFilesOf(fileRows);
     const index = Object.fromEntries(items.map((i) => [i.id, {
       id: i.id, title: i.title, status: i.status, statusLabel: STATUS_LABEL[i.status as Status] ?? i.status,
       section: isSection(i.section) ? i.section : null, publishDay: publishDay(i.publishAt),
       owner: names.get(i.ownerId) ?? null, designer: i.designerId ? names.get(i.designerId) ?? null : null,
+      // the post on the social media, for the Post report box (owner, 2027-01-02)
+      publishedUrl: i.status === 'published' ? i.publishedUrl ?? null : null,
+      // what a list line shows to guide the reader: the kind of content, where it goes, a piece of its copy, its visual
+      ...reportLineOf(i, filesOf.get(i.id) ?? []),
     }]));
     const reasonPeople = await this.names(steps.filter((s) => s.daysLate > 0).map((s) => s.userId));
     return {

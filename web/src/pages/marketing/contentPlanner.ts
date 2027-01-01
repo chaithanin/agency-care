@@ -236,7 +236,8 @@ export function backToDraftWarning(status: Status): string | null {
 /** The steps a piece of content goes through, for the strip at the top of an item. */
 export const STEPS: { status: Status; label: string }[] = [
   { status: 'draft', label: 'Draft' }, { status: 'copy_ready', label: 'Copy' }, { status: 'design_ready', label: 'Design' },
-  { status: 'waiting_approval', label: 'Approval' }, { status: 'approved', label: 'Approved' }, { status: 'published', label: 'Published' },
+  // "For approval" (owner, 2027-01-02, on the strip of a Content item: "change to be 'For approval'")
+  { status: 'waiting_approval', label: 'For approval' }, { status: 'approved', label: 'Approved' }, { status: 'published', label: 'Published' },
 ];
 export function stepIndex(s: Status): number {
   if (s === 'changes_asked') return 3;
