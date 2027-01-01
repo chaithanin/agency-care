@@ -121,7 +121,7 @@ describe('the flat Sales menu actually applies the flag', () => {
     // they are in.
     // (2026-11-27) the Marketing pages are taken out here and rendered under their own heading
     // below - from the same list, so they are still the filtered entries.
-    expect(LAYOUT).toContain(': visibleNavItems.filter((n) => !marketingItems.some((m) => m.to === n.to)).map((n) => renderNavItem(n))}');
+    expect(LAYOUT).toContain(': visibleNavItems.filter((n) => !marketingSection.some((m) => m.to === n.to)).map((n) => renderNavItem(n))}');
     expect(LAYOUT).not.toContain(': navItems.map((n) => renderNavItem(n))}');
   });
 

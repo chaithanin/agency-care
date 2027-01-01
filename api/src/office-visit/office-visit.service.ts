@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../automation/automation.service';
 import { NotificationService } from '../notification/notification.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
+import { introducesNewAgency } from '../agency/agency-from-visit.rules';
 import { answersChangedType, applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
 import { normaliseNextPlanStatus } from './next-plan.rules';
 import { ambiguityMessage, dealToSync, syncAuditNote } from './deal-sync.rules';
@@ -66,7 +67,9 @@ const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 const NO_CUSTOMER_NAME = 'Walk-in customer';
 
 export const VISIT_PURPOSES = ['walk_in', 'appointment', 'payment', 'document', 'inspection', 'other'] as const;
-export const VISIT_LOCATIONS = ['office', 'project', 'branch'] as const;
+// 'showroom' (Love It Showroom) and 'agency' (the agency's office) joined on 2026-12-30 - see
+// visit-place.rules.ts. 'branch' is no longer offered; the visits that have it keep it.
+export const VISIT_LOCATIONS = ['office', 'project', 'branch', 'showroom', 'agency'] as const;
 
 /**
  * The visit's salespeople's names, ONE PER ID, in the same order as `saleIds` (2026-11-18).
@@ -743,7 +746,10 @@ export class OfficeVisitService {
     if (dto.agencyId && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
       const ag = await this.db.agency.findUnique({ where: { id: String(dto.agencyId) } });
       const missing = ag ? missingAgencyProfile(ag as never) : [];
-      if (missing.length) {
+      // Except the New Agency visit that brought a new agency in (Add information, owner 2026-12-29:
+      // "Create now, rest in onboarding"): its profile is asked for in its onboarding, and the visit
+      // that introduced it belongs on its page. Only while it is still a new agency.
+      if (missing.length && !introducesNewAgency(dto.visitType, ag)) {
         throw new BadRequestException({
           message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
           code: 'AGENCY_PROFILE_INCOMPLETE', agencyId: dto.agencyId, missing,
@@ -1117,6 +1123,8 @@ export class OfficeVisitService {
     const effResult = data.result !== undefined ? data.result : row.result;
     // the same validation create uses, so an edit cannot store a status create would refuse
     if (data.nextPlanStatus !== undefined) data.nextPlanStatus = normaliseNextPlanStatus(data.nextPlanStatus);
+    // the places create accepts, and no other (2026-12-30): an unknown place is left as it was
+    if (data.location !== undefined && !(VISIT_LOCATIONS as readonly string[]).includes(data.location)) delete data.location;
 
     // Old Customer report (2026-12-03) — judged on the visit as it will be after this save, so an
     // edit that switches New ↔ Old clears or asks for exactly what create would.

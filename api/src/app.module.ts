@@ -123,6 +123,7 @@ import { CompanyDocumentsModule } from './company-documents/company-documents.mo
 import { MeetingsModule } from './meetings/meetings.module';
 import { LegacyModule } from './legacy/legacy.module';
 import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
+import { SalesSupportModule } from './sales-support/sales-support.module';
 import { BookingSyncModule } from './booking-sync/booking-sync.module';
 import { MaterialRequisitionModule } from './material-requisition/requisition.module';
 import { TagModule } from './tag/tag.module';
@@ -130,6 +131,7 @@ import { ChatModule } from './chat/chat.module';
 import { RecordChatModule } from './record-chat/record-chat.module';
 import { DataNoticeModule } from './data-notice/data-notice.module';
 import { AssistantModule } from './assistant/assistant.module';
+import { SearchAgentModule } from './search-agent/search-agent.module';
 import { MarketingReportModule } from './marketing-report/marketing-report.module';
 import { ZohoModule } from './integrations/zoho/zoho.module';
 import { OnlineSaleModule } from './online-sale/online-sale.module';
@@ -138,6 +140,8 @@ import { LineAccountModule } from './line-account/line-account.module';
 import { MetaModule } from './integrations/meta/meta.module';
 import { MarketingCenterModule } from './marketing-center/marketing-center.module';
 import { SocialCenterModule } from './social-center/social-center.module';
+import { MarketingContentModule } from './marketing-content/marketing-content.module';
+import { SeoRankingModule } from './seo-ranking/seo-ranking.module';
 
 @Module({
   imports: [
@@ -279,6 +283,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     CallingModule,
     SearchModule,
     AssistantModule,
+    SearchAgentModule,
     MarketingReportModule,
     ZohoModule,
     OnlineSaleModule,
@@ -287,11 +292,16 @@ import { SocialCenterModule } from './social-center/social-center.module';
     MetaModule,
     MarketingCenterModule,
     SocialCenterModule,
+    // Marketing Content Planner (owner, 2026-12-30): marketing staff and managers
+    MarketingContentModule,
+    // SEO keyword ranking report (owner, 2026-12-31): marketing staff and managers
+    SeoRankingModule,
     SocialModule,
     AgencyLocationModule,
     InsightsModule,
     UnitRequestModule,
     BookingIntegrationModule,
+    SalesSupportModule,
     BookingSyncModule,
     MaterialRequisitionModule,
     TagModule,

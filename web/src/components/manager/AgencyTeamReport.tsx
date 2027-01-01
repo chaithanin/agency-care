@@ -17,6 +17,7 @@ import { CardSkeleton } from '../Skeletons';
 import { BigTile, CellNumber, Empty, Fig, Grid, RowsTable, Section, num } from '../reportBlocks';
 import { motionProps } from '../ui/chartMotion';
 import { formatDate, formatMoney, formatMoneyShort } from '../../utils/format';
+import NameTick from '../NameTick';
 
 /**
  * The Manager Report's "Agency sales team" tab (owner, 2026-12-09, B15): every seller of the agency
@@ -115,7 +116,7 @@ function bucketLabel(b: string, group: Group): string {
 }
 const has = (people: readonly string[], id: string | null) => !id || people.includes(id);
 
-function HBars({ rows, colour, unit }: { rows: Count[]; colour: string; unit: string }) {
+function HBars({ rows, colour, unit, shorten = false }: { rows: Count[]; colour: string; unit: string; /** a list of agencies */ shorten?: boolean }) {
   if (!rows.length) return <Empty>Nothing recorded in this period.</Empty>;
   const top = rows.slice(0, 10);
   return (
@@ -123,7 +124,8 @@ function HBars({ rows, colour, unit }: { rows: Count[]; colour: string; unit: st
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={top} layout="vertical" margin={{ top: 0, right: 24, bottom: 0, left: 8 }}>
           <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-          <YAxis type="category" dataKey="name" width={170} tick={{ fontSize: 11 }} />
+          {/* every name keeps to its own row or column: lines that fit, the rest cut with "…", the full name on hover (owner, 2026-12-30) */}
+          <YAxis type="category" dataKey="name" width={170} interval={0} tick={(t) => <NameTick {...t} fontSize={11} shorten={shorten} />} />
           <RTooltip formatter={(v) => [`${num(Number(v))} ${unit}`, '']} />
           <Bar {...motionProps(0)} dataKey="count" fill={colour} radius={[0, 4, 4, 0]} />
         </BarChart>
@@ -432,7 +434,7 @@ export default function AgencyTeamReport({ from, to, employeeId, reload, onPerso
                   <BarChart data={sellerChart} layout="vertical" margin={{ top: 4, right: 24, bottom: 4, left: 8 }}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                     <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 12 }} />
+                    <YAxis type="category" dataKey="name" width={130} interval={0} tick={(t) => <NameTick {...t} fontSize={12} />} />
                     <RTooltip />
                     <Legend />
                     <Bar {...motionProps(0)} dataKey="visits" name="We visited" fill={COLOUR.visit} />
@@ -455,7 +457,7 @@ export default function AgencyTeamReport({ from, to, employeeId, reload, onPerso
       <Section id="mr-at-agencies" title="Customers per agency"
         hint={`${num(data.agencyCount)} agencies named by the team's work, customers or deals · ${num(t.registered)} new customers registered by agencies`}>
         <Typography sx={{ fontWeight: 700, mb: 0.5 }}>The agencies that brought the most customers</Typography>
-        <HBars rows={data.agencies.filter((a) => a.brought > 0).map((a) => ({ name: a.name, count: a.brought }))} colour={COLOUR.withAppt} unit="customers" />
+        <HBars rows={data.agencies.filter((a) => a.brought > 0).map((a) => ({ name: a.name, count: a.brought }))} colour={COLOUR.withAppt} unit="customers" shorten />
         <Box sx={{ mt: 2 }}>
           <RowsTable rows={data.agencies.map((a) => ({ ...a, id: a.agencyId }))} cols={agencyCols} max={30} total={data.agencyCount} empty="No agency in this period."
             onRow={(a) => nav(`/agencies/${a.agencyId}`)}

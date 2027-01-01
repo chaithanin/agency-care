@@ -60,6 +60,13 @@ export interface ChartInfo {
   money?: string;
 }
 
+/**
+ * Under "Visits we made" in the Totals of Agency Report & Score: office visits keyed in by sellers
+ * (common/reporting-metrics physicalVisitWhere, the Agency Score's count). The chart box of the same
+ * name also counts the appointments and Matrix ticks that were never keyed in as a plan.
+ */
+export const VISITS_TOTAL_NOTE = 'Office visits keyed in by sellers.';
+
 export const CHART_INFO: Record<AgencyChartKey, ChartInfo> = {
   communications: {
     title: 'Calls and messages',
@@ -67,7 +74,9 @@ export const CHART_INFO: Record<AgencyChartKey, ChartInfo> = {
     measure: 'Calls and messages',
     extra: [['calls', 'Calls'], ['texts', 'Messages']],
   },
-  visits: { title: 'Visits we made', hint: 'Our salespeople at the agency\'s office.', measure: 'Visits' },
+  // each of the two visit numbers says what it counts (owner, 2026-12-30: "Add a short note to both"): the box
+  // reads the work ledger, which also has the site-visit appointments that took place and the V ticks on the Matrix
+  visits: { title: 'Visits we made', hint: 'Office visits keyed in, plus finished visit appointments and Matrix visit ticks.', measure: 'Visits' },
   visited_us: { title: 'They visited us', hint: 'Agencies at our office or showroom.', measure: 'Visits to us' },
   customers: { title: 'Customers brought', hint: 'Customers each agency introduced, each counted once.', measure: 'Customers' },
   customers_by_project: {

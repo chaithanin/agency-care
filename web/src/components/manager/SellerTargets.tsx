@@ -1,10 +1,11 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import {
-  Alert, Box, Button, Chip, LinearProgress, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, Chip, CircularProgress, LinearProgress, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
   useMediaQuery, useTheme,
 } from '@mui/material';
 import FlagRoundedIcon from '@mui/icons-material/FlagRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
+import PersonRemoveRoundedIcon from '@mui/icons-material/PersonRemoveRounded';
 import DrillDown from '../DrillDown';
 import PersonChip from '../PersonChip';
 import { RowNoCell, RowNoHead, RowNoText } from '../RowNo';
@@ -22,9 +23,11 @@ import { formatDate, formatMoney, formatMoneyShort } from '../../utils/format';
 export type Pace = 'met' | 'on_track' | 'behind' | 'no_target';
 export type TargetFig = { actual: number; target: number | null; pct: number | null; pace: Pace; /** The share of the target due by the report's last day. */ expected: number | null };
 type TeamFig = TargetFig & { targetFrom: 'team' | 'sellers' | null };
-export interface TeamTargetsData {
-  period: string; visits: TeamFig; calls: TeamFig; sales: TeamFig & { units: number };
-  teams: { teamId: string; name: string; sellers: number; visits: TeamFig; calls: TeamFig; sales: TeamFig & { units: number } }[];
+/** A month's five target figures (owner, 2026-12-27); `F` is a team's figure, which also says whose target it is. */
+type TopicFigs<F extends TargetFig> = { visits: F; visitedUs: F; customers: F; sales: F & { units: number }; calls: F };
+export interface TeamTargetsData extends TopicFigs<TeamFig> {
+  period: string;
+  teams: ({ teamId: string; name: string; sellers: number } & TopicFigs<TeamFig>)[];
   sellersWithTargets: number;
   /** Sold by somebody who is not a seller in the table, or under a Mango name nobody has mapped. */
   salesOther: { units: number; value: number; names: string[] } | null;
@@ -35,7 +38,7 @@ export interface SellerRow {
   /** How many of each kind of work: api/src/work-ledger/work-ledger.rules.ts. */
   work: Record<string, number>; reportsMissing: number; soldValue: number;
   callLog: number; onlineLeads: number; tasks: { open: number; overdue: number };
-  month: { visits: TargetFig; calls: TargetFig; sales: TargetFig & { units: number } };
+  month: TopicFigs<TargetFig>;
 }
 
 const PACE: Record<Pace, { label: string; color: 'success' | 'info' | 'error' | 'default' }> = {
@@ -44,12 +47,21 @@ const PACE: Record<Pace, { label: string; color: 'success' | 'info' | 'error' | 
   behind: { label: 'Behind', color: 'error' },
   no_target: { label: 'No target', color: 'default' },
 };
-/** The three targets, and the work each one counts (the target history reads them too, TargetHistory.tsx). */
+/**
+ * The five targets, in the owner's order and words (2026-12-27: "Please fix target topics and update across
+ * program - Agency visits office - Agency visit us - Bring customer - Sale - Call"), and the work each one
+ * counts: the same kind as the sellers' column of that name, so the two read the same number. The server's
+ * list is api/src/manager-report/manager-report.rules.ts TARGET_TOPICS; the target history and Set targets
+ * read this one.
+ */
 export const TARGETS = [
-  { key: 'sales', label: 'Sales', kind: 'sold', money: true, means: 'rooms booked in Mango this month, at the net price' },
-  { key: 'visits', label: 'Agency visits', kind: 'visit_agency', money: false, means: "visits made to an agency's office this month" },
-  { key: 'calls', label: 'Calls', kind: 'call_agency', money: false, means: "calls made to agencies this month, from the sellers' reports and the phone log" },
+  { key: 'visits', field: 'visitTarget', label: 'Agency visits office', kind: 'visit_agency', money: false, means: "visits made to an agency's office this month" },
+  { key: 'visitedUs', field: 'visitedUsTarget', label: 'Agency visits us', kind: 'agency_visits_us', money: false, means: 'visits an agency made to us this month: office visits by an agency, Agency Visits Us reports, showroom appointments that took place, U on the Agency Matrix' },
+  { key: 'customers', field: 'customerTarget', label: 'Bring customer', kind: 'have_customer', money: false, means: "customers who came this month, as the sellers' Have customer column counts them" },
+  { key: 'sales', field: 'salesTarget', label: 'Sale', kind: 'sold', money: true, means: 'rooms booked in Mango this month, at the net price' },
+  { key: 'calls', field: 'callTarget', label: 'Call', kind: 'call_agency', money: false, means: "calls made to agencies this month, from the sellers' reports and the phone log" },
 ] as const;
+export type TargetTopic = (typeof TARGETS)[number];
 
 export function TargetCell({ t, money, asOf, label, onClick }: { t: TargetFig; money?: boolean; asOf: string; label: string; onClick: () => void }) {
   const fmt = (n: number) => (money ? formatMoneyShort(n) : num(n));
@@ -87,12 +99,12 @@ export function TeamTargets({ targets, monthStart, monthEnd, asOf, person, hint,
     <Section id="mr-targets" title={`Targets · ${targets.period}`} hint={`Month to date (${formatDate(monthStart)} – ${formatDate(asOf)}). ${hint ?? ''}`}
       right={onSet ? <Button startIcon={<FlagRoundedIcon />} onClick={onSet}>Set targets</Button> : undefined}>
       {!any && (
-        <Alert severity="info" sx={{ mb: 1.5 }}>No targets are set for {targets.period} yet.{onSet ? ' Press Set targets to add sales, agency visit and call targets for a team or for each seller.' : ''}</Alert>
+        <Alert severity="info" sx={{ mb: 1.5 }}>No targets are set for {targets.period} yet.{onSet ? ` Press Set targets to add ${TARGETS.map((x) => x.label.toLowerCase()).join(', ')} targets for a team or for each seller.` : ''}</Alert>
       )}
       <Stack spacing={1.5}>
         {rows.map((r) => (
-          <Box key={r.key} sx={{ display: 'grid', gap: 1.5, alignItems: 'start', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)', md: '200px repeat(3, 1fr)' }, borderTop: r.key === 'all' ? 0 : 1, borderColor: 'divider', pt: r.key === 'all' ? 0 : 1.5 }}>
-            <Box sx={{ gridColumn: { sm: '1 / -1', md: 'auto' } }}>
+          <Box key={r.key} sx={{ display: 'grid', gap: 1.5, alignItems: 'start', gridTemplateColumns: { xs: 'repeat(auto-fill, minmax(150px, 1fr))', lg: `180px repeat(${TARGETS.length}, minmax(0, 1fr))` }, borderTop: r.key === 'all' ? 0 : 1, borderColor: 'divider', pt: r.key === 'all' ? 0 : 1.5 }}>
+            <Box sx={{ gridColumn: { xs: '1 / -1', lg: 'auto' } }}>
               <Typography sx={{ fontWeight: 800, fontSize: 17 }}>{r.name}</Typography>
               {r.sub && <Typography variant="body2" color="text.secondary">{r.sub}</Typography>}
             </Box>
@@ -131,7 +143,7 @@ const WORK: { kind: string; label: string; bucket?: string }[] = [
   { kind: 'sold', label: 'Sold' },
 ];
 
-export function SellersTable({ sellers, period, range, month, asOf, today, hasTeams, onRange, onSet, onOpen, onNotMade, onPerson, onLog, onLeads, onTasks, onHistory }: {
+export function SellersTable({ sellers, period, range, month, asOf, today, hasTeams, onRange, onSet, onOpen, onNotMade, onPerson, onLog, onLeads, onTasks, onHistory, onRemove, removing }: {
   sellers: SellerRow[]; period: string; range: { from: string; to: string }; month: { from: string; to: string }; asOf: string; today: string; hasTeams: boolean;
   onRange: (from: string, to: string) => void; onSet?: () => void;
   onOpen: (o: WorkListOpen) => void;
@@ -139,6 +151,13 @@ export function SellersTable({ sellers, period, range, month, asOf, today, hasTe
   onPerson: (id: string) => void; onLog: (s: SellerRow) => void; onLeads: (s: SellerRow) => void; onTasks: (s: SellerRow, filter: 'open' | 'overdue') => void;
   /** Their targets and results of the months before (2026-12-15, #5). */
   onHistory?: (s: SellerRow) => void;
+  /**
+   * Take a seller off the month's target list, from the report itself (owner, 2026-12-27: "Add option to remove
+   * sellers from target dashboard"). Only for those who may set targets; the page asks first. `removing` is
+   * the seller whose removal is being saved.
+   */
+  onRemove?: (s: SellerRow) => void;
+  removing?: string;
 }) {
   const phone = useMediaQuery(useTheme().breakpoints.down('md'));
   const [team, setTeam] = useState('');
@@ -194,6 +213,14 @@ export function SellersTable({ sellers, period, range, month, asOf, today, hasTe
         <Link component="button" type="button" underline="hover" onClick={() => onHistory(s)} aria-label={`Target history of ${s.name}`}
           sx={{ display: 'flex', alignItems: 'center', gap: 0.5, fontSize: 13, mt: 0.5 }}>
           <HistoryRoundedIcon sx={{ fontSize: 16 }} />Target history
+        </Link>
+      )}
+      {onRemove && (
+        <Link component="button" type="button" underline="hover" color="error" disabled={!!removing} onClick={() => onRemove(s)}
+          aria-label={`Take ${s.name} off the target list`}
+          sx={{ display: 'flex', alignItems: 'center', gap: 0.5, fontSize: 13, mt: 0.5, '&[disabled]': { color: 'text.disabled', cursor: 'default' } }}>
+          {removing === s.employeeId ? <CircularProgress size={14} /> : <PersonRemoveRoundedIcon sx={{ fontSize: 16 }} />}
+          {removing === s.employeeId ? 'Removing…' : 'Remove from targets'}
         </Link>
       )}
     </Box>

@@ -28,6 +28,7 @@ import StaffName, { StaffNames } from '../components/StaffName';
 import DeltaChip from '../components/DeltaChip';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { CellNumber, Empty, Fig, Grid, Section, num } from '../components/reportBlocks';
+import { VISITS_TOTAL_NOTE } from '../utils/agencyCharts';
 import { motionProps } from '../components/ui/chartMotion';
 import { toast } from '../components/toast';
 import { useRegisterExport } from '../context/ExportContext';
@@ -51,6 +52,7 @@ import {
   type ActivityPart, type ActivityTag, type Finding, type Grade, type Measure, type Overview, type PeriodChoice, type RecordKind,
   type ScoreRow, type SellerPerformance,
 } from '../utils/agencyScores';
+import NameTick from '../components/NameTick';
 
 /**
  * Agencies → Scores (owner, 2026-12-10, screenshots 87-89): the Agency Report, the Score Ranking and
@@ -322,7 +324,8 @@ function Totals({ data, rows, onRecords, onAgencies, handle, periodText }: {
         <Fig label="Units sold" value={t.units} tone="warning.main" onClick={() => onRecords('units')} />
         <Fig label="Sales value" value={sales.length > 7 ? <Box component="span" sx={{ fontSize: 24 }}>{sales}</Box> : sales} onClick={t.salesValue > 0 ? () => onRecords('units', 'Sales value') : undefined} />
         <Fig label="Customers brought" value={t.customers} tone="success.main" onClick={() => onRecords('customers')} />
-        <Fig label="Visits we made" value={t.visits} tone="primary.main" onClick={() => onRecords('visits')} />
+        {/* what it counts, beside the chart box that counts a little more (owner, 2026-12-30: "Add a short note to both") */}
+        <Fig label="Visits we made" note={VISITS_TOTAL_NOTE} value={t.visits} tone="primary.main" onClick={() => onRecords('visits')} />
         <Fig label="Calls and texts" value={t.calls} tone="info.main" onClick={() => onRecords('calls')} />
         <Fig label="They visited us" value={t.visitedUs} onClick={() => onRecords('visitedUs')} />
       </Grid>
@@ -606,7 +609,8 @@ function TopChart({ rows, measure, onOpen }: { rows: ScoreRow[]; measure: Measur
           <BarChart data={top} layout="vertical" margin={{ top: 0, right: 24, bottom: 0, left: 8 }}>
             <CartesianGrid strokeDasharray="3 3" horizontal={false} />
             <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} tickFormatter={(v) => (measure === 'salesValue' ? formatMoneyShort(Number(v)) : num(Number(v)))} />
-            <YAxis type="category" dataKey="name" width={170} tick={{ fontSize: 11 }} />
+            {/* every name keeps to its own row or column: lines that fit, the rest cut with "…", the full name on hover (owner, 2026-12-30) */}
+            <YAxis type="category" dataKey="name" width={170} interval={0} tick={(t) => <NameTick {...t} fontSize={11} shorten />} />
             <ReTip formatter={(v) => [fmt(Number(v)), MEASURE_LABELS[measure]]} />
             <Bar {...motionProps(0)} dataKey="value" fill={theme.palette.primary.main} radius={[0, 4, 4, 0]}
               cursor="pointer" onClick={(_, i) => { const t = top[i]; if (t) onOpen(t.row); }} />
@@ -802,7 +806,7 @@ function SellerSection({ data, onSeller }: { data: Overview; onSeller: (s: Selle
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chart} margin={{ top: 8, right: 8, bottom: 0, left: -20 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="name" tick={{ fontSize: 11 }} interval={0} />
+                <XAxis dataKey="name" interval={0} height={56} tick={(t) => <NameTick {...t} side="bottom" fontSize={11} />} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                 <ReTip />
                 <Legend wrapperStyle={{ fontSize: 12 }} />

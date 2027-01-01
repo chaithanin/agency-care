@@ -33,6 +33,7 @@ import { businessToday } from '../utils/today';
 import { useAuth } from '../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { TASK_TYPES } from '../utils/taskTypes';
+import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
 
 // owner 'role' = people holding assigneeRole; otherwise the staff tagged when the workflow starts
 interface Step { title: string; tag?: string; offsetDays?: number; description?: string; owner?: 'tagged' | 'role'; assigneeRole?: string }
@@ -344,7 +345,7 @@ export default function WorkflowsPage() {
                 </Box>
                 <Box>
                   <Typography variant="caption" color="text.secondary" display="block">{isMainTask(inst.steps) ? 'Sub-tasks' : 'Step'}</Typography>
-                  <StepChips inst={inst} empName={empName} />
+                  <StepChips inst={inst} empName={empName} onChanged={() => void load()} />
                 </Box>
                 {canManageTemplates && (
                   <Box>
@@ -395,7 +396,7 @@ export default function WorkflowsPage() {
                       <Typography variant="caption">{inst.currentStep}/{inst.totalSteps}</Typography>
                     </Stack>
                   </TableCell>
-                  <TableCell><StepChips inst={inst} empName={empName} /></TableCell>
+                  <TableCell><StepChips inst={inst} empName={empName} onChanged={() => void load()} /></TableCell>
                   <TableCell><Chip size="small" label={inst.status} color={statusColor(inst.status)} /></TableCell>
                   <TableCell>
                     {canManageTemplates && (
@@ -551,19 +552,23 @@ const MAIN_STAFF_HELP = 'They follow the whole main task; the first is its owner
  * A workflow's step tasks as chips. A main task's sub-tasks also say their date, time and person: they
  * all run at once, so who and when is what the row is for.
  */
-function StepChips({ inst, empName }: { inst: Instance; empName: (id?: string) => string }) {
+function StepChips({ inst, empName, onChanged }: { inst: Instance; empName: (id?: string) => string; onChanged?: () => void }) {
   const main = isMainTask(inst.steps);
   return (
     <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
       {inst.tasks.map(tk => {
         const when = tk.dueDate ? `${formatDate(tk.dueDate)}${tk.dueTime ? ` ${tk.dueTime}` : ''}` : '';
         return (
-          <Tooltip key={tk.id} title={main ? `${empName(tk.assignedToId)}${when ? ` · due ${when}` : ''}` : tk.dueDate ? `Due ${formatDate(tk.dueDate)}` : ''}>
-            <Chip size="small"
-              label={main ? `${(tk.workflowStep ?? 0) + 1}. ${tk.title} · ${when || '—'} · ${empName(tk.assignedToId)}` : `${(tk.workflowStep ?? 0) + 1}. ${tk.title}`}
-              color={statusColor(tk.status)}
-              variant={tk.status === 'done' ? 'filled' : 'outlined'} />
-          </Tooltip>
+          <Box key={tk.id} component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
+            <Tooltip title={main ? `${empName(tk.assignedToId)}${when ? ` · due ${when}` : ''}` : tk.dueDate ? `Due ${formatDate(tk.dueDate)}` : ''}>
+              <Chip size="small"
+                label={main ? `${(tk.workflowStep ?? 0) + 1}. ${tk.title} · ${when || '—'} · ${empName(tk.assignedToId)}` : `${(tk.workflowStep ?? 0) + 1}. ${tk.title}`}
+                color={statusColor(tk.status)}
+                variant={tk.status === 'done' ? 'filled' : 'outlined'} />
+            </Tooltip>
+            {/* a step's status is only the chip's colour: the pencil keeps the row of steps short */}
+            <TaskQuickUpdate taskId={tk.id} title={tk.title} variant="icon" onChanged={onChanged} />
+          </Box>
         );
       })}
     </Stack>

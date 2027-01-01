@@ -51,6 +51,8 @@ export interface TaskRow {
   theirLast?: Written | null;
   /** What kind of work it is: Customer, Task, Call, Visit, Old customer, Sold or Others (task-category.rules.ts). */
   category?: { key: string; label: string };
+  /** What it is about: Agency, Customer follow-up, Sales follow-up, Internal or Others (task-topic.rules.ts). */
+  topic?: { key: string; label: string };
   /** The quick buttons the server takes from this person on this task (task-quick.rules.ts). */
   quick?: QuickMove[];
   /** False when this person may read the task in a list but not write on it. */

@@ -4,7 +4,7 @@
  * Lead 3 · Task 4 · Inventory 6 · Construction 5 · Promotion 5 · Training 5 = 28,
  * plus Appointments 4 (Gallery Appointments) and Scheduled reminders 6 = 38,
  * plus Agency (Booking) 4 — what agencies do in the Booking system
- * (docs/AGENCY_QUOTATION_DISCOUNT_REQUIREMENTS.md AC-01, AC-05).
+ * (docs/AGENCY_QUOTATION_DISCOUNT_REQUIREMENTS.md AC-01, AC-05), plus 2 for sales support requests.
  * Each module calls NotificationOutboxService.notify() with one of these keys when
  * the thing happens. Kept here as data so the settings screen and the seed share
  * one source of truth.
@@ -84,6 +84,12 @@ export const NOTIFICATION_EVENTS: EventDef[] = [
   { key: 'agency_quotation_issued', group: 'agency', label: 'Agency issued a quotation', defaultSystem: true },
   { key: 'agency_pricelist_downloaded', group: 'agency', label: 'Agency downloaded a price list', defaultSystem: true },
   { key: 'agency_login', group: 'agency', label: 'Agency logged in to Booking', defaultSystem: true },
+  // ── Sales support requested in Booking (2) — an agency asked its seller for help with a unit
+  //    (docs/SALES_SUPPORT_REQUESTS.md). The request goes to the seller and their manager at once (LINE
+  //    too); the reminder repeats every 5 minutes until somebody takes it, in-app and on the phone only,
+  //    because a LINE message every 5 minutes would spend the company's monthly LINE quota. ──
+  { key: 'sales_support_request', group: 'agency', label: 'Agency asked for sales support', description: 'An agency pressed Request sales support on a unit in Booking: a customer wants to buy, needs a bigger discount, or something else. Goes to the agency\'s seller and their manager, and rings.', defaultSystem: true, defaultLine: true },
+  { key: 'sales_support_reminder', group: 'agency', label: 'Sales support still waiting', description: 'Every 5 minutes until somebody takes the inquiry, to the seller and their manager.', defaultSystem: true },
 ];
 
 export const EVENT_KEYS = new Set(NOTIFICATION_EVENTS.map((e) => e.key));

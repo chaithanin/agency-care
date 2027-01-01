@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import OverdueTasksWidget from '../components/home/OverdueTasksWidget';
+import ContentWorkWidget from '../components/home/ContentWorkWidget';
 import WeekFigureDialog from '../components/home/WeekFigureDialog';
 import DrillDown from '../components/DrillDown';
 import { WEEK_FIGURES, weekFigureOf, type WeekFigure } from '../utils/weekFigures';
@@ -39,6 +40,7 @@ import { api, errMsg } from '../api/client';
 import FeedDetailDialog from '../components/FeedDetailDialog';
 import { ActivityFacts, ActivityFrom, type ActivityFact } from '../components/ActivityFacts';
 import PhotoStrip from '../components/PhotoStrip';
+import { FeedFiles, useFeedPhotos } from '../components/FeedMedia';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
@@ -192,6 +194,8 @@ export default function HomePage() {
   const [perf, setPerf] = useState<any>(null);
   const [overdue, setOverdue] = useState<any[]>([]);
   const [feed, setFeed] = useState<any[]>([]);
+  // the cards' private photos, fetched once while the page is open, and the viewer they open in
+  const feedPhotos = useFeedPhotos(feed);
   const [feedFilter, setFeedFilter] = usePageState('home.feedType', 'All', { url: 'type' });
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedError, setFeedError] = useState('');
@@ -519,7 +523,9 @@ export default function HomePage() {
                             {p.description && (
                               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, whiteSpace: 'pre-line', display: '-webkit-box', WebkitLineClamp: 5, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{p.description}</Typography>
                             )}
-                            <PhotoStrip photos={p.photos} label={p.title} size={96} wrap />
+                            <PhotoStrip photos={p.photos} label={p.title} size={96} wrap
+                              resolve={feedPhotos.resolve} onOpen={(i) => feedPhotos.open(p.id, i)} />
+                            <FeedFiles files={p.files} />
                           </Box>
                         </Stack>
                       </Paper>
@@ -532,6 +538,8 @@ export default function HomePage() {
 
         {/* RIGHT column */}
         <Grid item xs={12} md={3} sx={{ order: { xs: 3, md: 3 } }}>
+          {/* the Content Planner's work for today, for the marketing team and managers (owner, 2026-12-31) */}
+          <ContentWorkWidget />
           <Paper sx={{ p: 1.5, mb: 2 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
               <Typography variant="subtitle2" fontWeight={700}>Pending Replies <Badge badgeContent={pending.length} color="error" sx={{ ml: 1 }} /></Typography>
@@ -587,6 +595,7 @@ export default function HomePage() {
         </Grid>
       </Grid>
       <FeedDetailDialog feedId={feedDetailId} onClose={closeFeedDetail} />
+      {feedPhotos.viewer}
       <WeekFigureDialog figure={weekFigure} onClose={closeWeek} />
 
     </Box>

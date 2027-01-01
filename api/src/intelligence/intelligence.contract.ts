@@ -248,6 +248,32 @@ export interface AgencyScoreRow {
   score: number; rank: number; classes: AgencyClass[];
 }
 
+/**
+ * What each "top" class is picked by. Its list runs from the highest of that down, and an agency's #
+ * there is its place in the list (owner, 2026-12-29, the "Agencies: Bring the most customers" box on a
+ * phone: "you can see from the higher rankings upper order list and running order going down as you
+ * slide down so the higher is showing in the top list"). The other classes keep the scorecard's own
+ * rank order and rank.
+ */
+export const CLASS_MEASURE: Partial<Record<AgencyClass, 'score' | 'customers' | 'salesValue'>> = {
+  top: 'score', most_customers: 'customers', highest_value: 'salesValue',
+};
+
+/** The order of a class's list: the highest of its measure first, then the scorecard's rank. */
+export function classListOrder(cls: string | null | undefined) {
+  const f = cls ? CLASS_MEASURE[cls as AgencyClass] : undefined;
+  return (a: AgencyScoreRow, b: AgencyScoreRow) => (f ? b[f] - a[f] : 0) || a.rank - b.rank;
+}
+
+/**
+ * The agencies of one class, in its order. In a "top" class each carries its place in that list as
+ * its rank (1, 2, 3 going down); in the others, and with no class, the scorecard's rank.
+ */
+export function classList<T extends AgencyScoreRow>(rows: readonly T[], cls: string | null | undefined): T[] {
+  const xs = (cls ? rows.filter((r) => r.classes.includes(cls as AgencyClass)) : [...rows]).sort(classListOrder(cls));
+  return cls && CLASS_MEASURE[cls as AgencyClass] ? xs.map((r, i) => ({ ...r, rank: i + 1 })) : xs;
+}
+
 export interface SellerScoreRow {
   sellerId: string; name: string; team: string | null;
   agenciesAssigned: number; agenciesContacted: number; calls: number; texts: number; visits: number; visitedUs: number;
@@ -285,7 +311,11 @@ export interface OverviewAnswer {
     tasks: Record<TaskState, Stat>;
   };
   communication: { byChannel: Bar[]; bySeller: Bar[]; byDay: Bar[]; followUps: Record<'open' | 'done' | 'overdue', Stat> };
-  visits: { bySeller: Bar[]; byPurpose: Bar[]; visitedUsByProject: Bar[]; byDay: Bar[] };
+  visits: {
+    bySeller: Bar[]; byPurpose: Bar[]; visitedUsByProject: Bar[]; byDay: Bar[];
+    /** Visits both ways, customers brought, holds placed and units sold, day by day and by salesperson. */
+    activity: DayActivityAnswer;
+  };
   customers: { byAgency: Bar[]; bySeller: Bar[]; byStatus: Bar[]; byProject: Bar[] };
   projects: ProjectRow[];
   holdings: { byProject: Bar[]; byAgency: Bar[]; bySeller: Bar[]; expiringSoon: Stat; expired: Stat };
@@ -327,6 +357,12 @@ export type AgencyChartKey = (typeof AGENCY_CHARTS)[number];
 
 /** The bars a chart shows: the largest, as Top performers shows ten. */
 export const AGENCY_CHART_BARS = 10;
+/**
+ * The bars of one box when its "See more" is pressed (owner, 2026-12-26: "add option in each report
+ * graph that we could click to see more and see the full list"): every agency or project it counts.
+ * A guard only - the company has about 700 agencies.
+ */
+export const AGENCY_CHART_ALL_BARS = 3000;
 /** The people (or agencies) a bar names one by one; the rest are summed as `more`. */
 export const AGENCY_CHART_PARTS = 12;
 
@@ -383,4 +419,48 @@ export interface AgencyChartsAnswer {
   charts: AgencyChart[];
   /** The agencies, projects, sellers and teams to find or filter by: the dashboard's lists. */
   choices: OverviewAnswer['choices'];
+}
+
+// ─── Sales activity day by day (the Visits tab) ──────────────────────────────────────────────────
+// Owner, 2026-12-26, a screenshot of the Visits tab's day-by-day chart: "add sale. Holding. Bring
+// customer. And show also whom assigned on this activities so we can see clearly the amount figures and
+// whom assigned in charge of this activities". Counted by intelligence.day-activity.ts.
+
+/** The parts of a day, in the order they stack: visits, agencies' visits to us, customers brought, holds placed, units sold. */
+export const DAY_PARTS = ['visits', 'visitedUs', 'customers', 'holds', 'sales'] as const;
+export type DayPart = (typeof DAY_PARTS)[number];
+
+/** The salespeople a part of a day names one by one; the rest are counted. */
+export const DAY_PEOPLE = 8;
+
+export interface DayActivity {
+  /** yyyy-mm-dd, a Bangkok day. */
+  day: string;
+  /** How many of each that day (sales: units). */
+  counts: Record<DayPart, number>;
+  /** The deal board value sold that day. */
+  salesValue: number;
+  /** Who was in charge of each part: the salespeople on its records, most first. */
+  who: Record<DayPart, ChartParts>;
+}
+
+/** One salesperson's part of the same records; `sellerId` '' for the records that name nobody. */
+export interface SellerActivityRow {
+  sellerId: string;
+  name: string;
+  team: string | null;
+  counts: Record<DayPart, number>;
+  salesValue: number;
+  /** The agencies their counted records name. */
+  agencies: number;
+}
+
+export interface DayActivityAnswer {
+  /** The days with something, oldest first. */
+  days: DayActivity[];
+  /** Most active first. A record with two salespeople counts for each, so these can add up to more than `total`. */
+  sellers: SellerActivityRow[];
+  /** Each record once. */
+  total: Record<DayPart, number>;
+  salesValue: number;
 }

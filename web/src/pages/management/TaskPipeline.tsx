@@ -7,6 +7,7 @@ import { LATE_TEXT, dueLine, isLate, statusOf, type TaskRow } from './mgmt';
 import { personColor } from './personColor';
 import { DelayMark, Face, aboutTask, peopleOf } from './TaskCard';
 import TaskQuick from './TaskQuick';
+import TaskQuickUpdate from '../../components/task/TaskQuickUpdate';
 
 export interface PipelineColumn { key: string; label: string; total: number; late: number; rows: TaskRow[] }
 
@@ -77,6 +78,7 @@ function PipelineTask({ t, query, focus, onChanged }: { t: TaskRow; query: strin
         <Typography sx={{ fontSize: 15, fontWeight: 700, color: isLate(t) ? LATE_TEXT : 'text.primary' }}>
           {t.status === 'done' && t.doneAt ? `Finished ${formatDate(t.doneAt)}` : dueLine(t)}
         </Typography>
+        <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={onChanged} />
         <PrivateTaskChip visibility={t.visibility} />
       </Stack>
       {words && <Box sx={{ mt: 0.75 }}><WrittenReport text={words} lines={2} query={query} fontSize={14} /></Box>}

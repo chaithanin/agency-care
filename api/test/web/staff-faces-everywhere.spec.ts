@@ -90,7 +90,8 @@ describe('staff names carry a face', () => {
  * - not a name: SchedulingPage `t.closer` (a count).
  */
 const WHO = '(?:seller|sale|sales|closer|employee|emp|assignee|assignedTo|createdBy|requestedBy|requester|approver|approvedBy|author|sender|staff|leader|manager|member|receiver|user|salesperson|person|by)';
-const NAME_FIELD = `(?:\\b${WHO}\\??\\.name\\b|\\b${WHO}Names?\\b|\\b(?:sellers|saleNames|sellerNames|salespeople|people)\\??\\.join\\b|\\.(?:seller|closer|salesperson|receivedBy|assignee)\\b(?![.\\w(]))`;
+// `.askedBy` and its kind hold the person's name itself (the Team Requests list printed it bare until 2026-12-28)
+const NAME_FIELD = `(?:\\b${WHO}\\??\\.name\\b|\\b${WHO}Names?\\b|\\b(?:sellers|saleNames|sellerNames|salespeople|people)\\??\\.join\\b|\\.(?:seller|closer|salesperson|receivedBy|assignee|askedBy|handledBy|answeredBy|sentBy|doneBy|addedBy)\\b(?![.\\w(]))`;
 const AS_TEXT = new RegExp(`(?<!=)>\\s*\\{[^{}]*${NAME_FIELD}[^{}]*\\}`);
 const AS_CHIP = new RegExp(`<Chip\\b(?![^>]*avatar=)[^>]*label=\\{[^}]*${NAME_FIELD}`);
 const AS_COLUMN = new RegExp(`(?:render|get|cell)\\s*:\\s*\\([^)]*\\)\\s*=>\\s*[^,}]*${NAME_FIELD}`);
@@ -136,6 +137,7 @@ describe('every staff name carries a face (the wider net, 2026-12-26)', () => {
       "<TableCell align=\"right\">{t.closer}</TableCell>",
       "{detail.sale && <Chip label={`Sales: ${detail.sale.name}`} size=\"small\" />}",
       "<TableCell>{fu.assigneeName ?? '—'}</TableCell>",
+      "<TableCell>{r.askedBy ?? '—'}</TableCell>",
     ]) expect([bare, nameShape(bare)]).toEqual([bare, true]);
     for (const drawn of [
       "<StaffName name={u.saleName} />",
@@ -143,6 +145,7 @@ describe('every staff name carries a face (the wider net, 2026-12-26)', () => {
       "<MenuItem value={s.id}>{s.sellerName}</MenuItem>",
       "useOnChange(() => { if (seller && !opts.some((s) => s.id === seller)) setSeller(''); }, [team]);",
       "<Avatar>{initialsOf(h.employee.name)}</Avatar>",
+      "<TableCell><StaffName name={r.askedBy} employeeId={r.askedByEmployeeId} size={22} /></TableCell>",
     ]) expect([drawn, nameShape(drawn)]).toEqual([drawn, false]);
     // a Chip over several lines: its avatar below the label counts, a Chip without one does not
     const withFace = ['<Chip label={`Sales: ${detail.sale.name}`} size="small"', '  avatar={<Avatar src={url} />} />'];
@@ -164,6 +167,13 @@ describe('every staff name carries a face (the wider net, 2026-12-26)', () => {
     expect(records).toContain("if (c.kind === 'person' && peopleOf(v).length) return <StaffNames people={peopleOf(v)} size={22} />;");
   });
 
+  it('Team Requests puts a face on who asked and on each person it went to (owner, 2026-12-28)', () => {
+    const list = read('components', 'agency', 'TeamRequestsList.tsx');
+    expect(list).toContain('<StaffName name={r.askedBy} employeeId={r.askedByEmployeeId} size={22} />');
+    expect(list).toContain('avatar={<Avatar alt="" src={staffPhotoFor(photos, { employeeId: face.employeeId, name: face.name }) || undefined}>{initialsOf(face.name)}</Avatar>}');
+    expect(list).not.toMatch(/\{r\.askedBy \?\? '—'\}/);
+  });
+
   it('a person cell is split into its people, each found by name', () => {
     const { peopleOf } = require('../../../web/src/components/intelligence/intelModel');
     expect(peopleOf('Phak')).toEqual([{ name: 'Phak' }]);
@@ -183,7 +193,8 @@ describe('every staff name carries a face (the wider net, 2026-12-26)', () => {
     expect(read('components', 'intelligence', 'IntelBlocks.tsx')).toContain('<StaffName name={b.label} employeeId={b.key} size={22} bold />');
     const charts = read('components', 'intelligence', 'IntelCharts.tsx');
     expect(charts).toContain("tick={people ? face('bottom') : axis}");
-    expect(charts).toContain("tick={people ? face('left', (v) => short(v)) : axis}");
+    // the face cuts its name to its own room itself since 2026-12-30 (chart-name-labels.spec.ts)
+    expect(charts).toContain("tick={people ? face('left') : (t) => <NameTick {...t}");
     expect(read('components', 'agency', 'AgencyActivityCharts.tsx')).toContain('<PartList title="Sellers" parts={b.sellers} money={!!info.money} people />');
     expect(read('components', 'intelligence', 'IntelFilterPanel.tsx')).toContain('<StaffName name={s.name} employeeId={s.id} size={22} />');
   });

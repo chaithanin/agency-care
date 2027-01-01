@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import { toast } from '../toast';
 import CompleteTaskDialog, { type CompletionDraft } from '../task/CompleteTaskDialog';
+import TaskQuickUpdate from '../task/TaskQuickUpdate';
 
 export interface OverdueTask { id: string; title: string; customerName?: string | null; dueDate?: string | null }
 
@@ -94,7 +95,11 @@ export default function OverdueTasksWidget({ items, onChanged, ago }: {
                 <Typography variant="body2" fontWeight={600} noWrap>{t.title}</Typography>
                 <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{t.customerName}</Typography>
               </Box>
-              <Typography variant="caption" color="error" sx={{ whiteSpace: 'nowrap' }}>⏰ {ago(t.dueDate ?? undefined)}</Typography>
+              <Stack alignItems="flex-end" spacing={0.5} sx={{ flexShrink: 0 }}>
+                <Typography variant="caption" color="error" sx={{ whiteSpace: 'nowrap' }}>⏰ {ago(t.dueDate ?? undefined)}</Typography>
+                {/* while ticking, a press ticks the row: the Update box waits until Select is over */}
+                {!selecting && <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={onChanged} />}
+              </Stack>
             </Stack>
             <Divider sx={{ mt: 1 }} />
           </Box>

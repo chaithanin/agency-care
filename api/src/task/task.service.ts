@@ -45,7 +45,7 @@ import { departmentForNewTask } from './task-department.rules';
 import { needsFollowUpWhen, taskWhenProblem } from './task-due.rules';
 import { SALES_SELF_ONLY, assignsOthersAsSales } from './task-people.rules';
 import {
-  completionOf, completionProblem, completionRefusal, readCompletion, stampCompletion, withCompletion, type CompletionInput, type CompletionReport,
+  completionOf, completionProblem, completionRefusal, readCompletion, reportText, stampCompletion, withCompletion, type CompletionInput, type CompletionReport,
 } from './task-completion.rules';
 
 /** May this person see this task? The list's rule, for one task — it lives in task-sight.ts. */
@@ -366,24 +366,32 @@ export class TaskService {
       this.prisma.employee.findMany({ where: { OR: [{ id: { in: staffIds } }, { userId: { in: staffIds } }] }, select: { id: true, userId: true, name: true } }),
       this.prisma.attachment.groupBy({ by: ['entityId'], where: { entity: 'task', entityId: { in: tasks.map((t) => t.id) } }, _count: { _all: true } }),
     ]);
-    const nameOf = new Map(staff.flatMap((e) => [[e.id, e.name], [e.userId, e.name]] as [string | null, string][]));
+    // by either id, so the page can put each person's face beside their name (owner, 2026-12-28)
+    const staffOf = new Map(staff.flatMap((e) => [[e.id, e], [e.userId, e]] as [string | null, (typeof staff)[number]][]));
     const filesOf = new Map(files.map((f) => [f.entityId, f._count._all]));
     const today = bangkokToday();
     return groups.map((g) => {
       const first = g.tasks[0];
+      const asker = first.createdById ? staffOf.get(first.createdById) : undefined;
       return {
         id: g.id, title: first.title, details: first.description, tag: first.tag, priority: first.priority,
         agency: first.agency, createdAt: first.createdAt,
-        askedBy: (first.createdById && nameOf.get(first.createdById)) || null,
+        askedBy: asker?.name ?? null,
+        askedByEmployeeId: asker?.id ?? null,
         ...teamRequestProgress(g.tasks, today),
         // the same files are attached to each person's task, so they are counted once
         fileCount: Math.max(...g.tasks.map((t) => filesOf.get(t.id) ?? 0)),
-        people: g.tasks.map((t) => ({
-          taskId: t.id, status: t.status, doneAt: t.doneAt, reason: t.status === 'cancelled' ? t.reason : null,
-          overdueDays: taskDaysOverdue(t, today),
-          name: [t.assignedTo.name, ...t.assigneeIds.filter((id) => id !== t.assignedToId).map((id) => nameOf.get(id))].filter(Boolean).join(', '),
-          canOpen: mayOpenTask(user, me.employeeId, t),
-        })),
+        people: g.tasks.map((t) => {
+          const others = t.assigneeIds.filter((id) => id !== t.assignedToId).map((id) => staffOf.get(id)).filter((e): e is NonNullable<typeof e> => !!e);
+          const on = [{ name: t.assignedTo.name, employeeId: t.assignedTo.id }, ...others.map((e) => ({ name: e.name, employeeId: e.id }))];
+          return {
+            taskId: t.id, status: t.status, doneAt: t.doneAt, reason: t.status === 'cancelled' ? t.reason : null,
+            overdueDays: taskDaysOverdue(t, today),
+            name: on.map((p) => p.name).filter(Boolean).join(', '),
+            staff: on,
+            canOpen: mayOpenTask(user, me.employeeId, t),
+          };
+        }),
       };
     });
   }
@@ -578,6 +586,15 @@ export class TaskService {
   }
 
   /**
+   * Start a task for the person who is on it - what "Take inquiry" does (sales-support). It is the
+   * person's own path: the same edit rule, History and notifications as pressing Start on the task.
+   * It lives here, in the Tasks module, because only this module may call `update` (task-completion-report.spec.ts).
+   */
+  startMine(user: RequestUser, id: string) {
+    return this.update(user, id, { status: 'in_progress' } as UpdateTaskDto);
+  }
+
+  /**
    * Edit a task or move its status (PATCH /tasks/:id). Who may, and to which status, is decided in
    * task-edit.rules.ts (owner, 2026-11-30). Before that, the only check was "a salesperson must be on
    * it": every other role could rewrite any task in the company, and any status could be written over
@@ -695,13 +712,13 @@ export class TaskService {
     // read as "changed everything". Same shape as every other edit: { changes, before, after }.
     const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
     const diff = auditChanges(
-      { ...task, dueDate: day(task.dueDate), assigneeIds: task.assigneeIds ?? [], visibility: visibilityOf(task), completion: completionOf(task.report)?.result ?? null },
+      { ...task, dueDate: day(task.dueDate), assigneeIds: task.assigneeIds ?? [], visibility: visibilityOf(task), completion: completionOf(task.report)?.text ?? null },
       {
         visibility: privateOwnerId !== undefined ? visibilityOf({ privateOwnerId }) : undefined,
         title: dto.title, description: dto.description, priority: dto.priority, tag: dto.tag,
         reason: dto.reason, customerName: dto.customerName,
-        // the History line says the report was written, with its result (management/task-conversation.rules.ts)
-        completion: completion?.result,
+        // the History line says the report was written, with what it says (management/task-conversation.rules.ts)
+        completion: completion ? reportText(completion) : undefined,
         dueDate: dto.dueDate !== undefined ? day(dto.dueDate) : undefined,
         dueTime: dto.dueTime !== undefined ? (dto.dueTime || null) : undefined,
         status: nextStatus,

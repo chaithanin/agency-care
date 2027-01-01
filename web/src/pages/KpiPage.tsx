@@ -877,6 +877,11 @@ export default function KpiPage() {
 }
 
 /** ตั้งเป้า KPI ให้ seller — visit / new agency / follow-up / ยอดขาย */
+/** The target topics the KPI form had no box for until 2026-12-27; the Manager Report counts them (Set targets there too). */
+const TOPIC_KEYS = ['visitedUsTarget', 'customerTarget', 'callTarget'] as const;
+type TopicKey = (typeof TOPIC_KEYS)[number];
+const TOPIC_LABELS: Record<TopicKey, string> = { visitedUsTarget: 'Agency visits us target', customerTarget: 'Bring customer target', callTarget: 'Call target' };
+
 /**
  * Set a target for one salesperson, or for several at once (owner, 2026-10-02 — management asked to
  * "assign it to one or several sellers"). The server has taken several since the KPI module was
@@ -894,6 +899,15 @@ function SetTargetDialog({ row, everyone, period, onClose, onSaved }: {
     followupTarget: (row as any).followupTarget ?? 0,
     salesTarget: (row as any).salesTarget ?? 0,
   });
+  // The other target topics of the Manager Report (owner, 2026-12-27: agency visits office, agency visits us,
+  // bring customer, sale, call). Empty means no target: a box left empty is not sent, so setting several
+  // salespeople at once keeps the numbers each already has; emptying one person's box clears theirs.
+  const had = { callTarget: (row as any).callTarget ?? null, visitedUsTarget: (row as any).visitedUsTarget ?? null, customerTarget: (row as any).customerTarget ?? null } as Record<TopicKey, number | null>;
+  const [topics, setTopics] = useState<Record<TopicKey, string>>(() => ({
+    callTarget: had.callTarget === null ? '' : String(had.callTarget),
+    visitedUsTarget: had.visitedUsTarget === null ? '' : String(had.visitedUsTarget),
+    customerTarget: had.customerTarget === null ? '' : String(had.customerTarget),
+  }));
   const [many, setMany] = useState(false);
   const [ids, setIds] = useState<string[]>([row.employeeId].filter(Boolean) as string[]);
   const [busy, setBusy] = useState(false);
@@ -903,19 +917,27 @@ function SetTargetDialog({ row, everyone, period, onClose, onSaved }: {
   const people = everyone.filter((r) => r.employeeId);
   const nameOf = (id: string) => people.find((r) => r.employeeId === id)?.employee?.name ?? id;
 
-  const LABELS: Record<string, string> = { visitTarget: 'Visit target', newAgencyTarget: 'New agency target', followupTarget: 'Follow-up target', salesTarget: 'Sales target' };
+  const LABELS: Record<string, string> = { visitTarget: 'Visit target', newAgencyTarget: 'New agency target', followupTarget: 'Follow-up target', salesTarget: 'Sales target', ...TOPIC_LABELS };
   const save = async () => {
     const bad = Object.entries(f).find(([, v]) => !Number.isFinite(v) || v < 0);
     if (bad) { setErr(`${LABELS[bad[0]] ?? bad[0]} must be 0 or more.`); return; }
+    const extra: Partial<Record<TopicKey, number | null>> = {};
+    for (const k of TOPIC_KEYS) {
+      const t = topics[k].trim();
+      if (t === '') { if (!many && had[k] !== null) extra[k] = null; continue; }
+      const n = Number(t);
+      if (!Number.isFinite(n) || n < 0) { setErr(`${LABELS[k]} must be 0 or more.`); return; }
+      extra[k] = Math.round(n);
+    }
     if (many && !ids.length) { setErr('Choose at least one salesperson.'); return; }
     setBusy(true); setErr('');
     try {
       if (many) {
         // One call sets the same four figures for everyone chosen; the server reports how many it wrote.
-        const { data } = await api.post<{ updated: number }>('/kpi/target-bulk', { employeeIds: ids, ...f }, { params: { period } });
+        const { data } = await api.post<{ updated: number }>('/kpi/target-bulk', { employeeIds: ids, ...f, ...extra }, { params: { period } });
         toast.success(`Target set for ${data?.updated ?? ids.length} salespeople`);
       } else {
-        await api.post(`/kpi/target/${row.employeeId}`, f, { params: { period } });
+        await api.post(`/kpi/target/${row.employeeId}`, { ...f, ...extra }, { params: { period } });
       }
       onSaved();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -955,6 +977,11 @@ function SetTargetDialog({ row, everyone, period, onClose, onSaved }: {
           <TextField size="small" fullWidth type="number" label="New agency target" value={f.newAgencyTarget} inputProps={{ min: 0 }} onChange={(e) => upd('newAgencyTarget', e.target.value)} />
           <TextField size="small" fullWidth type="number" label="Follow-up target" value={f.followupTarget} inputProps={{ min: 0 }} onChange={(e) => upd('followupTarget', e.target.value)} />
           <TextField size="small" fullWidth type="number" label="Sales target (THB)" value={f.salesTarget} inputProps={{ min: 0 }} onChange={(e) => upd('salesTarget', e.target.value)} />
+          {TOPIC_KEYS.map((k) => (
+            <TextField key={k} size="small" fullWidth type="number" label={LABELS[k]} value={topics[k]} inputProps={{ min: 0 }} placeholder="No target"
+              onChange={(e) => setTopics((p) => ({ ...p, [k]: e.target.value }))}
+              helperText={many ? 'Leave empty to keep what each one has' : undefined} />
+          ))}
         </Stack>
       </DialogContent>
       <DialogActions>

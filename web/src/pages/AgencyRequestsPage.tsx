@@ -37,6 +37,9 @@ import MaterialRequestsPanel from './MaterialRequestsPanel';
 import GeneralSupportPanel from './GeneralSupportPanel';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
+/** What the server calls a request an agency made in Booking (api/src/sales-support/sales-support.rules.ts). */
+const SALES_SUPPORT_TYPE = 'Sales support';
+
 /**
  * Agency Requests (2026-11-18) - everything asked for on an agency's behalf, in one place. Since
  * 2026-12-10 the agencies waiting for approval too: the owner, "it is the same concept: put
@@ -135,7 +138,8 @@ function TeamRequests({ onlyId }: { onlyId: string | null }) {
   );
 }
 
-const COLS = ['Type', 'Request', 'Agency', 'Opened', 'Asked by', 'Must answer', 'Age', 'Urgency', 'Stage'];
+// Stage beside Type, so where each request stands is on screen without scrolling (2026-12-28)
+const COLS = ['Type', 'Stage', 'Request', 'Agency', 'Opened', 'Asked by', 'Must answer', 'Age', 'Urgency'];
 
 /**
  * Every kind in one list, the agencies waiting for approval among them (owner, 2026-12-10).
@@ -147,9 +151,12 @@ const COLS = ['Type', 'Request', 'Agency', 'Opened', 'Asked by', 'Must answer', 
  *
  * 2026-12-15: a row is called by its type where a manager gave it one, and shows the day it was
  * opened, its details and who to contact; the Type filter keeps one kind or one type.
+ *
+ * 2026-12-28, owner: "it must to show all request". The tab opens on every request, open and
+ * closed - as Team Requests opens on All - with the open ones first; Open and Closed narrow it.
  */
 function AllRequests({ types }: { types: RequestType[] }) {
-  const [status, setStatus] = usePageState<StatusFilter>('requestsAll.status', 'open');
+  const [status, setStatus] = usePageState<StatusFilter>('requestsAll.status', 'all');
   const [text, setText] = usePageState('requestsAll.text', '');
   // starts at the search the list came Back with, so the first answer is already for it
   const [q, setQ] = useState(() => text.trim());
@@ -178,7 +185,8 @@ function AllRequests({ types }: { types: RequestType[] }) {
       .catch((e) => { if (run === latest.current) setError(errMsg(e)); })
       .finally(() => { if (run === latest.current) setLoading(false); });
   }, [status, q, from, to, retry]);
-  useRealtime(['help_requests'], () => setRetry((n) => n + 1));
+  // 'tasks': a sales support request from Booking arrives as tasks, and taking one changes its stage
+  useRealtime(['help_requests', 'tasks'], () => setRetry((n) => n + 1));
 
   const loadedRows = data?.rows ?? [];
   const rows = loadedRows.filter((r) => matchesTypeFilter(r, typeFilter));
@@ -240,9 +248,10 @@ function AllRequests({ types }: { types: RequestType[] }) {
               <TableRow key={r.key} hover sx={{ cursor: 'pointer' }} onClick={() => setOpened(r)}>
                 <TableCell>
                   <Tooltip title={r.typeName ? `${UNIFIED_KIND_LABEL[r.kind]} · ${r.typeName}` : ''}>
-                    <Chip size="small" variant="outlined" color={r.typeName ? 'primary' : 'default'} label={requestTypeLabel(r)} />
+                    <Chip size="small" variant={r.typeName === SALES_SUPPORT_TYPE ? 'filled' : 'outlined'} color={r.typeName === SALES_SUPPORT_TYPE ? 'error' : r.typeName ? 'primary' : 'default'} label={requestTypeLabel(r)} />
                   </Tooltip>
                 </TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}><Chip size="small" color={stageColor(r)} label={r.stageLabel} /></TableCell>
                 <TableCell sx={{ maxWidth: 320 }}>
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <Typography variant="body2" fontWeight={700} noWrap>{r.requestNo || r.what || '—'}</Typography>
@@ -282,7 +291,6 @@ function AllRequests({ types }: { types: RequestType[] }) {
                 <TableCell><AnswerCell r={r} /></TableCell>
                 <TableCell><AgeCell r={r} /></TableCell>
                 <TableCell><UrgencyCell r={r} /></TableCell>
-                <TableCell><Chip size="small" color={stageColor(r)} label={r.stageLabel} /></TableCell>
               </TableRow>
             ))}
           </TableBody>

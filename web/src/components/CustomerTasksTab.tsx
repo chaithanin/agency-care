@@ -9,6 +9,7 @@ import { ListSkeleton } from './Skeletons';
 import LoadError from './LoadError';
 import EmptyState from './EmptyState';
 import CustomerRecords from './CustomerRecords';
+import TaskQuickUpdate from './task/TaskQuickUpdate';
 
 /**
  * The customer's tasks (2026-12-07). This tab used to keep a list of its own: what was added here
@@ -55,7 +56,11 @@ export default function CustomerTasksTab({ customerId, olderCount, reloadKey, on
                           {t.people.join(', ') || 'Nobody'} · {t.dueDate ? `due ${formatDate(t.dueDate)}${t.dueTime ? ` ${t.dueTime}` : ''}` : 'no due date'}
                         </Typography>
                       </Box>
-                      <Chip size="small" label={statusLabel(t.status)} color={statusColor(t.status)} />
+                      {/* a task this person may not open has no Update either: the box would be refused */}
+                      <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexShrink: 0 }}>
+                        <Chip size="small" label={statusLabel(t.status)} color={statusColor(t.status)} />
+                        {t.canOpen && <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={load} />}
+                      </Stack>
                     </Stack>
                   </Paper>
                 ))}

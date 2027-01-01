@@ -12,6 +12,7 @@ import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import CreateWorkflowDialog from './CreateWorkflowDialog';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
+import TaskQuickUpdate from './task/TaskQuickUpdate';
 
 const initials = (n = '') => n.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
 const fmt = (d?: string | null) => formatDate(d, { day: '2-digit', month: 'short' });
@@ -163,7 +164,12 @@ export default function SellerCard({ employeeId, onClose }: { employeeId: string
                     <TableCell>{t.title}</TableCell>
                     <TableCell>{t.agency?.name ?? '—'}</TableCell>
                     <TableCell><Chip size="small" color={statusColor(t.priority, 'priority')} label={PRIORITY_LABEL[t.priority] ?? statusLabel(t.priority)} /></TableCell>
-                    <TableCell><Chip size="small" label={statusLabel(t.status)} color={statusColor(t.status)} /></TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={0.75} alignItems="center">
+                        <Chip size="small" label={statusLabel(t.status)} color={statusColor(t.status)} />
+                        <TaskQuickUpdate taskId={t.id} title={t.title} onChanged={load} />
+                      </Stack>
+                    </TableCell>
                   </TableRow>
                 ))}
                 {!(data.tasks ?? []).length && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 3, color: 'text.secondary' }}>No tasks in this period</TableCell></TableRow>}

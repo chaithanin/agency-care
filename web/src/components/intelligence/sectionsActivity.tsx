@@ -1,5 +1,7 @@
-import { useMemo } from 'react';
-import { Box, Typography, useTheme } from '@mui/material';
+import { useMemo, useState } from 'react';
+import { Alert, Box, Button, Typography, useTheme } from '@mui/material';
+import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
+import AddTaskDialog from '../AddTaskDialog';
 import { Section, Grid, num } from '../reportBlocks';
 import { presetRange } from '../dateRangePresets';
 import { usePageState } from '../../hooks/usePageState';
@@ -14,6 +16,7 @@ import { Columns, JourneyFunnel, ShareDonut } from './IntelCharts';
 import { RecordsView } from './IntelRecords';
 import { CHANNEL_COLOR, SERIES, amountOf, dayLabel, extraOf, narrowBy, pct, share } from './intelModel';
 import { SalesByMonth } from './sectionsBusiness';
+import { DayActivityPanels } from './DayActivity';
 
 /**
  * Overview, Communication, Visits, Customers, Customer Journey and Tasks. Every number opens its
@@ -138,7 +141,7 @@ export function CommunicationSection() {
 }
 
 export function VisitsSection() {
-  const { data, open } = useIntel();
+  const { data } = useIntel();
   const theme = useTheme();
   const h = data.headline;
   const v = data.visits;
@@ -162,15 +165,8 @@ export function VisitsSection() {
               drill={(b) => drillOf('visits', `Visits · ${b.label}`, `purpose:${b.key}`)} />
           </Panel>
         </Split>
-        <Panel title="Day by day" hint="Visits both ways, a day a bar. Press a part of a bar for those visits.">
-          <Columns stacked label="Visits day by day" rows={v.byDay} tick={(b) => dayLabel(b.key)} empty="No visit on these days."
-            series={[
-              { id: 'visits', label: 'We visited agencies', color: theme.palette.primary.main, get: (b) => (b.extra ? extraOf(b, 'visits') : b.value),
-                onPick: (b) => open(drillOf('visits', `Visits on ${dayLabel(b.key)}`, null, narrowBy.period(b))) },
-              { id: 'visitedUs', label: 'Agencies visited us', color: SERIES[1], get: (b) => extraOf(b, 'visitedUs'),
-                onPick: (b) => open(drillOf('visited_us', `Showroom visits on ${dayLabel(b.key)}`, null, narrowBy.period(b))) },
-            ]} />
-        </Panel>
+        {/* visits both ways, customers brought, holds placed and units sold, and who was in charge (owner, 2026-12-26) */}
+        <DayActivityPanels activity={v.activity} />
       </Section>
 
       <Section title="Agencies visited our office / showroom" hint="Office visits by an agency and showroom appointments that took place; each visit once.">
@@ -256,6 +252,10 @@ export function TasksSection() {
   const [state, setState] = usePageState<TaskState>('mgmt.taskState', 'overdue');
   const [q, setQ] = usePageState('mgmt.taskQ', '');
   const [pages, setPages] = usePageState('mgmt.taskPages', 1);
+  // Add a task from here (owner, 2026-12-28: "add task from here also"). The shared Add task form, as
+  // on the agency, the customer and the deal. A form box is plain state: Back leaves it, it is not a step.
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState(false);
   const done = t.completed.value;
   const due = t.completed.value + t.pending.value + t.overdue.value + t.in_progress.value;
   const colour = (s: TaskState) => (TASK_COLOR[s] === 'grey' ? theme.palette.text.disabled : theme.palette[TASK_COLOR[s]].main);
@@ -267,10 +267,23 @@ export function TasksSection() {
           <HeadTile key={s} label={TASK_STATE_LABEL[s]} value={num(t[s].value)} count={t[s].value} color={colour(s)} active={state === s}
             onClick={() => pick(s)} />
         ))}
+        <Button variant="outlined" startIcon={<AddTaskRoundedIcon />} onClick={() => { setAdded(false); setAdding(true); }}
+          sx={{
+            minHeight: 96, borderRadius: 2, borderStyle: 'dashed', borderWidth: 2, fontSize: 16, fontWeight: 700,
+            '&:hover': { borderStyle: 'dashed', borderWidth: 2 },
+          }}>
+          Add task
+        </Button>
       </HeadRow>
+      {added && (
+        <Alert severity="success" onClose={() => setAdded(false)} sx={{ mb: 1.5 }}>
+          Task added. It counts here once it is due in the period you are looking at.
+        </Alert>
+      )}
       <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>{TASK_STATE_LABEL[state]} tasks</Typography>
       <RecordsView embedded drill={statDrill(t[state], `${TASK_STATE_LABEL[state]} tasks`)} base={filters} search={q} onSearch={setQ}
         pages={pages} onPages={setPages} onChanged={reload} />
+      {adding && <AddTaskDialog open onClose={() => setAdding(false)} onCreated={() => { setAdded(true); reload(); }} />}
     </Section>
   );
 }

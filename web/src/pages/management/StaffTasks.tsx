@@ -18,7 +18,7 @@ import { formatDate } from '../../utils/format';
 import { textMatches } from '../../utils/textMatch';
 import { businessMonth, businessToday } from '../../utils/today';
 import { BIG, taskTexts, type TaskRow } from './mgmt';
-import { staffRange } from './mgmtSearch';
+import { picksParams, staffRange, type PickCounts } from './mgmtSearch';
 import { useMgmtSearch } from './MgmtSearchBar';
 import TaskCard from './TaskCard';
 import TaskQuick from './TaskQuick';
@@ -32,7 +32,9 @@ import StaffTasksTeams, { type TeamTasks } from './StaffTasksTeams';
  * (api/src/management/staff-tasks.rules.ts), and a number and the list it opens are the same rule.
  *
  * What is chosen lives in the address, so Back from a task returns to the same list. The box and the
- * dates above the page are its own too: the box finds a name, From and To are the days counted.
+ * dates above the page are its own too: the box finds a name, From and To are the days counted. The
+ * chips under them (owner, 2026-12-29: topic and kind) keep the figures and the lists to those tasks,
+ * on the server; `onCounts` hands the page their counts: of the list open, else of every figure.
  */
 type Figure = 'total' | 'pending' | 'overdue' | 'completed';
 type Counts = Record<Figure, number>;
@@ -41,7 +43,7 @@ interface Person extends Counts {
   /** #30: their team and department; of the completed, how many were finished by the day they were first due */
   team?: string | null; department?: string | null; onTime?: number; doneLate?: number;
 }
-interface Summary { from: string; to: string; all: Counts; people: Person[]; punctuality?: { onTime: number; late: number }; teams?: TeamTasks[] }
+interface Summary { from: string; to: string; all: Counts; people: Person[]; punctuality?: { onTime: number; late: number }; teams?: TeamTasks[]; chips?: PickCounts }
 
 const GROUPS = [['sellers', 'Sellers'], ['management', 'Managers'], ['all', 'Everyone']] as const;
 type Group = (typeof GROUPS)[number][0];
@@ -61,9 +63,10 @@ const NO_TASKS: TaskRow[] = [];
 const personFields = (p: Person) => [p.name, p.nickname, p.code, p.team, p.department];
 const dayText = (d: string) => formatDate(d, { day: 'numeric', month: 'long', year: 'numeric' });
 
-export default function StaffTasks() {
+export default function StaffTasks({ onCounts }: { onCounts?: (c: PickCounts | null) => void } = {}) {
   const { sp, search, set } = useMgmtSearch();
   const query = search.q;
+  const { topic, kind } = search;
   const group: Group = GROUPS.find(([k]) => k === sp.get('group'))?.[0] ?? 'sellers';
   // a department from People → Master (#30): only its people are counted
   const department = sp.get('department') ?? '';
@@ -79,11 +82,11 @@ export default function StaffTasks() {
   useEffect(() => {
     let live = true;
     setData(null); setError('');
-    api.get<Summary>('/management/staff-tasks', { params: { group, from: f, to: t, ...(department ? { department } : {}) } })
+    api.get<Summary>('/management/staff-tasks', { params: { group, from: f, to: t, ...(department ? { department } : {}), ...picksParams({ topic, kind }) } })
       .then((r) => { if (live) setData(r.data); })
       .catch((e) => { if (live) setError(errMsg(e)); });
     return () => { live = false; };
-  }, [group, department, f, t, reload]);
+  }, [group, department, f, t, topic, kind, reload]);
 
   const people = (data?.people ?? []).filter((p) => textMatches(personFields(p), query));
   // one name left by the search is that person: their figures show without another click
@@ -91,7 +94,7 @@ export default function StaffTasks() {
   const listOf = person?.employeeId ?? '';
   const show = figure ?? (person ? 'total' : null);
 
-  const [list, setList] = useState<{ total: number; rows: TaskRow[] } | null>(null);
+  const [list, setList] = useState<{ total: number; rows: TaskRow[]; chips?: PickCounts } | null>(null);
   const [listError, setListError] = useState('');
   const found = useTextFilter<TaskRow>(taskTexts, '', 'staffTasks.q');
   const ready = !!data;
@@ -99,11 +102,14 @@ export default function StaffTasks() {
     if (!ready || !show) { setList(null); return undefined; }
     let live = true;
     setList(null); setListError('');
-    api.get<{ total: number; rows: TaskRow[] }>('/management/staff-tasks/list', { params: { group, from: f, to: t, list: show, ...(listOf ? { employeeId: listOf } : {}), ...(department ? { department } : {}) } })
+    api.get<{ total: number; rows: TaskRow[]; chips?: PickCounts }>('/management/staff-tasks/list', {
+      params: { group, from: f, to: t, list: show, ...(listOf ? { employeeId: listOf } : {}), ...(department ? { department } : {}), ...picksParams({ topic, kind }) },
+    })
       .then((r) => { if (live) setList(r.data); })
       .catch((e) => { if (live) setListError(errMsg(e)); });
     return () => { live = false; };
-  }, [ready, show, listOf, group, department, f, t]);
+  }, [ready, show, listOf, group, department, f, t, topic, kind]);
+  useEffect(() => { onCounts?.(list?.chips ?? data?.chips ?? null); }, [list, data, onCounts]);
   const shown = list ? found.filter(list.rows) : NO_TASKS;
   const pg = usePagination(shown, 'management.staffTasks');
 
@@ -236,7 +242,7 @@ export default function StaffTasks() {
                   {list.rows.length > 0 && shown.length === 0 && (
                     <EmptyState title="No task matches" message={`Nothing in this list holds "${found.query}".`} />
                   )}
-                  <Stack spacing={1.5}>{pg.pageRows.map((x) => <TaskCard key={x.id} t={x} query={found.query} extra={<TaskQuick t={x} onChanged={() => setReload((n) => n + 1)} />} />)}</Stack>
+                  <Stack spacing={1.5}>{pg.pageRows.map((x) => <TaskCard key={x.id} t={x} query={found.query} extra={<TaskQuick t={x} onChanged={() => setReload((n) => n + 1)} />} onChanged={() => setReload((n) => n + 1)} />)}</Stack>
                   <TablePager {...pg.pager} />
                 </>)}
             </Paper>

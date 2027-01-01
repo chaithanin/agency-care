@@ -10,7 +10,8 @@ import { CLOSED_TASK_STATUSES } from '../task/task-overdue.rules';
 import { onAnyTaskWhere, peopleOnTask } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
 import { ManagementService } from './management.service';
-import { TaskExtrasService } from './task-extras.service';
+import { SORT_COLUMNS, TaskExtrasService, taskSorts } from './task-extras.service';
+import { TaskPicks, chipCounts, fitsPicks, readPicks } from './task-topic.rules';
 import {
   Punctuality, STAFF_TASK_LISTS, StaffTaskCounts, StaffTaskList, StaffTaskState, addPunctuality, addTask, inList, noPunctuality, noTasks, staffTaskState,
 } from './staff-tasks.rules';
@@ -18,8 +19,18 @@ import {
 /**
  * `group`: sellers (the default), management, or all - everybody active (owner, 2026-12-15, #30: "a
  * per-person task report"). `department`: only the people of that People → Master department.
+ * `topic`, `kind`: the chips above the page (owner, 2026-12-29), as on the board (task-topic.rules.ts).
  */
-export interface StaffTasksQuery { from?: string; to?: string; group?: string; employeeId?: string; list?: string; department?: string }
+export interface StaffTasksQuery {
+  from?: string; to?: string; group?: string; employeeId?: string; list?: string; department?: string; topic?: string; kind?: string;
+}
+
+/** The chips picked; an unknown one is refused, as on the board. */
+function picksOf(q: StaffTasksQuery): TaskPicks {
+  const { unknown, ...picks } = readPicks(q);
+  if (unknown) throw new BadRequestException(unknown);
+  return picks;
+}
 
 /** The longest list one answer carries. The figures are counted from every task, not from the list. */
 export const STAFF_TASK_ROWS = 500;
@@ -94,8 +105,12 @@ export class StaffTasksService {
    * Each person's figures for the days, and all of them together; and each team's (owner, 2026-12-15,
    * #30: "team graphs") - a person's team is `Employee.teamId`, and a task shared inside one team is one
    * task of that team. Finished on time or late: staff-tasks.rules.ts `doneOnTime`.
+   *
+   * With a topic or a kind picked, only those tasks are counted; `chips` says how many tasks of these
+   * days each chip holds, as the board counts its own (task-topic.rules.ts `chipCounts`).
    */
   async summary(user: RequestUser, q: StaffTasksQuery) {
+    const picks = picksOf(q);
     const r = this.rangeOf(q);
     const people = await this.people(user, q);
     const ids = people.map((p) => p.id);
@@ -105,15 +120,18 @@ export class StaffTasksService {
     const punctuality = noPunctuality();
     const teamOf = new Map(people.map((p) => [p.id, p.teamId ?? '']));
     const byTeam = new Map<string, StaffTaskCounts>([...new Set(teamOf.values())].map((k) => [k, noTasks()]));
+    let chips = chipCounts([], picks);
     if (ids.length) {
       const among = new Set(ids);
       const tasks = await this.prisma.task.findMany({
         where: await this.where(user, ids, r),
-        select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true, carryCount: true, doneAt: true },
+        select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true, carryCount: true, doneAt: true, ...SORT_COLUMNS },
       });
-      for (const t of tasks) {
-        const state = staffTaskState(t, r.from, r.to, r.today);
-        if (!state) continue;
+      const counted = tasks.flatMap((t) => { const state = staffTaskState(t, r.from, r.to, r.today); return state ? [{ t, state }] : []; });
+      const sorts = await taskSorts(this.prisma, counted.map((x) => x.t));
+      chips = chipCounts(counted.map((x) => sorts.get(x.t.id)), picks);
+      for (const { t, state } of counted) {
+        if (!fitsPicks(sorts.get(t.id), picks)) continue;
         addTask(all, state);
         if (state === 'completed') addPunctuality(punctuality, t);
         const on = peopleOnTask(t, among);
@@ -126,7 +144,7 @@ export class StaffTasksService {
     }
     const teamName = new Map(people.map((p) => [p.teamId ?? '', p.team?.name ?? null]));
     return {
-      from: r.from, to: r.to, today: r.today, all, punctuality,
+      from: r.from, to: r.to, today: r.today, all, punctuality, chips,
       people: people.map((p) => ({
         employeeId: p.id, name: p.name, nickname: p.nickname, code: p.code,
         position: p.jobPosition?.name ?? p.position ?? null, photoUrl: p.photoUrl || p.user?.photoUrl || null,
@@ -140,8 +158,12 @@ export class StaffTasksService {
     };
   }
 
-  /** The tasks behind one of those figures: of one person, or of everybody in the group. */
+  /**
+   * The tasks behind one of those figures: of one person, or of everybody in the group. Kept to the
+   * chips picked, so the list is as long as its figure; `chips` counts this list's tasks.
+   */
   async list(user: RequestUser, q: StaffTasksQuery) {
+    const picks = picksOf(q);
     const list = (q.list?.trim() || 'total') as StaffTaskList;
     if (!STAFF_TASK_LISTS.includes(list)) throw new BadRequestException('Ask for total, pending, overdue or completed.');
     const r = this.rangeOf(q);
@@ -150,18 +172,24 @@ export class StaffTasksService {
     if (!ids.length) return { total: 0, rows: [] };
     const found = await this.prisma.task.findMany({
       where: await this.where(user, ids, r),
-      select: { id: true, status: true, dueDate: true, carryCount: true, doneAt: true },
+      select: { status: true, dueDate: true, carryCount: true, doneAt: true, ...SORT_COLUMNS },
     });
     const rank: Record<StaffTaskState, number> = { overdue: 0, pending: 1, completed: 2 };
     const time = (d: Date | null) => d?.getTime() ?? Number.MAX_SAFE_INTEGER;
     const first = (t: (typeof found)[number]) => time(t.dueDate) - (t.carryCount ?? 0) * 86_400_000;
-    const hits = found
+    const listed = found
       .map((t) => ({ t, state: staffTaskState(t, r.from, r.to, r.today) }))
-      .filter((x): x is { t: (typeof found)[number]; state: StaffTaskState } => !!x.state && inList(x.state, list))
+      .filter((x): x is { t: (typeof found)[number]; state: StaffTaskState } => !!x.state && inList(x.state, list));
+    const sorts = await taskSorts(this.prisma, listed.map((x) => x.t));
+    const hits = listed
+      .filter((x) => fitsPicks(sorts.get(x.t.id), picks))
       // what is late first, the longest late on top; then what is due next; then the newest finished
       .sort((a, b) => rank[a.state] - rank[b.state]
         || (a.state === 'completed' ? time(b.t.doneAt) - time(a.t.doneAt) : first(a.t) - first(b.t))
         || a.t.id.localeCompare(b.t.id));
-    return { total: hits.length, rows: await this.extras.add(await this.management.rowsById(hits.slice(0, STAFF_TASK_ROWS).map((x) => x.t.id))) };
+    return {
+      total: hits.length, chips: chipCounts(listed.map((x) => sorts.get(x.t.id)), picks),
+      rows: await this.extras.add(await this.management.rowsById(hits.slice(0, STAFF_TASK_ROWS).map((x) => x.t.id))),
+    };
   }
 }
