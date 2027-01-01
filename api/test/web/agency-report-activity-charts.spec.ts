@@ -3,7 +3,7 @@ import { join } from 'path';
 import { AGENCY_CHARTS } from '../../src/intelligence/intelligence.contract';
 import { MAX_RANGE_DAYS } from '../../src/intelligence/intelligence.rules';
 import {
-  BACKWARDS, CHART_INFO, CHART_MAX_DAYS, NOT_YET, NO_DAYS, TOO_LONG, UNDATED_CHARTS, barsToDraw, chartRangeOf, datesRangeOf, findKind, findOptions,
+  BACKWARDS, CHART_INFO, CHART_MAX_DAYS, VISITS_TOTAL_NOTE, NOT_YET, NO_DAYS, TOO_LONG, UNDATED_CHARTS, barsToDraw, chartRangeOf, datesRangeOf, findKind, findOptions,
   firstFound, sameDates,
 } from '../../../web/src/utils/agencyCharts';
 import { isMoved, moveOnto, moveTo, savedOrder } from '../../../web/src/utils/boxOrder';
@@ -414,5 +414,22 @@ describe('See more on every box (owner, 2026-12-26: "add option in each report g
   it('says what See all and Open all records do, under the boxes', () => {
     expect(charts).toContain('press the line under a box (See all) to add every agency or project to it, and Open all records lists every record it counts, with its date, time and report.');
     expect(AGENCY_CHARTS.every((k) => !!CHART_INFO[k])).toBe(true);
+  });
+});
+
+describe('each "Visits we made" says what it counts (owner, 2026-12-30: "Add a short note to both")', () => {
+  it('the chart box: office visits keyed in, and the appointments and Matrix ticks the work ledger also has', () => {
+    expect(CHART_INFO.visits.hint).toBe('Office visits keyed in, plus finished visit appointments and Matrix visit ticks.');
+  });
+
+  it('the Totals: office visits keyed in by sellers, under its label', () => {
+    expect(VISITS_TOTAL_NOTE).toBe('Office visits keyed in by sellers.');
+    expect(web('pages', 'AgencyScorePage.tsx')).toContain('<Fig label="Visits we made" note={VISITS_TOTAL_NOTE} value={t.visits}');
+    // a tile shows its note only when it has one: every other figure is as it was
+    expect(web('components', 'reportBlocks.tsx')).toContain('{note && <Typography sx={{ fontSize: 12, color: \'text.secondary\', mt: 0.25, lineHeight: 1.35 }}>{note}</Typography>}');
+  });
+
+  it('neither is named for more than it counts: no "follow-ups" in a visit count', () => {
+    expect(`${CHART_INFO.visits.title} ${CHART_INFO.visits.hint} ${VISITS_TOTAL_NOTE}`).not.toMatch(/follow-?up/i);
   });
 });

@@ -28,6 +28,7 @@ import StaffName, { StaffNames } from '../components/StaffName';
 import DeltaChip from '../components/DeltaChip';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { CellNumber, Empty, Fig, Grid, Section, num } from '../components/reportBlocks';
+import { VISITS_TOTAL_NOTE } from '../utils/agencyCharts';
 import { motionProps } from '../components/ui/chartMotion';
 import { toast } from '../components/toast';
 import { useRegisterExport } from '../context/ExportContext';
@@ -323,7 +324,8 @@ function Totals({ data, rows, onRecords, onAgencies, handle, periodText }: {
         <Fig label="Units sold" value={t.units} tone="warning.main" onClick={() => onRecords('units')} />
         <Fig label="Sales value" value={sales.length > 7 ? <Box component="span" sx={{ fontSize: 24 }}>{sales}</Box> : sales} onClick={t.salesValue > 0 ? () => onRecords('units', 'Sales value') : undefined} />
         <Fig label="Customers brought" value={t.customers} tone="success.main" onClick={() => onRecords('customers')} />
-        <Fig label="Visits we made" value={t.visits} tone="primary.main" onClick={() => onRecords('visits')} />
+        {/* what it counts, beside the chart box that counts a little more (owner, 2026-12-30: "Add a short note to both") */}
+        <Fig label="Visits we made" note={VISITS_TOTAL_NOTE} value={t.visits} tone="primary.main" onClick={() => onRecords('visits')} />
         <Fig label="Calls and texts" value={t.calls} tone="info.main" onClick={() => onRecords('calls')} />
         <Fig label="They visited us" value={t.visitedUs} onClick={() => onRecords('visitedUs')} />
       </Grid>
