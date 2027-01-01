@@ -10,6 +10,7 @@ import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
 import { api, errMsg } from '../../api/client';
 import Attachments from '../../components/Attachments';
+import ContentGallery from './ContentGallery';
 import RecordChat from '../../components/RecordChat';
 import StaffName from '../../components/StaffName';
 import { confirmAction } from '../../components/confirm';
@@ -448,6 +449,10 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
                 </Box>
               )}
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>{meta.canva.note}</Typography>
+              {/* the visuals themselves, not only their names (owner, 2027-01-02) */}
+              {item && (item.attachments?.length ?? 0) > 0 && (
+                <Box sx={{ mt: 1.5 }}><ContentGallery itemId={item.id} title={item.title} files={item.attachments ?? []} /></Box>
+              )}
               <Box sx={{ mt: 1.5 }}>
                 {item ? <Attachments entity="marketing_content" id={item.id} label="Photos and design files" onChanged={() => void load(item.id)} readOnly={locked} />
                   : <Typography variant="body2" color="text.secondary">Photos and files can be added once the item is made.</Typography>}
