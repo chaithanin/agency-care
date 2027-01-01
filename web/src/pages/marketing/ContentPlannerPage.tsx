@@ -20,6 +20,7 @@ import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
+import { PageHistoryButton } from '../../components/ActivityHistoryDrawer';
 import MonthCalendar, { type CalendarItem } from '../../components/MonthCalendar';
 import ResponsiveFilters, { countActive } from '../../components/ResponsiveFilters';
 import SearchField from '../../components/SearchField';
@@ -577,7 +578,9 @@ export default function ContentPlannerPage() {
           )}
           {withFilters && meta && <ResponsiveFilters activeCount={filtersOn} onClear={clearFilters} summary={shownView === 'calendar' ? MONTH_LABEL(month) : undefined}>{filterControls}</ResponsiveFilters>}
           <InPageBar below>
-            <Box ref={barTabs} sx={{ position: 'relative' }}>
+            <Box ref={barTabs} sx={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 0.5 }}>
+              {/* Activities: who opened the planner and what they did (owner, 2027-01-02, left of the tabs) */}
+              <PageHistoryButton />
               {tabs}
               {loading && list && <LinearProgress sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2 }} aria-label="Loading" />}
             </Box>
@@ -587,6 +590,7 @@ export default function ContentPlannerPage() {
         <>
           <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2, position: 'sticky', top: 0, zIndex: 2, bgcolor: 'background.default', display: 'flex', alignItems: 'center' }}>
             {tabs}
+            <Box sx={{ flexShrink: 0, pl: 1 }}><PageHistoryButton /></Box>
             {meta?.canAddPositions && (
               <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0, pl: 1 }}>
                 <Button size="small" startIcon={<PersonAddAltRoundedIcon />} onClick={() => setTeamAdd('member')} sx={{ textTransform: 'none', fontWeight: 700 }}>Team member</Button>

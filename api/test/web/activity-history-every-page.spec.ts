@@ -223,13 +223,14 @@ describe('3. a record page opens on that record, through the same guarded route'
   });
 });
 
-describe('4. the labelled History button on the working pages', () => {
+describe('4. the labelled Activities button on the working pages', () => {
   const drawer = read(web('components', 'ActivityHistoryDrawer.tsx'));
 
   it('is labelled, icon-only on a phone, and gated exactly like the audit route', () => {
     expect(drawer).toMatch(/export function PageHistoryButton\(\)/);
-    expect(drawer).toMatch(/startIcon=\{<HistoryRoundedIcon \/>\}[\s\S]{0,200}History\s*<\/Button>/);
-    expect(drawer).toMatch(/narrow \? \(\s*<Tooltip title="History/);
+    // "History" until 2027-01-02, when the window also lists who opened the page: "Activities"
+    expect(drawer).toMatch(/startIcon=\{<HistoryRoundedIcon \/>\}[\s\S]{0,200}Activities\s*<\/Button>/);
+    expect(drawer).toMatch(/narrow \? \(\s*<Tooltip title="Activities/);
     expect(drawer).toMatch(/AUDIT_ROLES = \['manager', 'super_admin', 'admin'\] as const;/);
     // both buttons refuse everybody else before rendering anything
     expect(drawer.match(/if \(!can\(user, AUDIT_ROLES\)\) return null;/g)).toHaveLength(2);

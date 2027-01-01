@@ -146,6 +146,7 @@ import { useExport } from '../context/ExportContext';
 import { useAuth, featureOn, type Role } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { api } from '../api/client';
+import { usePageVisit } from '../hooks/usePageVisit';
 import { useRealtime } from '../realtime/realtime';
 import { CONTENT_PLANNER_ROLES, MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
 import { ev as eventsApi } from '../api/events';
@@ -209,6 +210,8 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   const { t, lang } = useT();
   const loc = useLocation();
+  // every page opened is noted for the Activities window (owner, 2027-01-02)
+  usePageVisit();
   /**
    * Is there a previous page to go back to, inside this app?
    *
@@ -1070,7 +1073,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               {/* Google Translate — translates the whole page into another language (default: English) */}
               <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center' }}><GoogleTranslate /></Box>
 
-              {/* Recent activity on every page (owner, 2026-11-26) — managers and admins, like the audit log */}
+              {/* Activities on every page (owner, 2026-11-26; who opened it too, 2027-01-02) — managers and admins, like the audit log */}
               <ActivityHistoryButton />
 
               <Tooltip title="Search (Ctrl+K)">
