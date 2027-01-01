@@ -759,8 +759,8 @@ export default function AssignmentManagementPage() {
     if (!proposal) return;
     const confirmed = await confirmAction({
       title: `Apply assignment for ${proposal.filter((p) => p.employeeId).length} agencies?`,
-      // owner, 2026-12-22: the plan sets the MAIN seller; a co-seller stays unless they are the new main seller
-      message: 'Each agency gets the sales rep in the plan as its main seller; the main seller it has now is taken off. A co-seller stays on the agency.',
+      // owner, 2026-12-22: the plan sets the MAIN seller; co-sellers stay unless one is the new main seller
+      message: 'Each agency gets the sales rep in the plan as its main seller; the main seller it has now is taken off. Its co-sellers stay on the agency.',
       confirmLabel: 'Apply',
       destructive: true,
     });

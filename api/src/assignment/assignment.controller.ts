@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
-import { IsIn, IsOptional, IsString } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString } from 'class-validator';
 import { SELLER_ROLES, type SellerRole } from './agency-sellers.rules';
 import { AssignmentService } from './assignment.service';
 import { Roles } from '../auth/guards';
@@ -20,7 +20,10 @@ class AddSellerDto extends AssignDto {
   role?: SellerRole;
 }
 
-/** The agency form: exactly this main seller and co-seller (either may be empty). */
+/**
+ * The agency form: exactly this main seller and these co-sellers (any may be empty; owner,
+ * 2026-12-28: several co-sellers). `coId` is the one co-seller a page opened before then sends.
+ */
 class SetSellersDto {
   @IsString()
   agencyId!: string;
@@ -32,6 +35,12 @@ class SetSellersDto {
   @IsOptional()
   @IsString()
   coId?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  coIds?: string[] | null;
 }
 
 @Roles('admin', 'closer')
@@ -52,7 +61,7 @@ export class AssignmentController {
   }
 
   /**
-   * The agency form's Main seller and Co-seller (owner, 2026-12-22). The same people may do it as
+   * The agency form's Main seller and Co-sellers (owner, 2026-12-22; several co-sellers 2026-12-28). The same people may do it as
    * may add and take off a seller: each person named is checked as an assignment, and an agency
    * that has sellers must be theirs to change, as for taking one off.
    */
@@ -60,8 +69,9 @@ export class AssignmentController {
   @Put('sellers')
   async setSellers(@CurrentUser() user: RequestUser, @Body() dto: SetSellersDto) {
     await this.service.assertCanAssign(user);
-    await this.service.assertMaySetSellers(user, dto.agencyId, [dto.mainId, dto.coId]);
-    return this.service.setSellers(dto.agencyId, { mainId: dto.mainId ?? null, coId: dto.coId ?? null }, user.id);
+    const coIds = dto.coIds ?? (dto.coId ? [dto.coId] : []);
+    await this.service.assertMaySetSellers(user, dto.agencyId, [dto.mainId, ...coIds]);
+    return this.service.setSellers(dto.agencyId, { mainId: dto.mainId ?? null, coIds }, user.id);
   }
 
   /** ประวัติการมอบหมายของ agency นี้ — ใครเคยดูแล. Only for an agency the caller may open. */

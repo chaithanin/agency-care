@@ -45,6 +45,8 @@ import HistoryIcon from '@mui/icons-material/History';
 import AddCircleOutlineIcon from '@mui/icons-material/AddCircleOutline';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import StaffName from '../components/StaffName';
 import DirectionsWalkIcon from '@mui/icons-material/DirectionsWalk';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
@@ -771,7 +773,9 @@ export default function AgenciesPage() {
   }, [spNew, setSpNew]);
   // assign dialog
   const [assignFor, setAssignFor] = useState<Agency | null>(null);
-  const [assignEmp, setAssignEmp] = useState('');
+  // Several people at once (owner, 2026-12-28: "add another seller or multiply seller on each agency").
+  const [assignEmps, setAssignEmps] = useState<EmpOpt[]>([]);
+  const [assignBusy, setAssignBusy] = useState(false);
   /**
    * Giving an agency to a seller and taking one off (owner, 2026-12-11 - auth/assignmentAccess.ts):
    * offered only to those the server lets assign. A non-manager picks from active sellers and never
@@ -1124,17 +1128,39 @@ export default function AgenciesPage() {
     setOpen(true);
   };
 
-  // Main seller and co-seller (owner, 2026-12-22): the co-seller's chip says so, and an agency that has
-  // both takes nobody else until one of them is taken off (the server refuses it too).
+  // Main seller and co-sellers (owner, 2026-12-22): a co-seller's chip says so. Since 2026-12-28 an
+  // agency takes any number of co-sellers, so the "+" beside its sellers is always there.
   const sellerLabel = (x: Agency['assignments'][number]) => (x.seat === 'co' ? `${x.employee.name} (co)` : x.employee.name);
-  const hasBothSeats = (a: Agency) => (a.assignments ?? []).some((x) => x.seat === 'main') && (a.assignments ?? []).some((x) => x.seat === 'co');
+  const hasMainSeller = (a: Agency | null) => (a?.assignments ?? []).some((x) => x.seat === 'main');
+  const openAddSeller = (a: Agency) => { setAssignFor(a); setAssignEmps([]); };
+  const addSellerPlus = (a: Agency) => (
+    <Tooltip title="Add a seller">
+      <IconButton size="small" color="primary" aria-label={`Add a seller to ${a.name}`} onClick={() => openAddSeller(a)}
+        sx={{ border: 1, borderColor: 'primary.main', width: 24, height: 24, p: 0 }}>
+        <AddRoundedIcon sx={{ fontSize: 18 }} />
+      </IconButton>
+    </Tooltip>
+  );
 
+  // One person after another, in the order picked: the first becomes the main seller when the agency
+  // has none, everybody else a co-seller (agency-sellers.rules.ts decides on the server).
   const doAssign = async () => {
-    if (!assignFor || !assignEmp) return;
+    if (!assignFor || !assignEmps.length) return;
+    setAssignBusy(true);
+    let added = 0;
     try {
-      await api.post('/assignments', { agencyId: assignFor.id, employeeId: assignEmp });
-      setAssignFor(null); setAssignEmp(''); load();
-    } catch (e) { toast.error(errMsg(e)); }
+      for (const e of assignEmps) {
+        await api.post('/assignments', { agencyId: assignFor.id, employeeId: e.id });
+        added++;
+      }
+      toast.success(added === 1 ? `${assignEmps[0].name} added to ${assignFor.name}` : `${added} sellers added to ${assignFor.name}`);
+      setAssignFor(null); setAssignEmps([]);
+    } catch (e) {
+      toast.error(added ? `${added} added, then: ${errMsg(e)}` : errMsg(e));
+    } finally {
+      setAssignBusy(false);
+      if (added) load();
+    }
   };
 
   const doUnassign = async (agencyId: string, employeeId: string) => {
@@ -1363,6 +1389,7 @@ export default function AgenciesPage() {
                             <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={sellerLabel(x)} onDelete={canAssign ? () => doUnassign(a.id, x.employee.id) : undefined} />
                           ))
                         : <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>}
+                      {canAssign && addSellerPlus(a)}
                     </Stack>
                     <Typography variant="caption"><b>{t('ag.lastVisit')}:</b> {a.lastVisitDate || '—'}</Typography>
                     <Typography variant="caption">
@@ -1423,8 +1450,8 @@ export default function AgenciesPage() {
                         <MonetizationOnIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
-                    {canAssign && !hasBothSeats(a) && (
-                      <Button size="small" onClick={() => { setAssignFor(a); setAssignEmp(''); }}>
+                    {canAssign && (
+                      <Button size="small" onClick={() => openAddSeller(a)}>
                         {t('ag.addSeller')}
                       </Button>
                     )}
@@ -1566,17 +1593,16 @@ export default function AgenciesPage() {
                       : '—'}
                   </TableCell>
                   <TableCell>
-                    {a.assignments?.length ? (
-                      <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                        {(a.assignments ?? []).filter((x) => x.employee).map((x) => (
-                          <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={sellerLabel(x)}
-                            variant={x.seat === 'co' ? 'outlined' : 'filled'}
-                            onDelete={canAssign ? () => doUnassign(a.id, x.employee.id) : undefined} />
-                        ))}
-                      </Stack>
-                    ) : (
-                      <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>
-                    )}
+                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap alignItems="center">
+                      {a.assignments?.length
+                        ? (a.assignments ?? []).filter((x) => x.employee).map((x) => (
+                            <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={sellerLabel(x)}
+                              variant={x.seat === 'co' ? 'outlined' : 'filled'}
+                              onDelete={canAssign ? () => doUnassign(a.id, x.employee.id) : undefined} />
+                          ))
+                        : <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>}
+                      {canAssign && addSellerPlus(a)}
+                    </Stack>
                   </TableCell>
                   {stats && (() => {
                     const f = figuresOf(a.id) ?? NO_FIGURES;
@@ -1670,23 +1696,35 @@ export default function AgenciesPage() {
         onSaved={() => { load(); }}
       />
 
-      {/* ─── Assign Sales ─── */}
-      <Dialog open={!!assignFor} onClose={() => setAssignFor(null)} fullWidth maxWidth="xs">
+      {/* ─── Assign Sales: one or several people at once (owner, 2026-12-28) ─── */}
+      <Dialog open={!!assignFor} onClose={() => !assignBusy && setAssignFor(null)} fullWidth maxWidth="xs">
         <DialogTitle>{t('ag.assignTitle')} — {assignFor?.name}</DialogTitle>
         <DialogContent>
-          <TextField select label={t('ag.selectSeller')} value={assignEmp}
-            onChange={(e) => setAssignEmp(e.target.value)} fullWidth sx={{ mt: 1 }}
-            helperText={(assignFor?.assignments ?? []).some((x) => x.seat === 'main')
-              ? 'Joins as the co-seller, beside the main seller'
-              : 'Joins as the main seller'}>
-            {assignPeople.filter((e) => !(assignFor?.assignments ?? []).some((x) => x.employee?.id === e.id)).map((e) => (
-              <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>
-            ))}
-          </TextField>
+          <Autocomplete multiple autoHighlight disableCloseOnSelect sx={{ mt: 1 }}
+            options={assignPeople.filter((e) => !(assignFor?.assignments ?? []).some((x) => x.employee?.id === e.id))}
+            value={assignEmps}
+            onChange={(_, v) => setAssignEmps(v)}
+            getOptionLabel={(e) => `${e.name} (${e.code})`}
+            isOptionEqualToValue={(o, v) => o.id === v.id}
+            renderOption={({ key, ...li }, e) => (
+              <li key={key} {...li}><StaffName name={`${e.name} (${e.code})`} employeeId={e.id} size={22} /></li>
+            )}
+            renderTags={(v, getTagProps) => v.map((e, i) => {
+              const { key, ...tag } = getTagProps({ index: i });
+              return <Chip key={key} {...tag} size="small" avatar={sellerFace(e)} label={e.name} />;
+            })}
+            renderInput={(p) => (
+              <TextField {...p} autoFocus label={t('ag.selectSeller')}
+                helperText={hasMainSeller(assignFor)
+                  ? 'Each one joins as a co-seller, beside the main seller. Pick as many as you need.'
+                  : 'The first one you pick is the main seller; the others join as co-sellers.'} />
+            )} />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setAssignFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={doAssign} disabled={!assignEmp}>{t('ag.doAssign')}</Button>
+          <Button onClick={() => setAssignFor(null)} disabled={assignBusy}>{t('common.cancel')}</Button>
+          <Button variant="contained" onClick={doAssign} disabled={!assignEmps.length || assignBusy}>
+            {assignEmps.length > 1 ? `${t('ag.doAssign')} ${assignEmps.length}` : t('ag.doAssign')}
+          </Button>
         </DialogActions>
       </Dialog>
 

@@ -128,7 +128,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved, initialTab = 0 
   if (!agencyId) return null;
 
   // `assignments[].employee` is the Employee relation (agency.service `get`) - an EMPLOYEE id.
-  // main seller first, then the co-seller (owner, 2026-12-22), as the server sends them
+  // main seller first, then the co-sellers (owner, 2026-12-22; several since 2026-12-28), as the server sends them
   const sellers: { id: string; name: string; seat?: 'main' | 'co' | null }[] = (data?.assignments ?? [])
     .filter((a: any) => a.employee).map((a: any) => ({ ...a.employee, seat: a.seat ?? null }));
   const T = (k: string, label: string, extra?: any) => (

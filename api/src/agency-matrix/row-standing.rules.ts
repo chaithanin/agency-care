@@ -12,13 +12,15 @@ import { sellerRoles, type SellerRole, type SellerRow } from '../assignment/agen
  * row says where it stands:
  *
  * - `own`    on the seller's list (they are its main seller, or hold its row in some other way);
- * - `co`     on the seller's list as the co-seller - the main seller plans the visits;
+ * - `co`     on the seller's list as a co-seller (an agency can have several, 2026-12-28) - the
+ *            main seller plans the visits;
  * - `follow` NOT on the seller's list: another seller looks after it (or nobody does), and it is on
  *            the grid only because of work for this seller to follow up: the tasks in `follow`, and/or
  *            an onboarding they run or took part in (`onboarding`, 2026-12-10: their onboardings show
  *            on their Matrix, even at an agency that is not theirs).
  *
- * `sellers` is who looks after the agency, main seller first, with ids so the page can draw faces.
+ * `sellers` is who looks after the agency, main seller first, then every co-seller, each once, with
+ * ids so the page can draw faces.
  * It is left out when the sellers could not be read (the grid still opens), and is empty when the
  * agency really has no seller.
  *
@@ -76,14 +78,18 @@ export function rowStandings<T extends SellerRow & { agencyId: string }>(input: 
   const out = new Map<string, RowInfo>();
   for (const agencyId of input.agencyIds) {
     if (out.has(agencyId)) continue;
-    const { main, co } = sellerRoles(byAgency.get(agencyId) ?? []);
+    const { main, cos } = sellerRoles(byAgency.get(agencyId) ?? []);
     const sellers: RowSeller[] = [];
-    for (const [r, seat] of [[main, 'main'], [co, 'co']] as const) {
-      if (r) sellers.push({ employeeId: r.employeeId, name: input.names.get(r.employeeId)?.trim() || SELLER_UNKNOWN_NAME, seat });
+    const named = new Set<string>();
+    for (const [r, seat] of [[main, 'main'] as const, ...cos.map((c) => [c, 'co'] as const)]) {
+      if (!r || named.has(r.employeeId)) continue;
+      named.add(r.employeeId);
+      sellers.push({ employeeId: r.employeeId, name: input.names.get(r.employeeId)?.trim() || SELLER_UNKNOWN_NAME, seat });
     }
     const known = input.sellerRows ? { sellers } : {};
     if (input.listed.has(agencyId)) {
-      out.set(agencyId, { standing: co && co.employeeId === input.viewerId ? 'co' : 'own', ...known });
+      const viewerIsCo = main?.employeeId !== input.viewerId && cos.some((c) => c.employeeId === input.viewerId);
+      out.set(agencyId, { standing: viewerIsCo ? 'co' : 'own', ...known });
       continue;
     }
     const seen = new Set<string>();
