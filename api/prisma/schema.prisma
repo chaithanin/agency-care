@@ -7163,9 +7163,23 @@ model MarketingContentStep {
 
 /// Who holds each of the five marketing roles, and who held it before (owner, 2026-12-31: "the
 /// position for the marketing role person can be changed but the role will stay").
+/// The marketing positions (owner, 2027-01-01: "Yes, add a positions table"; "Yes, build exactly that").
+/// The first five are the role slots under the codes they had. A retired one stays, for its history.
+/// Made at start-up (marketing-content.migrations.ts), with the undo there.
+model MarketingPosition {
+  id        String   @id // marketing_manager … for the first five; a new one's code comes from its name
+  name      String
+  sections  String[] @default([]) // the types of work it looks after (one position each; the app checks)
+  does      String // write | design
+  sortOrder Int      @map("sort_order")
+  active    Boolean  @default(true)
+
+  @@map("marketing_positions")
+}
+
 model MarketingRoleHolder {
   id        String    @id @default(cuid())
-  role      String // marketing_manager | seo_web_email | online_analyst | graphic_designer | video_creation
+  role      String // a marketing position's id (a foreign key to marketing_positions, made at start-up)
   userId    String    @map("user_id")
   fromAt    DateTime  @default(now()) @map("from_at")
   toAt      DateTime? @map("to_at") // empty: holds it now

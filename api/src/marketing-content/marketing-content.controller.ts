@@ -70,6 +70,27 @@ export class MarketingContentController {
   @Get('team')
   team(@CurrentUser() me: RequestUser, @Query() q: Record<string, unknown>) { return this.svc.team(me, qs(q)); }
 
+  // positions and team members (owner, 2027-01-01): who may do each is decided in the service
+  /** '+ Add position': { name, sections, does }. */
+  @Post('positions')
+  addPosition(@CurrentUser() me: RequestUser, @Body() b: unknown) { return this.svc.addPosition(me, body(b)); }
+
+  /** Changes a position's name, types of work, writes or designs. */
+  @Patch('positions/:id')
+  editPosition(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() b: unknown) { return this.svc.editPosition(me, id, body(b)); }
+
+  /** Retires a position with no open work. */
+  @Post('positions/:id/retire')
+  retirePosition(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.svc.retirePosition(me, id); }
+
+  /** Staff who could join the Marketing team (`q`: part of a name). */
+  @Get('team/candidates')
+  memberCandidates(@CurrentUser() me: RequestUser, @Query() q: Record<string, unknown>) { return this.svc.memberCandidates(me, qs(q)); }
+
+  /** 'Add team member': { userId }; their department becomes Marketing. */
+  @Post('team/members')
+  addMember(@CurrentUser() me: RequestUser, @Body() b: unknown) { return this.svc.addMember(me, body(b)); }
+
   @Get('plans')
   plans() { return this.svc.plans(); }
 

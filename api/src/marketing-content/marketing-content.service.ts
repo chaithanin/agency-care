@@ -17,9 +17,10 @@ import {
   type Actor, type CleanItem, type CleanPlan, type FileKind, type ItemValues, type KindedFile, type LatestLine, type Section, type Status,
 } from './marketing-content.rules';
 import {
-  MANAGER_SLOT, ROLE_DESIGNS_ON, ROLE_DOES, ROLE_LABEL, ROLE_SECTIONS, ROLE_SLOTS, handOver, holdersDuring, isRoleSlot, isTimeWindow, mayChangeRole, personFigures,
-  roleOfSection, rolesChangeableBy, routeSection, sectionFigures, teamGroups, timeView, windowOf,
-  type Holders, type RoleSlot, type StepRow,
+  FIRST_POSITIONS, MANAGER_SLOT, activePositions, applyMoves, cleanPosition, designsOnOf, handOver, holdersDuring, isTimeWindow, mayAddPosition,
+  mayChangeRole, mayEditPosition, newPositionId, openWorkOf, personFigures, positionName, positionOf, retireRefusal, roleOfSection,
+  rolesChangeableBy, routeSection, sectionFigures, teamGroups, timeView, windowOf,
+  type Holders, type Position, type SectionMove, type StepRow,
 } from './marketing-team.rules';
 import { PLAN_CATEGORIES, categoryColor, inkOn, plansFor, whenText } from './marketing-monthly-plan';
 
@@ -128,12 +129,27 @@ export class MarketingContentService {
     throw new ForbiddenException('Only the marketing team and managers can give work to someone else');
   }
 
-  /** Who holds each marketing role now. */
+  /** Who holds each marketing position now (a row's role is a position: a foreign key since 2027-01-01). */
   async holders(): Promise<Holders> {
     const rows = await this.prisma.marketingRoleHolder.findMany({ where: { toAt: null }, select: { role: true, userId: true } });
     const out: Holders = {};
-    for (const r of rows) if (isRoleSlot(r.role)) out[r.role] = r.userId;
+    for (const r of rows) out[r.role] = r.userId;
     return out;
+  }
+
+  /**
+   * The marketing positions, in use and retired, in their order (owner, 2027-01-01). On a database that
+   * has not made the table yet they are the five role slots, as the page was before it.
+   */
+  async positions(): Promise<Position[]> {
+    try {
+      const rows = await this.prisma.marketingPosition.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
+      if (rows.length) return rows.map((r) => ({ id: r.id, name: r.name, sections: r.sections, does: r.does === 'design' ? 'design' : 'write', order: r.sortOrder, active: r.active }));
+    } catch (e) {
+      // a database error (no table yet) is worth a line in the log; a test's stand-in with no table is not
+      if ((e as { code?: string }).code) this.logger.warn(`marketing positions not read, using the first five: ${(e as Error).message}`);
+    }
+    return FIRST_POSITIONS.map((p) => ({ ...p, sections: [...p.sections] }));
   }
 
   private async mayApprove(userId: string): Promise<boolean> {
@@ -208,22 +224,26 @@ export class MarketingContentService {
   // ── what the page needs to draw itself ───────────────────────────────────────────────────────
 
   async meta(me?: RequestUser) {
-    const [categories, people, budgets, holders] = await Promise.all([
+    const [categories, people, budgets, holders, positions] = await Promise.all([
       this.categories(),
       this.people(),
       this.prisma.marketingBudget.findMany({ where: { state: 'approved' }, orderBy: { period: 'desc' }, take: 60, select: { id: true, period: true, scopeName: true, scopeKind: true, approvedSatang: true } }),
       this.holders(),
+      this.positions(),
     ]);
     return {
       // the types of work, each with its steps as its people call them, and where its work goes now
       sections: SECTIONS.map((code) => {
         const f = flowOf(code);
-        const route = routeSection(code, holders);
-        return { code, name: SECTION_LABEL[code], steps: f.steps.map((k) => ({ kind: k, label: f.labels[k] })), needsCategory: f.needsCategory, role: roleOfSection(code), routeTo: route ? { userId: route.userId, as: route.as } : null };
+        const route = routeSection(code, holders, positions);
+        return { code, name: SECTION_LABEL[code], steps: f.steps.map((k) => ({ kind: k, label: f.labels[k] })), needsCategory: f.needsCategory, role: roleOfSection(code, positions), routeTo: route ? { userId: route.userId, as: route.as } : null };
       }),
       // designsOn: the other types of work whose pictures it makes (the Graphic Designer: posts and ads)
-      roles: ROLE_SLOTS.map((r) => ({ code: r, name: ROLE_LABEL[r], sections: ROLE_SECTIONS[r], designsOn: ROLE_DESIGNS_ON[r] ?? [], holderId: holders[r] ?? null })),
-      canChangeRoles: me ? rolesChangeableBy(this.actor(me), holders) : [],
+      roles: activePositions(positions).map((p) => ({ code: p.id, name: p.name, sections: p.sections, does: p.does, designsOn: designsOnOf(p.id), holderId: holders[p.id] ?? null })),
+      canChangeRoles: me ? rolesChangeableBy(this.actor(me), holders, positions) : [],
+      // who may add a position or a team member, and who may change or retire a position (owner, 2027-01-01)
+      canAddPositions: !!me && !mayAddPosition(this.actor(me), holders),
+      canEditPositions: !!me && !mayEditPosition(this.actor(me)),
       viewerLeads: me ? isLead(this.actor(me)) : false,
       viewerIsManager: !!me && holders[MANAGER_SLOT] === me.id,
       categories: categories.map((c) => ({ ...c, ink: inkOn(c.color) })),
@@ -425,7 +445,8 @@ export class MarketingContentService {
     if (!value) throw new BadRequestException(problems.join('; '));
     // a type's work goes to the person in its role, or the Marketing manager while the role is open
     // (owner, 2026-12-31): its designer for design and video, its writer for the rest when nobody was picked
-    const route = routeSection(value.section, await this.holders());
+    const [holdersNow, positionsNow] = await Promise.all([this.holders(), this.positions()]);
+    const route = routeSection(value.section, holdersNow, positionsNow);
     if (route?.as === 'design' && !value.designerId && route.userId !== value.ownerId) value.designerId = route.userId;
     if (route?.as === 'write' && !ownerSent && route.userId !== value.approverId) value.ownerId = route.userId;
     await this.assertPeople(value);
@@ -636,7 +657,10 @@ export class MarketingContentService {
       ...people.filter((p) => p.team || onItems.has(p.id)),
       ...[...extra.values()].map((p) => ({ ...p, role: '', team: false, approver: false })),
     ];
-    const holders = await this.holders();
+    const [holders, positions, plans] = await Promise.all([
+      this.holders(), this.positions(),
+      this.prisma.marketingContentPlan.findMany({ where: { active: true }, select: { active: true, section: true, designerId: true }, take: 3000 }),
+    ]);
     const inSlots = new Set(Object.values(holders).filter(Boolean) as string[]);
     // a role holder is on the team whatever their profile says; their name comes with them
     const holderNames = await this.names([...inSlots].filter((id) => !members.some((m) => m.id === id)));
@@ -644,12 +668,16 @@ export class MarketingContentService {
     const lines = everyone.map((p) => ({ person: { id: p.id, name: p.name, photoUrl: p.photoUrl }, team: p.team || inSlots.has(p.id), ...personLine(p.id, rows, today, r.from, r.to) }))
       .sort((a, b) => b.overdue - a.overdue || b.today - a.today || a.person.name.localeCompare(b.person.name));
     const hasWork = new Set(lines.filter((l) => l.open || l.published || l.decided).map((l) => l.person.id));
-    const groups = teamGroups(holders, lines.map((l) => l.person), hasWork);
+    const groups = teamGroups(holders, lines.map((l) => l.person), hasWork, positions);
     return {
       from: r.from, to: r.to, today, lines, viewerLeads: isLead(this.actor(me)),
-      // the five role slots first (owner, 2026-12-31), then whoever else has work
-      roles: groups.roles, others: groups.others,
-      canChangeRoles: rolesChangeableBy(this.actor(me), holders),
+      // the positions first (owner, 2026-12-31), then whoever else has work; each with its open work,
+      // which must be none before it is retired (owner, 2027-01-01)
+      roles: groups.roles.map((g) => ({ ...g, openWork: openWorkOf({ id: g.role, sections: g.sections.map((x) => x.code) }, g.holderId, rows, plans) })),
+      others: groups.others,
+      canChangeRoles: rolesChangeableBy(this.actor(me), holders, positions),
+      canAddPositions: !mayAddPosition(this.actor(me), holders),
+      canEditPositions: !mayEditPosition(this.actor(me)),
     };
   }
 
@@ -657,10 +685,14 @@ export class MarketingContentService {
 
   /** Who held each role, newest first: for the reports to stay right, and for the Team tab's history. */
   async roleHistory(role?: string) {
-    const rows = await this.prisma.marketingRoleHolder.findMany({ where: isRoleSlot(role) ? { role } : {}, orderBy: { fromAt: 'desc' }, take: 200 });
+    const one = typeof role === 'string' && role ? role.slice(0, 60) : null;
+    const [rows, positions] = await Promise.all([
+      this.prisma.marketingRoleHolder.findMany({ where: one ? { role: one } : {}, orderBy: { fromAt: 'desc' }, take: 200 }),
+      this.positions(),
+    ]);
     const who = await this.names(rows.flatMap((r) => [r.userId, r.setById, r.endedById]));
     const p = (id: string | null) => (id ? who.get(id) ?? { id, name: 'Unknown', photoUrl: null } : null);
-    return { history: rows.map((r) => ({ id: r.id, role: r.role, roleName: isRoleSlot(r.role) ? ROLE_LABEL[r.role] : r.role, person: p(r.userId), from: r.fromAt, to: r.toAt, setBy: p(r.setById), endedBy: p(r.endedById) })) };
+    return { history: rows.map((r) => ({ id: r.id, role: r.role, roleName: positionName(positions, r.role), person: p(r.userId), from: r.fromAt, to: r.toAt, setBy: p(r.setById), endedBy: p(r.endedById) })) };
   }
 
   /**
@@ -669,9 +701,11 @@ export class MarketingContentService {
    * left open); finished work, done steps and reports keep who did them. Open work with no type is not
    * the role's to move: it is listed back, with anything that could not move, to be handed over by hand.
    */
-  async setRole(me: RequestUser, role: unknown, body: { userId?: unknown }) {
-    if (!isRoleSlot(role)) throw new BadRequestException('Unknown marketing role');
-    const holders = await this.holders();
+  async setRole(me: RequestUser, roleId: unknown, body: { userId?: unknown }) {
+    const [holders, positions] = await Promise.all([this.holders(), this.positions()]);
+    const pos = typeof roleId === 'string' ? positionOf(positions, roleId) : null;
+    if (!pos || !pos.active) throw new BadRequestException('Unknown marketing role');
+    const role = pos.id;
     const refused = mayChangeRole(this.actor(me), role, holders);
     if (refused) throw new ForbiddenException(refused);
     const userId = typeof body?.userId === 'string' && body.userId.trim() ? body.userId.trim().slice(0, 40) : null;
@@ -685,9 +719,9 @@ export class MarketingContentService {
     const to = userId ?? manager;
     // an open role's work was with the Marketing manager, in the one place the role does
     const from = was ?? manager;
-    const only = was ? undefined : ROLE_DOES[role];
+    const only = was ? undefined : pos.does;
     const toMayApprove = to ? await this.mayApprove(to) : false;
-    const sections = [...ROLE_SECTIONS[role]] as string[];
+    const sections = [...pos.sections];
     const left: { id: string; title: string; why: string; plan?: boolean }[] = [];
     const movedIds: string[] = [];
     let plans = 0;
@@ -716,7 +750,7 @@ export class MarketingContentService {
         plans += 1;
       }
       // the pictures for posts and ads are the Graphic Designer's (owner, 2027-01-01): the designer place only
-      const also = [...(ROLE_DESIGNS_ON[role] ?? [])] as string[];
+      const also = [...designsOnOf(role)] as string[];
       if (also.length) {
         const more = await tx.marketingContentItem.findMany({ where: { status: { in: [...OPEN] }, section: { in: also }, designerId: from }, take: 2000 });
         for (const it of more) {
@@ -743,10 +777,144 @@ export class MarketingContentService {
     this.audit.log(me.id, 'update', 'marketing_role', role, { role, from: was, to: userId, moved: movedIds.length, plans }).catch(() => undefined);
     for (const id of movedIds) this.audit.log(me.id, 'update', CONTENT_ENTITY, id, { handedOver: { role, from, to } }).catch(() => undefined);
     const who = me.name || 'Somebody';
-    if (userId) await this.tell(ASSIGNED_KEY, [userId], me, `${who} made you ${ROLE_LABEL[role]}`, movedIds.length || plans ? `${movedIds.length} open item${movedIds.length === 1 ? '' : 's'} and ${plans} repeat plan${plans === 1 ? '' : 's'} are yours now` : 'Its new work comes to you', `${PAGE}?view=team`);
-    else if (to && (movedIds.length || plans)) await this.tell(ASSIGNED_KEY, [to], me, `${ROLE_LABEL[role]} is open: its work is with you`, `${movedIds.length} open item${movedIds.length === 1 ? '' : 's'} and ${plans} repeat plan${plans === 1 ? '' : 's'} moved to you until someone holds it`, `${PAGE}?view=team`);
+    if (userId) await this.tell(ASSIGNED_KEY, [userId], me, `${who} made you ${pos.name}`, movedIds.length || plans ? `${movedIds.length} open item${movedIds.length === 1 ? '' : 's'} and ${plans} repeat plan${plans === 1 ? '' : 's'} are yours now` : 'Its new work comes to you', `${PAGE}?view=team`);
+    else if (to && (movedIds.length || plans)) await this.tell(ASSIGNED_KEY, [to], me, `${pos.name} is open: its work is with you`, `${movedIds.length} open item${movedIds.length === 1 ? '' : 's'} and ${plans} repeat plan${plans === 1 ? '' : 's'} moved to you until someone holds it`, `${PAGE}?view=team`);
     this.changed('');
     return { ...(await this.roleHistory(role)), moved: movedIds.length, plans, left };
+  }
+
+  // ── positions and team members (owner, 2027-01-01) ───────────────────────────────────────────
+  //
+  // "Please add option to add new team member and position". The owner's answers: pick an existing staff
+  // account, whose department becomes Marketing; a positions table (name, types of work, writes or
+  // designs, order, in use); the Marketing manager and managers add; managers rename or retire.
+
+  /** The types of work a change moves, in words: "SEO blog from SEO / Website / Email marketing". */
+  private movedWords(positions: readonly Position[], moves: readonly SectionMove[], newId: string, newName: string) {
+    const nameOf = (id: string | null) => (!id ? null : id === newId ? newName : positionName(positions, id));
+    return moves.map((m) => ({ section: m.section, name: SECTION_LABEL[m.section as Section] ?? m.section, from: nameOf(m.from), to: nameOf(m.to || newId) }));
+  }
+
+  /** Writes a position and the types of work it takes from, or gives to, the others: all or nothing. */
+  private async writePositions(positions: readonly Position[], moves: readonly SectionMove[], id: string, write: (tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0]) => Promise<unknown>) {
+    const others = [...applyMoves(positions, moves, id)].filter(([pid]) => pid !== id);
+    await this.prisma.$transaction(async (tx) => {
+      await write(tx);
+      for (const [pid, sections] of others) await tx.marketingPosition.update({ where: { id: pid }, data: { sections } });
+    });
+  }
+
+  /** '+ Add position': its name, its types of work (taken from the position that had them), writes or designs. */
+  async addPosition(me: RequestUser, body: unknown) {
+    const [holders, positions] = await Promise.all([this.holders(), this.positions()]);
+    const refused = mayAddPosition(this.actor(me), holders);
+    if (refused) throw new ForbiddenException(refused);
+    const c = cleanPosition(body, positions, SECTIONS);
+    if ('error' in c) throw new BadRequestException(c.error);
+    const id = newPositionId(c.value.name, positions.map((p) => p.id));
+    const order = Math.max(0, ...positions.map((p) => p.order)) + 1;
+    await this.writePositions(positions, c.moves, id, (tx) => tx.marketingPosition.create({
+      data: { id, name: c.value.name, sections: c.value.sections, does: c.value.does, sortOrder: order, active: true },
+    })).catch((e) => {
+      if ((e as { code?: string }).code === 'P2002') throw new ConflictException('A position with that code was added just now. Try again');
+      throw e;
+    });
+    const moved = this.movedWords(positions, c.moves, id, c.value.name);
+    this.audit.log(me.id, 'create', 'marketing_position', id, { ...c.value, moved }).catch(() => undefined);
+    this.changed('');
+    return { id, name: c.value.name, moved };
+  }
+
+  /** Changes a position: its name, its types of work, whether it writes or designs. Managers only. */
+  async editPosition(me: RequestUser, id: string, body: unknown) {
+    const refused = mayEditPosition(this.actor(me));
+    if (refused) throw new ForbiddenException(refused);
+    const positions = await this.positions();
+    const was = positionOf(positions, id);
+    if (!was || !was.active) throw new NotFoundException('That position is not there any more');
+    const c = cleanPosition(body, positions, SECTIONS, id);
+    if ('error' in c) throw new BadRequestException(c.error);
+    await this.writePositions(positions, c.moves, id, (tx) => tx.marketingPosition.update({
+      where: { id }, data: { name: c.value.name, sections: c.value.sections, does: c.value.does },
+    }));
+    const moved = this.movedWords(positions, c.moves, id, c.value.name);
+    this.audit.log(me.id, 'update', 'marketing_position', id, { from: { name: was.name, sections: was.sections, does: was.does }, to: c.value, moved }).catch(() => undefined);
+    this.changed('');
+    return { id, name: c.value.name, moved };
+  }
+
+  /**
+   * Retires a position with no open work (managers only; never the Marketing manager). Its types of work
+   * go to the Marketing manager, and whoever held it leaves it: the history of who held it stays.
+   */
+  async retirePosition(me: RequestUser, id: string) {
+    const refused = mayEditPosition(this.actor(me));
+    if (refused) throw new ForbiddenException(refused);
+    const [holders, positions] = await Promise.all([this.holders(), this.positions()]);
+    const p = positionOf(positions, id);
+    const holderId = holders[id] ?? null;
+    const secs = p?.sections ?? [];
+    const also = [...designsOnOf(id)] as string[];
+    const where = { OR: [{ section: { in: secs } }, ...(holderId && also.length ? [{ section: { in: also }, designerId: holderId }] : [])] };
+    const [items, plans] = p ? await Promise.all([
+      this.prisma.marketingContentItem.findMany({ where: { status: { in: [...OPEN] }, ...where }, select: { status: true, section: true, designerId: true }, take: 5000 }),
+      this.prisma.marketingContentPlan.findMany({ where: { active: true, ...where }, select: { active: true, section: true, designerId: true }, take: 2000 }),
+    ]) : [[], []];
+    const why = retireRefusal(p, p ? openWorkOf(p, holderId, items, plans) : 0);
+    if (why) throw new BadRequestException(why);
+    const moves: SectionMove[] = secs.map((section) => ({ section, from: id, to: MANAGER_SLOT }));
+    const now = new Date();
+    await this.writePositions(positions, moves, id, async (tx) => {
+      await tx.marketingPosition.update({ where: { id }, data: { active: false, sections: [] } });
+      if (holderId) await tx.marketingRoleHolder.updateMany({ where: { role: id, toAt: null }, data: { toAt: now, endedById: me.id } });
+    });
+    const moved = this.movedWords(positions, moves, id, p!.name);
+    this.audit.log(me.id, 'update', 'marketing_position', id, { retired: true, name: p!.name, holderId, moved }).catch(() => undefined);
+    if (holderId && holderId !== me.id) await this.tell(ASSIGNED_KEY, [holderId], me, `${p!.name} is retired`, `${me.name || 'A manager'} retired the position you held. You stay on the Marketing team`, `${PAGE}?view=team`);
+    this.changed('');
+    return { id, name: p!.name, moved, holderLeft: holderId };
+  }
+
+  /** Staff accounts that could join the Marketing team: active, with a staff record in another department. */
+  async memberCandidates(me: RequestUser, q: Record<string, string>) {
+    const refused = mayAddPosition(this.actor(me), await this.holders());
+    if (refused) throw new ForbiddenException(refused);
+    const needle = str(q.q, 60);
+    const rows = await this.prisma.user.findMany({
+      where: {
+        isActive: true, role: { notIn: EXTERNAL_ROLES as never },
+        employee: { is: { isActive: true } },
+        NOT: { employee: { is: { department: { is: { code: MARKETING_DEPARTMENT } } } } },
+        ...(needle ? { name: { contains: needle, mode: 'insensitive' as const } } : {}),
+      },
+      select: { id: true, name: true, photoUrl: true, employee: { select: { photoUrl: true, department: { select: { name: true } } } } },
+      orderBy: { name: 'asc' }, take: 60,
+    });
+    return { candidates: rows.map((u) => ({ id: u.id, name: u.name, photoUrl: u.photoUrl ?? u.employee?.photoUrl ?? null, department: u.employee?.department?.name ?? null })) };
+  }
+
+  /** 'Add team member': the person's department becomes Marketing, so they are on the Team tab and can be Set. */
+  async addMember(me: RequestUser, body: { userId?: unknown }) {
+    const refused = mayAddPosition(this.actor(me), await this.holders());
+    if (refused) throw new ForbiddenException(refused);
+    const userId = typeof body?.userId === 'string' ? body.userId.trim().slice(0, 40) : '';
+    const u = userId ? await this.prisma.user.findFirst({
+      where: { id: userId, isActive: true, role: { notIn: EXTERNAL_ROLES as never } },
+      select: { id: true, name: true, photoUrl: true, employee: { select: { id: true, isActive: true, departmentId: true, photoUrl: true, department: { select: { code: true, name: true } } } } },
+    }) : null;
+    if (!u) throw new BadRequestException('Choose an active member of staff');
+    const person = { id: u.id, name: u.name, photoUrl: u.photoUrl ?? u.employee?.photoUrl ?? null };
+    if (!u.employee || !u.employee.isActive) throw new BadRequestException(`${u.name} has no active staff record yet. Add one under HR first, then add them here`);
+    if (u.employee.department?.code === MARKETING_DEPARTMENT) return { person, already: true, from: null };
+    const dept = await this.prisma.department.findUnique({ where: { code: MARKETING_DEPARTMENT }, select: { id: true } });
+    if (!dept) throw new BadRequestException('The company has no Marketing department yet (code MARKETING). Add it under Master Data first');
+    await this.prisma.employee.update({ where: { id: u.employee.id }, data: { departmentId: dept.id } });
+    this.audit.log(me.id, 'update', 'employee', u.employee.id, {
+      changes: { departmentId: { from: u.employee.departmentId, to: dept.id } }, via: 'Content Planner: Add team member', userId: u.id,
+    }).catch(() => undefined);
+    if (u.id !== me.id) await this.tell(ASSIGNED_KEY, [u.id], me, 'You are on the Marketing team', `${me.name || 'A manager'} added you to the Marketing team in the Content Planner`, `${PAGE}?view=team`);
+    this.changed('');
+    return { person, already: false, from: u.employee.department?.name ?? null };
   }
 
   // ── the Marketing reports (owner, 2026-12-31) ────────────────────────────────────────────────
@@ -760,7 +928,7 @@ export class MarketingContentService {
   async reports(me: RequestUser, q: Record<string, string>) {
     const r = rangeOf(q.from, q.to);
     const today = bangkok(Date.now()).day;
-    const [rows, stepRows, roleRows, people, holders, firstStep] = await Promise.all([
+    const [rows, stepRows, roleRows, people, holders, firstStep, positions] = await Promise.all([
       this.prisma.marketingContentItem.findMany({
         where: { OR: [{ status: { in: [...OPEN] } }, { publishedAt: { gte: r.start, lte: r.end } }, { publishAt: { gte: r.start, lte: r.end } }] }, take: 5000,
       }),
@@ -769,6 +937,7 @@ export class MarketingContentService {
       this.people(),
       this.holders(),
       this.prisma.marketingContentStep.findFirst({ orderBy: { doneAt: 'asc' }, select: { doneAt: true } }),
+      this.positions(),
     ]);
     // a step finished in the period on an item that went out before it still counts: read that item too
     const missing = [...new Set(stepRows.map((s) => s.itemId))].filter((id) => !rows.some((x) => x.id === id));
@@ -787,10 +956,10 @@ export class MarketingContentService {
     const codes: (Section | null)[] = q.section === 'none' ? [null] : isSection(q.section) ? [q.section] : [...SECTIONS, null];
     const sections = codes.map((code) => {
       const mine = items.filter((i) => (isSection(i.section) ? i.section : null) === code);
-      const role = roleOfSection(code);
+      const role = roleOfSection(code, positions);
       return {
         code, name: code ? SECTION_LABEL[code] : 'No type yet',
-        role, roleName: role ? ROLE_LABEL[role] : null,
+        role, roleName: role ? positionName(positions, role) : null,
         ownerId: role ? holders[role] ?? null : null,
         routesToId: role && !holders[role] && role !== MANAGER_SLOT ? holders[MANAGER_SLOT] ?? null : null,
         owners: role ? holdersDuring(roleRows, role, r.from, r.to) : [],
@@ -798,8 +967,8 @@ export class MarketingContentService {
       };
     }).filter((x) => x.code !== null || x.open.length || x.posted.length || x.steps);
 
-    const roleOf = new Map<string, RoleSlot[]>();
-    for (const role of ROLE_SLOTS) if (holders[role]) roleOf.set(holders[role]!, [...(roleOf.get(holders[role]!) ?? []), role]);
+    const roleOf = new Map<string, string[]>();
+    for (const { id: role } of activePositions(positions)) if (holders[role]) roleOf.set(holders[role]!, [...(roleOf.get(holders[role]!) ?? []), role]);
     const onWork = new Set([...items.flatMap((i) => [i.ownerId, i.designerId, i.approverId]), ...steps.map((s) => s.userId), ...roleOf.keys()].filter(Boolean) as string[]);
     const known = new Map(people.map((p) => [p.id, p]));
     const extra = await this.names([...onWork].filter((id) => !known.has(id)));
@@ -807,7 +976,7 @@ export class MarketingContentService {
     const lines = [...onWork].filter((id) => !personId || id === personId).map((id) => {
       const p = known.get(id) ?? extra.get(id) ?? { id, name: 'Unknown', photoUrl: null };
       const sectionSteps = q.section ? steps.filter((s) => codes.includes(sectionOf.get(s.itemId) ?? null)) : steps;
-      return { person: { id, name: p.name, photoUrl: p.photoUrl }, roles: (roleOf.get(id) ?? []).map((x) => ({ code: x, name: ROLE_LABEL[x] })), ...personFigures(id, sectionItems, sectionSteps, today) };
+      return { person: { id, name: p.name, photoUrl: p.photoUrl }, roles: (roleOf.get(id) ?? []).map((x) => ({ code: x, name: positionName(positions, x) })), ...personFigures(id, sectionItems, sectionSteps, today) };
     }).filter((l) => l.roles.length || l.steps || l.open.length)
       .sort((a, b) => b.roles.length - a.roles.length || b.late - a.late || b.lateNow.length - a.lateNow.length || a.person.name.localeCompare(b.person.name));
 
@@ -937,22 +1106,22 @@ export class MarketingContentService {
     const today = bangkok(Date.now()).day;
     const startsOn = isDay(q.startsOn) && q.startsOn >= today ? q.startsOn : nextMonthStart(today);
     const approverId = str(q.approverId, 40) || null;
-    const [holders, cats, existing] = await Promise.all([
-      this.holders(), this.categories(), this.prisma.marketingContentPlan.findMany({ select: { title: true }, take: 1000 }),
+    const [holders, cats, existing, positions] = await Promise.all([
+      this.holders(), this.categories(), this.prisma.marketingContentPlan.findMany({ select: { title: true }, take: 1000 }), this.positions(),
     ]);
-    const rows = plansFor(holders, { startsOn, approverId, loaderId: me.id });
+    const rows = plansFor(holders, { startsOn, approverId, loaderId: me.id }, positions);
     const names = await this.names(rows.flatMap((r) => [r.writer.userId, r.designer?.userId]));
     const catOf = new Map(cats.map((c) => [c.code, c]));
     const had = new Set(existing.map((p) => p.title));
     const placed = (x: { userId: string | null; via: string } | null) => (x ? { person: x.userId ? names.get(x.userId) ?? null : null, via: x.via } : null);
     return {
       startsOn, today, nextMonth: nextMonthStart(today), canLoad: this.mayLoad(me, holders),
-      plans: rows.map(({ template: t, writer, designer }) => {
+      plans: rows.map(({ template: t, writerRole, designerRole, writer, designer }) => {
         const color = catOf.get(t.category)?.color ?? categoryColor(t.category);
         return {
           key: t.key, title: t.title, category: t.category, categoryName: catOf.get(t.category)?.name ?? PLAN_CATEGORIES.find((c) => c.code === t.category)?.name ?? t.category,
           color, ink: inkOn(color), section: t.section, sectionName: SECTION_LABEL[t.section],
-          role: t.writer, roleName: ROLE_LABEL[t.writer], designerRole: t.designer, designerRoleName: t.designer ? ROLE_LABEL[t.designer] : null,
+          role: writerRole, roleName: positionName(positions, writerRole), designerRole, designerRoleName: designerRole ? positionName(positions, designerRole) : null,
           writer: placed(writer), designer: placed(designer),
           when: whenText(t), channels: t.channels.map((c) => CHANNEL_LABEL[c]), brief: t.brief,
           copyLeadDays: t.copyLeadDays, designLeadDays: t.designLeadDays, exists: had.has(t.title),
@@ -992,7 +1161,7 @@ export class MarketingContentService {
    * weeks are made at once, like a plan saved by hand.
    */
   async loadMonthly(me: RequestUser, b: Record<string, unknown>) {
-    const holders = await this.holders();
+    const [holders, positions] = await Promise.all([this.holders(), this.positions()]);
     if (!this.mayLoad(me, holders)) throw new ForbiddenException('Only a manager or the Marketing manager can load the monthly plan');
     const today = bangkok(Date.now()).day;
     const startsOn = typeof b.startsOn === 'string' ? b.startsOn.trim() : '';
@@ -1005,7 +1174,7 @@ export class MarketingContentService {
     const cats = (await this.categories()).map((c) => c.code);
     const skipped: { key: string; title: string; why: string }[] = [];
     const todo: { key: string; value: CleanPlan }[] = [];
-    for (const r of plansFor(holders, { startsOn, approverId, loaderId: me.id })) {
+    for (const r of plansFor(holders, { startsOn, approverId, loaderId: me.id }, positions)) {
       const t = r.template;
       if (keys && !keys.has(t.key)) continue;
       const { value, problems } = cleanPlan(r.plan ? { ...r.plan, workingDay: r.plan.repeat === 'monthly' && r.plan.weekdays.length > 0 } : {}, cats);

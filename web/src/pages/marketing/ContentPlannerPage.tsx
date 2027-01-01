@@ -15,6 +15,7 @@ import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import PaletteRoundedIcon from '@mui/icons-material/PaletteRounded';
 import EventRoundedIcon from '@mui/icons-material/EventRounded';
 import EditNoteRoundedIcon from '@mui/icons-material/EditNoteRounded';
+import PersonAddAltRoundedIcon from '@mui/icons-material/PersonAddAltRounded';
 import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import EmptyState from '../../components/EmptyState';
@@ -31,6 +32,7 @@ import ContentItemDialog, { type Form as ItemForm } from './ContentItemDialog';
 import ContentPlanDialog, { type Form as PlanForm } from './ContentPlanDialog';
 import AddWorkMenu, { type AddWorkLine } from './AddWorkMenu';
 import MonthlyPlanDialog from './MonthlyPlanDialog';
+import { AddMemberDialog, PositionDialog } from './PositionDialogs';
 import DutiesView from './ContentDuties';
 import TeamView from './ContentTeam';
 import ReportsView from './ContentReports';
@@ -388,6 +390,8 @@ export default function ContentPlannerPage() {
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
+  // '+ Team member' and '+ Position' (owner, 2027-01-01: "add option to add new team member and position to here")
+  const [teamAdd, setTeamAdd] = useState<'member' | 'position' | null>(null);
   const range = useMemo(() => monthRange(month), [month]);
 
   const loadMeta = useCallback(() => {
@@ -519,7 +523,8 @@ export default function ContentPlannerPage() {
   } else if (shownView === 'team') {
     body = <TeamView meta={meta} meId={meId} month={month} tick={tick} onOpen={(id) => setOpen({ id })} onDuties={(id) => { setWho(id === meId ? '' : id); setView('duties'); }}
       onBoard={(id, s) => { setPersonId(id); setStatus(s); setView('board'); }} onChanged={() => { loadMeta(); reload(); }}
-      onNewItem={(seed) => setOpen({ id: null, seed })} onNewPlan={(seed) => setPlanBox({ plan: null, seed })} onOpenPlan={(p) => setPlanBox({ plan: p })} />;
+      onNewItem={(seed) => setOpen({ id: null, seed })} onNewPlan={(seed) => setPlanBox({ plan: null, seed })} onOpenPlan={(p) => setPlanBox({ plan: p })}
+      onAdd={hasBar ? setTeamAdd : undefined} />;
   } else if (shownView === 'reports') {
     body = <ReportsView meta={meta} onOpen={(id) => setOpen({ id })} />;
   } else {
@@ -565,6 +570,12 @@ export default function ContentPlannerPage() {
         <>
           <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2, position: 'sticky', top: 0, zIndex: 2, bgcolor: 'background.default', display: 'flex', alignItems: 'center' }}>
             {tabs}
+            {meta?.canAddPositions && (
+              <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0, pl: 1 }}>
+                <Button size="small" startIcon={<PersonAddAltRoundedIcon />} onClick={() => setTeamAdd('member')} sx={{ textTransform: 'none', fontWeight: 700 }}>Team member</Button>
+                <Button size="small" startIcon={<AddRoundedIcon />} onClick={() => setTeamAdd('position')} sx={{ textTransform: 'none', fontWeight: 700 }}>Position</Button>
+              </Stack>
+            )}
             {loading && list && <LinearProgress sx={{ position: 'absolute', left: 0, right: 0, bottom: -1, height: 2 }} aria-label="Loading" />}
           </Box>
           {withFilters && meta && <ResponsiveFilters activeCount={filtersOn} onClear={clearFilters}>{filterControls}</ResponsiveFilters>}
@@ -576,6 +587,12 @@ export default function ContentPlannerPage() {
 
       {open && meta && (
         <ContentItemDialog key={open.id ?? `new:${JSON.stringify(open.seed ?? {})}`} id={open.id} meta={meta} meId={meId} onClose={closeItem} onChanged={changed} seed={open.id ? undefined : open.seed} />
+      )}
+      {teamAdd === 'position' && meta && (
+        <PositionDialog meta={meta} position={null} onClose={() => setTeamAdd(null)} onSaved={() => { setTeamAdd(null); loadMeta(); reload(); setView('team'); }} />
+      )}
+      {teamAdd === 'member' && meta && (
+        <AddMemberDialog meta={meta} changeable={meta.canChangeRoles ?? []} onClose={() => setTeamAdd(null)} onAdded={() => { setTeamAdd(null); loadMeta(); reload(); setView('team'); }} />
       )}
       {planBox && meta && (
         <ContentPlanDialog key={planBox.plan?.id ?? `new:${JSON.stringify(planBox.seed ?? {})}`} plan={planBox.plan} meta={meta} meId={meId} seed={planBox.seed}

@@ -66,6 +66,7 @@ export interface PlannerMeta {
   canva: { connected: boolean; note: string };
   /** The types of work and the role slots (owner, 2026-12-31): see contentTeam.ts. */
   sections?: SectionInfo[]; roles?: RoleInfo[]; canChangeRoles?: string[]; viewerLeads?: boolean; viewerIsManager?: boolean;
+  canAddPositions?: boolean; canEditPositions?: boolean;
 }
 export interface SectionInfo {
   code: string; name: string; steps: { kind: string; label: string }[]; needsCategory: boolean; role: string | null;
@@ -74,6 +75,8 @@ export interface SectionInfo {
 }
 export interface RoleInfo {
   code: string; name: string; sections: string[]; holderId: string | null;
+  /** What it does on its items (positions, 2027-01-01). */
+  does?: 'write' | 'design';
   /** The other types of work whose pictures it makes (the Graphic Designer: posts and ads); optional: an older server sends none. */
   designsOn?: string[];
 }
@@ -102,8 +105,10 @@ export interface TeamLine { person: PersonRef; team: boolean; today: number; ove
 export interface TeamResult {
   from: string; to: string; today: string; lines: TeamLine[]; viewerLeads: boolean;
   /** the five role slots in order (owner, 2026-12-31), then whoever else has work */
-  roles?: { role: string; label: string; sections: Option[]; holderId: string | null; routesToId: string | null }[];
+  roles?: { role: string; label: string; sections: Option[]; holderId: string | null; routesToId: string | null; does?: 'write' | 'design'; openWork?: number }[];
   others?: string[]; canChangeRoles?: string[];
+  /** Who may add a position or a team member, and who may change or retire a position (2027-01-01). */
+  canAddPositions?: boolean; canEditPositions?: boolean;
 }
 
 export interface Plan {

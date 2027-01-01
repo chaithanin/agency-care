@@ -388,11 +388,16 @@ describe('wiring', () => {
       'ALTER TABLE "marketing_content_plans" ADD COLUMN IF NOT EXISTS "section" TEXT',
       // how long an item's work takes (owner, 2026-12-31: "Yes, add the column"), exactly as approved
       'ALTER TABLE "marketing_content_items" ADD COLUMN IF NOT EXISTS "estimate_minutes" INTEGER CHECK ("estimate_minutes" IS NULL OR "estimate_minutes" BETWEEN 0 AND 10080)',
+      // 2027-01-01 (owner: "Yes, add a positions table", "Yes, build exactly that"): the role is a
+      // position, a foreign key in place of the CHECK of the five codes
+      'ALTER TABLE "marketing_role_holders" ADD CONSTRAINT "marketing_role_holders_role_fkey" FOREIGN KEY ("role") REFERENCES "marketing_positions"("id")',
+      'ALTER TABLE "marketing_role_holders" DROP CONSTRAINT IF EXISTS "marketing_role_holders_role_check"',
     ]);
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_content_items"/);
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_content_plans"/);
     expect(sql).toMatch(/UNIQUE INDEX IF NOT EXISTS "marketing_content_items_plan_id_plan_day_key"/);
-    expect(sql).not.toMatch(/DROP |DELETE |UPDATE /i);
+    // nothing dropped, deleted or rewritten, but the CHECK the positions' key replaces (approved)
+    expect(sql.replace('ALTER TABLE "marketing_role_holders" DROP CONSTRAINT IF EXISTS "marketing_role_holders_role_check"', '')).not.toMatch(/DROP |DELETE |UPDATE /i);
     // 2026-12-31, approved: the steps table and the role holders, all additive
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "marketing_content_steps"/);
     expect(sql).toMatch(/CHECK \("days_late" = 0 OR "delay_reason" IS NOT NULL\)/);
