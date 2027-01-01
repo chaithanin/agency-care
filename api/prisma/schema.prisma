@@ -7073,6 +7073,7 @@ model MarketingContentItem {
   ownerId           String    @map("owner_id") // User: writes the copy and moves the item along
   designerId        String?   @map("designer_id") // User: makes the graphic
   approverId        String?   @map("approver_id") // User: picked on each item (owner, 2026-12-30), one step
+  taggedIds         String[]  @default([]) @map("tagged_ids") // Users tagged on it (owner, 2026-12-31); never its writer, designer or approver
   copyText          String    @default("") @map("copy_text")
   hashtags          String?
   visualGuide       String    @default("") @map("visual_guide") // what the graphic must show
@@ -7080,6 +7081,10 @@ model MarketingContentItem {
   budgetSatang      BigInt?   @map("budget_satang")
   budgetNote        String?   @map("budget_note")
   marketingBudgetId String?   @map("marketing_budget_id") // the Ad Budget it counts toward, if any
+  /// post | design | video | seo_blog | seo | website | email | ads | report | admin (the app checks it); empty = no section yet
+  section           String?
+  /// How long its work takes, all steps, in minutes, 0-10080 (owner, 2026-12-31: "Yes, add the column"); empty = not said yet
+  estimateMinutes   Int?      @map("estimate_minutes")
   planId            String?   @map("plan_id") // the repeat plan that made it
   planDay           String?   @map("plan_day") // YYYY-MM-DD Bangkok: which day of the plan it is
   publishedUrl      String?   @map("published_url")
@@ -7099,6 +7104,8 @@ model MarketingContentItem {
   @@index([ownerId])
   @@index([designerId])
   @@index([approverId])
+  @@index([section, publishAt])
+  @@index([taggedIds], type: Gin, map: "marketing_content_items_tagged_ids_idx")
   @@map("marketing_content_items")
 }
 
@@ -7112,6 +7119,7 @@ model MarketingContentPlan {
   approach       String    @default("organic")
   channels       String[]  @default([])
   project        String?
+  section        String? // as on the item: the items it makes take it
   ownerId        String    @map("owner_id")
   designerId     String?   @map("designer_id")
   approverId     String?   @map("approver_id")
@@ -7133,6 +7141,41 @@ model MarketingContentPlan {
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
   @@map("marketing_content_plans")
+}
+
+/// One finished step of a content item (owner, 2026-12-31: "who is delay ... he need to give reason
+/// why its been delay"): whose step it was, who pressed it, when it was due and done, how late, and why.
+model MarketingContentStep {
+  id          String    @id @default(cuid())
+  itemId      String    @map("item_id")
+  step        String // write_copy | design | send_for_approval | fix_changes | approve | publish
+  userId      String    @map("user_id") // whose step it was: the writer, designer or approver then
+  doneById    String    @map("done_by_id") // who pressed it: that person, or a manager
+  dueOn       DateTime? @map("due_on") @db.Date
+  doneAt      DateTime  @default(now()) @map("done_at")
+  daysLate    Int       @default(0) @map("days_late")
+  delayReason String?   @map("delay_reason") // required when daysLate > 0 (a CHECK says so too)
+
+  @@index([itemId])
+  @@index([userId, doneAt])
+  @@map("marketing_content_steps")
+}
+
+/// Who holds each of the five marketing roles, and who held it before (owner, 2026-12-31: "the
+/// position for the marketing role person can be changed but the role will stay").
+model MarketingRoleHolder {
+  id        String    @id @default(cuid())
+  role      String // marketing_manager | seo_web_email | online_analyst | graphic_designer | video_creation
+  userId    String    @map("user_id")
+  fromAt    DateTime  @default(now()) @map("from_at")
+  toAt      DateTime? @map("to_at") // empty: holds it now
+  setById   String    @map("set_by_id")
+  endedById String?   @map("ended_by_id")
+
+  // one current holder per role: a partial unique index (WHERE to_at IS NULL) is made at start-up
+  // (marketing-content.migrations.ts); Prisma cannot express a partial index
+  @@index([userId])
+  @@map("marketing_role_holders")
 }
 
 /// SEO keyword ranking report (owner, 2026-12-31): the keywords followed in Google Search for a site,

@@ -33,12 +33,14 @@ export interface VisitPlace {
 }
 
 /**
- * Our own two places. Null until the owner sends their Google Maps links: the card then still says
- * the place, it only has nothing to open. A link is real data from the owner, never a guess.
+ * Our own two places, each with the Google Maps link the owner sent on 2026-12-31 (a link is real data
+ * from the owner, never a guess). Love It Showroom is inside Marina Golden Bay, so both open the same
+ * pin; the card still names which of the two the visit was at. Null would mean "nothing to open".
  */
+const MARINA_GOLDEN_BAY_MAP = 'https://maps.app.goo.gl/EFQZZA6zUpg585B17';
 export const OWN_PLACE_MAP: Record<'office' | 'showroom', string | null> = {
-  office: null,
-  showroom: null,
+  office: MARINA_GOLDEN_BAY_MAP,
+  showroom: MARINA_GOLDEN_BAY_MAP,
 };
 
 export interface PlaceVisit {

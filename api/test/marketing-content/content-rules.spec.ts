@@ -120,9 +120,13 @@ describe('moving an item along', () => {
   });
 
   it('the buttons shown: only what this person may press, with what is still missing', () => {
-    expect(available(item({ status: 'waiting_approval' }), who('boss', 'manager'), 0).map((a) => a.action)).toEqual(['approve', 'ask_changes', 'cancel']);
-    expect(available(item({ status: 'waiting_approval' }), who('designer'), 0)).toEqual([]);
-    expect(available(item({ status: 'copy_ready' }), who('designer'), 0)).toEqual([{ action: 'design_ready', missing: 'Paste the Canva link or add the design file first' }]);
+    expect(available(item({ status: 'waiting_approval' }), who('boss', 'manager'), 0).map((a) => a.action)).toEqual(['approve', 'ask_changes', 'cancel', 'to_draft']);
+    // the designer cannot decide it; like anyone on it, they may take it back to Draft (owner, 2026-12-31)
+    expect(available(item({ status: 'waiting_approval' }), who('designer'), 0)).toEqual([{ action: 'to_draft', missing: null }]);
+    expect(available(item({ status: 'copy_ready' }), who('designer'), 0)).toEqual([
+      { action: 'design_ready', missing: 'Paste the Canva link or add the design file first' }, { action: 'to_draft', missing: null },
+    ]);
+    expect(available(item({ status: 'copy_ready' }), who('teammate'), 0)).toEqual([]);
   });
 
   it('who opens an item: the planner roles, the marketing department, and the people on it', () => {

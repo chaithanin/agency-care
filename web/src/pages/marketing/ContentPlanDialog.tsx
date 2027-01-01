@@ -10,14 +10,14 @@ import { PersonPick, Section } from './ContentItemDialog';
 import { GUIDE_HINT, WEEKDAYS, todayBkk, type Plan, type PlannerMeta } from './contentPlanner';
 
 interface Form {
-  title: string; category: string; approach: string; channels: string[]; project: string;
+  title: string; category: string; approach: string; channels: string[]; project: string; section: string;
   ownerId: string; designerId: string; approverId: string; copyText: string; visualGuide: string; budget: string;
   repeat: 'weekly' | 'monthly'; weekdays: number[]; monthDay: string; time: string;
   copyLeadDays: string; designLeadDays: string; startsOn: string; endsOn: string; active: boolean;
 }
 
 const formOf = (p: Plan | null, meId: string): Form => ({
-  title: p?.title ?? '', category: p?.category ?? '', approach: p?.approach ?? 'organic', channels: p?.channels ?? [], project: p?.project ?? '',
+  title: p?.title ?? '', category: p?.category ?? '', approach: p?.approach ?? 'organic', channels: p?.channels ?? [], project: p?.project ?? '', section: p?.section ?? '',
   ownerId: p?.ownerId ?? meId, designerId: p?.designerId ?? '', approverId: p?.approverId ?? '',
   copyText: p?.copyText ?? '', visualGuide: p?.visualGuide ?? '', budget: p?.budget == null ? '' : String(p.budget),
   repeat: p?.repeat ?? 'weekly', weekdays: p?.weekdays ?? [1], monthDay: p?.monthDay == null ? '1' : String(p.monthDay), time: p?.time ?? '10:00',
@@ -47,7 +47,7 @@ export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved }
   const save = async () => {
     setBusy(true); setErr('');
     const body = {
-      ...f, project: f.project || null, designerId: f.designerId || null, approverId: f.approverId || null,
+      ...f, project: f.project || null, section: f.section || null, designerId: f.designerId || null, approverId: f.approverId || null,
       budget: f.budget.trim() === '' ? null : f.budget, weekdays: f.repeat === 'weekly' ? f.weekdays : [],
       monthDay: f.repeat === 'monthly' ? Number(f.monthDay) : null, copyLeadDays: Number(f.copyLeadDays), designLeadDays: Number(f.designLeadDays),
       endsOn: f.endsOn || null,
@@ -112,8 +112,15 @@ export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved }
 
         <Section title="Each item">
           <Stack spacing={1.5}>
+            {!!meta.sections?.length && (
+              <TextField select fullWidth size="small" label="Type of work" value={f.section} onChange={(e) => set('section', e.target.value)}
+                helperText="The items it makes take this type, its steps and its role's person">
+                <MenuItem value=""><em>Not chosen yet</em></MenuItem>
+                {meta.sections.map((x) => <MenuItem key={x.code} value={x.code}>{x.name}</MenuItem>)}
+              </TextField>
+            )}
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-              <TextField select fullWidth size="small" label="Category" value={f.category} onChange={(e) => set('category', e.target.value)} required>
+              <TextField select fullWidth size="small" label="Category" value={f.category} onChange={(e) => set('category', e.target.value)} required={!meta.sections?.find((x) => x.code === f.section) || !!meta.sections?.find((x) => x.code === f.section)?.needsCategory}>
                 {meta.categories.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
               </TextField>
               <TextField select fullWidth size="small" label="Approach" value={f.approach} onChange={(e) => set('approach', e.target.value)}>
