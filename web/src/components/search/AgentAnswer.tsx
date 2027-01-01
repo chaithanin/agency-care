@@ -6,18 +6,26 @@ import ApartmentRoundedIcon from '@mui/icons-material/ApartmentRounded';
 import BadgeRoundedIcon from '@mui/icons-material/BadgeRounded';
 import BusinessRoundedIcon from '@mui/icons-material/BusinessRounded';
 import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
+import EventNoteRoundedIcon from '@mui/icons-material/EventNoteRounded';
 import HandshakeRoundedIcon from '@mui/icons-material/HandshakeRounded';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
+import TaskAltRoundedIcon from '@mui/icons-material/TaskAltRounded';
 import WebRoundedIcon from '@mui/icons-material/WebRounded';
 import { api, errMsg } from '../../api/client';
 import AddTaskDialog from '../AddTaskDialog';
 import AddVisitDialog from '../AddVisitDialog';
 import TaskQuickUpdate from '../task/TaskQuickUpdate';
+import { useAuth } from '../../auth/AuthContext';
+import { isAboveSales } from '../../auth/roleAccess';
 import { toast } from '../toast';
 import { formatDate } from '../../utils/format';
-import { taskBodyToSend, type AgentCard, type AgentReply, type FigureRow, type PreparedAction, type RecordType } from './agentTypes';
+import {
+  MADE_HINT, MADE_OPEN, madeLink, taskBodyToSend, taskMade, visitMade,
+  type AgentCard, type AgentReply, type FigureRow, type Made, type MadeKind, type PreparedAction, type RecordType,
+} from './agentTypes';
 
 const ICON: Record<RecordType, JSX.Element> = {
   customer: <PersonRoundedIcon fontSize="small" />,
@@ -105,6 +113,38 @@ function AnswerItem({ c, go }: { c: AgentCard; go: Go }) {
   );
 }
 
+const MADE_ICON: Record<MadeKind, JSX.Element> = {
+  task: <TaskAltRoundedIcon />, office_visit: <EventNoteRoundedIcon />, activity: <EventNoteRoundedIcon />, agency: <BusinessRoundedIcon />,
+};
+
+/**
+ * What a Confirm made, as one big row a finger can tap: it opens the thing's own page (the task page,
+ * the visit, the activity), where it is edited and added to. It closes the box as any card does, so Back
+ * from that page comes back to this chat, with this row still here.
+ */
+function MadeItem({ m, go }: { m: Made; go: Go }) {
+  const link = madeLink(m);
+  if (!link) return null;
+  return (
+    <ButtonBase onClick={() => go(link)} aria-label={`${MADE_OPEN[m.kind]}: ${m.title}`}
+      sx={{
+        width: '100%', minHeight: 56, px: 1.5, py: 1, gap: 1.25, borderRadius: 2, border: 1, borderColor: 'primary.main',
+        justifyContent: 'flex-start', textAlign: 'left', bgcolor: 'background.paper', '&:hover': { bgcolor: 'action.hover' },
+      }}>
+      <Box sx={{ color: 'primary.main', display: 'flex' }}>{MADE_ICON[m.kind]}</Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontWeight: 800, fontSize: 16, lineHeight: 1.3, overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+          {m.title}
+        </Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.35 }}>
+          <Box component="span" sx={{ color: 'primary.main', fontWeight: 700 }}>{MADE_OPEN[m.kind]}</Box> · {MADE_HINT[m.kind]}
+        </Typography>
+      </Box>
+      <ChevronRightRoundedIcon color="primary" />
+    </ButtonBase>
+  );
+}
+
 const ACTION_TITLE: Record<PreparedAction['kind'], string> = {
   add_task: 'New task', add_information: 'Add information', update_task: 'Update a task',
 };
@@ -115,8 +155,12 @@ const ACTION_TITLE: Record<PreparedAction['kind'], string> = {
  *   add_task          POST /tasks with Add task's own fields (taskBodyToSend); Edit opens Add task filled in
  *   add_information   opens Add information filled in (owner, 2027-01-01); its Save saves
  *   update_task       the task's own Update box (TaskQuickUpdate): status, report, @tag
+ * Once it is done, what it made stays on the line as a row that opens it (MadeItem).
  */
-function PreparedActionBox({ a, done, onDone }: { a: PreparedAction; done?: 'confirmed' | 'cancelled'; onDone: (d: 'confirmed' | 'cancelled') => void }) {
+function PreparedActionBox({ a, done, made, onDone, go }: {
+  a: PreparedAction; done?: 'confirmed' | 'cancelled'; made?: Made[]; onDone: Settle; go: Go;
+}) {
+  const { user } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
@@ -126,9 +170,9 @@ function PreparedActionBox({ a, done, onDone }: { a: PreparedAction; done?: 'con
     if (a.kind !== 'add_task') return;
     setBusy(true); setError('');
     try {
-      await api.post('/tasks', taskBodyToSend(a.body));
+      const { data } = await api.post<{ id?: string; title?: string }>('/tasks', taskBodyToSend(a.body));
       toast.success('Task added.');
-      onDone('confirmed');
+      onDone('confirmed', taskMade(data, a.body.title));
     } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
   };
 
@@ -146,9 +190,12 @@ function PreparedActionBox({ a, done, onDone }: { a: PreparedAction; done?: 'con
       {a.kind === 'add_task' && a.needs && !done && <Alert severity="info" sx={{ mt: 1 }}>{a.needs}</Alert>}
       {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
       {done ? (
-        <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 1, color: 'text.secondary' }}>
-          {done === 'confirmed' && <CheckCircleRoundedIcon fontSize="small" color="success" />}
-          <Typography variant="body2">{done === 'confirmed' ? 'Done.' : 'Cancelled. Nothing was changed.'}</Typography>
+        <Stack spacing={1} sx={{ mt: 1 }}>
+          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ color: 'text.secondary' }}>
+            {done === 'confirmed' && <CheckCircleRoundedIcon fontSize="small" color="success" />}
+            <Typography variant="body2">{done === 'confirmed' ? 'Done.' : 'Cancelled. Nothing was changed.'}</Typography>
+          </Stack>
+          {done === 'confirmed' && made?.map((m) => <MadeItem key={`${m.kind}-${m.id}`} m={m} go={go} />)}
         </Stack>
       ) : (
         <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'wrap', rowGap: 1 }}>
@@ -165,27 +212,31 @@ function PreparedActionBox({ a, done, onDone }: { a: PreparedAction; done?: 'con
           )}
           {a.kind === 'update_task' && (
             <Box sx={{ flex: 1, display: 'flex', '& .MuiButton-root': { ...BIG, flex: 1 } }}>
-              <TaskQuickUpdate taskId={a.taskId} title={a.title} onChanged={() => onDone('confirmed')} />
+              <TaskQuickUpdate taskId={a.taskId} title={a.title} onChanged={() => onDone('confirmed', [{ kind: 'task', id: a.taskId, title: a.title }])} />
             </Box>
           )}
         </Stack>
       )}
       {a.kind === 'add_task' && editing && (
-        <AddTaskDialog open onClose={() => setEditing(false)} onCreated={() => { toast.success('Task added.'); onDone('confirmed'); }}
+        <AddTaskDialog open onClose={() => setEditing(false)} onCreated={(m) => { toast.success('Task added.'); onDone('confirmed', taskMade(m, a.body.title)); }}
           defaultTitle={a.body.title} defaultDueDate={a.body.dueDate} defaultDueTime={a.body.dueTime}
           agencyId={a.body.agencyId} customerLeadId={a.body.customerLeadId} customerName={a.body.customerName} />
       )}
       {a.kind === 'add_information' && form && (
         <AddVisitDialog open agencyId={a.prefill.agencyId} defaultType={a.prefill.type} defaultNote={a.prefill.note}
-          onCancel={() => setForm(false)} onSaved={() => { setForm(false); onDone('confirmed'); }} />
+          onCancel={() => setForm(false)} onSaved={(saved) => { setForm(false); onDone('confirmed', visitMade(saved, isAboveSales(user))); }}
+          openSaved={(link) => go(link)} />
       )}
     </Paper>
   );
 }
 
+/** How an action is settled: confirmed (with what it made) or cancelled. */
+export type Settle = (d: 'confirmed' | 'cancelled', made?: Made[]) => void;
+
 /** One answer of the agent: its lead-in, its cards, where the figures come from, and its action. */
-export default function AgentAnswer({ reply, done, onDone, go }: {
-  reply: AgentReply; done?: 'confirmed' | 'cancelled'; onDone: (d: 'confirmed' | 'cancelled') => void; go: Go;
+export default function AgentAnswer({ reply, done, made, onDone, go }: {
+  reply: AgentReply; done?: 'confirmed' | 'cancelled'; made?: Made[]; onDone: Settle; go: Go;
 }) {
   return (
     <Stack spacing={1} sx={{ minWidth: 0 }}>
@@ -197,7 +248,7 @@ export default function AgentAnswer({ reply, done, onDone, go }: {
           <Typography variant="caption">{reply.source}</Typography>
         </Stack>
       )}
-      {reply.action && <PreparedActionBox a={reply.action} done={done} onDone={onDone} />}
+      {reply.action && <PreparedActionBox a={reply.action} done={done} made={made} onDone={onDone} go={go} />}
       {reply.via === 'words' && (
         <Typography variant="caption" color="text.secondary">The AI did not answer this one: these are the matches for your words.</Typography>
       )}

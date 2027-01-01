@@ -51,8 +51,9 @@ export interface TaskOriginProps {
 interface Props extends TaskOriginProps {
   open: boolean;
   onClose: () => void;
-  /** `filesMissing`: files of the messages that could not be put on the task (Unified Inbox). */
-  onCreated?: (made?: { filesMissing?: number }) => void;
+  /** What the server answered: the task made (`id`, `title`; none for a repeating one), and
+   *  `filesMissing`: files of the messages that could not be put on the task (Unified Inbox). */
+  onCreated?: (made?: { id?: string; title?: string; filesMissing?: number }) => void;
   /** Pre-filled title, e.g. "Follow up: Khun Somchai". */
   defaultTitle?: string;
   /** Pre-filled details, e.g. the message the task is made from. */

@@ -89,12 +89,12 @@ describe('in the browser, Confirm calls the system\'s own endpoint, fixed by the
   const palette = web('components/CommandPalette.tsx');
   it('the only writes are Add task\'s own POST /tasks, with Add task\'s own fields', () => {
     expect([...answer.matchAll(/api\.(post|put|patch|delete)(?:<[^>]*>)?\(([^,)]+)/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual(["post '/tasks'"]);
-    expect(answer).toContain("api.post('/tasks', taskBodyToSend(a.body))");
+    expect(answer).toContain("api.post<{ id?: string; title?: string }>('/tasks', taskBodyToSend(a.body))");
     expect([...palette.matchAll(/api\.(post|put|patch|delete)(?:<[^>]*>)?\(([^,)]+)/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual(["post '/search-agent/ask'"]);
   });
   it('Add information and Update a task are the system\'s own boxes, opened filled in', () => {
     expect(answer).toContain('<AddVisitDialog open agencyId={a.prefill.agencyId} defaultType={a.prefill.type} defaultNote={a.prefill.note}');
-    expect(answer).toContain('<TaskQuickUpdate taskId={a.taskId} title={a.title} onChanged={() => onDone(\'confirmed\')} />');
+    expect(answer).toContain("<TaskQuickUpdate taskId={a.taskId} title={a.title} onChanged={() => onDone('confirmed', [{ kind: 'task', id: a.taskId, title: a.title }])} />");
   });
   it('the Confirm of a task is a press of its own button, and Cancel changes nothing', () => {
     expect(answer).toMatch(/onClick=\{\(\) => void confirmTask\(\)\}/);
