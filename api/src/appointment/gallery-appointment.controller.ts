@@ -31,6 +31,15 @@ export class GalleryAppointmentController {
     return this.service.stats(user, { from, to });
   }
 
+  /** Dashboard — the appointments one period figure counted (?figure=booked|due|source:agency|mode:…|sale:…). */
+  @Get('stats/records')
+  statsRecords(
+    @CurrentUser() user: RequestUser,
+    @Query('figure') figure?: string, @Query('from') from?: string, @Query('to') to?: string,
+  ) {
+    return this.service.statsRecords(user, { figure, from, to });
+  }
+
   /** My Day — today's gallery appointments I booked or work on (a manager may pass ?saleId=). */
   @Get('my-day')
   myDay(@CurrentUser() user: RequestUser, @Query('saleId') saleId?: string) {
