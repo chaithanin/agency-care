@@ -111,7 +111,8 @@ describe('what each row shows', () => {
   it('says plainly when Search Console is not connected yet, and when the figures are made up', () => {
     expect(page).toContain('Not connected to Search Console yet');
     expect(page).toContain('Sample figures: not from Google');
-    expect(page).toContain("title={meta.connection.connected ? 'No week fetched yet' : 'No report until Search Console is connected'}");
+    // not connected: no report yet, and the SEO team's own sheet can be imported meanwhile (owner, 2027-01-02)
+    expect(page).toContain("title={meta.connection.connected ? 'No week fetched yet' : 'No report yet: Search Console is not connected'}");
   });
 
   it('only managers get "Fetch again" (the server decides; the page follows)', () => {

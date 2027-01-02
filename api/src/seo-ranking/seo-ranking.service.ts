@@ -1,14 +1,15 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { CatchCron } from '../common/catch-cron';
 import { can, type RoleHolder } from '../common/role-access';
 import { REASON_TEXT, type Connection, type NotConnectedReason, type SearchConsoleClient, NotConnectedError } from './search-console.client';
 import { toXlsx } from './seo-ranking.excel';
+import { IMPORT_MAX_BYTES, ReportFileError, isDay, readSeoReport, spanProblem, type ImportedReport } from './seo-ranking.import';
 import {
-  SITE, bangkokToday, cleanKeyword, compareKeyword, fileBase, isReportableWeekEnd, summarize, toSheet,
+  SITE, bangkokToday, cleanKeyword, compareKeyword, fileBase, isReportableWeekEnd, normalizeKeyword, summarize, toSheet,
   windowsEnding, windowsFor, addDays, type KeywordResult, type Windows,
 } from './seo-ranking.rules';
-import { SEO_STORE, type SeoRankingStore, type SeoWeekHead } from './seo-ranking.store';
+import { SEO_STORE, hasFigures, type SeoRankingStore, type SeoWeekHead, type SeoWeekRow } from './seo-ranking.store';
 
 export const SEO_CLIENT = Symbol('SEO_CLIENT');
 
@@ -16,6 +17,12 @@ export const SEO_CLIENT = Symbol('SEO_CLIENT');
 export const RUN_ROLES = ['manager', 'admin', 'super_admin'] as const;
 
 export interface Actor extends RoleHolder { id: string }
+
+/** The file multer hands over (memory storage). */
+export interface UploadedReport { buffer?: Buffer; originalname?: string; size?: number }
+
+/** Keywords of an imported file shown in its preview. */
+const PREVIEW_KEYWORDS = 10;
 
 /** How long the "is Search Console reachable" answer is kept before asking Google again. */
 const CONNECTION_TTL_MS = 10 * 60_000;
@@ -91,8 +98,9 @@ export class SeoRankingService {
 
   async sheet(weekTo: string) {
     const w = await this.stored(weekTo);
-    const win = windowsEnding(w.weekTo);
-    return { name: fileBase(w.rows.length, win), sheet: toSheet(w.rows, win) };
+    // the week's own spans: a fetched week's are windowsEnding(weekTo); an imported one's are the file's
+    const win: Windows = { current: { from: w.weekFrom, to: w.weekTo }, previous: { from: w.prevFrom, to: w.prevTo } };
+    return { name: fileBase(w.rows.length, win), sheet: toSheet(w.rows, win, SITE, w.status === 'imported') };
   }
 
   async excel(weekTo: string): Promise<{ name: string; buffer: Buffer }> {
@@ -103,7 +111,7 @@ export class SeoRankingService {
   private async stored(weekTo: string) {
     if (!WEEK_RE.test(String(weekTo))) throw new BadRequestException('Pick a week');
     const w = await this.store.week(SITE, weekTo);
-    if (!w || w.status !== 'ready') throw new NotFoundException('There is no report for this week yet');
+    if (!w || !hasFigures(w.status)) throw new NotFoundException('There is no report for this week yet');
     return w;
   }
 
@@ -157,8 +165,8 @@ export class SeoRankingService {
     };
     const [keywords, had] = await Promise.all([this.store.keywords(SITE), this.store.week(SITE, win.current.to)]);
     const fail = async (reason: string) => {
-      // a failed re-run never replaces a week that is in: the old figures stay, the error is only answered
-      if (had?.status !== 'ready') {
+      // a failed re-run never replaces a week that is in (fetched or imported): its figures stay, the error is only answered
+      if (!hasFigures(had?.status)) {
         await this.store.saveWeek({ ...head, status: 'failed', error: reason, keywordCount: keywords.length, ranAt: new Date(this.now()), rows: [] });
       }
       this.logger.warn(`SEO week ${win.current.to}: ${reason}`);
@@ -186,6 +194,72 @@ export class SeoRankingService {
     }
   }
 
+  // ── importing a week ───────────────────────────────────────────────────────────────────────────
+
+  /**
+   * "Import report" (owner, 2027-01-02): the SEO team's own weekly sheet, read from an .xlsx file and
+   * stored as that week with status "imported", so the page shows it while Search Console is not
+   * connected. Managers, like "Fetch again". With dryRun it only reads the file and says what it found;
+   * the person can correct the two spans (weekFrom / weekTo / prevFrom / prevTo) before saving.
+   * Google's own figures win: an import never replaces a fetched week, and a fetch replaces an import.
+   */
+  async importReport(me: Actor, file: UploadedReport | undefined, input: Record<string, unknown> = {}) {
+    if (!this.canRun(me)) throw new ForbiddenException('Only a manager can import a report');
+    const report = await readUpload(file);
+    if (report.site && report.site !== SITE) throw new BadRequestException(`This report is about ${report.site}, not ${SITE}`);
+
+    const pick = (key: string, fromFile: string | undefined) => (isDay(input[key]) ? (input[key] as string) : fromFile);
+    const spans = {
+      weekFrom: pick('weekFrom', report.current.span?.from), weekTo: pick('weekTo', report.current.span?.to),
+      prevFrom: pick('prevFrom', report.previous.span?.from), prevTo: pick('prevTo', report.previous.span?.to),
+    };
+    const win: Windows | null = spans.weekFrom && spans.weekTo && spans.prevFrom && spans.prevTo
+      ? { current: { from: spans.weekFrom, to: spans.weekTo }, previous: { from: spans.prevFrom, to: spans.prevTo } }
+      : null;
+    const problem = win ? spanProblem(win, bangkokToday(this.now())) : 'The dates could not be read from the file. Type the dates of both spans.';
+    const had = win && !problem ? await this.store.week(SITE, win.current.to) : null;
+    const fetched = had?.status === 'ready';
+    const keywords = report.keywords;
+
+    if (input.dryRun === true || input.dryRun === 'true' || input.dryRun === '1') {
+      const listed = new Set((await this.store.keywords(SITE)).map((k) => k.keyword));
+      return {
+        dryRun: true as const,
+        fileName: String(file?.originalname ?? ''),
+        sheetName: report.sheetName,
+        site: report.site ?? SITE,
+        fromFile: {
+          weekFrom: report.current.span?.from ?? null, weekTo: report.current.span?.to ?? null,
+          prevFrom: report.previous.span?.from ?? null, prevTo: report.previous.span?.to ?? null,
+          currentText: report.current.text, previousText: report.previous.text,
+        },
+        week: { weekFrom: spans.weekFrom ?? null, weekTo: spans.weekTo ?? null, prevFrom: spans.prevFrom ?? null, prevTo: spans.prevTo ?? null },
+        problem,
+        existing: had ? { status: had.status, ranAt: had.ranAt } : null,
+        canSave: !problem && !fetched,
+        keywordCount: keywords.length,
+        rowCount: report.rowCount,
+        blankRows: report.blankRows,
+        notInList: keywords.filter((k) => !listed.has(normalizeKeyword(k.keyword))).length,
+        summary: summarize(keywords),
+        keywords: keywords.slice(0, PREVIEW_KEYWORDS),
+      };
+    }
+
+    if (problem || !win) throw new BadRequestException(problem ?? 'Type the dates of both spans');
+    if (fetched) {
+      throw new ConflictException(`Google Search Console's figures for the week ending ${win.current.to} are in already. They are kept, so this report cannot replace them.`);
+    }
+    const row: SeoWeekRow = {
+      site: SITE, weekFrom: win.current.from, weekTo: win.current.to, prevFrom: win.previous.from, prevTo: win.previous.to,
+      status: 'imported', error: null, keywordCount: keywords.length, ranAt: new Date(this.now()), runById: me.id, rows: keywords,
+    };
+    await this.store.saveWeek(row);
+    const summary = summarize(keywords);
+    this.logger.log(`SEO week ${win.current.to} imported by ${me.id}: ${keywords.length} keywords, ${report.rowCount} URL rows${had ? `, replacing the ${had.status} one` : ''}`);
+    return { status: 'imported' as const, weekTo: win.current.to, replaced: had?.status ?? null, summary };
+  }
+
   /** Every keyword over both weeks, a few at a time; one retry for a keyword that fails, then the week fails. */
   private async fetchAll(siteUrl: string, keywords: readonly string[], win: Windows): Promise<KeywordResult[]> {
     const out: KeywordResult[] = new Array(keywords.length);
@@ -202,6 +276,22 @@ export class SeoRankingService {
     };
     await Promise.all(Array.from({ length: Math.min(PARALLEL, keywords.length) }, worker));
     return out;
+  }
+}
+
+/** The uploaded file, read; a file that is not the report is refused in words. */
+async function readUpload(file: UploadedReport | undefined): Promise<ImportedReport> {
+  const buffer = file?.buffer;
+  if (!buffer || !buffer.length) throw new BadRequestException('Pick the Keywords Ranking file (.xlsx)');
+  if (buffer.length > IMPORT_MAX_BYTES) throw new BadRequestException('The file is larger than 20 MB');
+  if (file?.originalname && !/\.xlsx$/i.test(file.originalname)) {
+    throw new BadRequestException('Only an Excel file (.xlsx) can be imported. Save the sheet as .xlsx and try again.');
+  }
+  try {
+    return await readSeoReport(buffer);
+  } catch (e) {
+    if (e instanceof ReportFileError) throw new BadRequestException(e.message);
+    throw new BadRequestException('The file could not be read');
   }
 }
 

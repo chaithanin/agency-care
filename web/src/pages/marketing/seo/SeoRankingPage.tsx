@@ -11,6 +11,7 @@ import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import LinkOffRoundedIcon from '@mui/icons-material/LinkOffRounded';
 import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
 import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
+import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
 import { errMsg } from '../../../api/client';
 import EmptyState from '../../../components/EmptyState';
 import LoadError from '../../../components/LoadError';
@@ -22,12 +23,13 @@ import { InPageBar, useHasPageBar } from '../../../components/pageBar/PageBar';
 import { toast } from '../../../components/toast';
 import { usePageState } from '../../../hooks/usePageState';
 import { ExportOnly } from '../../../auth/exportAccess';
+import SeoImportDialog from './SeoImportDialog';
 import SeoKeywordsDialog from './SeoKeywordsDialog';
 import SeoPrintSheet from './SeoPrintSheet';
 import { seoApi } from './seoApi';
 import { saveSheetPdf } from './seoPdf';
 import {
-  FILTERS, NOT_IN_GOOGLE, NOT_IN_GOOGLE_THIS_WEEK, TONE_BG, filterCounts, isFilter, moveText, pathOf, pos, prevText, safeDecode, visibleKeywords, weekText,
+  FILTERS, NOT_IN_GOOGLE, NOT_IN_GOOGLE_THIS_WEEK, TONE_BG, filterCounts, hasFigures, isFilter, moveText, pathOf, pos, prevText, safeDecode, visibleKeywords, weekText,
   type Filter, type KeywordResult, type SeoMeta, type Sheet, type UrlRow, type WeekHead, type WeekResult,
 } from './seoRanking';
 
@@ -178,7 +180,7 @@ function KeywordLines({ list }: { list: KeywordResult[] }) {
 
 // ── Search Console's state ───────────────────────────────────────────────────────────────────────
 
-function ConnectionNotice({ meta }: { meta: SeoMeta }) {
+function ConnectionNotice({ meta, onImport }: { meta: SeoMeta; onImport: () => void }) {
   const c = meta.connection;
   if (c.sample) {
     return (
@@ -198,6 +200,14 @@ function ConnectionNotice({ meta }: { meta: SeoMeta }) {
         <li>In Google Cloud, switch on the <b>Search Console API</b> for the project.</li>
       </Box>
       <Typography variant="caption" component="div" sx={{ mt: 0.5 }}>Until then the weekly report can't be fetched. It needs no password or key.</Typography>
+      <Typography variant="body2" component="div" sx={{ mt: 0.75 }}>
+        Meanwhile, imported reports can be used: the SEO team's weekly Keywords Ranking sheet (Excel) shows here in the same layout, marked Imported.
+        {meta.canRun ? '' : ' A manager imports it.'}
+      </Typography>
+      {meta.canRun && (
+        <Button size="small" variant="outlined" color="inherit" startIcon={<UploadFileRoundedIcon />} onClick={onImport}
+          sx={{ mt: 1, textTransform: 'none', fontWeight: 700, borderRadius: 999 }}>Import report</Button>
+      )}
     </Alert>
   );
 }
@@ -218,6 +228,7 @@ export default function SeoRankingPage() {
   const [filterRaw, setFilter] = usePageState<string>('seo.filter', 'all');
   const filter: Filter = isFilter(filterRaw) ? filterRaw : 'all';
   const [keywordsOpen, setKeywordsOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const [exporting, setExporting] = useState<'' | 'pdf' | 'excel'>('');
   const [print, setPrint] = useState<{ sheet: Sheet; name: string } | null>(null);
@@ -227,7 +238,8 @@ export default function SeoRankingPage() {
   const loadMeta = useCallback(() => seoApi.meta().then((m) => { setMeta(m); setMetaErr(''); }, (e) => setMetaErr(errMsg(e))), []);
   useEffect(() => { void loadMeta(); }, [loadMeta]);
 
-  const ready = useMemo(() => (meta?.weeks ?? []).filter((w) => w.status === 'ready'), [meta]);
+  // the weeks with figures: fetched from Google, or imported from the team's own sheet
+  const ready = useMemo(() => (meta?.weeks ?? []).filter(hasFigures), [meta]);
   const shownWeek = ready.find((w) => w.weekTo === week) ?? ready[0] ?? null;
   const lastFailed = meta?.weeks[0]?.status === 'failed' ? meta.weeks[0] : null;
 
@@ -270,10 +282,12 @@ export default function SeoRankingPage() {
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (e) { toast.error(errMsg(e)); } finally { setExporting(''); }
   };
+  // "Fetch again" asks Google for the week shown; on an imported week (its own dates) it fetches the week due
+  const fetchWeek = shownWeek?.status === 'ready' ? shownWeek : null;
   const runAgain = async () => {
     setRunning(true);
     try {
-      const out = await seoApi.run(shownWeek && shownWeek.weekTo !== meta?.due.weekTo ? shownWeek.weekTo : undefined);
+      const out = await seoApi.run(fetchWeek && fetchWeek.weekTo !== meta?.due.weekTo ? fetchWeek.weekTo : undefined);
       if (out.status === 'ready') toast.success('The week is in');
       else if (out.status === 'failed') toast.error(`It didn't work: ${failedText(out.error ?? null)}`);
       else toast.info('Google has no figures for that week yet. The app tries again tomorrow at 10:00.');
@@ -286,7 +300,7 @@ export default function SeoRankingPage() {
 
   const weekPicker = (
     <TextField select size="small" label="Week" value={shownWeek?.weekTo ?? ''} onChange={(e) => setWeek(e.target.value)} sx={{ minWidth: 230 }} disabled={!ready.length}>
-      {ready.map((w) => <MenuItem key={w.weekTo} value={w.weekTo}>{weekText(w)}</MenuItem>)}
+      {ready.map((w) => <MenuItem key={w.weekTo} value={w.weekTo}>{weekText(w)}{w.status === 'imported' ? ' · Imported' : ''}</MenuItem>)}
       {!ready.length && <MenuItem value="">No week yet</MenuItem>}
     </TextField>
   );
@@ -314,10 +328,16 @@ export default function SeoRankingPage() {
         disabled={!shownWeek || !!exporting} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 999 }}>Excel</Button>
       </ExportOnly>
       {meta?.canRun && (
-        <Tooltip title={shownWeek ? `Ask Google again for ${weekText(shownWeek)}` : `Ask Google for ${weekText(meta.due)}`}>
+        <Tooltip title="The SEO team's weekly Keywords Ranking sheet (Excel), shown here marked Imported">
+          <Button size="small" variant="outlined" startIcon={<UploadFileRoundedIcon />} onClick={() => setImportOpen(true)}
+            sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 999 }}>Import report</Button>
+        </Tooltip>
+      )}
+      {meta?.canRun && (
+        <Tooltip title={fetchWeek ? `Ask Google again for ${weekText(fetchWeek)}` : `Ask Google for ${weekText(meta.due)}`}>
           <span>
             <Button size="small" variant="contained" startIcon={running ? <CircularProgress size={14} color="inherit" /> : <RefreshRoundedIcon />} onClick={() => void runAgain()}
-              disabled={running} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 999 }}>{shownWeek ? 'Fetch again' : 'Fetch now'}</Button>
+              disabled={running} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 999 }}>{fetchWeek ? 'Fetch again' : 'Fetch now'}</Button>
           </span>
         </Tooltip>
       )}
@@ -329,8 +349,9 @@ export default function SeoRankingPage() {
     body = metaErr ? <LoadError what="the SEO report" error={/403/.test(metaErr) ? 'This page is for the marketing team and managers.' : metaErr} onRetry={() => void loadMeta()} /> : <CardSkeleton count={4} height={110} />;
   } else if (!shownWeek) {
     body = (
-      <EmptyState icon={<TravelExploreRoundedIcon />} title={meta.connection.connected ? 'No week fetched yet' : 'No report until Search Console is connected'}
-        message={`${meta.schedule} The next one is ${weekText(meta.due)}, compared with ${prevText(meta.due)}.`} />
+      <EmptyState icon={<TravelExploreRoundedIcon />} title={meta.connection.connected ? 'No week fetched yet' : 'No report yet: Search Console is not connected'}
+        message={`${meta.schedule} The next one is ${weekText(meta.due)}, compared with ${prevText(meta.due)}.${meta.connection.connected ? '' : ' Meanwhile, the SEO team\'s weekly Keywords Ranking sheet (Excel) can be imported and shown here.'}`}
+        onImport={meta.canRun ? () => setImportOpen(true) : undefined} importLabel="Import report" />
     );
   } else if (dataErr) {
     body = <LoadError what="this week" error={dataErr} onRetry={() => setRetry((n) => n + 1)} />;
@@ -363,7 +384,7 @@ export default function SeoRankingPage() {
         {actions}
       </Stack>
 
-      {meta && <ConnectionNotice meta={meta} />}
+      {meta && <ConnectionNotice meta={meta} onImport={() => setImportOpen(true)} />}
 
       {hasBar ? (
         <>
@@ -379,7 +400,15 @@ export default function SeoRankingPage() {
         </Stack>
       )}
 
-      {shownWeek && (
+      {shownWeek?.status === 'imported' && (
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+          <Chip size="small" color="info" icon={<UploadFileRoundedIcon />} label="Imported" sx={{ fontWeight: 800 }} />
+          <Typography variant="body2" color="text.secondary">
+            <b>{weekText(shownWeek)}</b> compared with {prevText(shownWeek)}, the file's dates. Imported {when(shownWeek.ranAt)} from the SEO team's own report, not fetched from Google.
+          </Typography>
+        </Stack>
+      )}
+      {shownWeek?.status === 'ready' && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
           <b>{weekText(shownWeek)}</b> compared with {prevText(shownWeek)}. Fetched {when(shownWeek.ranAt)}{shownWeek.byHand ? ' by hand' : ''}. Data from Google Search Console, about two days behind.
         </Typography>
@@ -403,6 +432,8 @@ export default function SeoRankingPage() {
       {body}
 
       <SeoKeywordsDialog open={keywordsOpen} onClose={() => setKeywordsOpen(false)} onChanged={() => void loadMeta()} />
+      <SeoImportDialog open={importOpen} onClose={() => setImportOpen(false)}
+        onImported={(weekTo) => { setImportOpen(false); setWeek(weekTo); void loadMeta(); }} />
       {print && <SeoPrintSheet ref={printRef} sheet={print.sheet} />}
     </Box>
   );

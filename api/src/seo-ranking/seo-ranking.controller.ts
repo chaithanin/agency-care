@@ -4,6 +4,11 @@ import { CurrentUser, Roles, ExportOnly } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { CONTENT_ROLES } from '../marketing-content/marketing-content.rules';
 import { SeoRankingService } from './seo-ranking.service';
+import { UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { IMPORT_MAX_BYTES } from './seo-ranking.import';
+import type { UploadedReport } from './seo-ranking.service';
 
 const body = (b: unknown) => (b && typeof b === 'object' && !Array.isArray(b) ? (b as Record<string, unknown>) : {});
 
@@ -38,6 +43,13 @@ export class SeoRankingController {
 
   @Post('run')
   run(@CurrentUser() me: RequestUser, @Body() b: unknown) { return this.svc.runByHand(me, body(b).weekTo); }
+
+  /** "Import report" (owner, 2027-01-02): the team's own weekly sheet, .xlsx in `file`; dryRun=1 only reads it. Managers, like run. */
+  @Post('import')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: IMPORT_MAX_BYTES } }))
+  importReport(@CurrentUser() me: RequestUser, @UploadedFile() file: UploadedReport | undefined, @Body() b: unknown) {
+    return this.svc.importReport(me, file, body(b));
+  }
 
   @Get('keywords')
   keywords() { return this.svc.keywords(); }
