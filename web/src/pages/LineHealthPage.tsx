@@ -21,6 +21,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePageState } from '../hooks/usePageState';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface LineReport {
   summary: { total: number; sent: number; failed: number; skipped: number };
@@ -273,8 +274,8 @@ export default function LineHealthPage() {
               <Box flexGrow={1} />
               <TextField label="From" type="date" size="small" InputLabelProps={{ shrink: true }} value={from} onChange={(e) => setFrom(e.target.value)} />
               <TextField label="To" type="date" size="small" InputLabelProps={{ shrink: true }} value={to} onChange={(e) => setTo(e.target.value)} />
-              <Button variant="outlined" startIcon={<GridOnRoundedIcon />} onClick={exportCsv} disabled={!rep?.rows.length}>Excel</Button>
-              <Button variant="outlined" color="error" startIcon={<PictureAsPdfRoundedIcon />} onClick={exportPdf} disabled={!rep?.rows.length}>PDF</Button>
+              <ExportOnly><Button variant="outlined" startIcon={<GridOnRoundedIcon />} onClick={exportCsv} disabled={!rep?.rows.length}>Excel</Button>
+              <Button variant="outlined" color="error" startIcon={<PictureAsPdfRoundedIcon />} onClick={exportPdf} disabled={!rep?.rows.length}>PDF</Button></ExportOnly>
             </Stack>
 
             <Box id="line-report-table" sx={{ overflowX: 'auto' }}>

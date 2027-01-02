@@ -28,6 +28,7 @@ import StaffName, { StaffNames } from '../components/StaffName';
 import DeltaChip from '../components/DeltaChip';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { CellNumber, Empty, Fig, Grid, Section, num } from '../components/reportBlocks';
+import { VISITS_TOTAL_NOTE } from '../utils/agencyCharts';
 import { motionProps } from '../components/ui/chartMotion';
 import { toast } from '../components/toast';
 import { useRegisterExport } from '../context/ExportContext';
@@ -52,6 +53,7 @@ import {
   type ScoreRow, type SellerPerformance,
 } from '../utils/agencyScores';
 import NameTick from '../components/NameTick';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 /**
  * Agencies → Scores (owner, 2026-12-10, screenshots 87-89): the Agency Report, the Score Ranking and
@@ -132,6 +134,13 @@ export default function AgencyScorePage() {
     setSheetHere(null);
     setSp(periodSearch(p, sp), { replace: true });
   };
+  // the Dates of the phone bar are this report's period, as From – To (owner, 2026-12-30)
+  usePageScope({
+    dates: {
+      value: period.kind === 'range' ? { from: period.from, to: period.to } : { from: '', to: '' },
+      set: (d) => setPeriod({ kind: 'range', from: d.from, to: d.to }),
+    },
+  });
 
   const rows = useMemo(
     () => (data?.agencies ?? []).map((r) => (r.id in focus ? { ...r, isFocus: focus[r.id] } : r)),
@@ -323,7 +332,8 @@ function Totals({ data, rows, onRecords, onAgencies, handle, periodText }: {
         <Fig label="Units sold" value={t.units} tone="warning.main" onClick={() => onRecords('units')} />
         <Fig label="Sales value" value={sales.length > 7 ? <Box component="span" sx={{ fontSize: 24 }}>{sales}</Box> : sales} onClick={t.salesValue > 0 ? () => onRecords('units', 'Sales value') : undefined} />
         <Fig label="Customers brought" value={t.customers} tone="success.main" onClick={() => onRecords('customers')} />
-        <Fig label="Visits we made" value={t.visits} tone="primary.main" onClick={() => onRecords('visits')} />
+        {/* what it counts, beside the chart box that counts a little more (owner, 2026-12-30: "Add a short note to both") */}
+        <Fig label="Visits we made" note={VISITS_TOTAL_NOTE} value={t.visits} tone="primary.main" onClick={() => onRecords('visits')} />
         <Fig label="Calls and texts" value={t.calls} tone="info.main" onClick={() => onRecords('calls')} />
         <Fig label="They visited us" value={t.visitedUs} onClick={() => onRecords('visitedUs')} />
       </Grid>

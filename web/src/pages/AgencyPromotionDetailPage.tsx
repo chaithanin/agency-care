@@ -29,6 +29,7 @@ import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import StaffName from '../components/StaffName';
 import { effectiveRole } from '../auth/roleAccess';
+import { ExportOnly } from '../auth/exportAccess';
 
 const LONG_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
@@ -118,11 +119,13 @@ export default function AgencyPromotionDetailPage() {
             </Button>
           )}
           <Button startIcon={<DescriptionIcon />} onClick={() => setPreview(true)}>Preview Letter</Button>
+          <ExportOnly>
           <Button
             startIcon={<PrintIcon />}
             onClick={() => navigate(`/agency-care/promotions/${promo.id}/print`)}
           >Print A4</Button>
           <Button startIcon={<DownloadIcon />} disabled={busy} onClick={downloadPdf}>Download PDF</Button>
+          </ExportOnly>
         </Stack>
       </Stack>
 
@@ -276,6 +279,7 @@ export default function AgencyPromotionDetailPage() {
         </DialogContent>
         <DialogActions className="no-print">
           <Button onClick={() => setPreview(false)}>Close</Button>
+          <ExportOnly>
           <Button startIcon={<PrintIcon />} onClick={() => {
             window.print();
             api.post(`/agency-promotions/${promo.id}/track/printed`).catch(() => {});
@@ -283,6 +287,7 @@ export default function AgencyPromotionDetailPage() {
           <Button variant="contained" startIcon={<DownloadIcon />} disabled={busy} onClick={downloadPdf}>
             Download PDF
           </Button>
+          </ExportOnly>
         </DialogActions>
       </Dialog>
 

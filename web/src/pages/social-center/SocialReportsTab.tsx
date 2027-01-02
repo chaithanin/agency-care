@@ -4,6 +4,7 @@ import { api, errMsg } from '../../api/client';
 import LoadError from '../../components/LoadError';
 import { exportCsv } from '../../utils/csvExport';
 import { usePageState } from '../../hooks/usePageState';
+import { ExportOnly } from '../../auth/exportAccess';
 import type { Dash } from './SocialDashboardTab';
 
 /**
@@ -64,7 +65,7 @@ export default function SocialReportsTab() {
         <TextField size="small" select label="Account" value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })} sx={{ minWidth: 150 }}><MenuItem value="">All</MenuItem>{opts.accounts.map((a) => <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}</TextField>
         <TextField size="small" select label="Staff" value={f.staffId} onChange={(e) => setF({ ...f, staffId: e.target.value })} sx={{ minWidth: 140 }}><MenuItem value="">All</MenuItem>{opts.staff.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}</TextField>
         <TextField size="small" select label="Status" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} sx={{ minWidth: 180 }}>{STATUSES.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}</TextField>
-        <Button onClick={csv} disabled={!d}>Export CSV</Button>
+        <ExportOnly><Button onClick={csv} disabled={!d}>Export CSV</Button></ExportOnly>
       </Stack>
       {error && <LoadError what="the report" error={error} onRetry={load} />}
       {!d && !error && <CircularProgress size={24} />}

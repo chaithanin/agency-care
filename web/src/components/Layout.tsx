@@ -74,6 +74,7 @@ import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import EditCalendarRoundedIcon from '@mui/icons-material/EditCalendarRounded';
+import TravelExploreRoundedIcon from '@mui/icons-material/TravelExploreRounded';
 import PushBanner from './PushBanner';
 import TopScrollbars from './TopScrollbars';
 import NavigationMemory from './NavigationMemory';
@@ -82,8 +83,10 @@ import NotificationToaster from './NotificationToaster';
 import FollowUpRing from './FollowUpRing';
 import SalesSupportRing from './SalesSupportRing';
 import ChatDock from './ChatDock';
+import MarketingChatDock from './marketing-chat/MarketingChatDock';
 import NotificationCenter from './NotificationCenter';
 import ActivityHistoryButton from './ActivityHistoryDrawer';
+import { ToMeButton } from './ToMe';
 import ErrorBoundary from './ErrorBoundary';
 import GoogleTranslate from './GoogleTranslate';
 import PeopleAltRoundedIcon from '@mui/icons-material/PeopleAltRounded';
@@ -117,6 +120,7 @@ import ViewQuiltRoundedIcon from '@mui/icons-material/ViewQuiltRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import CommandPalette from './CommandPalette';
 import { ToastHost, toast } from './toast';
+import { useCanExport } from '../auth/exportAccess';
 import { ConfirmHost } from './confirm';
 import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
@@ -144,6 +148,7 @@ import { useExport } from '../context/ExportContext';
 import { useAuth, featureOn, type Role } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { api } from '../api/client';
+import { usePageVisit } from '../hooks/usePageVisit';
 import { useRealtime } from '../realtime/realtime';
 import { CONTENT_PLANNER_ROLES, MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
 import { ev as eventsApi } from '../api/events';
@@ -152,6 +157,8 @@ import { pathsOf } from './pageBar/addItems';
 import { useMenuPrefs } from '../hooks/useMenuPrefs';
 import { movePin, pageColor } from '../utils/menuPrefs';
 import { NAV_ROW_SX, NavEntryMenu, NavMoreButton, PinnedGroup, type MenuPageTarget } from './MenuPins';
+import { usePageState } from '../hooks/usePageState';
+import type { MenuPage } from '../utils/pageSections';
 
 const DRAWER_WIDTH = 252;
 
@@ -185,9 +192,12 @@ const roleLabel: Record<string, string> = {
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout, switchRole, stopImpersonation } = useAuth();
+  // the top bar's Export PDF / Export CSV: Admin accounts only (owner, 2027-01-01)
+  const canExport = useCanExport();
   const navigate = useNavigate();
   const [profileMenuAnchor, setProfileMenuAnchor] = useState<null | HTMLElement>(null);
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  // a step of the history: the phone's Back closes the search box, and Back from a page opened out of it finds it open
+  const [paletteOpen, setPaletteOpen] = usePageState('layout.search', false, { step: true });
 
   // Global keyboard shortcuts: Ctrl/⌘+K = search · Ctrl/⌘+N = new customer
   useEffect(() => {
@@ -202,6 +212,8 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   const { t, lang } = useT();
   const loc = useLocation();
+  // every page opened is noted for the Activities window (owner, 2027-01-02)
+  usePageVisit();
   /**
    * Is there a previous page to go back to, inside this app?
    *
@@ -338,6 +350,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const seesPlanner = can(user, CONTENT_PLANNER_ROLES);
   const marketingSection: NavEntry[] = [
     ...(seesPlanner ? [{ to: '/marketing/content', label: 'Content Planner', icon: <EditCalendarRoundedIcon sx={{ color: '#7B1FA2' }} /> }] : []),
+    // SEO keyword ranking (owner, 2026-12-31): the same people as the Content Planner
+    ...(seesPlanner ? [{ to: '/marketing/seo-ranking', label: 'SEO Ranking', icon: <TravelExploreRoundedIcon sx={{ color: '#0F9D58' }} /> }] : []),
     ...(seesMarketing ? marketingItems : []),
   ];
 
@@ -589,6 +603,13 @@ export default function Layout({ children }: { children: ReactNode }) {
     .map((to) => menuPages.find((p) => p.to === to))
     .filter((p): p is NavEntry => !!p);
   const pinnedPaths = pinnedPages.map((p) => p.to);
+
+  // the pages the search box finds: the same pages, each with the menu group it sits in
+  const searchablePages: MenuPage[] = menuPages.map((it) => ({
+    to: it.to,
+    label: it.label,
+    group: isManager ? (managerGroups.find((g) => g.items.some((x) => x.to === it.to))?.label ?? '') : '',
+  }));
 
   // Auto-open the group that contains the current page
   const activeGroupKey = managerGroups.find((g) => g.items.some((it) => it.to === loc.pathname))?.key;
@@ -945,18 +966,22 @@ export default function Layout({ children }: { children: ReactNode }) {
                   agencies" - which is a different promise from "the page you came from", and they
                   are left alone. The span is there because MUI's Tooltip needs a mounted child to
                   hang off, and a disabled button fires no events. */}
-              <Tooltip title={backAvailable ? 'Back to the previous page' : 'No previous page in this session'}>
-                <span>
-                  <IconButton
-                    aria-label="Back to the previous page"
-                    disabled={!backAvailable}
-                    onClick={() => navigate(-1)}
-                    sx={{ color: 'text.primary' }}
-                  >
-                    <ArrowBackRoundedIcon />
-                  </IconButton>
-                </span>
-              </Tooltip>
+              {/* On a phone Back is in the page bar at the bottom, beside the menu, where it stays in reach
+                  (owner, 2026-12-30: "Please add this small button to the menu bar"), no longer here. */}
+              {mdUp && (
+                <Tooltip title={backAvailable ? 'Back to the previous page' : 'No previous page in this session'}>
+                  <span>
+                    <IconButton
+                      aria-label="Back to the previous page"
+                      disabled={!backAvailable}
+                      onClick={() => navigate(-1)}
+                      sx={{ color: 'text.primary' }}
+                    >
+                      <ArrowBackRoundedIcon />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+              )}
               {/* The menu (☰) on a phone is the first thing in the page bar, which stays at the top while
                   the page scrolls (owner, 2026-12-29; pageBar/PageBar.tsx), no longer here. */}
               <Box sx={{ minWidth: 0 }}>
@@ -974,6 +999,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 button drops down rather than running off the edge of the screen. */}
             <Stack direction="row" alignItems="center" spacing={{ xs: 0.25, sm: 1 }} useFlexGap
               sx={{ flexShrink: 0, ml: 'auto', maxWidth: '100%', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {canExport && (<>
               <Tooltip title="Export PDF (data on this page)">
                 <IconButton
                   aria-label="Export PDF of this page"
@@ -994,6 +1020,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                   <GridOnRoundedIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
+              </>)}
               <PageColumnsButton sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, color: 'text.secondary', display: { xs: 'none', sm: 'inline-flex' } }} />
               {/* Switch Role dropdown */}
               {canSwitchRole && (
@@ -1048,7 +1075,10 @@ export default function Layout({ children }: { children: ReactNode }) {
               {/* Google Translate — translates the whole page into another language (default: English) */}
               <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center' }}><GoogleTranslate /></Box>
 
-              {/* Recent activity on every page (owner, 2026-11-26) — managers and admins, like the audit log */}
+              {/* To me beside Activities on every page, for everybody (owner, 2027-01-02: "Both") */}
+              <ToMeButton />
+
+              {/* Activities on every page (owner, 2026-11-26; who opened it too, 2027-01-02) — managers and admins, like the audit log */}
               <ActivityHistoryButton />
 
               <Tooltip title="Search (Ctrl+K)">
@@ -1115,16 +1145,17 @@ export default function Layout({ children }: { children: ReactNode }) {
           {/* The page itself is the `main` landmark (2026-11-30); the skip link above focuses it. */}
           {/* On a phone the page bar comes first: the page's search, dates, filters and tabs, and + Add,
               kept at the top while the page scrolls (owner, 2026-12-29; pageBar/PageBar.tsx). */}
-          <Box component="main" id="main-content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1, outline: 'none' }}>
+          {/* the page ends above the page bar at the bottom of a phone (0px on a computer) */}
+          <Box component="main" id="main-content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 'calc(40px + var(--page-bar-bottom-h, 0px))', pt: 1, outline: 'none' }}>
             <PageBarProvider>
-              <PageBar onSearch={() => setPaletteOpen(true)} onMenu={() => setMobileOpen(true)} menuPaths={menuPaths} />
+              <PageBar onSearch={() => setPaletteOpen(true)} onMenu={() => setMobileOpen(true)} onBack={() => navigate(-1)} backAvailable={backAvailable} menuPaths={menuPaths} />
               <PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary>
             </PageBarProvider>
           </Box>
         </Box>
       </Box>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} pages={searchablePages} />
       <ToastHost />
       <ConfirmHost />
       <NotificationToaster />
@@ -1134,6 +1165,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       {/* Popped-out employee chats (owner, 2026-11-18). Mounted once, here, so they stay open
           across pages; it renders nothing below `md` - computers only. */}
       <ChatDock />
+      {/* The Marketing AI chat's button on every Marketing page (owner, 2027-01-02); it asks the server who may chat. */}
+      <MarketingChatDock />
 
       <Snackbar
         open={!!loginMsg}

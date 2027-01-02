@@ -15,12 +15,53 @@ describe('the page bar on a phone', () => {
   const bar = web('components/pageBar/PageBar.tsx');
   const layout = web('components/Layout.tsx');
 
-  it('is first in every page, below md only, and stays at the top while the page scrolls', () => {
-    expect(layout).toContain('<PageBar onSearch={() => setPaletteOpen(true)} onMenu={() => setMobileOpen(true)} menuPaths={menuPaths} />');
-    expect(bar).toContain("export const BAR_BELOW = 'md' as const;");
+  it('is first in every page, below md only; at the BOTTOM of the screen, always there (owner, 2026-12-30: "Please move the bar down")', () => {
+    expect(layout).toContain('<PageBar onSearch={() => setPaletteOpen(true)} onMenu={() => setMobileOpen(true)} onBack={() => navigate(-1)} backAvailable={backAvailable} menuPaths={menuPaths} />');
+    // the breakpoint lives in inBar.ts (moved there 2026-12-30 so PageScope.tsx can use it without an
+    // import cycle); the bar re-exports it, so every page that imported it from the bar still does
+    expect(web('components/pageBar/inBar.ts')).toContain("export const BAR_BELOW = 'md' as const;");
+    expect(bar).toContain("export { BAR_BELOW, useInBar } from './inBar';");
     expect(bar).toContain('if (!inBar || !slot) return null;');
-    expect(bar).toMatch(/position: 'sticky', top: 0/);
     expect(bar).toContain('role="toolbar" aria-label="Search, filters and add"');
+    // was `position: 'sticky', top: 0` at the top until 2026-12-30; now fixed at the bottom, above the
+    // phone's own buttons
+    const toolbar = bar.slice(bar.indexOf('role="toolbar"'), bar.indexOf('<ScopeLine />'));
+    expect(toolbar).toContain("position: 'fixed', left: 0, right: 0, bottom: 0");
+    expect(toolbar).toContain("pb: 'calc(6px + env(safe-area-inset-bottom, 0px))'");
+    expect(toolbar).not.toContain("position: 'sticky'");
+  });
+
+  it('the page ends above it, and what else sits at the bottom of the screen sits on it', () => {
+    expect(layout).toContain("pb: 'calc(40px + var(--page-bar-bottom-h, 0px))'");
+    const V = 'var(--page-bar-bottom-h, 0px)';
+    expect(web('components/BulkBar.tsx')).toContain(`bottom: { xs: \`calc(16px + ${V})\`, sm: \`calc(24px + ${V})\` }`);
+    expect(web('components/NotificationToaster.tsx')).toContain(`bottom: 'calc(16px + ${V})'`);
+    expect(web('components/ChatDock.tsx')).toContain(`bottom: '${V}'`);
+    expect(web('pages/CustomerManagementPage.tsx')).toContain(`bottom: 'calc(24px + ${V})'`);
+    expect(web('pages/DealsPage.tsx')).toContain(`bottom: 'calc(60px + ${V})'`);
+    const theme = web('theme/ThemeContext.tsx');
+    for (const k of ['anchorOriginBottomCenter', 'anchorOriginBottomLeft', 'anchorOriginBottomRight']) {
+      expect(theme).toContain(`${k}: { marginBottom: '${V}' }`);
+    }
+  });
+
+  it('the page\'s tabs stay at the top, in a strip that stays there while the page scrolls', () => {
+    const strip = bar.slice(bar.indexOf('<Box ref={belowRef}'), bar.indexOf('role="toolbar"'));
+    expect(strip).toContain("position: 'sticky', top: 0");
+    expect(strip).toContain("'&:empty': { display: 'none' }");
+    expect(bar).toContain('const belowRef = useCallback((el: HTMLDivElement | null) => { setStrip(el); setBelow?.(el); }, [setBelow]);');
+  });
+
+  it('Back is in it, beside the menu: the top bar\'s Back, to the page you came from (owner, 2026-12-30)', () => {
+    const row = bar.slice(bar.indexOf('role="toolbar"'), bar.indexOf('<AddAnything'));
+    expect(row).toContain('<IconButton aria-label="Back to the previous page" disabled={!backAvailable} onClick={onBack} sx={round}>');
+    expect(row.indexOf('aria-label="Open navigation menu"')).toBeLessThan(row.indexOf('aria-label="Back to the previous page"'));
+    expect(row.indexOf('aria-label="Back to the previous page"')).toBeLessThan(row.indexOf('aria-label="Search the whole system"'));
+    // with Back there too, Search keeps room to be read on a 360px phone (a page's Filters shortens instead)
+    expect(row).toContain('flex: 1, minWidth: 96, minHeight: 40,');
+    // on a phone the top bar's Back makes way for it, as its ☰ did; on a computer it is where it was
+    expect(layout).toMatch(/\{mdUp && \(\s*<Tooltip title=\{backAvailable \? 'Back to the previous page'/);
+    expect(layout.match(/aria-label="Back to the previous page"/g)?.length).toBe(1);
   });
 
   it('the menu (☰) is first in it, so it stays at hand while the page scrolls; the top bar no longer has one (owner, 2026-12-29)', () => {
@@ -36,9 +77,11 @@ describe('the page bar on a phone', () => {
     expect(layout).toContain('onClose={() => setMobileOpen(false)}');
   });
 
-  it('says its height, so whatever else a page keeps at the top sits under it, and 0px on a computer', () => {
-    expect(bar).toContain("root.style.setProperty('--page-bar-h', `${Math.round(b.getBoundingClientRect().height)}px`)");
-    expect(bar).toContain("root.style.setProperty('--page-bar-h', '0px')");
+  it('says its heights: the tabs strip at the top and the bar at the bottom, 0px on a computer', () => {
+    expect(bar).toContain("root.style.setProperty(name, `${Math.round(el.getBoundingClientRect().height)}px`)");
+    expect(bar).toContain("if (!on || !el) { root.style.setProperty(name, '0px'); return undefined; }");
+    expect(bar).toContain("useHeightVar(bar, '--page-bar-bottom-h', inBar);");
+    expect(bar).toContain("useHeightVar(strip, '--page-bar-h', inBar);");
   });
 
   it('a page with no search of its own there has the search of the whole system', () => {
@@ -82,7 +125,8 @@ describe('Add information, the form of a call, a text, a visit... (Add Visit unt
     expect(web('components/agency/AgencyQuickActions.tsx')).toContain('aria-label={`Add information about ${agency.name}`}');
   });
   it('what it saves, and where, is as before: an office visit when they came to us, else an activity', () => {
-    expect(dialog).toContain("await api.post('/office-visits', {");
+    // it reads the new visit's id too, so the search chat can open it (2027-01-01)
+    expect(dialog).toMatch(/await api\.post(?:<\{ id: string \}>)?\('\/office-visits', \{/);
     expect(dialog).toContain('if (asActivity) { await saveActivity(); return; }');
   });
 });

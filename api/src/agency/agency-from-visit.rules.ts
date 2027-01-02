@@ -111,13 +111,3 @@ export function alreadyListed(input: Pick<NewAgencyInput, 'name' | 'phone'>, row
 export const alreadyListedMessage = (hit: { name: string; why: 'name' | 'phone' }) =>
   `${hit.name} is already on our agency list${hit.why === 'phone' ? ' with this phone number' : ''}. ` +
   'Choose "Agency Visits Us" (or the type it was) and pick it there.';
-
-/**
- * Saving a visit against an agency needs the agency's full profile (office-visit.service.ts, "#5").
- * The one exception: the New Agency visit itself, while the agency is still new - it is the visit that
- * brought the agency in, whose profile its onboarding asks for. Any other visit, call or plan for it
- * still needs the profile, as for every agency.
- */
-export function introducesNewAgency(visitType: unknown, agency: { isNewAgency?: boolean | null } | null | undefined): boolean {
-  return visitType === 'new_agency' && agency?.isNewAgency === true;
-}

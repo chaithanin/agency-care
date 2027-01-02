@@ -36,6 +36,9 @@ import {
   OLD_CUSTOMER_PURPOSES, customerPurposesText, followUpText, isOldCustomerVisit, visitTypeText,
 } from '../api/officeVisits';
 import { PROJECTS } from '../api/projects';
+import { PROJECTS_PRESENTED, presentedMatches, presentedProjects, presentedSummary, presentedText } from '../utils/projectsPresented';
+import { ExportOnly } from '../auth/exportAccess';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 const today = () => businessToday();
 const daysAgo = (n: number) => businessDaysAgo(n);
@@ -70,7 +73,14 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
   // filter is client-side on purpose: the server already labels every row, and splitting here
   // keeps one fetch, so switching between the two reports is instant and the totals agree.
   const [scope, setScope] = usePageState<ActivityScopeFilter>('officeVisits.scope', 'all');
+  // one project of the Projects presented box, picked from the report's chips (owner, 2027-01-02)
+  const [shown, setShown] = usePageState('officeVisits.shownProject', '');
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: { from, to }, set: (d) => { setFrom(d.from); setTo(d.to); } },
+    seller: isAdmin ? { people: userOpts, current: saleId?.id ?? null, set: (_id, who) => setSaleId(who) } : undefined,
+  });
 
   const [rows, setRows] = useState<OfficeVisit[] | null>(null);
   const [walkInOpen, setWalkInOpen] = useState(false);
@@ -82,7 +92,10 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
   const [loadError, setLoadError] = useState<string | null>(null);
   // One fetch, two reports. `activityScope` comes from the server, so this is a filter and not
   // a second opinion about what an agency activity is.
-  const visible = (rows ?? []).filter((r) => scope === 'all' || (r.activityScope ?? 'unclassified') === scope);
+  const inScope = (rows ?? []).filter((r) => scope === 'all' || (r.activityScope ?? 'unclassified') === scope);
+  const visible = shown ? inScope.filter((r) => presentedMatches(r, shown)) : inScope;
+  // how many projects were presented, over the report's rows before a project is picked, so its chips stay
+  const presented = presentedSummary(inScope);
   const pg = usePagination(visible, 'office-visits');
 
   // Delete = admin/manager, Agency Support Manager, or the visit's creator (mirrors the backend rule).
@@ -161,7 +174,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         date: new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }),
         customer: r.customerName ?? '-',
         type: [visitTypeText(r), r.onlineChannel ? channelLabel(r.onlineChannel) : '', r.location === 'project' && r.locationDetail ? r.locationDetail : '']
-          .filter(Boolean).join(' · ') || '-',
+          .filter(Boolean).join(' · ') + (presentedText(r) ? `\n${presentedText(r)}` : '') || '-',
         discussion: r.note || '-',
         result: r.result || '-',
         problemHelp: r.problemHelp || '-',
@@ -193,7 +206,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               Create
             </Button>
           )}
-          <Button variant="outlined" startIcon={<DownloadRoundedIcon />} disabled={!visible.length} onClick={handleExportPdf}>Export PDF</Button>
+          <ExportOnly><Button variant="outlined" startIcon={<DownloadRoundedIcon />} disabled={!visible.length} onClick={handleExportPdf}>Export PDF</Button></ExportOnly>
         </Stack>
       </Stack>
 
@@ -273,6 +286,29 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         <Chip variant="outlined" icon={<PhotoCameraRoundedIcon />} label={`${totalPhotos} photos`} />
       </Stack>
 
+      {/* Projects presented — how many projects each visit showed, and each project's visits; tap
+          one to list only those visits (owner, 2027-01-02) */}
+      {(presented.visits > 0 || !!shown) && (
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+          <Typography variant="subtitle2" gutterBottom>
+            🏙 {PROJECTS_PRESENTED} — {presented.presentations} presentation{presented.presentations === 1 ? '' : 's'} in {presented.visits} visit{presented.visits === 1 ? '' : 's'}
+          </Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {presented.projects.map((p) => (
+              <Chip
+                key={p.name} size="small" label={`${p.name} · ${p.n}`}
+                color={shown === p.name ? 'secondary' : 'default'}
+                variant={shown === p.name ? 'filled' : 'outlined'}
+                onClick={() => setShown(shown === p.name ? '' : p.name)}
+              />
+            ))}
+            {!!shown && !presented.projects.some((p) => p.name === shown) && (
+              <Chip size="small" color="secondary" label={`${shown} · 0`} onDelete={() => setShown('')} />
+            )}
+          </Stack>
+        </Paper>
+      )}
+
       {/* Old customer visits by purpose — tap a purpose to list only those visits */}
       {oldRows.length > 0 && (
         <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
@@ -306,7 +342,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
       )}
       {!loadError && rows !== null && visible.length === 0 && (
         <Paper variant="outlined">
-          {purpose || search.trim() || saleId || scope !== 'all' || customerKind || customerPurpose || project.trim() || unit.trim()
+          {purpose || search.trim() || saleId || scope !== 'all' || customerKind || customerPurpose || project.trim() || unit.trim() || shown
             ? <EmptyState
                 title="No matching office visits"
                 message={scope !== 'all' && rows?.length
@@ -333,6 +369,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               <Stack spacing={0.5} mt={1}>
                 <Typography variant="caption" color="text.secondary">Date/Time: {formatDateTime(r.visitAt)}</Typography>
                 <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {visitTypeText(r)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</Typography>
+                {presentedText(r) && <Typography variant="caption" color="text.secondary">🏙 {presentedText(r)}</Typography>}
                 {r.purchasedUnit && <Typography variant="caption" color="text.secondary">Purchased unit: {r.purchasedUnit.label}</Typography>}
                 {isOldCustomerVisit(r) && followUpText(r) && (
                   <Typography variant="caption" color="text.secondary">
@@ -395,7 +432,13 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                         <StaffName key={`${n}-${i}`} name={n} size={36} userId={r.saleIds?.length ? r.saleIds[i] : r.saleId} />
                       ))}</Stack>
                     : (r.saleName ? <StaffName name={r.saleName} userId={r.saleId} size={36} /> : '-')}</TableCell>
-                  <TableCell>{purposeEmoji(r.purpose)} {visitTypeText(r)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
+                  <TableCell>
+                    {purposeEmoji(r.purpose)} {visitTypeText(r)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}
+                    {/* under the type, so the screen and the PDF keep their sixteen columns */}
+                    {presentedText(r) && (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>🏙 {presentedText(r)}</Typography>
+                    )}
+                  </TableCell>
                   <TableCell><Box sx={{ whiteSpace: 'pre-wrap', display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{r.note || '-'}</Box></TableCell>
                   <TableCell><Box sx={{ whiteSpace: 'pre-wrap', display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{r.result || '-'}</Box></TableCell>
                   <TableCell><Box sx={{ whiteSpace: 'pre-wrap', display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{r.problemHelp || '-'}</Box></TableCell>
@@ -532,6 +575,9 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 {detail.agencyName && <Typography variant="body2">🏢 {detail.agencyName}</Typography>}
                 {detail.saleName && <Typography variant="body2">Sales: <StaffName name={detail.saleName} userId={detail.saleId} inline /></Typography>}
                 {detail.customerPhone && <Typography variant="body2">📞 {detail.customerPhone}</Typography>}
+                {presentedProjects(detail).length > 0 && (
+                  <Typography variant="body2">🏙 {PROJECTS_PRESENTED} ({presentedProjects(detail).length}): {presentedProjects(detail).join(', ')}</Typography>
+                )}
                 {/* Old Customer report — the unit they bought, why they came, and the follow-up */}
                 {isOldCustomerVisit(detail) && (
                   <Paper variant="outlined" sx={{ p: 1.25, borderLeft: 4, borderLeftColor: 'secondary.main' }}>

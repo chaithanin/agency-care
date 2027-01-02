@@ -285,7 +285,7 @@ export class AttachmentsService {
       throw new ForbiddenException('Only marketing staff and managers work with the creative library');
     }
     if (entity === 'marketing_content') {
-      const item = await this.db.marketingContentItem.findUnique({ where: { id: entityId }, select: { ownerId: true, designerId: true, approverId: true, createdById: true } });
+      const item = await this.db.marketingContentItem.findUnique({ where: { id: entityId }, select: { ownerId: true, designerId: true, approverId: true, createdById: true, taggedIds: true } });
       if (!item) throw new NotFoundException('Content item not found');
       if (mayWorkOnContent({ id: actor.userId, role: actor.permanentRole ?? actor.role, activeRole: actor.activeRole ?? null }, item)) return;
       // the Marketing department is the team whatever its members' role, as on the planner itself (MarketingContentService.inDepartment)

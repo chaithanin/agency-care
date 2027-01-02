@@ -17,6 +17,10 @@ import { bangkokToday, businessDayStart } from '../common/day-range';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
 
 import { keyedAsWhere } from '../common/activity-label';
+import { RingHoursService } from '../ring-hours/ring-hours.service';
+/** How a notice is written: `id` makes it a notice that can only be written once (createInApp). */
+export interface InAppOptions { id?: string }
+
 /** Where an onboarding opens: the Onboarding page, on that agency. */
 const onboardingLink = (agencyId: string) => `/onboarding?agency=${encodeURIComponent(agencyId)}`;
 
@@ -35,6 +39,9 @@ export class NotificationService {
     // reminder are the figures on the screen. Optional for the same reason as the gate: a bare
     // unit test constructs this service with neither.
     @Optional() private onboarding?: AgencyOnboardingService,
+    // Ringing hours (owner, 2027-01-02): whether the toast may sound and the phone may ring now.
+    // Optional like the two above; without it everything rings, as before.
+    @Optional() private ringHours?: RingHoursService,
   ) {
     // A seller given an onboarding's plan task is rung at once (owner, 2026-12-10: "send a push /
     // ringing notification to the seller to complete the onboarding plan"). The onboarding service
@@ -105,8 +112,9 @@ export class NotificationService {
    * that notification is switched on for everyone (and the In-app channel is on). Every sender that
    * is not a scheduled job or a person's own send uses this — never createInApp directly.
    */
-  async createInAppFor(key: string, userId: string, title: string, body: string, type: string, link?: string, push?: PushExtra) {
+  async createInAppFor(key: string, userId: string, title: string, body: string, type: string, link?: string, push?: PushExtra, opts?: InAppOptions) {
     if (!(await this.switchOn(key))) return null;
+    if (opts) return this.createInApp(userId, title, body, type, link, push, opts);
     return push ? this.createInApp(userId, title, body, type, link, push) : this.createInApp(userId, title, body, type, link);
   }
 
@@ -116,16 +124,34 @@ export class NotificationService {
     return this.sendEmail(to, subject, html);
   }
 
-  /** `push` changes only how the phone shows it: its own tag, or a long ring (see PushPayload). */
-  async createInApp(userId: string, title: string, body: string, type: string, link?: string, push?: PushExtra) {
+  /**
+   * `push` changes only how the phone shows it: its own tag, or a long ring (see PushPayload).
+   *
+   * Ringing hours (owner, 2027-01-02, ring-hours.rules.ts): the bell entry is always written, at once.
+   * Outside the person's ringing hours - 09:00-18:00 Bangkok on their working days - the live toast
+   * carries `quiet: true`, so the open app shows it without a sound, and no phone push is sent; the
+   * 09:00 ring on their next working day counts it (HeldDigestService).
+   *
+   * `opts.id` is the notice's own id, for a sender that must never write the same notice twice (the
+   * 09:00 ring, the reminders before a task's or a plan's time): a second write of that id fails, and
+   * nothing is shown or pushed for it.
+   */
+  async createInApp(userId: string, title: string, body: string, type: string, link?: string, push?: PushExtra, opts?: InAppOptions) {
     // the In-app master switch stops the bell entry, the live toast and the phone push together
     if (this.gate && !(await this.gate.channelOn('in_app'))) return null;
-    const n = await this.prisma.inAppNotification.create({ data: { userId, title, body, type, link } });
+    const n = await this.prisma.inAppNotification.create({ data: { ...(opts?.id ? { id: opts.id } : {}), userId, title, body, type, link } });
+    const quiet = !(await this.mayRingNow(userId));
     // live balloon toast → เฉพาะเจ้าตัว (ทุกหน้า) ผ่าน per-user socket room
-    this.realtime.emitToUser(userId, 'notify:new', { id: n.id, title, body, type, link: link ?? null });
-    // also deliver as a real device push (fire-and-forget)
-    this.push.sendToUser(userId, { title, body, link, tag: type, requireInteraction: true, ...push }).catch(() => {});
+    this.realtime.emitToUser(userId, 'notify:new', { id: n.id, title, body, type, link: link ?? null, ...(quiet ? { quiet: true } : {}) });
+    // also deliver as a real device push (fire-and-forget) - only while the person may be rung
+    if (!quiet) this.push.sendToUser(userId, { title, body, link, tag: type, requireInteraction: true, ...push }).catch(() => {});
     return n;
+  }
+
+  /** May this person be rung now? Yes when the ringing hours cannot be asked (a bare test, a failure). */
+  private async mayRingNow(userId: string): Promise<boolean> {
+    if (!this.ringHours) return true;
+    return this.ringHours.mayRing(userId).catch(() => true);
   }
 
   async getMyNotifications(userId: string, limit = 50) {

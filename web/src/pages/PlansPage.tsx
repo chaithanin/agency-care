@@ -58,6 +58,8 @@ import { PLAN_CATEGORIES, callOrTextOpen, countByCategory, planCategoryKey, plan
 import { textMatches } from '../utils/textMatch';
 import { usePageState } from '../hooks/usePageState';
 import TaskQuickUpdate from '../components/task/TaskQuickUpdate';
+import { ExportOnly } from '../auth/exportAccess';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 const blankPlanForm = () => ({
   agencyId: '', employeeId: '', date: todayStr(), time: '', note: '',
@@ -240,6 +242,11 @@ export default function PlansPage() {
   // Several sellers at once (owner, 2026-10-02 - stage 2), the most repeated ask in management's
   // document. An empty list means everyone, exactly as the single empty value did.
   const [filterEmployees, setFilterEmployees] = useState<string[]>(q0.employeeIds);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: { from: dateFrom, to: dateTo }, set: (d) => { setDateFrom(d.from); setDateTo(d.to); } },
+    seller: isManager ? { people: employees, current: filterEmployees, set: (id) => setFilterEmployees(id ? [id] : []) } : undefined,
+  });
   const [filterAction, setFilterAction] = useState(q0.actionType);
   const [filterStatus, setFilterStatus] = useState(q0.status);
   // both are read off the rows that came back, so they need no second request
@@ -651,6 +658,7 @@ export default function PlansPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
         <Typography variant="h5" fontWeight={700}>{t('pl2.title')}</Typography>
         <Stack direction="row" gap={1} flexWrap="wrap">
+          <ExportOnly>
           <Tooltip title={t('pl.exportCsv')}>
             <span>{/* a tooltip needs a child that is not disabled */}
               <Button size="small" variant="outlined" startIcon={<Download />} disabled={loading || !!loadError} onClick={exportCsv}>CSV</Button>
@@ -661,6 +669,7 @@ export default function PlansPage() {
               <Button size="small" variant="outlined" startIcon={<Download />} disabled={loading || !!loadError} onClick={exportPdfReport}>PDF</Button>
             </span>
           </Tooltip>
+          </ExportOnly>
           {canClearOverdue && (
             <Button variant="outlined" color="warning" onClick={() => setClearOpen(true)}>
               Clear old overdue…

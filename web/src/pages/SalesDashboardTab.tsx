@@ -28,6 +28,8 @@ import CountUp from '../components/ui/CountUp';
 import { CROSSHAIR, motionProps, usePrefersReducedMotion } from '../components/ui/chartMotion';
 import DrillDown from '../components/DrillDown';
 import NameTick from '../components/NameTick';
+import { ExportOnly } from '../auth/exportAccess';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -173,6 +175,15 @@ export default function SalesDashboardTab() {
   }, [from, to, visitTarget, ohTarget, callTarget]);
 
   useEffect(() => { load(); }, [load]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  // its Seller filter is by name: the chosen seller is found by name
+  usePageScope({
+    dates: { value: { from, to }, set: (d) => { setFrom(d.from); setTo(d.to); } },
+    seller: {
+      people: (data?.sellers ?? []).map((s) => ({ id: s.name, name: s.name })), current: filterSeller || null,
+      set: (_id, who) => setFilterSeller(who?.name ?? ''),
+    },
+  });
 
   const exportSalesCsv = () => {
     if (!data) return;
@@ -298,7 +309,7 @@ export default function SalesDashboardTab() {
           <Button variant="contained" startIcon={<Refresh />} onClick={load} disabled={loading}>
             Refresh
           </Button>
-          <Button variant="outlined" size="small" startIcon={<Download />} onClick={exportSalesCsv} disabled={!data}>Export CSV</Button>
+          <ExportOnly><Button variant="outlined" size="small" startIcon={<Download />} onClick={exportSalesCsv} disabled={!data}>Export CSV</Button></ExportOnly>
           <ExportPdfButton tableId="sales-dashboard-report" filename="SalesDashboard" title="Sales Dashboard" />
         </Stack>
       </Paper>

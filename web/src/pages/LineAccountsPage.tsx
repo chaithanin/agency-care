@@ -13,6 +13,7 @@ import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { formatDateTime } from '../utils/format';
 import { LINE_SECTIONS, sectionLabel } from '../utils/inbox';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * Settings → Integrations → LINE accounts (owner, 2026-12-10: "connect the Unified Inbox to the LINE
@@ -47,7 +48,7 @@ function WebhookUrl({ url }: { url: string }) {
   return (
     <Stack direction="row" alignItems="center" gap={0.5} sx={{ minWidth: 0 }}>
       <Box component="span" sx={{ fontFamily: 'monospace', fontSize: 12, wordBreak: 'break-all' }}>{url}</Box>
-      <Tooltip title="Copy the webhook URL"><IconButton size="small" aria-label="Copy the webhook URL" onClick={() => copy(url)}><ContentCopyRoundedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+      <ExportOnly><Tooltip title="Copy the webhook URL"><IconButton size="small" aria-label="Copy the webhook URL" onClick={() => copy(url)}><ContentCopyRoundedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip></ExportOnly>
     </Stack>
   );
 }

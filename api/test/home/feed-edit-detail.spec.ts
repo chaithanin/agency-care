@@ -27,7 +27,7 @@ describe('the detail window of an edit says nothing it does not know', () => {
     expect(changes).toEqual([]);
     expect(named).toEqual([
       'Note', 'Result', 'Problem / help', 'Next plan status', 'Next action', 'Next visit date',
-      'Next visit time', 'Interested projects', 'Interested quota',
+      'Next visit time', 'Projects presented', 'Interested quota',
     ]);
   });
 
@@ -76,7 +76,7 @@ describe('an office visit opens with the visit itself', () => {
       Status: 'Completed', Where: 'Office', 'Meeting mode': 'Marina office', 'Brought customer': 'Yes',
       Note: 'Came to see the new project', Result: 'Interested in two units', 'Problem / help': 'Needs the price list in Thai',
       'Next plan status': 'Planned', 'Next action': 'Send the price list', 'Next visit': '2026-12-30 14:00',
-      'Interested projects': 'The Title, Utopia', 'Interested quota': 'Foreign Quota', Photos: '3',
+      'Projects presented': 'The Title, Utopia', 'Interested quota': 'Foreign Quota', Photos: '3',
     });
   });
 
@@ -97,7 +97,7 @@ describe('every office visit edit opens the same way (the owner chose it in a pr
   it('the fields it updated, by their form names, each once', () => {
     expect(namedFields(SCREENSHOT_ROW.changes, label)).toEqual([
       'Note', 'Result', 'Problem / help', 'Next plan status', 'Next action', 'Next visit date',
-      'Next visit time', 'Interested projects', 'Interested quota',
+      'Next visit time', 'Projects presented', 'Interested quota',
     ]);
     expect(namedFields(['saleIds', 'saleId', 'agencyId'], label)).toEqual(['Sales', 'Agency']);
   });

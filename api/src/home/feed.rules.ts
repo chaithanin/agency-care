@@ -121,6 +121,7 @@ const PURPOSE_LABELS: Record<string, string> = {
   submit_commission_docs: 'Submit Documents for Commission',
   make_media_project: 'Make Photo/Video for Project',
   collect_receipt: 'Collect Receipt',
+  walk_in_viewing: 'Walk-in: just viewing units, not buying yet',
 };
 
 export const OFFICE_VISIT_LABELS: Record<string, string> = { ...ENTRY_LABELS, ...PURPOSE_LABELS };

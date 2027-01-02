@@ -31,6 +31,7 @@ import { inListOrder, mayActOnAgencies } from '../utils/agencyBulk';
 import type { BulkAgency } from '../components/agency/BulkPlansDialog';
 import { useRowSelection } from '../hooks/useRowSelection';
 import { useAuth } from '../auth/AuthContext';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface RegisterPreview {
   linkedAgencies: number;
@@ -327,8 +328,10 @@ export default function AgencySalesPage() {
         <Button size="small" startIcon={<HistoryIcon />} onClick={openHistory}>Uploads</Button>
         <Button size="small" startIcon={<SyncIcon />} onClick={openRegister} disabled={!anyBookings}>Update agency register</Button>
         <Button size="small" startIcon={<PersonAddIcon />} onClick={openCustomers} disabled={!anyBookings}>Add to Customers</Button>
+        <ExportOnly>
         <Button size="small" startIcon={<DownloadIcon />} onClick={exportLines} disabled={!lines.length}>Export agencies</Button>
         <Button size="small" startIcon={<DownloadIcon />} onClick={exportBookings} disabled={!data?.totals.bookings}>Export bookings</Button>
+        </ExportOnly>
       </Stack>
 
       {data && (

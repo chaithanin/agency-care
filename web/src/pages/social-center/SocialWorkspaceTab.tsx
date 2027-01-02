@@ -8,6 +8,7 @@ import LoadError from '../../components/LoadError';
 import { toast } from '../../components/toast';
 import { useAuth } from '../../auth/AuthContext';
 import { can } from '../../auth/roleAccess';
+import { ExportOnly } from '../../auth/exportAccess';
 import { saveAuthedFile } from '../../utils/download';
 import { exportCsv } from '../../utils/csvExport';
 import { formatDateTime } from '../../utils/format';
@@ -129,8 +130,10 @@ export default function SocialWorkspaceTab() {
               </Box>
               <Stack direction="row" gap={0.5}>
                 {!!batch.needsAttention && <Button size="small" disabled={busy} onClick={() => { setBusy(true); api.post(`/social-center/batches/${batch.id}/retry`).then((r) => { toast.success(`${r.data.fixed} of ${r.data.checked} ready now`); refresh(); }).catch((e) => toast.error(errMsg(e))).finally(() => setBusy(false)); }}>Retry failed</Button>}
+                <ExportOnly>
                 <Button size="small" onClick={csv}>CSV</Button>
                 <Button size="small" onClick={() => saveAuthedFile(`/social-center/batches/${batch.id}/export.xlsx`, `social-batch-${batch.createdAt.slice(0, 10)}.xlsx`).catch((e) => toast.error(errMsg(e)))}>Excel</Button>
+                </ExportOnly>
               </Stack>
             </Stack>
           )}

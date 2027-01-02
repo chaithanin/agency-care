@@ -37,6 +37,8 @@ import { useRealtime } from '../realtime/realtime';
 import { useNavigate, useParams } from 'react-router-dom';
 import { usePageState } from '../hooks/usePageState';
 import { useBackTo } from '../hooks/useBackTo';
+import { useCanExport } from '../auth/exportAccess';
+import { openAuthedFile } from '../utils/download';
 
 type Person = { id: string; name: string; email: string; photoUrl?: string | null; role?: string | null };
 /** A colleague on the contact list: the same person, plus what the directory knows about them. */
@@ -396,8 +398,11 @@ export default function ChatPage() {
     api.post(`/chat/conversations/${selectedId}/typing`).catch(() => {});
   };
 
+  const canExport = useCanExport();
   const openAttachment = async (attachment: Attachment) => {
     try {
+      // only an export account saves the file; everyone else opens it on screen (owner, 2027-01-01)
+      if (!canExport) { await openAuthedFile(`/chat/attachments/${attachment.id}`); return; }
       const response = await api.get(`/chat/attachments/${attachment.id}`, { responseType: 'blob' });
       const url = URL.createObjectURL(response.data);
       const a = document.createElement('a'); a.href = url; a.download = attachment.originalName; a.click();
@@ -494,7 +499,8 @@ export default function ChatPage() {
   useEffect(() => { if (selectedId) setAiAsked(null); }, [selectedId]);
 
   return (
-    <Box sx={{ height: { xs: 'calc(100dvh - 120px)', md: 'calc(100dvh - 145px)' }, minHeight: 520, display: 'flex', flexDirection: 'column', gap: 1.5, overflow: 'hidden' }}>
+    // on a phone it also ends above the page bar at the bottom of the screen (--page-bar-bottom-h)
+    <Box sx={{ height: { xs: 'calc(100dvh - 120px - var(--page-bar-bottom-h, 0px))', md: 'calc(100dvh - 145px)' }, minHeight: 520, display: 'flex', flexDirection: 'column', gap: 1.5, overflow: 'hidden' }}>
       {/* Ask AI, at the top of the page (owner, 2026-10-27: "ทำช่องไว้ข้างบนด้วยเพื่อใช้งาน AI").
           It sits above both panes because it is not a conversation with one person - it is the one
           thing you can always ask, whoever you happen to have open. Asking opens the assistant in
@@ -779,7 +785,7 @@ export default function ChatPage() {
         </>)}
       </Paper>
       <MessageTaskDialog message={taskFrom} onClose={() => { setTaskFrom(null); void loadMessages(); }} onSaved={() => toast.success('Task added')} />
-      {error && <Alert severity="error" onClose={() => setError('')} sx={{ position: 'fixed', bottom: 24, right: 24, zIndex: 1500 }}>{error}</Alert>}
+      {error && <Alert severity="error" onClose={() => setError('')} sx={{ position: 'fixed', bottom: 'calc(24px + var(--page-bar-bottom-h, 0px))', right: 24, zIndex: 1500 }}>{error}</Alert>}
 
       {/*
         Who is in this group, and the controls that go with it. Everything here already existed in

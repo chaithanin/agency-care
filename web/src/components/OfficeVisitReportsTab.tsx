@@ -17,6 +17,7 @@ import StaffName from './StaffName';
 import SearchField, { useTextFilter } from './SearchField';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import { usePageState } from '../hooks/usePageState';
+import { PROJECTS_PRESENTED, presentedProjects } from '../utils/projectsPresented';
 
 function StatusChip({ v }: { v: string }) {
   // office-visit reports are either completed or still pending
@@ -223,7 +224,7 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
                 <Grid item xs={12}><Field label="Discussion Topics" value={sel.discussionTopics?.length ? sel.discussionTopics.join(', ') : sel.note} /></Grid>
                 <Grid item xs={12}><Field label="Notes" value={sel.discussionTopics?.length ? sel.note : null} /></Grid>
                 <Grid item xs={12}><Field label="Result" value={sel.result} /></Grid>
-                <Grid item xs={6}><Field label="Interested Project" value={sel.interestedProjects?.join(', ')} /></Grid>
+                <Grid item xs={6}><Field label={`${PROJECTS_PRESENTED}${presentedProjects(sel).length ? ` (${presentedProjects(sel).length})` : ''}`} value={presentedProjects(sel).join(', ')} /></Grid>
                 <Grid item xs={6}><Field label="Interested Quota" value={sel.interestedQuota} /></Grid>
                 <Grid item xs={6}><Field label="Online Channel" value={channelLabel(sel.onlineChannel)} /></Grid>
                 <Grid item xs={6}><Field label="Next Appointment" value={sel.nextVisitDate ? fmtDate(sel.nextVisitDate) : null} /></Grid>

@@ -1,6 +1,6 @@
 ---
 name: back-forward
-description: Use whenever a change to agency-care's web app adds or changes a page, a tab, a "Back to …" button, a dialog or drawer that shows records, details, a history or an activity, a link out of such a box, or a form that saves and moves on. Back and Forward (the browser's, the phone's, the top bar's and every in-page arrow) must return to exactly where the person was, and must not take them to a new place.
+description: Use whenever a change to agency-care's web app adds or changes a page, a tab, a "Back to …" button, a dialog or drawer that shows records, details, a history or an activity, a link out of such a box, or a form that saves and moves on. Back and Forward (the browser's, the phone's, the top bar's on a computer, the page bar's at the bottom of a phone, and every in-page arrow) must return to exactly where the person was, and must not take them to a new place.
 ---
 
 # Back and Forward go where you were

@@ -160,6 +160,7 @@ model User {
   // เซลส์ 1 คน = 1 user (โปรไฟล์ field-sales อยู่ใน Employee)
   employee              Employee?
   auditLogs             AuditLog[]
+  pageVisits            PageVisit[]
   notifications         InAppNotification[]
   createdPlans          AssignmentPlan[]       @relation("PlanCreatedBy")
   approvedPlans         AssignmentPlan[]       @relation("PlanApprovedBy")
@@ -1047,6 +1048,27 @@ model InAppNotification {
 // ============================================================
 // (infra) audit_logs — บันทึกการกระทำสำคัญ
 // ============================================================
+/// Who opened which page of the app, and how often (owner, 2027-01-02; the owner approved the table that
+/// day: "Yes, add page_visits (Recommended)"). One row per person, per page, per Bangkok day. Nothing of
+/// what was on the page is kept: `page` is its path with record ids taken out, e.g. /agencies/:id.
+/// Made at start-up by page-visits/page-visits.migrations.ts; read in the Activities window.
+model PageVisit {
+  id      String   @id @default(cuid())
+  userId  String   @map("user_id")
+  page    String
+  day     DateTime @db.Date // the Bangkok day
+  visits  Int      @default(1) // times opened that day; a repeat within 10 seconds is not counted
+  firstAt DateTime @default(now()) @map("first_at")
+  lastAt  DateTime @default(now()) @map("last_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, page, day])
+  @@index([page, day])
+  @@index([day])
+  @@map("page_visits")
+}
+
 model AuditLog {
   id        String      @id @default(cuid())
   userId    String?     @map("user_id")
@@ -3167,6 +3189,9 @@ model Booking {
   holdNote           String?   @map("hold_note")
   holdNoteAt         DateTime? @map("hold_note_at")
   holdNoteById       String?   @map("hold_note_by_id")
+  // Whether the hold's money comes back (owner, 2027-01-02): refundable | non_refundable | block_unit.
+  // Picked in the hold's follow-up window; the Sales & Holding report prints it. See sales-holding.rules.ts.
+  holdRefund         String?   @map("hold_refund")
   /// Where the customer stands that only a person can say (owner, 2026-12-10, 54.jpg): deciding |
   /// waiting_to_buy, or null when nobody has said. The rest of the journey - seen a project, talking
   /// online, waiting for an appointment - is read from the visits and appointments. See
@@ -7073,6 +7098,7 @@ model MarketingContentItem {
   ownerId           String    @map("owner_id") // User: writes the copy and moves the item along
   designerId        String?   @map("designer_id") // User: makes the graphic
   approverId        String?   @map("approver_id") // User: picked on each item (owner, 2026-12-30), one step
+  taggedIds         String[]  @default([]) @map("tagged_ids") // Users tagged on it (owner, 2026-12-31); never its writer, designer or approver
   copyText          String    @default("") @map("copy_text")
   hashtags          String?
   visualGuide       String    @default("") @map("visual_guide") // what the graphic must show
@@ -7080,6 +7106,10 @@ model MarketingContentItem {
   budgetSatang      BigInt?   @map("budget_satang")
   budgetNote        String?   @map("budget_note")
   marketingBudgetId String?   @map("marketing_budget_id") // the Ad Budget it counts toward, if any
+  /// post | design | video | seo_blog | seo | website | email | ads | report | admin (the app checks it); empty = no section yet
+  section           String?
+  /// How long its work takes, all steps, in minutes, 0-10080 (owner, 2026-12-31: "Yes, add the column"); empty = not said yet
+  estimateMinutes   Int?      @map("estimate_minutes")
   planId            String?   @map("plan_id") // the repeat plan that made it
   planDay           String?   @map("plan_day") // YYYY-MM-DD Bangkok: which day of the plan it is
   publishedUrl      String?   @map("published_url")
@@ -7099,6 +7129,8 @@ model MarketingContentItem {
   @@index([ownerId])
   @@index([designerId])
   @@index([approverId])
+  @@index([section, publishAt])
+  @@index([taggedIds], type: Gin, map: "marketing_content_items_tagged_ids_idx")
   @@map("marketing_content_items")
 }
 
@@ -7112,6 +7144,7 @@ model MarketingContentPlan {
   approach       String    @default("organic")
   channels       String[]  @default([])
   project        String?
+  section        String? // as on the item: the items it makes take it
   ownerId        String    @map("owner_id")
   designerId     String?   @map("designer_id")
   approverId     String?   @map("approver_id")
@@ -7133,6 +7166,91 @@ model MarketingContentPlan {
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
   @@map("marketing_content_plans")
+}
+
+/// One finished step of a content item (owner, 2026-12-31: "who is delay ... he need to give reason
+/// why its been delay"): whose step it was, who pressed it, when it was due and done, how late, and why.
+model MarketingContentStep {
+  id          String    @id @default(cuid())
+  itemId      String    @map("item_id")
+  step        String // write_copy | design | send_for_approval | fix_changes | approve | publish
+  userId      String    @map("user_id") // whose step it was: the writer, designer or approver then
+  doneById    String    @map("done_by_id") // who pressed it: that person, or a manager
+  dueOn       DateTime? @map("due_on") @db.Date
+  doneAt      DateTime  @default(now()) @map("done_at")
+  daysLate    Int       @default(0) @map("days_late")
+  delayReason String?   @map("delay_reason") // required when daysLate > 0 (a CHECK says so too)
+
+  @@index([itemId])
+  @@index([userId, doneAt])
+  @@map("marketing_content_steps")
+}
+
+/// Who holds each of the five marketing roles, and who held it before (owner, 2026-12-31: "the
+/// position for the marketing role person can be changed but the role will stay").
+/// The marketing positions (owner, 2027-01-01: "Yes, add a positions table"; "Yes, build exactly that").
+/// The first five are the role slots under the codes they had. A retired one stays, for its history.
+/// Made at start-up (marketing-content.migrations.ts), with the undo there.
+model MarketingPosition {
+  id        String   @id // marketing_manager … for the first five; a new one's code comes from its name
+  name      String
+  sections  String[] @default([]) // the types of work it looks after (one position each; the app checks)
+  does      String // write | design
+  sortOrder Int      @map("sort_order")
+  active    Boolean  @default(true)
+
+  @@map("marketing_positions")
+}
+
+model MarketingRoleHolder {
+  id        String    @id @default(cuid())
+  role      String // a marketing position's id (a foreign key to marketing_positions, made at start-up)
+  userId    String    @map("user_id")
+  fromAt    DateTime  @default(now()) @map("from_at")
+  toAt      DateTime? @map("to_at") // empty: holds it now
+  setById   String    @map("set_by_id")
+  endedById String?   @map("ended_by_id")
+
+  // one current holder per role: a partial unique index (WHERE to_at IS NULL) is made at start-up
+  // (marketing-content.migrations.ts); Prisma cannot express a partial index
+  @@index([userId])
+  @@map("marketing_role_holders")
+}
+
+/// SEO keyword ranking report (owner, 2026-12-31): the keywords followed in Google Search for a site,
+/// in report order. Starts with the 72 of the owner's file; the marketing team adds and removes them.
+/// Approved by the owner on 2026-12-31. To undo: DROP TABLE (src/seo-ranking/seo-ranking.migrations.ts).
+model SeoKeyword {
+  id        String   @id @default(cuid())
+  site      String
+  keyword   String // as Google stores queries: lower case, single spaces
+  sortOrder Int      @map("sort_order")
+  addedById String?  @map("added_by_id") // empty for the 72 from the owner's file
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([site, keyword])
+  @@map("seo_keywords")
+}
+
+/// One week of the SEO report: Search Console's figures for every keyword over the week (Monday-Sunday)
+/// and the week before, compared. One row per site per week; fetching the week again replaces it.
+/// Approved by the owner on 2026-12-31. To undo: DROP TABLE (src/seo-ranking/seo-ranking.migrations.ts).
+model SeoRankingWeek {
+  id           String   @id @default(cuid())
+  site         String
+  weekFrom     DateTime @map("week_from") @db.Date // the 7 days of "Current Position"
+  weekTo       DateTime @map("week_to") @db.Date
+  prevFrom     DateTime @map("prev_from") @db.Date // the 7 days before: "Initial Ranking"
+  prevTo       DateTime @map("prev_to") @db.Date
+  status       String // ready | failed | imported (the SEO team's own sheet, read from Excel; 2027-01-02)
+  error        String? // why it failed, e.g. not connected to Search Console
+  rows         Json     @default("[]") // per keyword: its URL rows (positions, impressions, clicks)
+  keywordCount Int      @default(0) @map("keyword_count")
+  ranAt        DateTime @default(now()) @map("ran_at")
+  runById      String?  @map("run_by_id") // empty = the daily check; else who pressed "Fetch again"
+
+  @@unique([site, weekTo])
+  @@map("seo_ranking_weeks")
 }
 
 /// Company Documents on the Management page (owner, 2026-11-30): Training, SOP, Target, Meeting

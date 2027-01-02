@@ -50,10 +50,9 @@ export default function BulkAssignDialog({ open, agencies, onRemove, onClose, on
         items: agencies.map((a) => ({ agencyId: a.id, employeeId: seller })),
       });
       toast.success(`${name} assigned to ${plural(data.assigned, 'agency', 'agencies')}; ${plural(data.ownersSet, 'customer')} moved to ${name}`);
-      // owner, 2026-12-22: an agency has a main seller and at most one co-seller
-      const full = Number(data.full ?? 0);
-      if (full) toast.error(`${plural(full, 'agency', 'agencies')} left out: already ${full === 1 ? 'has' : 'have'} a main seller and a co-seller.`);
-      const failed = agencies.length - data.assigned - full;
+      // An agency takes any number of co-sellers (owner, 2026-12-28), so none is left out for being
+      // full; `full` is still read in case the server says otherwise.
+      const failed = agencies.length - data.assigned - Number(data.full ?? 0);
       if (failed > 0) toast.error(`${plural(failed, 'agency', 'agencies')} could not be assigned.`);
       onAssigned();
     } catch (e) { setMsg(errMsg(e)); }

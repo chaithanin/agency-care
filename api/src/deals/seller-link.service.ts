@@ -4,7 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { contractValueOf } from './deal-kind';
 import {
-  CandidateIndex, SellerLink, buildCandidateIndex, linkKeyOf, resolveSeller, unmatchedNames,
+  CandidateIndex, SellerLink, buildCandidateIndex, linkKeyOf, mangoNameWork, resolveSeller, unmatchedNames,
 } from './seller-link.rules';
 
 /**
@@ -52,7 +52,7 @@ export class SellerLinkService {
   /** Every imported deal that still has nobody on it, plus the links already made. */
   async board(user: RequestUser) {
     this.assertAdmin(user);
-    const [people, links, rows] = await Promise.all([
+    const [people, links, rows, mangoRows, profiles] = await Promise.all([
       this.candidates(),
       this.linkMap(),
       // Only rows with a name and no seller: a deal somebody already assigned by hand is not work.
@@ -64,6 +64,15 @@ export class SellerLinkService {
         },
         take: 5000,
       }),
+      // Mango's rooms, credited from the seller name at every load (seller-link.rules.ts `mangoNameWork`).
+      // A failed read leaves the Mango list empty rather than taking the deal list down with it.
+      this.db.mangoSale.findMany({
+        where: { cancelled: false },
+        select: { saleName: true, saleCode: true, netAmount: true, bookDate: true, cancelled: true },
+        take: 20000,
+      }).catch(() => []),
+      // The accounts with a staff profile: the reports count people by their profile, not by account.
+      this.db.employee.findMany({ where: { userId: { not: null } }, select: { userId: true } }).catch(() => null),
     ]);
 
     const index = buildCandidateIndex(people);
@@ -76,6 +85,10 @@ export class SellerLinkService {
       index,
       links,
     );
+
+    // When the profiles could not be read, nobody is reported as missing one: a wrong warning is worse than none.
+    const withProfile = profiles ? new Set(profiles.map((e) => e.userId).filter(Boolean)) : null;
+    const mango = mangoNameWork(mangoRows, index, links, (userId) => !withProfile || withProfile.has(userId));
 
     const linkRows = await this.db.sellerNameLink.findMany({ orderBy: { updatedAt: 'desc' } }).catch(() => []);
     const nameOf = new Map(people.map((p) => [p.id, p.name]));
@@ -97,6 +110,19 @@ export class SellerLinkService {
         names: unmatched.length,
         deals: unmatched.reduce((n, u) => n + u.deals, 0),
         value: unmatched.reduce((n, u) => n + u.value, 0),
+      },
+      // Mango's names, apart from the deal board's: a room and a deal are not the same count.
+      mango: {
+        unmatched: mango.unmatched.map((u) => ({
+          ...u,
+          candidateNames: u.candidates.map((id) => nameOf.get(id) ?? id),
+        })),
+        noProfile: mango.noProfile.map((u) => ({ ...u, userName: nameOf.get(u.userId) ?? null })),
+        totals: {
+          names: mango.unmatched.length + mango.noProfile.length,
+          rooms: [...mango.unmatched, ...mango.noProfile].reduce((n, u) => n + u.rooms, 0),
+          value: Math.round([...mango.unmatched, ...mango.noProfile].reduce((n, u) => n + u.value, 0) * 100) / 100,
+        },
       },
     };
   }

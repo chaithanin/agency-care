@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Res, Upl
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { memoryStorage } from 'multer';
-import { CurrentUser, Roles } from '../auth/guards';
+import { CurrentUser, Roles, ExportOnly } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { InboxService, ListQuery } from './inbox.service';
 import { InboxBoardService } from './inbox-board.service';
@@ -93,6 +93,7 @@ export class InboxController {
   @Get('history')
   history(@CurrentUser() user: RequestUser, @Query() q: HistoryQuery) { return this.past.list(user, q); }
 
+  @ExportOnly()
   @Get('history/excel')
   async historyExcel(@CurrentUser() user: RequestUser, @Query() q: HistoryQuery, @Res() res: Response) {
     const buffer = await this.past.excel(user, q);

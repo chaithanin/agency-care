@@ -3,6 +3,7 @@ import { toast } from '../components/toast';
 import { Button, CircularProgress } from '@mui/material';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import { useT } from '../i18n';
+import { useCanExport } from '../auth/exportAccess';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
@@ -43,6 +44,8 @@ export function PdfExportButton({
 }) {
   const { t } = useT();
   const [busy, setBusy] = useState(false);
+  // exports are for Admin accounts only (owner, 2027-01-01)
+  const canExport = useCanExport();
   const run = async () => {
     if (!targetRef.current) return;
     setBusy(true);
@@ -55,6 +58,7 @@ export function PdfExportButton({
       setBusy(false);
     }
   };
+  if (!canExport) return null;
   return (
     <Button
       className="no-pdf"

@@ -59,6 +59,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import StaffName from '../components/StaffName';
 import { isPlanMonth, nextPlanMonth } from '../utils/planMonth';
+import { ExportOnly } from '../auth/exportAccess';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type PlanStatus = 'draft' | 'pending_approval' | 'approved' | 'published' | 'active' | 'closed';
@@ -391,7 +392,8 @@ function PlanDetailPanel({
             size="small"
           />
         )}
-        {/* Print button — always visible when items exist */}
+        {/* Print button — always visible when items exist (to an export account) */}
+        <ExportOnly>
         {items.length > 0 && (
           <Button
             variant="outlined"
@@ -402,6 +404,7 @@ function PlanDetailPanel({
             Print Plan
           </Button>
         )}
+        </ExportOnly>
         {plan.status === 'draft' && (
           <Button
             variant="outlined"
@@ -759,8 +762,8 @@ export default function AssignmentManagementPage() {
     if (!proposal) return;
     const confirmed = await confirmAction({
       title: `Apply assignment for ${proposal.filter((p) => p.employeeId).length} agencies?`,
-      // owner, 2026-12-22: the plan sets the MAIN seller; a co-seller stays unless they are the new main seller
-      message: 'Each agency gets the sales rep in the plan as its main seller; the main seller it has now is taken off. A co-seller stays on the agency.',
+      // owner, 2026-12-22: the plan sets the MAIN seller; co-sellers stay unless one is the new main seller
+      message: 'Each agency gets the sales rep in the plan as its main seller; the main seller it has now is taken off. Its co-sellers stay on the agency.',
       confirmLabel: 'Apply',
       destructive: true,
     });

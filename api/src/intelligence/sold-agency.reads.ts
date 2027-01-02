@@ -15,9 +15,14 @@ export interface RoomEvidence {
   customer: AgencyHit | null;
   /** The uploaded Mango sales report's agent for the room. */
   report: AgencyHit | null;
+  /** What that report row says besides the agent (the Sales & Holding page prints it); absent when no row matched. */
+  reportRow?: ReportRowFacts | null;
   /** Our customers that are this buyer (the name matched one agency's customer, or a hand link). */
   leadIds: string[];
 }
+
+/** The Mango report's own words on one sold room. */
+export interface ReportRowFacts { customerType: string | null; contractDate: Date | null; saleStaff: string | null; agentName: string | null }
 
 type Room = MangoRowToMatch & { id: string };
 
@@ -91,7 +96,11 @@ export async function soldRoomEvidence(
     current.length
       ? prisma.agencySale.findMany({
         where: { importId: { in: current }, bookDate: { gte: dayShift(range.from, -REPORT_DAYS), lte: dayShift(range.to, REPORT_DAYS) } },
-        select: { id: true, project: true, building: true, unit: true, agentCode: true, agentName: true, customerName: true, price: true }, take: GUARD,
+        select: {
+          id: true, project: true, building: true, unit: true, agentCode: true, agentName: true, customerName: true, price: true,
+          customerType: true, contractDate: true, saleStaff: true,
+        },
+        take: GUARD,
       }).catch(reads.emptyOn('the Mango sales report'))
       : [],
     prisma.agency.findMany({ select: { id: true, code: true, name: true } }).catch(reads.emptyOn('the agency register')),
@@ -112,16 +121,23 @@ export async function soldRoomEvidence(
   const index = indexMango([...live]);
   const roomIds = new Set(rooms.map((r) => r.id));
   const reportOf = new Map<string, AgencyHit>();
+  const reportRowOf = new Map<string, ReportRowFacts>();
   for (const s of reportRows) {
     const name = displayAgentName(s.agentName);
-    if (!name && !s.agentCode) continue;
     const m = matchDeal({ id: s.id, projectName: s.project, unit: `${buildingKey(s.building)}${s.unit}`, customerName: s.customerName, value: Number(s.price) },
       index, { connected: true, rows: live.length });
     if (!m.docno || !m.maincode) continue;
     const id = `${m.maincode}:${m.docno}`;
-    if (!roomIds.has(id) || reportOf.has(id)) continue;
+    if (!roomIds.has(id)) continue;
     const buyer = nameKey(s.customerName);
     if (buyer && keyOf.get(id) && buyer !== keyOf.get(id)) continue;
+    if (!reportRowOf.has(id)) {
+      reportRowOf.set(id, {
+        customerType: s.customerType ?? null, contractDate: s.contractDate ?? null, saleStaff: s.saleStaff ?? null, agentName: name || null,
+      });
+    }
+    // a row with no agent still says who bought and when, but names no agency: a later row may
+    if ((!name && !s.agentCode) || reportOf.has(id)) continue;
     const link = linker(s.agentName, s.agentCode);
     reportOf.set(id, link.status === 'linked'
       ? { agencyId: link.agency.id, agencyName: link.agency.name, agentName: null, from: 'mango_report' }
@@ -148,7 +164,7 @@ export async function soldRoomEvidence(
     // belong to one agency (one person registered twice); two strangers sharing a name are neither
     const agencies = new Set(ids.map((id) => leadAgency.get(id) ?? ''));
     const one = ids.length === 1 || handLinked.has(k) || (ids.length > 1 && agencies.size === 1 && !agencies.has(''));
-    out.set(r.id, { customer, report: reportOf.get(r.id) ?? null, leadIds: one ? ids : [] });
+    out.set(r.id, { customer, report: reportOf.get(r.id) ?? null, reportRow: reportRowOf.get(r.id) ?? null, leadIds: one ? ids : [] });
   }
   return out;
 }

@@ -133,6 +133,7 @@ const ACCESS_MODEL = [
   bullet('Active role is the role switcher - a view, set per session. It never grants anything the permanent role does not already have, and the server ignores it.'),
   bullet('Position is a different field again: Sales, Closer, Online Sale, Agency Support, Agency Support Manager, Businessman. It decides who appears in which report and who may hand work to somebody else - not what the API allows.'),
   bullet('agency_user is an account outside the company. It reaches none of the internal menu.'),
+  bullet('Exporting, printing, downloading files and copying data out are for Admin and Super admin accounts only (since 2027-01-01), managers included. Everyone else sees no Export, Print, Download or Copy buttons and opens files on screen only; typing and pasting into a form box still work.'),
   para('A permission question is answered by the permanent role. "It works for me when I switch roles" is the single most common false explanation of a 403 in this application.',
     { run: { size: 18, color: '6B7280' }, p: { spacing: { before: 120, after: 160 } } }),
 ];

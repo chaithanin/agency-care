@@ -53,6 +53,7 @@ import LeadNationality from '../components/LeadNationality';
 import LeadSourceCell from '../components/LeadSourceCell';
 import { LeadAppointments, LeadDiscussed, LeadNext, LeadPipeline } from '../components/LeadBriefView';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import { ExportOnly } from '../auth/exportAccess';
 
 interface Row {
   id: string; name: string; companyType?: string; languageTag?: string; primaryType: string; status: string;
@@ -400,9 +401,11 @@ export default function CustomerManagementPage() {
         </Stack>
         <Stack direction="row" spacing={1}>
           <PageHistoryButton />
+          <ExportOnly>
           <Button variant="outlined" onClick={exportCsv} disabled={exporting || !data?.total}>
             {exporting ? <CircularProgress size={16} /> : 'Export CSV'}
           </Button>
+          </ExportOnly>
           <Button variant="outlined" startIcon={importing ? <CircularProgress size={16} /> : <CloudSyncIcon />} onClick={importVenio} disabled={importing}>
             Import from Venio
           </Button>
@@ -852,7 +855,7 @@ export default function CustomerManagementPage() {
       {/* Floating create button — only Agency Support (and management) may register new leads */}
       {canRegisterLead && (
         <Tooltip title="Register new lead">
-          <Fab color="primary" aria-label="Register new lead" onClick={() => setFormOpen(true)} sx={{ position: 'fixed', bottom: 24, right: 24 }}>
+          <Fab color="primary" aria-label="Register new lead" onClick={() => setFormOpen(true)} sx={{ position: 'fixed', bottom: 'calc(24px + var(--page-bar-bottom-h, 0px))', right: 24 }}>
             <AddIcon />
           </Fab>
         </Tooltip>

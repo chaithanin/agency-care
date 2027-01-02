@@ -494,8 +494,11 @@ describe('the Tasks page', () => {
 
   it('every change reloads the list AND the counters', () => {
     const load = PAGE.slice(PAGE.indexOf('const load = useCallback'), PAGE.indexOf('const loadFollowups'));
-    expect(load).toMatch(/api\.get\('\/tasks\/summary'\)/);
-    expect(load).toMatch(/setSummary\(s\.data\)/);
+    // the counters are read by loadSummary, with what the tab on screen shows (owner, 2027-01-01)
+    expect(load).toMatch(/void loadSummaryRef\.current\(\);/);
+    const counters = PAGE.slice(PAGE.indexOf('const loadSummary = useCallback'), PAGE.indexOf('const load = useCallback'));
+    expect(counters).toMatch(/api\.get<Summary>\('\/tasks\/summary', \{ params: tileFilters \}\)/);
+    expect(counters).toMatch(/setSummaryOf\(\{ key: JSON\.stringify\(tileFilters\), data: s\.data \}\)/);
     expect(PAGE).toMatch(/await api\.patch\(`\/tasks\/\$\{id\}`, \{ status \}\); load\(\);/);
     const save = PAGE.slice(PAGE.indexOf('const saveEdit'), PAGE.indexOf('const setStatus'));
     expect(save).toMatch(/setEditOpen\(false\); setEditTask\(null\); load\(\);/);

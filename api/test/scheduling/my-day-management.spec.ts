@@ -3,7 +3,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { SchedulingService } from '../../src/scheduling/scheduling.service';
 import {
-  managementTasksWhere, meetingsWhere, orderTasks, showsManagementWork, viewerMayReadTasks,
+  PERSON_TASKS, managementTasksWhere, meetingsWhere, newAgencyTargetOf, orderTasks, showsManagementWork, showsPersonWork, viewerMayReadTasks,
 } from '../../src/scheduling/my-day-management.rules';
 import { MGMT_TAGS, MGMT_TASKS } from '../../src/management/management.service';
 
@@ -36,6 +36,30 @@ describe('who may see the task list on somebody\'s day - the task page\'s read r
     expect(viewerMayReadTasks({ id: 'boss', role: 'manager' }, 'u1')).toBe(true);
     expect(viewerMayReadTasks({ id: 'root', role: 'super_admin' }, 'u1')).toBe(true);
     expect(viewerMayReadTasks({ id: 'c1', role: 'closer' }, 'u1')).toBe(false);
+  });
+});
+
+describe('whose work shows on somebody else\'s day (2027-01-01)', () => {
+  it('management: the Management section; anybody else opened by another person: their own work; your own day: nothing extra', () => {
+    expect(showsPersonWork(true, 'boss', 'u-s')).toBe(false); // the management section covers it
+    expect(showsPersonWork(false, 'boss', 'u-s')).toBe(true);
+    expect(showsPersonWork(false, 'u-s', 'u-s')).toBe(false); // a salesperson's own day is unchanged
+  });
+
+  it('their tasks are the manual ones, not the system\'s automatic reminders', () => {
+    expect(PERSON_TASKS).toEqual({ type: 'manual' });
+  });
+
+  it.each([
+    [5, 'businessman', 5],
+    [0, 'businessman', 0], // a plan that says 0 says 0
+    [null, 'businessman', null],
+    [undefined, 'admin_manager', null],
+    [null, 'sales', 2],
+    [3, 'sales', 3],
+    [null, null, null],
+  ])('New Agency Target: plan %p, position %p -> %p', (plan, position, expected) => {
+    expect(newAgencyTargetOf(plan as never, position as never, 2)).toBe(expected);
   });
 });
 
@@ -146,6 +170,46 @@ describe('SchedulingService.myDay', () => {
     expect(prisma.task.findMany).not.toHaveBeenCalled();
   });
 
+  // ── A manager picking a salesperson (owner, 2027-01-01: "the Tasks & Meetings tiles vanish") ──
+  it('a manager looking at a salesperson gets THEIR tasks of any manual kind and meetings, as personWork', async () => {
+    const prisma = prismaFor(seller);
+    const res: any = await new SchedulingService(prisma, {} as any, visibility('user-s'))
+      .myDay('user-boss', undefined, '2026-12-04', '2026-12-04', 'manager', 'user-s');
+    // not the Management section: the page still calls the day "Sales"
+    expect(res).not.toHaveProperty('management');
+    expect(res.personWork.tasks.map((t: any) => t.id)).toEqual(['t-late', 't-today']);
+    expect(res.personWork.meetings).toHaveLength(1);
+    // the salesperson's own tasks, every manual kind - not the Management board's tags only
+    const where = prisma.task.findMany.mock.calls[0][0].where;
+    expect(where.AND[0].AND[0]).toEqual(PERSON_TASKS);
+    expect(where.AND[0].AND[1]).toEqual({ OR: [{ assignedToId: 'emp-s' }, { assigneeIds: { has: 'emp-s' } }] });
+    // and still without the tasks kept private from the manager
+    expect(where.AND[1]).toBeDefined();
+  });
+
+  it('a closer looking at a teammate gets their meetings, but not tasks the closer could not open', async () => {
+    const prisma = prismaFor(seller);
+    const res: any = await new SchedulingService(prisma, {} as any, visibility('user-s'))
+      .myDay('user-c', undefined, '2026-12-04', '2026-12-04', 'closer', 'user-s');
+    expect(res.personWork.tasks).toBeNull();
+    expect(res.personWork.meetings).toHaveLength(1);
+    expect(prisma.task.findMany).not.toHaveBeenCalled();
+  });
+
+  it('the New Agency Target is the plan\'s, or the sales default for a salesperson only - never a made-up 2 for a manager', async () => {
+    const boss: any = await new SchedulingService(prismaFor(lennie), {} as any, visibility('user-l'))
+      .myDay('user-l', undefined, '2026-12-04', '2026-12-04', 'admin');
+    expect(boss.month.newAgencyTarget).toBeNull();
+    const sam: any = await new SchedulingService(prismaFor(seller), {} as any, visibility('user-s'))
+      .myDay('user-s', undefined, '2026-12-04', '2026-12-04', 'sales');
+    expect(sam.month.newAgencyTarget).toBe(2);
+    const planned = prismaFor(lennie);
+    planned.monthlyPlan.findUnique.mockResolvedValue({ newAgencyTarget: 5 });
+    const withPlan: any = await new SchedulingService(planned, {} as any, visibility('user-l'))
+      .myDay('user-l', undefined, '2026-12-04', '2026-12-04', 'admin');
+    expect(withPlan.month.newAgencyTarget).toBe(5);
+  });
+
   it('a failed task or meeting query empties that list and the day still loads', async () => {
     const prisma = prismaFor(lennie);
     prisma.task.findMany.mockRejectedValue(new Error('boom'));
@@ -163,7 +227,9 @@ describe('the page', () => {
 
   it('draws the Tasks and Meetings only when the server sent them', () => {
     // the list reloads after a task's Update box changed it (owner, 2026-12-30, quick-task-update)
-    expect(page).toMatch(/data\.management && <MyDayManagement work=\{data\.management\} onChanged=\{\(\) => void load\(\)\} \/>/);
+    // a manager's own, or the person picked when they are not management (personWork, 2027-01-01)
+    expect(page).toContain('const dayWork = data.management ?? data.personWork ?? null;');
+    expect(page).toMatch(/dayWork && <MyDayManagement work=\{dayWork\} management=\{!!data\.management\} onChanged=\{\(\) => void load\(\)\} \/>/);
   });
 
   it('each row opens the task or meeting itself; the task list is left out when it is null', () => {

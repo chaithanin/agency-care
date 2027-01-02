@@ -126,6 +126,15 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
     },
     // Buttons, tabs, chips, menus and dialog footers stay out of page translation (noTranslate.ts).
     components: keepOutOfTranslation({
+      // a snackbar at the bottom sits on the phone page bar at the bottom, not behind it
+      // (--page-bar-bottom-h, pageBar/PageBar.tsx; 0px on a computer, where there is no bar)
+      MuiSnackbar: {
+        styleOverrides: {
+          anchorOriginBottomCenter: { marginBottom: 'var(--page-bar-bottom-h, 0px)' },
+          anchorOriginBottomLeft: { marginBottom: 'var(--page-bar-bottom-h, 0px)' },
+          anchorOriginBottomRight: { marginBottom: 'var(--page-bar-bottom-h, 0px)' },
+        },
+      },
       MuiButton: {
         defaultProps: { disableElevation: true },
         styleOverrides: {

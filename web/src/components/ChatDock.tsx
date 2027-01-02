@@ -123,7 +123,8 @@ function DockSurface({ myId }: { myId: string }) {
       component="section"
       aria-label="Popped-out chats"
       sx={{
-        position: 'fixed', right: DOCK_RIGHT_MARGIN, bottom: 0,
+        // on the phone page bar at the bottom (--page-bar-bottom-h, 0px on a computer)
+        position: 'fixed', right: DOCK_RIGHT_MARGIN, bottom: 'var(--page-bar-bottom-h, 0px)',
         // Above the page, below every drawer, dialog, menu and snackbar.
         zIndex: theme.zIndex.appBar + 1,
         display: 'flex', alignItems: 'flex-end', gap: `${WINDOW_GAP}px`,

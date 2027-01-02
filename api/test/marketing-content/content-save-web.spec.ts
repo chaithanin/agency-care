@@ -35,7 +35,14 @@ describe('one Save, always called Save', () => {
 
   it('Save is on whenever there is something to save, for a new item and an edit alike', () => {
     expect(dialog).toContain("disabled={busy || loading || saveState !== 'unsaved'}");
-    expect(dialog).toContain("item ? (dirtyKeys.length ? 'unsaved' : 'saved') : typedAnything(f) ? 'unsaved' : 'empty'");
+    expect(dialog).toContain("item ? (dirtyKeys.length ? 'unsaved' : 'saved')");
+    expect(dialog).toContain(": typedAnything(f) ? 'unsaved' : 'empty'");
+  });
+
+  it('a new item opened filled in (a calendar day, a position) has something to save once anything in it is changed', () => {
+    // its filled-in day or type of work alone is not typed work: closing it asks nothing, as on an empty form
+    expect(dialog).toContain("seed ? (dirtyKeys.length ? 'unsaved' : 'empty')");
+    expect(dialog).toContain('formOf(item, meId, item ? undefined : seed)');
   });
 });
 

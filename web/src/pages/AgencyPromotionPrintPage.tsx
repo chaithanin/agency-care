@@ -9,6 +9,7 @@ import {
   type AgencyPromotion, type DocumentBranding, exportLetterToPdf, pdfFilename,
 } from '../utils/promotionDoc';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * หน้าพิมพ์จดหมาย A4 — เปิดจากปุ่ม Print แล้วสั่งพิมพ์อัตโนมัติหนึ่งครั้ง
@@ -48,6 +49,7 @@ export default function AgencyPromotionPrintPage() {
           { label: 'Print' },
         ]} />
       </Box>
+      <ExportOnly>
       <Stack direction="row" spacing={1} className="no-print">
         <Button variant="contained" startIcon={<PrintIcon />} onClick={() => window.print()}>Print A4</Button>
         <Button
@@ -61,6 +63,7 @@ export default function AgencyPromotionPrintPage() {
           }}
         >Download PDF</Button>
       </Stack>
+      </ExportOnly>
       <PromotionLetter promo={promo} branding={branding} />
     </Box>
   );

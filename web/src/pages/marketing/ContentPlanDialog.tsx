@@ -7,20 +7,24 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { api, errMsg } from '../../api/client';
 import { toast } from '../../components/toast';
 import { PersonPick, Section } from './ContentItemDialog';
-import { GUIDE_HINT, WEEKDAYS, todayBkk, type Plan, type PlannerMeta } from './contentPlanner';
+import { GUIDE_HINT, WEEKDAYS, countOfTitle, titleWithCount, todayBkk, type Plan, type PlannerMeta } from './contentPlanner';
+import PlanCount from './PlanCount';
 
-interface Form {
-  title: string; category: string; approach: string; channels: string[]; project: string;
+export interface Form {
+  title: string; category: string; approach: string; channels: string[]; project: string; section: string;
   ownerId: string; designerId: string; approverId: string; copyText: string; visualGuide: string; budget: string;
   repeat: 'weekly' | 'monthly'; weekdays: number[]; monthDay: string; time: string;
+  /** A monthly plan on a working day: a Saturday or Sunday moves to the next Monday (owner, 2027-01-01). */
+  workingDay: boolean;
   copyLeadDays: string; designLeadDays: string; startsOn: string; endsOn: string; active: boolean;
 }
 
 const formOf = (p: Plan | null, meId: string): Form => ({
-  title: p?.title ?? '', category: p?.category ?? '', approach: p?.approach ?? 'organic', channels: p?.channels ?? [], project: p?.project ?? '',
+  title: p?.title ?? '', category: p?.category ?? '', approach: p?.approach ?? 'organic', channels: p?.channels ?? [], project: p?.project ?? '', section: p?.section ?? '',
   ownerId: p?.ownerId ?? meId, designerId: p?.designerId ?? '', approverId: p?.approverId ?? '',
   copyText: p?.copyText ?? '', visualGuide: p?.visualGuide ?? '', budget: p?.budget == null ? '' : String(p.budget),
-  repeat: p?.repeat ?? 'weekly', weekdays: p?.weekdays ?? [1], monthDay: p?.monthDay == null ? '1' : String(p.monthDay), time: p?.time ?? '10:00',
+  repeat: p?.repeat ?? 'weekly', weekdays: p && p.repeat === 'weekly' ? p.weekdays : [1], monthDay: p?.monthDay == null ? '1' : String(p.monthDay), time: p?.time ?? '10:00',
+  workingDay: p?.repeat === 'monthly' && (p.weekdays?.length ?? 0) > 0,
   copyLeadDays: String(p?.copyLeadDays ?? 3), designLeadDays: String(p?.designLeadDays ?? 2),
   startsOn: p?.startsOn ?? todayBkk(), endsOn: p?.endsOn ?? '', active: p?.active ?? true,
 });
@@ -30,12 +34,12 @@ const formOf = (p: Plan | null, meId: string): Form => ({
  * every month. The server makes each one's items three weeks ahead, with the copy and design due the
  * set number of days before, so they reach the board, the duties and the reminders by themselves.
  */
-export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved }: {
-  plan: Plan | null; meta: PlannerMeta; meId: string; onClose: () => void; onSaved: () => void;
+export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved, seed }: {
+  plan: Plan | null; meta: PlannerMeta; meId: string; onClose: () => void; onSaved: () => void; seed?: Partial<Form>;
 }) {
   const theme = useTheme();
   const phone = useMediaQuery(theme.breakpoints.down('md'));
-  const [f, setF] = useState<Form>(() => formOf(plan, meId));
+  const [f, setF] = useState<Form>(() => ({ ...formOf(plan, meId), ...(plan ? {} : seed) }));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
@@ -47,8 +51,8 @@ export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved }
   const save = async () => {
     setBusy(true); setErr('');
     const body = {
-      ...f, project: f.project || null, designerId: f.designerId || null, approverId: f.approverId || null,
-      budget: f.budget.trim() === '' ? null : f.budget, weekdays: f.repeat === 'weekly' ? f.weekdays : [],
+      ...f, project: f.project || null, section: f.section || null, designerId: f.designerId || null, approverId: f.approverId || null,
+      budget: f.budget.trim() === '' ? null : f.budget, weekdays: f.repeat === 'weekly' ? f.weekdays : [], workingDay: f.repeat === 'monthly' && f.workingDay,
       monthDay: f.repeat === 'monthly' ? Number(f.monthDay) : null, copyLeadDays: Number(f.copyLeadDays), designLeadDays: Number(f.designLeadDays),
       endsOn: f.endsOn || null,
     };
@@ -73,6 +77,10 @@ export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved }
         </Typography>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
         <TextField fullWidth label="Title" value={f.title} onChange={(e) => set('title', e.target.value)} required placeholder="e.g. Weekly project spotlight" inputProps={{ maxLength: 160 }} />
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
+          <PlanCount label="How many each time" value={countOfTitle(f.title)} onChange={(n) => set('title', titleWithCount(f.title, n))} disabled={busy || !f.title.trim()} what={f.title || 'this plan'} />
+          <Typography variant="caption" color="text.secondary">Shown as &quot;· N&quot; in the title, so each card says how many to make. Cards already made keep theirs.</Typography>
+        </Stack>
 
         <Section title="How often">
           <ToggleButtonGroup exclusive fullWidth size="small" value={f.repeat} onChange={(_, v: Form['repeat'] | null) => v && set('repeat', v)} aria-label="How often">
@@ -88,10 +96,19 @@ export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved }
               })}
             </Stack>
           ) : (
-            <TextField select size="small" label="Day of the month" value={f.monthDay} onChange={(e) => set('monthDay', e.target.value)} sx={{ mt: 1.5, minWidth: 180 }}
-              helperText="29, 30 or 31: the last day in a shorter month">
-              {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => <MenuItem key={d} value={d}>{d}</MenuItem>)}
-            </TextField>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'flex-start' }} sx={{ mt: 1.5 }}>
+              <TextField select size="small" label="Day of the month" value={f.monthDay} onChange={(e) => set('monthDay', e.target.value)} sx={{ minWidth: 180 }}
+                helperText="29, 30 or 31: the last day in a shorter month">
+                {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => <MenuItem key={d} value={d}>{d}</MenuItem>)}
+              </TextField>
+              <Box>
+                <FormControlLabel control={<Switch checked={f.workingDay} onChange={(e) => set('workingDay', e.target.checked)} />}
+                  label="On a working day" />
+                <Typography variant="caption" color="text.secondary" display="block">
+                  A Saturday or Sunday moves to the next Monday ("1st working day"). Public holidays are not known.
+                </Typography>
+              </Box>
+            </Stack>
           )}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mt: 1.5 }}>
             <TextField size="small" type="time" label="Goes out at" value={f.time} onChange={(e) => set('time', e.target.value)} InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />
@@ -112,9 +129,20 @@ export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved }
 
         <Section title="Each item">
           <Stack spacing={1.5}>
+            {!!meta.sections?.length && (
+              <TextField select fullWidth size="small" label="Type of work" value={f.section} onChange={(e) => set('section', e.target.value)}
+                helperText="The items it makes take this type, its steps and its role's person">
+                <MenuItem value=""><em>Not chosen yet</em></MenuItem>
+                {meta.sections.map((x) => <MenuItem key={x.code} value={x.code}>{x.name}</MenuItem>)}
+              </TextField>
+            )}
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-              <TextField select fullWidth size="small" label="Category" value={f.category} onChange={(e) => set('category', e.target.value)} required>
-                {meta.categories.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
+              <TextField select fullWidth size="small" label="Category" value={f.category} onChange={(e) => set('category', e.target.value)} required={!meta.sections?.find((x) => x.code === f.section) || !!meta.sections?.find((x) => x.code === f.section)?.needsCategory}>
+                {meta.categories.map((c) => (
+                  <MenuItem key={c.code} value={c.code}>
+                    <Box aria-hidden sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: c.color ?? 'action.disabled', mr: 1, flexShrink: 0, display: 'inline-block' }} />{c.name}
+                  </MenuItem>
+                ))}
               </TextField>
               <TextField select fullWidth size="small" label="Approach" value={f.approach} onChange={(e) => set('approach', e.target.value)}>
                 {meta.approaches.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
@@ -135,7 +163,8 @@ export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved }
             <PersonPick label="Makes the design" value={f.designerId} onChange={(v) => set('designerId', v)} people={staff} helper={f.designerId ? undefined : 'Nobody: the writer designs it too'} />
             <PersonPick label="Approves it" value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers} />
             <TextField fullWidth multiline minRows={3} label="Copy to start from" value={f.copyText} onChange={(e) => set('copyText', e.target.value)} inputProps={{ maxLength: 10000 }} />
-            <TextField fullWidth multiline minRows={3} label="Visual guideline" value={f.visualGuide} onChange={(e) => set('visualGuide', e.target.value)} placeholder={GUIDE_HINT} inputProps={{ maxLength: 4000 }} />
+            <TextField fullWidth multiline minRows={3} label="Visual guideline and brief" value={f.visualGuide} onChange={(e) => set('visualGuide', e.target.value)} placeholder={GUIDE_HINT} inputProps={{ maxLength: 4000 }}
+              helperText="What to make: every card of the plan carries it" />
             <TextField fullWidth size="small" label="Budget each time (baht)" value={f.budget} onChange={(e) => set('budget', e.target.value.replace(/[^\d.,]/g, ''))}
               inputProps={{ inputMode: 'decimal' }} placeholder="Empty: no budget" InputProps={{ startAdornment: <InputAdornment position="start">฿</InputAdornment> }} />
           </Stack>

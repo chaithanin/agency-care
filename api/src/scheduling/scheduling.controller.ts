@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
 import { Response } from 'express';
 import { SchedulingService } from './scheduling.service';
-import { Roles } from '../auth/guards';
+import { Roles, ExportOnly } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 const toInt = (v?: string) => (v ? parseInt(v, 10) : undefined);
@@ -77,6 +77,7 @@ export class SchedulingController {
   }
 
   // Sale Plan → Excel ตามรูปแบบไฟล์ต้นฉบับ (1 sheet/เซล + ตารางปฏิทินระบายสี)
+  @ExportOnly()
   @Get('sale-plan/export')
   async salePlanExport(
     @CurrentUser('id') userId: string,

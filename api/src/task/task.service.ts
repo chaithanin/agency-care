@@ -25,6 +25,7 @@ import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/n
 import { CatchCron } from '../common/catch-cron';
 import { bangkokTime } from './task-repeat.rules';
 import { bangkokToday } from '../common/day-range';
+import { SOON_MINUTES, bangkokAt, clockTime, minutesLeft, timeNoticeId, timeStep } from '../ring-hours/ring-hours.rules';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { LinkedTaskService } from '../task-link/linked-task.service';
 import type {
@@ -32,7 +33,8 @@ import type {
 } from '../task-link/task-link.rules';
 import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
 import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
-import { canSeeTask, taskScopeFor, taskScopeWhere } from './task-sight';
+import { canSeeTask, taskScopeFor } from './task-sight';
+import { taskViewWhere, type TaskViewQuery } from './task-view';
 import { TASK_KINDS, taskKind } from '../management/task-category.rules';
 import { ADMIN_ROLES, can, isAboveSales } from '../common/role-access';
 import {
@@ -481,36 +483,15 @@ export class TaskService {
     status?: string; assignedToId?: string; agencyId?: string;
     tag?: string; customerName?: string; from?: string; to?: string;
   }) {
-    const where: Prisma.TaskWhereInput = {};
-
-    // งานชิ้นเดียวมีได้หลายผู้รับผิดชอบ — "เกี่ยวข้องกับคนนี้" = เจ้าของหลัก หรืออยู่ใน assigneeIds
-    const involves = (empId: string): Prisma.TaskWhereInput => ({
-      OR: [{ assignedToId: empId }, { assigneeIds: { has: empId } }],
-    });
-    // เก็บเงื่อนไขเป็น AND — ถ้าเขียน where.OR ทับกัน ขอบเขตสิทธิ์จะถูกล้างโดยตัวกรอง
-    const and: Prisma.TaskWhereInput[] = [seenTaskWhere(await taskViewer(this.prisma, user.id))];
-
-    // Whose tasks: task-sight.ts (owner, 2026-12-10). Management sees every task; every other role
-    // is scoped. Before, only `sales` and `closer` were, and staff, read_only, hr and the rest fell
-    // through to every task in the company, with its customer and its agency.
-    const scope = await taskScopeFor(this.prisma, user);
-    if (scope) and.push(taskScopeWhere(scope));
-
-    // `?status=overdue` (the Overdue counter on this page links here) means the one definition of
-    // overdue, not the stored status: the nightly roll-over turns that status back into `pending`
-    // and moves the due date onto today, so `status = 'overdue'` found nothing (owner, 2026-12-01).
-    if (params.status === 'overdue') and.push(overdueTaskWhere(bangkokToday()));
-    else if (params.status) where.status = params.status as any;
-    if (params.assignedToId && user.role !== 'sales') and.push(involves(params.assignedToId));
-    if (and.length) where.AND = and;
-    if (params.agencyId) where.agencyId = params.agencyId;
-    if (params.tag) where.tag = params.tag;
-    if (params.customerName) where.customerName = { contains: params.customerName, mode: 'insensitive' };
-    if (params.from || params.to) {
-      where.dueDate = {};
-      if (params.from) (where.dueDate as Prisma.DateTimeFilter).gte = new Date(params.from);
-      if (params.to) (where.dueDate as Prisma.DateTimeFilter).lte = new Date(params.to);
-    }
+    // Whose tasks and which filters: task-view.ts, the one copy the tiles above the list
+    // (GET /tasks/summary) read too, so a figure and the list under it count the same tasks. It starts
+    // from task-sight.ts (management sees every task, every other role is scoped - owner, 2026-12-10)
+    // and the private-task rule; `?status=overdue` is the one definition of overdue (2026-12-01).
+    // createdBy / people are not this route's: they belong to the tiles and the Assigned by me tab.
+    const { where } = await taskViewWhere(this.prisma, user, {
+      status: params.status, assignedToId: params.assignedToId, agencyId: params.agencyId, tag: params.tag,
+      customerName: params.customerName, from: params.from, to: params.to,
+    }, { withStatus: true });
 
     const rows = await this.prisma.task.findMany({
       where,
@@ -818,29 +799,38 @@ export class TaskService {
     return deleted;
   }
 
-  // Dashboard summary by role
-  async summary(user: RequestUser) {
-    let where: Prisma.TaskWhereInput = {};
-    if (user.activeRole === 'sales') {
-      const emp = await this.callerEmployee(user.id);
-      where = { assignedToId: emp.id };
-    } else if (user.activeRole === 'closer') {
-      const emp = await this.callerEmployee(user.id);
-      where = emp.teamId ? { assignedTo: { teamId: emp.teamId } } : { assignedToId: emp.id };
-    }
-    where = { AND: [where, seenTaskWhere(await taskViewer(this.prisma, user.id))] }; // as the list counts them
-
-    // `overdue` is the one definition (task-overdue.rules.ts), not the stored status, which the
-    // roll-over clears every night - so it overlaps pending / in progress, and `total` is still the
-    // four statuses it always added up (owner, 2026-12-01).
-    const [pending, inProgress, done, overdueStatus, overdue] = await Promise.all([
-      this.prisma.task.count({ where: { ...where, status: 'pending' } }),
-      this.prisma.task.count({ where: { ...where, status: 'in_progress' } }),
-      this.prisma.task.count({ where: { ...where, status: 'done' } }),
-      this.prisma.task.count({ where: { ...where, status: 'overdue' } }),
-      this.prisma.task.count({ where: { AND: [where, overdueTaskWhere(bangkokToday())] } }),
+  /**
+   * The four tiles above My Day & Tasks (owner, 2027-01-01: "follow what's on screen").
+   *
+   * They used to count by role alone: every task in the company for a manager, HR or Marketing, a
+   * closer's whole team, whatever the list under them showed - the Pending 1358 over one person's day.
+   * Now they count the tasks of the view on screen, by the view's own rule (task-view.ts), which is
+   * the list's: whose tasks this person may see (task-sight.ts) and the private-task rule first, then
+   * the view's filters - the person on it, the due days, the type, the customer, or `createdBy=me` and
+   * `people` for the Assigned by me tab. No parameter ever widens it. With none it is the list's
+   * default: a manager's is still the company's, a salesperson's is still their own.
+   *
+   * `overdue` (= `late`) is the one definition (task-overdue.rules.ts) and is PART of the open work,
+   * never extra: `open` is every task not done or cancelled, so "late of open" adds up. `total` is the
+   * four statuses it always added up (2026-12-01), kept for older callers.
+   */
+  async summary(user: RequestUser, params: TaskViewQuery = {}) {
+    const { where } = await taskViewWhere(this.prisma, user, { ...params, status: undefined }, { withStatus: false });
+    const of = (extra: Prisma.TaskWhereInput) => this.prisma.task.count({ where: { AND: [where, extra] } });
+    const [pending, inProgress, waiting, done, overdueStatus, cancelled, open, overdue] = await Promise.all([
+      of({ status: 'pending' }),
+      of({ status: 'in_progress' }),
+      of({ status: { in: ['waiting', 'submitted'] } }),
+      of({ status: 'done' }),
+      of({ status: 'overdue' }),
+      of({ status: 'cancelled' }),
+      of({ status: { notIn: ['done', 'cancelled'] } }),
+      of(overdueTaskWhere(bangkokToday())),
     ]);
-    return { pending, inProgress, done, overdue, total: pending + inProgress + done + overdueStatus };
+    return {
+      pending, inProgress, done, overdue, total: pending + inProgress + done + overdueStatus,
+      open, waiting, cancelled, late: overdue,
+    };
   }
 
   // Auto-create follow-up task after visit checkout
@@ -1041,13 +1031,58 @@ export class TaskService {
    * The time set on a task has come (owner, 2026-12-05): everybody on it is rung, once. Every five
    * minutes in the working day; a task is rung when its day is today, its time has passed, it is
    * still open and it was not rung already - so a run that was missed is made up by the next one
-   * rather than lost.
+   * rather than lost. Since 2027-01-02 also 30 minutes before it (ringTasksBeforeTheirTime). Either
+   * outside the person's ringing hours is in the bell without a sound, and the 09:00 ring counts it.
    */
   @Cron('*/5 7-21 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async taskTimeCron() {
     if (!(await this.gate.isOn('task_time_reminder'))) return;
     await this.ringTasksAtTheirTime();
+    await this.ringTasksBeforeTheirTime();
+  }
+
+  /**
+   * 30 minutes before the time set on a task (owner, 2027-01-02: "On assign + 30 min before + at the
+   * time"): everybody on it, once. Only a task that existed 30 minutes before its time - one given ten
+   * minutes before was rung when it was given. No column: each reminder's notice has an id made of the
+   * task, its day and time and the person (ring-hours.rules.ts timeNoticeId), so it is written once,
+   * and a task moved to another time is reminded again at the new one. Returns how many were sent.
+   */
+  async ringTasksBeforeTheirTime(now: Date = new Date()): Promise<number> {
+    const ymd = bangkokToday(now);
+    const from = bangkokTime(now);
+    const to = bangkokTime(new Date(now.getTime() + SOON_MINUTES * 60_000));
+    const due = await this.prisma.task.findMany({
+      where: {
+        dueDate: new Date(`${ymd}T00:00:00.000Z`), dueTime: to > from ? { gt: from, lte: to } : { gt: from }, timeRemindedAt: null,
+        status: { notIn: ['done', 'cancelled'] },
+      },
+      select: { id: true, title: true, dueTime: true, createdAt: true, assignedToId: true, assigneeIds: true },
+      take: 200,
+    });
+    const owed: { id: string; userId: string; taskId: string; title: string; time: string; minutes: number }[] = [];
+    for (const t of due) {
+      const time = clockTime(t.dueTime);
+      if (!time) continue;
+      const dueAt = bangkokAt(ymd, time);
+      if (timeStep(dueAt, now, t.createdAt) !== 'soon') continue;
+      const ids = [...new Set([t.assignedToId, ...(t.assigneeIds ?? [])].filter(Boolean))];
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { userId: true } }).catch(() => []);
+      for (const userId of new Set(emps.map((e) => e.userId).filter(Boolean) as string[])) {
+        owed.push({ id: timeNoticeId('soon', 'task', t.id, ymd, time, userId), userId, taskId: t.id, title: t.title, time, minutes: minutesLeft(dueAt, now) });
+      }
+    }
+    if (!owed.length) return 0;
+    const sent = new Set((await this.prisma.inAppNotification.findMany({ where: { id: { in: owed.map((o) => o.id) } }, select: { id: true } })).map((n) => n.id));
+    let n = 0;
+    for (const o of owed) {
+      if (sent.has(o.id)) continue;
+      const made = await this.notif.createInAppFor('task_time_reminder', o.userId, `⏰ In ${o.minutes} minutes, at ${o.time} — ${o.title}`,
+        'A reminder 30 minutes before the time set on this task.', 'task_remind', taskLink(o.taskId), undefined, { id: o.id }).catch(() => null);
+      if (made) n++;
+    }
+    return n;
   }
 
   /** Split out so it can be run by hand or from a test. Returns how many tasks were rung. */

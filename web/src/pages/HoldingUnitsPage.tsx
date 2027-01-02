@@ -28,6 +28,7 @@ import { usePageState } from '../hooks/usePageState';
 import { exportCsv } from '../utils/csvExport';
 import { ddmmyy } from '../utils/exportName';
 import { formatDate, formatDateTime, formatMoney } from '../utils/format';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * Holding Unit Information (spec 2026-10-14), phase 2: the page.
@@ -199,9 +200,11 @@ export default function HoldingUnitsPage({ embedded = false }: { embedded?: bool
         <Button size="small" variant="outlined" startIcon={<AssessmentIcon />} onClick={() => setReportsOpen(true)}>
           Reports
         </Button>
+        <ExportOnly>
         <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={download} disabled={!rows.length}>
           Export CSV
         </Button>
+        </ExportOnly>
       </Stack>
 
       {actionError && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setActionError('')}>{actionError}</Alert>}

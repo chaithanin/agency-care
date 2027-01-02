@@ -7,6 +7,7 @@ import LoadError from '../LoadError';
 import { Fig, Grid, Section, num } from '../reportBlocks';
 import { exportCsv } from '../../utils/csvExport';
 import { formatMoney } from '../../utils/format';
+import { ExportOnly } from '../../auth/exportAccess';
 
 /** What one seller's (or the totals') items read as in one line: "Leaflet A x 40, Standee x 2". */
 export function itemsLine(items: { name: string; qty: number }[], max = 3): string {
@@ -41,7 +42,7 @@ export default function SellerMaterials({ filter }: { filter: { from: string; to
   );
   return (
     <Section title="Marketing materials" hint="Handed out on each seller's visits, and delivered to the agencies assigned to them. An agency with two sellers counts in both rows, and once in the totals."
-      right={<Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={onCsv} disabled={!data.sellers.length}>Export CSV</Button>}>
+      right={<ExportOnly><Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={onCsv} disabled={!data.sellers.length}>Export CSV</Button></ExportOnly>}>
       <Grid>
         <Fig label="Handed out on visits" value={t.handedOut} />
         <Fig label="Delivered to agencies" value={t.delivered} />

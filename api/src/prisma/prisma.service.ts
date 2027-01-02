@@ -11,6 +11,8 @@ import { applyViewingJourneyMigrations } from '../viewing-journey/viewing-journe
 import { applyCustomerPhonesMigrations } from '../customer-lead/customer-phones.migrations';
 import { applySellerRoleMigrations } from '../assignment/seller-role.migrations';
 import { applyMarketingContentMigrations } from '../marketing-content/marketing-content.migrations';
+import { applySeoRankingMigrations } from '../seo-ranking/seo-ranking.migrations';
+import { applyPageVisitMigrations } from '../page-visits/page-visits.migrations';
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { MATERIALS_REQUISITION_ENV, MATERIALS_REQUISITION_UP, materialsMigrationEnabled } from './materials-requisition.migration';
 import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
@@ -25,6 +27,7 @@ import { CRON_LEASE_TABLE, useCronLockDb } from '../common/cron-lock';
 import { runCallAgencyBackfill } from '../calling/agency-phone-index';
 import { runHoldingExpiryBangkokFix } from '../holding/holding-expiry-fixup';
 import { applyMaterialsInventoryMigrations } from '../inventory/materials-inventory.migrations';
+import { isSkippingClient, loadSkipper, skippingClient } from './startup-skip';
 
 /** The pool, in one place so a test can read it without a database. */
 export const POOL_SIZE = 3;
@@ -183,7 +186,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
           `Database changes are still running after ${Math.round(SLOW_AFTER_MS / 1000)}s. `
           + 'They have NOT failed and nothing is cancelled - the instance will serve normally and '
           + 'scheduled jobs that wait for them resume when they finish. A slow boot usually means '
-          + 'the database is busy, not that there is more work to do.',
+          + 'the instance had little CPU (a revision with CPU throttling that is serving no requests) '
+          + 'or the database is busy, not that there is more work to do.',
         );
       }, SLOW_AFTER_MS);
       // Never let the watchdog hold the process open, and always clear it.
@@ -1201,7 +1205,30 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     else this.logger.log('Data notice table ready');
   }
 
+  /**
+   * Read the catalog, then run applyPendingMigrations() with the skipping client as `this`.
+   * STARTUP_SKIP_APPLIED=off, or a catalog that cannot be read, gives a client that skips nothing.
+   */
+  private async runStartupSteps() {
+    const skipper = await loadSkipper(this, this.logger);
+    try {
+      await this.applyPendingMigrations.call(skippingClient(this, skipper));
+    } finally {
+      if (skipper) this.logger.log(skipper.summary());
+    }
+  }
+
+  /**
+   * Every start-up database step, in order.
+   *
+   * The steps run through a client that skips what the database already has (owner, 2027-01-01). On
+   * the first call, `this` is the service itself, and runStartupSteps() reads the catalog once and
+   * calls this method again with the skipping client as `this`. A statement then runs unless it only
+   * creates something that is already there. See startup-skip.ts for exactly which statements may be
+   * skipped, and why a fresh database still runs every one.
+   */
   private async applyPendingMigrations() {
+    if (!isSkippingClient(this)) return this.runStartupSteps();
     // Events module (CEMS): additive-only, and ONLY when explicitly enabled — production is untouched until then.
     if (process.env.EVENTS_ENABLED === '1') await applyEventsMigrations(this);
 
@@ -6116,6 +6143,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_note" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_note_at" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_note_by_id" TEXT`).catch(() => {});
+    // Whether a hold's money comes back (owner, 2027-01-02, approved as one new column): refundable |
+    // non_refundable | block_unit, or empty. The Sales & Holding report prints it.
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_refund" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "deal_follow_ups" (
         "id"         TEXT PRIMARY KEY,
@@ -6532,5 +6562,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await applySellerRoleMigrations(this).then(() => this.logger.log('Agency seller role column ready')).catch((e) => this.logger.error(`Agency seller role column: ${(e as Error).message}`));
     // Marketing Content Planner (owner, 2026-12-30, both tables approved): two new tables; the undo is in the file.
     await applyMarketingContentMigrations(this).then(() => this.logger.log('Marketing content planner tables ready')).catch((e) => this.logger.error(`Marketing content planner tables: ${(e as Error).message}`));
+    // SEO keyword ranking report (owner, 2026-12-31, both tables approved): two new tables + the 72 keywords once; the undo is in the file.
+    await applySeoRankingMigrations(this).then(() => this.logger.log('SEO ranking tables ready')).catch((e) => this.logger.error(`SEO ranking tables: ${(e as Error).message}`));
+    // Page visits (owner, 2027-01-02, the table approved): one new table for the Activities window; the undo is in the file.
+    await applyPageVisitMigrations(this).then(() => this.logger.log('Page visits table ready')).catch((e) => this.logger.error(`Page visits table: ${(e as Error).message}`));
   }
 }

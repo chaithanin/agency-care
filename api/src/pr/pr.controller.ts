@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { PrService, CreatePrDto, UpdatePrDto, PrStatus } from './pr.service';
-import { Roles } from '../auth/guards';
+import { Roles, ExportOnly } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 @Controller('pr')
@@ -48,6 +48,7 @@ export class PrController {
     });
   }
 
+  @ExportOnly()
   @Get('export')
   @Roles('admin', 'closer')
   exportData(@Query('status') status?: string, @Query('from') from?: string, @Query('to') to?: string) {

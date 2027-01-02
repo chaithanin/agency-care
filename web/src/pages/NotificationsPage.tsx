@@ -16,6 +16,8 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
 import TaskDueQuickEdit from '../components/TaskDueQuickEdit';
+import { ExportOnly } from '../auth/exportAccess';
+import RingingSoundSettings from '../components/RingingSoundSettings';
 
 interface Notification {
   id: string;
@@ -143,10 +145,13 @@ export default function NotificationsPage() {
             </Button>
           )}
           {pushOn && <Button size="small" variant="outlined" onClick={testPush}>Test Push</Button>}
-          <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!filtered.length}>Export CSV</Button>
+          <ExportOnly><Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!filtered.length}>Export CSV</Button></ExportOnly>
           {unread > 0 && <Button size="small" onClick={markAllRead}>{t('ntf.markAll')}</Button>}
         </Stack>
       </Stack>
+
+      {/* this device's sounds, beside its mobile push (2027-01-02) */}
+      <RingingSoundSettings />
 
       <Paper sx={{ p: 1.5, mb: 2 }}>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">

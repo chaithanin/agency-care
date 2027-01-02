@@ -101,6 +101,9 @@ const KEPT: Kept[] = [
   { file: 'agency-sales/mango-sales-report.parse.ts', snippet: 'สัดส่วนลูกค้า(โควตา)', why: "Mango export column heading, matched as data" },
   { file: 'agency-sales/mango-sales-report.parse.ts', snippet: 'สถานะห้อง', why: "Mango export column heading, matched as data" },
   { file: 'agency-sales/mango-sales-report.parse.ts', snippet: 'จำนวนเงินทั้งหมด (จอง สัญญา ดาวน์ โอน)', why: "Mango export column heading, matched as data" },
+  { file: 'sales-holding/sales-holding.rules.ts', snippet: 'ต่างชาติ|foreign', why: "Mango's buyer kind (ลูกค้าต่างชาติ) in its sales report, matched as data" },
+  { file: 'sales-holding/sales-holding.rules.ts', snippet: 'บริษัท|company', why: "Mango's buyer kind (บริษัทไทย) in its sales report, matched as data" },
+  { file: 'sales-holding/sales-holding.rules.ts', snippet: 'ไทย|thai', why: "Mango's buyer kind (ลูกค้าไทย) in its sales report, matched as data" },
   // Mango commission import (2026-12-05): the Thai words Mango prints in headings, totals and dates, in one literal.
   { file: 'mango-commission/mango-commission.parse.ts', snippet: 'rate=', why: 'Thai words in Mango report headings, total lines and month names, matched as data' },
   // The online-lead rules (2026-12-10) read which language a customer speaks from what is recorded and what they wrote.
@@ -110,6 +113,8 @@ const KEPT: Kept[] = [
   { file: 'office-visit/old-customer.rules.ts', snippet: 'madam|dr|khun', why: 'strips Thai name titles (นาย / นาง / นางสาว / คุณ) from a customer name before matching it' },
   // Online follow-up (2026-12-09, 53.jpg): a customer's location is typed in Thai as often as in English.
   { file: 'deals/online-follow-up.rules.ts', snippet: 'pattaya|bangkok', why: 'matches Pattaya and Bangkok written in Thai in a customer location typed by staff, as data' },
+  // SEO ranking report (owner, 2026-12-31): the Thai keywords of the owner's file are Google search queries, asked of Search Console as written.
+  { file: 'seo-ranking/seo-ranking.rules.ts', snippet: 'ที่พัก พัทยา', why: "the owner's 34 Thai SEO keywords (search queries, seeded once into seo_keywords), matched against Google's data" },
 ];
 
 export interface ThaiLiteral { line: number; text: string }

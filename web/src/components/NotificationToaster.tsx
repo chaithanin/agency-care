@@ -16,9 +16,13 @@ const AUTO_HIDE_MS = 9000;
  * on screen until they are opened or dismissed (owner, 2026-12-05: "seller needs to get ringing
  * notification for the task ... it needs to ring like a telephone ring"). A task given to you, a
  * reminder about one, and being asked by name (@). Since 2026-12-08 also every line written in the chat of
- * a record or a task ("every time someone comments ... it should ring").
+ * a record or a task ("every time someone comments ... it should ring"). Since 2027-01-02 a plan given to
+ * you and the reminders before and at its time, and the 09:00 ring for what came in after hours.
+ *
+ * Ringing hours (owner, 2027-01-02): a notice the server marks `quiet` - outside 09:00-18:00 Bangkok, or
+ * on the person's day off - is shown without any sound and hides itself like an ordinary one.
  */
-export const RING_TYPES: ReadonlySet<string> = new Set(['record_chat', 'task_comment', 'task_assigned', 'task_remind', 'task_mention', 'meeting_tagged']);
+export const RING_TYPES: ReadonlySet<string> = new Set(['record_chat', 'task_comment', 'task_assigned', 'task_remind', 'task_mention', 'meeting_tagged', 'plan_assigned', 'plan_remind', 'held_digest']);
 /** A due follow-up rings over the whole screen (FollowUpRing), and a sales support inquiry has its own banner and ring (SalesSupportRing), so neither gets a card here. */
 const SHOWN_ELSEWHERE: ReadonlySet<string> = new Set(['follow_up_ring', 'sales_support_request', 'sales_support_reminder']);
 
@@ -40,12 +44,14 @@ export default function NotificationToaster() {
     const live = ringing.current;
     const chats = new Map<string, number>(); // the card of each chat: its next line takes the place of the last
     const unsub = subscribeRealtime('@notify', (p: unknown) => {
-      const n = (p ?? {}) as { title?: string; body?: string; link?: string | null; type?: string };
+      const n = (p ?? {}) as { title?: string; body?: string; link?: string | null; type?: string; quiet?: boolean };
       if ((!n.title && !n.body) || SHOWN_ELSEWHERE.has(String(n.type ?? ''))) return;
       const key = ++seq + Date.now();
       // the line is already in front of them: that chat is open and on the screen
       const reading = n.type === 'record_chat' && document.visibilityState === 'visible' && n.link?.split('#')[0] === window.location.pathname;
-      const rings = RING_TYPES.has(String(n.type ?? '')) && !reading;
+      // outside the person's ringing hours: on the screen, silent (the 09:00 ring counts it)
+      const quiet = n.quiet === true;
+      const rings = RING_TYPES.has(String(n.type ?? '')) && !reading && !quiet;
       if (n.type === 'record_chat' && n.link) {
         const before = chats.get(n.link);
         if (before) remove(before);
@@ -56,7 +62,7 @@ export default function NotificationToaster() {
       if (rings) {
         live.set(key, ringLikeAPhone());
       } else {
-        beep();
+        if (!quiet) beep();
         setTimeout(() => remove(key), AUTO_HIDE_MS);
       }
     });
@@ -66,7 +72,8 @@ export default function NotificationToaster() {
   const onClick = (t: Toast) => { if (t.link) navigate(t.link); remove(t.key); };
 
   return (
-    <Box sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: (th) => th.zIndex.snackbar + 1, display: 'flex', flexDirection: 'column', gap: 1, pointerEvents: 'none' }}>
+    // above the phone page bar at the bottom (--page-bar-bottom-h, 0px on a computer)
+    <Box sx={{ position: 'fixed', right: 16, bottom: 'calc(16px + var(--page-bar-bottom-h, 0px))', zIndex: (th) => th.zIndex.snackbar + 1, display: 'flex', flexDirection: 'column', gap: 1, pointerEvents: 'none' }}>
       <Stack spacing={1}>
         {toasts.map((t) => (
           <Slide key={t.key} direction="left" in mountOnEnter unmountOnExit>

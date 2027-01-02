@@ -97,3 +97,35 @@ These are reused, with no new table:
 - chat: `TaskComment`;
 - approval history: `MarketingApproval`;
 - alerts: in-app notifications.
+
+## The GTG monthly plan (owner, 1 Jan 2027)
+
+The GTG Online Marketing Plan 2026 is loaded into the Content Planner from **Repeat plans › Load the monthly plan**. A manager or the Marketing manager loads it. Nothing is written until Load is pressed. A plan of the same name already there is skipped, so loading twice changes nothing. The template is in `api/src/marketing-content/marketing-monthly-plan.ts`.
+
+- **Colours:** the plan's 14 task types are categories, each with its own colour: Stories, Posts, Video, Group shares, Marketplace, Google My Business, Blog, PR / press release, Agency promotion, Price list, Construction update, Investment video, Newsletter and Ads. The 9 older categories stay, in light colours. When categories are kept in Master Data, the missing 14 are added there on Load, with the colour in `metadata.color`. The calendar, the board cards, the plans and the filters draw each item in its category's colour. A plan's day whose card is not made yet (cards are made three weeks ahead) is drawn dashed on the calendar.
+- **Positions:** each plan sits under the position of its type of work, and whoever holds the position gets its cards. It moves when the person changes.
+  - Marketing manager: Stories, Posts, Construction update, Agency promotion and the Price list.
+  - Video Creation: Video, Investment video and the new ad videos.
+  - SEO / Website / Email: Google My Business, Blogs, PR and the Newsletter.
+  - Online analyst: the new photo ads and the month-end ads results.
+  - Graphic Designer: the pictures for posts and ads (their design place moves with the position too).
+- **Marketing's jobs only:** Group shares and Marketplace get no plan. For Agency promotion and the Price list, the plan covers Marketing's part (making it).
+- **One card per task per day**, e.g. "Stories – project pages · 11". When it is done, the person pastes every link, one per line (up to 30).
+- **Working day:** the plans on the first working day, and the investment video on day 25 (the plan's "last week of the month"), move a Saturday or Sunday to the next Monday. Public holidays are not known.
+- **Due days:** copy 9 days before, design 7 days before, so each card goes for approval a week ahead, as the plan asks.
+- No new table or column was needed.
+
+## Press a day or a position to add work (owner, 1 Jan 2027)
+
+The owner asked for this: "if I click in the day of the month it will open for me to add task or plan for the active plans", and the same for a position on the Team tab. The owner chose a small menu. On a phone it is a sheet from the bottom; on a larger screen it opens beside the press. The menu is `web/src/pages/marketing/AddWorkMenu.tsx`.
+
+- **A calendar day** offers:
+  - **New content on this day**: goes out that day at 10:00.
+  - **New repeat plan from this day**: starts that day, every week on its weekday. Switched to every month, it uses that day of the month. This is off for a day gone by.
+  - What goes out that day: the repeat plans' cards first, then their planned days whose cards are not made yet. Each opens its card or its plan.
+  - On a phone the whole day is one place for a finger: its chips and "+N" open the menu too. On a larger screen a chip still opens its card.
+- **A position card** opens from a press on the card, or its + button, but not from Set, history or its figures. It offers:
+  - **New content for this position** and **New repeat plan for this position**. Both are filled in with its first type of work, which the form can change, and with its person as the server routes it: the holder, or the Marketing manager while it is open.
+  - Its own active repeat plans: those of its types of work, and for the Graphic Designer also the posts and ads it makes the pictures of.
+- A form opened filled in asks nothing on Close until something in it is changed.
+- Each GTG task also has a count of pieces, the "· N" in its title (Google My Business · 13 is 13 posts). `templateOfTitle` finds the task of a plan or a card by its title, for the Reports.

@@ -13,6 +13,7 @@ import { formatMoney } from '../../utils/format';
 import { printQrLabels } from '../../utils/qrLabels';
 import PhotoGallery from './PhotoGallery';
 import HistoryList from './HistoryList';
+import { ExportOnly } from '../../auth/exportAccess';
 
 /**
  * One item of the media list (#34): its kind, project, supplier and cost; its photos; where its
@@ -75,7 +76,7 @@ export default function ItemDetailDialog({ itemKey, projects, suppliers, locatio
                 {d.qr.dataUrl ? <Box component="img" src={d.qr.dataUrl} alt={`QR code of ${it.code}`} sx={{ width: 220, height: 220 }} /> : <Typography color="text.secondary">The QR code could not be drawn.</Typography>}
                 <Typography variant="h6" fontWeight={800}>{it.code}</Typography>
                 <Typography variant="caption" color="text.secondary" sx={{ wordBreak: 'break-all' }}>{d.qr.target}</Typography>
-                <Button variant="outlined" onClick={() => { if (!printQrLabels([{ title: it.code, sub: it.name, dataUrl: d.qr.dataUrl }], `QR label - ${it.code}`)) toast.error('Allow pop-ups to print'); }}>Print label</Button>
+                <ExportOnly><Button variant="outlined" onClick={() => { if (!printQrLabels([{ title: it.code, sub: it.name, dataUrl: d.qr.dataUrl }], `QR label - ${it.code}`)) toast.error('Allow pop-ups to print'); }}>Print label</Button></ExportOnly>
               </Stack>
             )}
             {tab === 'history' && <HistoryList load={() => materials.itemHistory(it.id)} />}

@@ -94,6 +94,7 @@ import { ViewingJourneyModule } from './viewing-journey/viewing-journey.module';
 import { UnitHoldModule } from './deals/unit-hold.module';
 import { Crm360Module } from './crm360/crm360.module';
 import { ManagerReportModule } from './manager-report/manager-report.module';
+import { SalesHoldingModule } from './sales-holding/sales-holding.module';
 import { WorkLedgerModule } from './work-ledger/work-ledger.module';
 import { IntelligenceModule } from './intelligence/intelligence.module';
 import { AcquisitionModule } from './acquisition/acquisition.module';
@@ -103,6 +104,7 @@ import { GoFiveModule } from './gofive/gofive.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { WorkflowModule } from './workflow/workflow.module';
 import { PushModule } from './push/push.module';
+import { RingHoursModule } from './ring-hours/ring-hours.module';
 import { NotificationGateModule } from './notification-gate/notification-gate.module';
 import { WorkVisibilityModule } from './common/work-visibility.module';
 import { CustomerLeadModule } from './customer-lead/customer-lead.module';
@@ -131,6 +133,7 @@ import { ChatModule } from './chat/chat.module';
 import { RecordChatModule } from './record-chat/record-chat.module';
 import { DataNoticeModule } from './data-notice/data-notice.module';
 import { AssistantModule } from './assistant/assistant.module';
+import { SearchAgentModule } from './search-agent/search-agent.module';
 import { MarketingReportModule } from './marketing-report/marketing-report.module';
 import { ZohoModule } from './integrations/zoho/zoho.module';
 import { OnlineSaleModule } from './online-sale/online-sale.module';
@@ -140,6 +143,9 @@ import { MetaModule } from './integrations/meta/meta.module';
 import { MarketingCenterModule } from './marketing-center/marketing-center.module';
 import { SocialCenterModule } from './social-center/social-center.module';
 import { MarketingContentModule } from './marketing-content/marketing-content.module';
+import { SeoRankingModule } from './seo-ranking/seo-ranking.module';
+import { MarketingChatModule } from './marketing-chat/marketing-chat.module';
+import { PageVisitsModule } from './page-visits/page-visits.module';
 
 @Module({
   imports: [
@@ -261,6 +267,7 @@ import { MarketingContentModule } from './marketing-content/marketing-content.mo
     ViewingJourneyModule, // after-viewing journey + per-seller / per-agency pipeline (owner, 2026-12-15, #32)
     Crm360Module,
     ManagerReportModule,
+    SalesHoldingModule, // Reports › Sales › Sales & Holding (owner, 2027-01-02)
     WorkLedgerModule,
     IntelligenceModule, // Management Dashboard (owner, 2026-12-24)
     AcquisitionModule,
@@ -270,6 +277,7 @@ import { MarketingContentModule } from './marketing-content/marketing-content.mo
     CalendarModule,
     WorkflowModule,
     PushModule,
+    RingHoursModule, // @Global - ringing hours: may this person be rung now? (2027-01-02)
     NotificationGateModule, // @Global — every sender asks the same on/off switches
     WorkVisibilityModule, // @Global — every gate asks the same "whose work may I see"
     CustomerLeadModule,
@@ -281,6 +289,7 @@ import { MarketingContentModule } from './marketing-content/marketing-content.mo
     CallingModule,
     SearchModule,
     AssistantModule,
+    SearchAgentModule,
     MarketingReportModule,
     ZohoModule,
     OnlineSaleModule,
@@ -291,6 +300,11 @@ import { MarketingContentModule } from './marketing-content/marketing-content.mo
     SocialCenterModule,
     // Marketing Content Planner (owner, 2026-12-30): marketing staff and managers
     MarketingContentModule,
+    // SEO keyword ranking report (owner, 2026-12-31): marketing staff and managers
+    SeoRankingModule,
+    MarketingChatModule,
+    // Page visits (owner, 2027-01-02): who opened which page, for the Activities window
+    PageVisitsModule,
     SocialModule,
     AgencyLocationModule,
     InsightsModule,

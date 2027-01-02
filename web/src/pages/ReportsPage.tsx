@@ -68,6 +68,7 @@ import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import { usePageState } from '../hooks/usePageState';
 import { formatDate } from '../utils/format';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * A comma-joined list of staff names (the server joins an agency's assignees into one string), each
@@ -364,10 +365,12 @@ function WeeklyTab() {
         <Paper sx={{ borderRadius: 3 }}>
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography fontWeight={700}>Weekly Sales Activity Summary</Typography>
+            <ExportOnly>
             <Stack direction="row" spacing={1}>
               <Button size="small" startIcon={<Download />} onClick={exportWeeklyCsv}>Export CSV</Button>
               <Button size="small" variant="contained" startIcon={<Download />} onClick={() => openSaleActivitySummary({ rows: data.rows, grand: data.grand, from, to })}>Summary PDF (Venio)</Button>
             </Stack>
+            </ExportOnly>
           </Stack>
           {isMobile ? (
             /* ── Mobile: card per employee ── */
@@ -563,10 +566,12 @@ function MonthlyTab() {
         <Paper sx={{ borderRadius: 3 }}>
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography fontWeight={700}>{t('svr.monthlyLog')} — {monthName(year, month)}</Typography>
+            <ExportOnly>
             <Stack direction="row" spacing={1}>
               <Button size="small" startIcon={<Download />} onClick={exportMonthlyCsv}>Export CSV</Button>
               <Button size="small" variant="contained" startIcon={<Download />} onClick={() => openMonthlyLogReport({ rows: data.rows, subtitle: monthNameExport(year, month) })}>Summary PDF (Venio)</Button>
             </Stack>
+            </ExportOnly>
           </Stack>
           <Box sx={{ overflowX: 'auto' }} id="monthly-table">
             <Table size="small">
@@ -921,8 +926,10 @@ function AgencyActivityTab() {
               <Typography variant="caption" color="text.secondary">
                 {fmtDate(from)} — {fmtDate(to)}
               </Typography>
+              <ExportOnly>
               <Button size="small" startIcon={<Download />} onClick={exportActivityCsv}>Export CSV</Button>
               <Button size="small" variant="contained" startIcon={<Download />} onClick={() => openAgencyActivityReport({ rows: data.rows, from, to })}>Summary PDF (Venio)</Button>
+              </ExportOnly>
             </Stack>
           </Stack>
           <Box sx={{ overflowX: 'auto' }} id="activity-table">
@@ -1160,8 +1167,10 @@ function DailyTrackerTab() {
               <Typography variant="caption" color="text.secondary">
                 Target {data.dailyTarget} visits/day
               </Typography>
+              <ExportOnly>
               <Button size="small" startIcon={<Download />} onClick={exportDailyCsv}>Export CSV</Button>
               <Button size="small" startIcon={<Download />} onClick={() => exportTableToPdf('daily-tracker-table', 'daily-visit-tracker', `Daily Visit Tracker - ${monthShortExport(data.month)} ${data.year + 543}`)}>Export PDF</Button>
+              </ExportOnly>
             </Stack>
           </Stack>
           <Box sx={{ overflowX: 'auto' }} id="daily-tracker-table">

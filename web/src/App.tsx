@@ -15,6 +15,7 @@ import AgencyPortalEntry from './materials/PortalApp';
 import LineLinkPage from './pages/LineLinkPage';
 // Marketing pages: the system administrator only, for now (owner, 2026-11-27)
 import { ContentPlannerOnly, MarketingOnly } from './auth/marketingAccess';
+import SeoRankingOnly from './pages/marketing/seo/SeoRankingOnly';
 // Online Sale (owner, 2026-11-27): Online Sale staff and managers
 import { OnlineSaleOnly } from './auth/onlineSaleAccess';
 import { ManagementOnly } from './auth/managementAccess';
@@ -50,6 +51,7 @@ const VisitsPage = lazy(() => import('./pages/VisitsPage'));
 import FoldedRoute from './components/FoldedRoute';
 import { AfterSignIn, ToSignIn } from './components/SignInReturn';
 import { isPublicEventsPath } from './utils/eventsHost';
+import DataGuard from './components/DataGuard';
 const SchedulingPage = lazy(() => import('./pages/SchedulingPage'));
 const MyDayPage = lazy(() => import('./pages/MyDayPage'));
 const SellerPerformancePage = lazy(() => import('./pages/SellerPerformancePage'));
@@ -175,6 +177,7 @@ const MetaAudiencesPage = lazy(() => import('./pages/MetaAudiencesPage'));
 const CreativeLibraryPage = lazy(() => import('./pages/CreativeLibraryPage'));
 const CampaignResultsPage = lazy(() => import('./pages/CampaignResultsPage'));
 const ContentPlannerPage = lazy(() => import('./pages/marketing/ContentPlannerPage'));
+const SeoRankingPage = lazy(() => import('./pages/marketing/seo/SeoRankingPage'));
 const SocialCenterPage = lazy(() => import('./pages/social-center/SocialCenterPage'));
 
 // Events module (CEMS). Public pages need no login; the internal pages answer 404 from the API unless EVENTS_ENABLED=1.
@@ -253,6 +256,8 @@ export default function App() {
 
   const tree = (
     <AppThemeProvider>
+      {/* Exports, prints, downloads and copying out: Admin accounts only (owner, 2027-01-01). */}
+      <DataGuard />
       {/* The daily data-property warning: nothing below mounts until it is accepted (2026-12-10). */}
       <DataNoticeGate>
       <PermissionGate>
@@ -534,6 +539,8 @@ export default function App() {
         <Route path="/marketing/results" element={<MarketingOnly><CampaignResultsPage /></MarketingOnly>} />
         {/* the Content Planner: marketing staff and managers (owner, 2026-12-30); the server decides who, as for the rest */}
         <Route path="/marketing/content" element={<ContentPlannerOnly><ContentPlannerPage /></ContentPlannerOnly>} />
+        {/* SEO keyword ranking (owner, 2026-12-31): the same people as the Content Planner; the server decides who */}
+        <Route path="/marketing/seo-ranking" element={<SeoRankingOnly><SeoRankingPage /></SeoRankingOnly>} />
         <Route path="/social-center" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />
         <Route path="/social-center/:tab" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />
         <Route path="/social-center/:tab/:id" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />

@@ -3,6 +3,7 @@ import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import { ChannelIcon } from '../../pages/online-sale/inbox/ChannelAvatar';
 import { agencyChats, type AgencyChat, type AgencyChatFields } from '../../utils/agencyChat';
 import { toast } from '../toast';
+import { useCanExport } from '../../auth/exportAccess';
 
 /** WeChat's colour, as the Employees page shows WeChat Work. */
 const WECHAT_GREEN = '#07C160';
@@ -37,19 +38,26 @@ function copy(chat: AgencyChat) {
  */
 export default function AgencyChatLinks({ agency, size = 20 }: { agency: AgencyChatFields | null | undefined; size?: number }) {
   const chats = agencyChats(agency);
+  // Copying the id is taking data out: only an export account gets the copy button; everyone else
+  // still sees the logo, and the id in its tooltip.
+  const canExport = useCanExport();
   if (!chats.length) return <Typography variant="caption" color="text.disabled">—</Typography>;
   return (
     <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }} onClick={(e) => e.stopPropagation()}>
       {chats.map((c) => (
-        <Tooltip key={`${c.channel}:${c.label}`} title={c.url ? `${c.label}: ${c.value}` : `${c.label}: ${c.value} - click to copy`}>
+        <Tooltip key={`${c.channel}:${c.label}`} title={c.url || !canExport ? `${c.label}: ${c.value}` : `${c.label}: ${c.value} - click to copy`}>
           {c.url ? (
             <IconButton size="small" aria-label={`Open ${c.label}`} component="a" href={c.url} target="_blank" rel="noopener noreferrer" sx={{ p: 0.4 }}>
               <ChatLogo chat={c} size={size} />
             </IconButton>
-          ) : (
+          ) : canExport ? (
             <IconButton size="small" aria-label={`Copy ${c.label}`} onClick={() => copy(c)} sx={{ p: 0.4 }}>
               <ChatLogo chat={c} size={size} />
             </IconButton>
+          ) : (
+            <Box component="span" aria-label={`${c.label}: ${c.value}`} sx={{ p: 0.4, display: 'inline-flex' }}>
+              <ChatLogo chat={c} size={size} />
+            </Box>
           )}
         </Tooltip>
       ))}

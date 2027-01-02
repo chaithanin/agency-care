@@ -133,6 +133,14 @@ $OPTIONAL_SECRETS = [ordered]@{
   "VENIO_CLIENT_ID"         = @("venio-client-id")
   "VENIO_CLIENT_SECRET"     = @("venio-client-secret")
   "VENIO_SUBSCRIPTION_KEY"  = @("venio-subscription-key")
+  # The Marketing AI chat (2027-01-02): ChatGPT and Claude beside Gemini, picked as chips in the chat.
+  # Optional: until a key exists its chip says "Not connected yet - add the key" and cannot be picked;
+  # Gemini keeps working. Models are named in api/src/marketing-chat/marketing-chat.providers.ts.
+  # ChatGPT: an OpenAI API key (platform.openai.com -> API keys).
+  "OPENAI_API_KEY"          = @("agency-openai-api-key")
+  # Claude: an Anthropic API key (Claude Console -> API keys). Opus 5.6 needs the organisation on
+  # 30-day data retention (not zero data retention).
+  "ANTHROPIC_API_KEY"       = @("agency-anthropic-api-key")
 }
 
 # A secret counts as usable only when it HAS an enabled version.
@@ -263,6 +271,14 @@ $ENV_VARS += ",GEMINI_MODEL=gemini-3.8-flash"
 # discoverable rather than visible-and-refusing, and the tab on /ai-center shows its error state.
 # First release is administrators only - that is the @Roles line on the controller, not this switch.
 $ENV_VARS += ",ASSISTANT_ENABLED=true"
+
+# The search box's agent (owner, 2026-12-30: the search box as an agent chat that finds data and pages
+# and prepares actions; everyone in the company, 2027-01-01). ON (owner, 2027-01-01: keep it on across
+# deploys, once tried on a canary). To turn it off, change true to false here and deploy. Off, POST
+# /search-agent/ask is a 404 and the search box works as before (it finds pages as well). It uses the same
+# Gemini key, model and relay as the assistant, and their daily token ceiling together
+# (ASSISTANT_DAILY_TOKEN_CEILING). See api/src/search-agent/search-agent.rules.ts.
+$ENV_VARS += ",SEARCH_AGENT_ENABLED=true"
 
 # Where the Gemini call is made FROM (owner, 2026-10-27).
 #
@@ -442,6 +458,23 @@ Write-Host "==> deploying $SERVICE to Cloud Run ($REGION) as a 0% canary ..." -F
 # call runs with Continue - the same window Test-SecretExists above opens for the same reason.
 # Memory is 1Gi since 2026-12-15. At 512Mi the live revision sat at about 495 MiB and was killed 5
 # times in 14 days. There is one instance, so each time everybody was disconnected at once.
+#
+# CPU is always allocated since 2027-01-01 (--no-cpu-throttling; owner: "Both A and B"). Without it
+# Cloud Run gives the instance CPU only while it serves a request. The start-up database steps run
+# in the background after the server listens, so a 0% canary that nobody called crawled through
+# them. Across 94 starts from 10 to 31 Dec, every start that served requests meanwhile finished in
+# 8-70 s, and every start with 0-1 requests took 333-552 s. The same throttling slows the scheduled
+# jobs at night, when nobody is using the app. The cost: the instance is billed for its CPU all the
+# time, not only during requests. Moving traffic back to a revision made before this flag brings
+# the throttling back with it.
+#
+# A fixed outgoing address since 2027-01-02 (owner: "Fixed address + Mango allows it"). From 31 Dec
+# 2026, 06:08-10:00 Bangkok, Mango stopped accepting connections from Google Cloud's shared
+# addresses: every sync ended "fetch failed" after the 10 s connect timeout, while the office
+# reached Mango in 0.2 s. All the service's outgoing traffic now leaves through Cloud NAT
+# agency-care-nat (router agency-care-router, asia-east2) on the reserved address
+# agency-care-egress = 34.92.151.157, which Mango is asked to allow. Without these three flags a
+# deploy goes back to the shared addresses and Mango stops again.
 $eapDeploy = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 gcloud run deploy $SERVICE `
@@ -451,7 +484,11 @@ gcloud run deploy $SERVICE `
   --allow-unauthenticated `
   --memory 1Gi `
   --cpu 1 `
+  --no-cpu-throttling `
   --min-instances 1 `
+  --network default `
+  --subnet default `
+  --vpc-egress all-traffic `
   --add-cloudsql-instances $SQL_CONN `
   --no-traffic `
   --tag $TAG `

@@ -382,6 +382,8 @@ export class ChatService implements OnModuleInit {
        * the source to make sure no new sender quietly reintroduces the raw call.
        */
       if (shouldNotify(member, userId)) {
+        // createInApp pops the live toast itself, with `quiet` outside the person's ringing hours
+        // (2027-01-02). A second notify:new here showed every chat line twice, and rang after hours.
         await this.notifications.createInAppFor(
           CHAT_MESSAGE_NOTIFICATION,
           member.userId,
@@ -389,12 +391,7 @@ export class ChatService implements OnModuleInit {
           notificationBody(body, file?.originalname),
           'employee_chat',
           `/chat/${conversationId}`,
-        ).then((n) => {
-          if (!n) return; // the switch, or the In-app channel, is off
-          this.realtime.emitToUser(member.userId, 'notify:new', {
-            id: n.id, title: n.title, body: n.body, type: n.type, link: n.link,
-          });
-        }).catch((e) => this.logger.warn(`Chat notification failed: ${(e as Error).message}`));
+        ).catch((e) => this.logger.warn(`Chat notification failed: ${(e as Error).message}`));
       }
     }
     return message;

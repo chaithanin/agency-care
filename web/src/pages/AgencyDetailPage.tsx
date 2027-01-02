@@ -298,11 +298,12 @@ export default function AgencyDetailPage() {
   if (!a) return <Box sx={{ p: 4 }}><Typography color="error">Agency not found</Typography></Box>;
 
   // `assignments[].employee` is the Employee relation (agency.service `get`), so its id is an EMPLOYEE id.
-  // Main seller first, then the co-seller (owner, 2026-12-22: the server sends them in that order, with `seat`).
+  // Main seller first, then the co-sellers (owner, 2026-12-22; several since 2026-12-28: the server
+  // sends them in that order, with `seat`).
   const sellers: { id: string; name: string; seat?: 'main' | 'co' | null }[] = (a.assignments ?? [])
     .filter((x: any) => x.isActive && x.employee?.name)
     .map((x: any) => ({ ...x.employee, seat: x.seat ?? null }));
-  const twoSeats = sellers.some((e) => e.seat === 'co');
+  const hasCoSellers = sellers.some((e) => e.seat === 'co');
   /*
    * No active assignment = no seller, said as the agency list says it (2026-12-10). This used to fall
    * back to `ownerName` - the agency's OWN owner, a person at the agency - under "Responsible
@@ -520,7 +521,7 @@ export default function AgencyDetailPage() {
                   {sellers.map((e) => (
                     <Stack key={e.id} direction="row" spacing={0.5} alignItems="center">
                       <StaffName name={e.name} employeeId={e.id} variant="caption" bold size={20} />
-                      {twoSeats && e.seat && (
+                      {hasCoSellers && e.seat && (
                         <Chip size="small" variant="outlined" label={e.seat === 'main' ? 'Main' : 'Co-seller'} sx={{ height: 18, fontSize: 10 }} />
                       )}
                     </Stack>

@@ -8,6 +8,7 @@ import { NotificationGate } from '../notification-gate/notification-gate.service
 import { ChannelSet, applicablePref, canManageNotifications, channelList, resolveChannels, unavailableChannels } from './channels';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { PushService, type PushExtra } from '../push/push.service';
+import { RingHoursService } from '../ring-hours/ring-hours.service';
 import { EVENT_KEYS, GROUP_LABELS, NOTIFICATION_EVENTS } from './events';
 import { UserRole } from '@prisma/client';
 
@@ -28,6 +29,8 @@ export class OutboxService {
     @Optional() private realtime?: RealtimeGateway,
     // Optional for the same reason: only a message that asks for `push` uses it (sales support, 2026-12-28).
     @Optional() private pushSvc?: PushService,
+    // Optional for the same reason: ringing hours (2027-01-02) - absent, everything rings as before.
+    @Optional() private ringHours?: RingHoursService,
   ) {}
 
   /** The three channel ticks only - never anything else the body carried. */
@@ -91,11 +94,14 @@ export class OutboxService {
     if (chosen.system && (await this.gate.channelOn('in_app'))) {
       await this.prisma.inAppNotification.create({
         data: { userId: input.targetUserId, title: input.title, body: input.body, type: input.eventKey, link: input.link ?? null },
-      }).then((n) => {
+      }).then(async (n) => {
         systemSent = true;
-        if (input.live) this.realtime?.emitToUser(input.targetUserId, 'notify:new', { id: n.id, title: input.title, body: input.body, type: input.eventKey, link: input.link ?? null });
+        // Ringing hours (owner, 2027-01-02): outside them the toast is shown without a sound and the
+        // phone is not rung; the bell entry stays, and the 09:00 ring counts it.
+        const quiet = this.ringHours ? !(await this.ringHours.mayRing(input.targetUserId).catch(() => true)) : false;
+        if (input.live) this.realtime?.emitToUser(input.targetUserId, 'notify:new', { id: n.id, title: input.title, body: input.body, type: input.eventKey, link: input.link ?? null, ...(quiet ? { quiet: true } : {}) });
         // a failed or switched-off push never undoes the bell entry that is already written
-        if (input.push) {
+        if (input.push && !quiet) {
           void this.pushSvc?.sendToUser(input.targetUserId, {
             title: input.title, body: input.body, link: input.link, tag: input.eventKey, requireInteraction: true, ...input.push,
           }).catch(() => {});

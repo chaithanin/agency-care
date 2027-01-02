@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import * as webpush from 'web-push';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
+import { RingHoursService } from '../ring-hours/ring-hours.service';
 
 export interface PushPayload {
   title: string;
@@ -29,7 +30,13 @@ export class PushService implements OnModuleInit {
   private readonly logger = new Logger(PushService.name);
   private enabled = false;
 
-  constructor(private prisma: PrismaService, private config: ConfigService, @Optional() private gate?: NotificationGate) {}
+  constructor(
+    private prisma: PrismaService,
+    private config: ConfigService,
+    @Optional() private gate?: NotificationGate,
+    // Ringing hours (owner, 2027-01-02): optional so the specs that build this by hand keep working
+    @Optional() private ringHours?: RingHoursService,
+  ) {}
 
   onModuleInit() {
     // a secret typed into a console often ends in a line break, which web-push refuses
@@ -78,11 +85,19 @@ export class PushService implements OnModuleInit {
     return { ok: true };
   }
 
-  /** Send a push to every device registered for a user. Prunes dead subscriptions. */
-  async sendToUser(userId: string, payload: PushPayload) {
+  /**
+   * Send a push to every device registered for a user. Prunes dead subscriptions.
+   *
+   * Only inside the person's ringing hours: 09:00-18:00 Bangkok on their working days (owner,
+   * 2027-01-02, ring-hours.rules.ts). Outside them nothing is sent - the bell entry is already written,
+   * and the 09:00 ring on their next working day counts it. `anyTime` is for a push the person asked for
+   * themselves (the test button).
+   */
+  async sendToUser(userId: string, payload: PushPayload, opts?: { anyTime?: boolean }) {
     if (!this.enabled) return { sent: 0, disabled: true };
     // phone push belongs to the In-app channel — its master switch stops it
     if (this.gate && !(await this.gate.channelOn('in_app'))) return { sent: 0, disabled: true };
+    if (!opts?.anyTime && this.ringHours && !(await this.ringHours.mayRing(userId).catch(() => true))) return { sent: 0, held: true };
     const subs = await this.prisma.pushSubscription.findMany({ where: { userId } });
     if (!subs.length) return { sent: 0 };
     const body = JSON.stringify(payload);

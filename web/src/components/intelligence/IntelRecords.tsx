@@ -27,6 +27,7 @@ import { THAI_PDF_NOTE, exportRecordsPdf, printRecords } from './intelExports';
 import RowActions from './RowActions';
 import TaskQuickUpdate from '../task/TaskQuickUpdate';
 import { CustomerReportsDialog, ReportCell, useReportsOpen } from './IntelReports';
+import { ExportOnly } from '../../auth/exportAccess';
 
 /**
  * The records behind a number (GET /intelligence/records): what is counted in one sentence, a search
@@ -61,7 +62,7 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
     const words = [f.q, q].map((x) => (x ?? '').trim()).filter(Boolean).join(' ');
     return { ...f, q: words };
   }, [base, drill.narrow, drill.dates, q]);
-  const ask = JSON.stringify([drill.figure, drill.key, filters]);
+  const ask = JSON.stringify([drill.figure, drill.key, filters, drill.chart ?? null]);
   const [answer, setAnswer] = useState<RecordsAnswer | null>(null);
   const [rows, setRows] = useState<IntelRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -78,12 +79,12 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
     setLoading(true); setError('');
     (async () => {
       try {
-        const first = await getRecords(drill.figure, drill.key, filters, 0, ac.signal);
+        const first = await getRecords(drill.figure, drill.key, filters, 0, ac.signal, drill.chart);
         if (!alive) return;
         let all = first.rows;
         const seen = new Set(all.map((r) => r.id));
         for (let p = 1; p < Math.min(wanted.current, 10) && all.length < first.total; p++) {
-          const next = await getRecords(drill.figure, drill.key, filters, all.length, ac.signal);
+          const next = await getRecords(drill.figure, drill.key, filters, all.length, ac.signal, drill.chart);
           if (!alive) return;
           const fresh = next.rows.filter((r) => !seen.has(r.id));
           if (!fresh.length) break;
@@ -105,7 +106,7 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
     if (!answer) return;
     setMore(true);
     try {
-      const next = await getRecords(drill.figure, drill.key, filters, rows.length);
+      const next = await getRecords(drill.figure, drill.key, filters, rows.length, undefined, drill.chart);
       setRows((old) => { const ids = new Set(old.map((r) => r.id)); return [...old, ...next.rows.filter((r) => !ids.has(r.id))]; });
       onPages(Math.ceil((rows.length + next.rows.length) / RECORDS_PAGE));
     } catch (e) { toast.error(errMsg(e)); } finally { setMore(false); }
@@ -149,7 +150,7 @@ export function RecordsView({ drill, base, search, onSearch, pages, onPages, onC
         <Typography variant="body2" color="text.secondary" role="status" sx={{ flex: 1, minWidth: 140 }}>
           {answer ? (rows.length < total ? `Showing ${num(rows.length)} of ${num(total)}` : `${num(total)} record${total === 1 ? '' : 's'}`) : ' '}
         </Typography>
-        <RecordsExport drill={drill} filters={filters} answer={answer} />
+        <ExportOnly><RecordsExport drill={drill} filters={filters} answer={answer} /></ExportOnly>
       </Stack>
       {loading && answer && <LinearProgress sx={{ mb: 0.5 }} />}
       {error && <LoadError what="the records" error={error} compact onRetry={() => setNonce((x) => x + 1)} />}
@@ -345,8 +346,8 @@ function RecordsExport({ drill, filters, answer }: { drill: Drill; filters: Inte
   const run = async (what: 'xlsx' | 'csv' | 'pdf' | 'print') => {
     setMenu(null); setBusy(what);
     try {
-      if (what === 'xlsx' || what === 'csv') { await downloadExport(what, drill.figure, drill.key, filters, `${file}`); return; }
-      const all = await getAllRecords(drill.figure, drill.key, filters);
+      if (what === 'xlsx' || what === 'csv') { await downloadExport(what, drill.figure, drill.key, filters, `${file}`, drill.chart); return; }
+      const all = await getAllRecords(drill.figure, drill.key, filters, undefined, drill.chart);
       if (what === 'pdf' && exportRecordsPdf(all, range, file) === 'saved') return;
       if (!printRecords(all, range).ok) toast.error('Allow pop-ups for this site to print.');
       else if (what === 'pdf') toast.info(THAI_PDF_NOTE);

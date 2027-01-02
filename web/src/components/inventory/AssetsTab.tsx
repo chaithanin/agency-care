@@ -26,6 +26,7 @@ import { saveAuthedFile } from '../../utils/download';
 import HistoryList from './HistoryList';
 import ImportDialog from './ImportDialog';
 import PhotoGallery from './PhotoGallery';
+import { ExportOnly } from '../../auth/exportAccess';
 
 const NONE: AssetRow[] = [];
 const CONDITION_TONE: Record<string, 'success' | 'default' | 'warning' | 'error'> = { new: 'success', good: 'success', fair: 'default', damaged: 'warning', broken: 'error' };
@@ -103,9 +104,11 @@ export default function AssetsTab({ openAsset }: { openAsset?: string | null }) 
         </Stack>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
           {can?.keepAssets && <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={() => setAdding(true)}>Register asset</Button>}
+          <ExportOnly>
           <Button size="small" variant="outlined" startIcon={<QrCode2Icon />} onClick={labels} disabled={!rows.length}>{picked.length ? `QR labels (${picked.length})` : 'QR labels'}</Button>
           {can?.seeCosts && <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={() => exportAs('xlsx')}>Excel</Button>}
           {can?.seeCosts && <Button size="small" variant="outlined" onClick={() => exportAs('csv')}>CSV</Button>}
+          </ExportOnly>
           {can?.keepAssets && <Button size="small" variant="outlined" startIcon={<UploadFileIcon />} onClick={() => setImporting(true)}>Import</Button>}
         </Stack>
       </Paper>
@@ -309,10 +312,10 @@ function AssetDetailDialog({ assetKey, list, onClose, onChanged }: { assetKey: s
                 {d.qr.dataUrl ? <Box component="img" src={d.qr.dataUrl} alt={`QR code of ${a.tag}`} sx={{ width: 220, height: 220 }} /> : <Typography color="text.secondary">The QR code could not be drawn.</Typography>}
                 <Typography variant="h6" fontWeight={800}>{a.tag}</Typography>
                 <Typography variant="caption" color="text.secondary" sx={{ wordBreak: 'break-all' }}>{d.qr.target}</Typography>
-                <Button variant="outlined" onClick={() => {
+                <ExportOnly><Button variant="outlined" onClick={() => {
                   const where = [a.location, a.room].filter(Boolean).join(' · ');
                   if (!printQrLabels([{ title: a.tag, sub: [a.itemName, where].filter(Boolean).join(' - '), dataUrl: d.qr.dataUrl }], `QR label - ${a.tag}`)) toast.error('Allow pop-ups to print');
-                }}>Print label</Button>
+                }}>Print label</Button></ExportOnly>
               </Stack>
             )}
             {tab === 'history' && <HistoryList load={() => materials.assetHistory(a.id)} />}

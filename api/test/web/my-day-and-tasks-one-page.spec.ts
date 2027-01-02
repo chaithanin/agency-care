@@ -40,7 +40,8 @@ describe('one page', () => {
     expect(TASKS).toMatch(/n\.set\('tab', v\)/);
     // Today is My Day itself, loaded only when opened, without a second page title
     expect(TASKS).toContain("const MyDayPage = lazy(() => import('./MyDayPage'));");
-    expect(TASKS).toContain('<MyDayPage embedded refreshKey={todayKey} />');
+    // and it tells the page whose day and which days are on screen, for the tiles (2027-01-01)
+    expect(TASKS).toContain('<MyDayPage embedded refreshKey={todayKey} onScope={setTodayScope} />');
     expect(MYDAY).toMatch(/\{!embedded && <Typography variant="h5" fontWeight=\{700\}>\{t\('page\.myDay'\)\}<\/Typography>\}/);
   });
 

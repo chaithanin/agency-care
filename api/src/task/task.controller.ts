@@ -1,12 +1,13 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { TaskService } from './task.service';
+import { AssignedByMeService } from './assigned-by-me.service';
 import { BulkTaskStatusDto, CreateTaskDto, CreateTeamRequestDto, UpdateTaskDto } from './dto/task.dto';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 
 @Controller('tasks')
 export class TaskController {
-  constructor(private service: TaskService) {}
+  constructor(private service: TaskService, private assigned: AssignedByMeService) {}
 
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() dto: CreateTaskDto) {
@@ -27,9 +28,41 @@ export class TaskController {
     return this.service.list(user, { status, assignedToId, agencyId, tag, customerName, from, to });
   }
 
+  /**
+   * The tiles above My Day & Tasks count what the view under them shows (owner, 2027-01-01): the
+   * page sends the view's own filters - the person on screen and their days on Today, the list's on
+   * Tasks, `createdBy=me` + `people` on Assigned by me. None: the list's default, as before. Every
+   * one only narrows what this person may list (TaskService.summary, task-view.ts).
+   */
   @Get('summary')
-  summary(@CurrentUser() user: RequestUser) {
-    return this.service.summary(user);
+  summary(
+    @CurrentUser() user: RequestUser,
+    @Query('assignedToId') assignedToId?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('tag') tag?: string,
+    @Query('customerName') customerName?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('createdBy') createdBy?: string,
+    @Query('people') people?: string,
+  ) {
+    return this.service.summary(user, { assignedToId, agencyId, tag, customerName, from, to, createdBy, people });
+  }
+
+  /**
+   * The tasks I gave to other people, with each person's open / late / done (owner, 2027-01-01) - the
+   * Assigned by me tab. Only ever the caller's own: there is no parameter for whose. Declared before
+   * the `:id` route, which would swallow it.
+   */
+  @Get('assigned-by-me')
+  assignedByMe(
+    @CurrentUser() user: RequestUser,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('people') people?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.assigned.list(user, { from, to, people, status });
   }
 
   /** Whether this person may keep a task between them and the manager above them, and who that is. */

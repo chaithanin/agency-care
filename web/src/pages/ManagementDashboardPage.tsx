@@ -16,6 +16,7 @@ import { countActive } from '../components/ResponsiveFilters';
 import SearchField from '../components/SearchField';
 import { InPageBar, useHasPageBar, useTabInView } from '../components/pageBar/PageBar';
 import { usePageState } from '../hooks/usePageState';
+import { usePageScope } from '../components/pageBar/PageScope';
 import { useDebounced } from '../hooks/useDebounced';
 import { useRegisterExport } from '../context/ExportContext';
 import LoadError from '../components/LoadError';
@@ -35,6 +36,7 @@ import {
 import {
   AgenciesSection, HoldingsSection, ProjectsSection, SalesSection, SellersSection,
 } from '../components/intelligence/sectionsBusiness';
+import { ExportOnly } from '../auth/exportAccess';
 
 /**
  * The Management Dashboard (owner, 2026-12-24): one page over every activity, customer, holding,
@@ -106,6 +108,11 @@ export default function ManagementDashboardPage() {
 
   const open = useCallback((d: Drill) => { setDrillQ(''); setDrillPages(1); setDrill(d); }, [setDrill, setDrillQ, setDrillPages]);
   const ctx: IntelCtx | null = useMemo(() => (data ? { data, filters: settled, open, reload } : null), [data, settled, open, reload]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: { from: filters.from ?? '', to: filters.to ?? '' }, set: (d) => set({ from: d.from, to: d.to }) },
+    seller: { people: data?.choices.sellers, current: filters.sellerId || null, set: (id) => set({ sellerId: id ?? '' }) },
+  });
 
   const self = data?.sees === 'self';
   const title = self ? 'My Dashboard' : 'Management Dashboard';
@@ -141,7 +148,7 @@ export default function ManagementDashboardPage() {
               <IconButton aria-label="Refresh" onClick={reload} disabled={loading}><RefreshRoundedIcon /></IconButton>
             </span>
           </Tooltip>
-          <ReportExports data={data} filters={settled} meta={meta} />
+          <ExportOnly><ReportExports data={data} filters={settled} meta={meta} /></ExportOnly>
         </Stack>
       </Stack>
 

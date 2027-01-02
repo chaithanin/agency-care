@@ -278,6 +278,13 @@ describe('the chat on a Content Planner item (owner, 2026-12-30: "easy to commun
     await expect(w.chat.read(MGR, 'marketing_content', 'nope')).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('a salesperson tagged on the item itself (owner, 2026-12-31) opens its chat and hears every line, as its people do', async () => {
+    const w = chatWorld({ marketingContentItem: [{ ...item, taggedIds: ['u-anna'] }] });
+    await w.chat.write(MGR, 'marketing_content', 'mc1', 'Logo is bigger now', []);
+    expect(await w.texts(ANNA, 'marketing_content', 'mc1')).toEqual(['Logo is bigger now']);
+    expect(w.chatTold().find((n) => n.to === 'u-anna')).toMatchObject({ key: 'record_chat', title: 'Mgr wrote: Sea view launch', link: '/marketing/content?item=mc1#chat' });
+  });
+
   it('a salesperson tagged on it gets the chat (a tag gives the chat and nothing else)', async () => {
     const w = chatWorld({ marketingContentItem: [item] });
     await w.chat.write(MGR, 'marketing_content', 'mc1', '@Anna which unit is this?', ['u-anna']);

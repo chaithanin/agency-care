@@ -16,6 +16,7 @@ import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useBackTo } from '../hooks/useBackTo';
+import { ExportOnly } from '../auth/exportAccess';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface ProfileData {
@@ -217,7 +218,7 @@ export default function AgencyInfoFormPage() {
       <Stack direction="row" alignItems="center" spacing={2} mb={3} sx={{ '@media print': { display: 'none' } }}>
         <Button startIcon={<ArrowBack />} onClick={guard(backToAgencies)} size="small">{t('aif.back')}</Button>
         <Typography variant="h5" fontWeight={800} flex={1}>Agency Information Form</Typography>
-        <Button startIcon={<Print />} onClick={handlePrint} variant="outlined">{t('aif.print')}</Button>
+        <ExportOnly><Button startIcon={<Print />} onClick={handlePrint} variant="outlined">{t('aif.print')}</Button></ExportOnly>
         <Button startIcon={<Save />} onClick={save} variant="contained" disabled={saving}>
           {saving ? t('aif.saving') : t('common.save')}
         </Button>

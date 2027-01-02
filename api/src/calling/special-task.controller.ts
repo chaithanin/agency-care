@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { ExportOnly } from '../auth/guards';
 import type { Response } from 'express';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guard';
@@ -31,6 +32,7 @@ export class SpecialTaskController {
   }
 
   /** The same report as an Excel file: summary, sales performance, customers, full call history. */
+  @ExportOnly()
   @Get(':id/export')
   async export(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query() query: Record<string, string>, @Res() res: Response) {
     const { name, buffer } = await this.svc.exportWorkbook(user, id, this.q(query));

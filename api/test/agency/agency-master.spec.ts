@@ -353,11 +353,11 @@ describe('the Master Agency list is management\'s', () => {
     expect(hub).toMatch(/can\(user, MASTER_AGENCY_ROLES\)\s*\?\s*\{ key: 'all', label: 'All Agencies', render: \(\) => <AgenciesPage \/> \}\s*:\s*\{ key: 'mine', label: 'My Agencies', render: \(\) => <SalesAgencyListPage \/> \}/);
   });
 
-  it('the list page offers its import and export to management only', () => {
+  it('the list page offers its import to management only, and its export to the Admin accounts among them (owner, 2027-01-01)', () => {
     const page = web('pages/AgenciesPage.tsx');
     expect(page).toContain('const seesMaster = can(user, ADMIN_ROLES);');
     expect(page).toMatch(/\{seesMaster && \(\s*<Button variant="outlined" startIcon=\{<UploadFileIcon \/>\}/);
-    expect(page).toMatch(/\{seesMaster && \(\s*<Button variant="outlined" size="small" startIcon=\{<DownloadIcon \/>\} onClick=\{handleExportPdf\}>/);
+    expect(page).toMatch(/\{seesMaster && \(\s*<ExportOnly>\s*<Button variant="outlined" size="small" startIcon=\{<DownloadIcon \/>\} onClick=\{handleExportPdf\}>/);
   });
 });
 

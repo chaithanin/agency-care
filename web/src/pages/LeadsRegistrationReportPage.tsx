@@ -15,6 +15,7 @@ import PersonChip from '../components/PersonChip';
 import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import { usePageState } from '../hooks/usePageState';
+import { usePageScope } from '../components/pageBar/PageScope';
 import { useBackTo } from '../hooks/useBackTo';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
@@ -23,6 +24,7 @@ import DrillDown from '../components/DrillDown';
 import FromToDates from '../components/FromToDates';
 import PeopleFilterSelect from '../components/PeopleFilterSelect';
 import { useIsManagement } from '../auth/managementAccess';
+import { ExportOnly } from '../auth/exportAccess';
 import { NO_DATES, chosenDates, datesApply, onDates, peopleOf, type FromTo } from '../utils/listFilters';
 
 interface Lead {
@@ -120,6 +122,11 @@ export default function LeadsRegistrationReportPage() {
   const [owners, setOwners] = usePageState<string[]>('leadsReg.owners', []);
   const range = useMemo(() => chosenDates(dates), [dates]);
   const ownerOptions = useMemo(() => peopleOf(enriched.flatMap(ownerPairs), (p) => p), [enriched]);
+  // the Dates and Seller of the phone bar are this page's (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: dates, set: setDates },
+    seller: management ? { people: ownerOptions, current: owners, set: (id) => setOwners(id ? [id] : []) } : undefined,
+  });
   const picked = management ? owners : NOBODY;
   const inScope = useMemo(() => enriched.filter((l) => onDates(l.createdAt, range)
     && (!picked.length || (l.ownerIds ?? []).some((id) => picked.includes(id)))), [enriched, range, picked]);
@@ -169,8 +176,10 @@ export default function LeadsRegistrationReportPage() {
         <Typography variant="h5" fontWeight={800}>Leads Registration Report</Typography>
         <Box sx={{ flexGrow: 1 }} />
         <Button variant="outlined" startIcon={<ArrowBackIcon />} onClick={backToCustomers}>Back to Customers</Button>
+        <ExportOnly>
         <Button variant="outlined" disabled={!leads || !!err} onClick={() => exportTableToPdf('leads-reg-print', 'leads-registration-report', 'Leads Registration Report')}>Export PDF</Button>
         <Button variant="outlined" disabled={!leads || !!err} onClick={exportCsv}>Export CSV</Button>
+        </ExportOnly>
       </Stack>
 
       {err ? <LoadError what="the registration report" error={err} onRetry={load} /> : !leads ? (

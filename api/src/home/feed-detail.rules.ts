@@ -98,7 +98,7 @@ export function visitValueText(field: string, v: unknown, pretty: (v: unknown) =
 /** The labels an office visit's report fields go by on its own form. */
 export const VISIT_FIELD_LABEL: Record<string, string> = {
   problemHelp: 'Problem / help', nextPlanStatus: 'Next plan status', nextVisitDate: 'Next visit date',
-  nextVisitTime: 'Next visit time', interestedProjects: 'Interested projects', interestedQuota: 'Interested quota',
+  nextVisitTime: 'Next visit time', interestedProjects: 'Projects presented', interestedQuota: 'Interested quota',
   nextAction: 'Next action', reportStatus: 'Report status', saleIds: 'Sales', saleId: 'Sales',
   agencyId: 'Agency', followUpResponsibleId: 'Follow-up by', followUpRequired: 'Follow-up needed',
   customerName: 'Customer', customerPhone: 'Phone', visitAt: 'Visit time', closerId: 'Closer',
@@ -151,7 +151,8 @@ export function officeVisitContext(
   } else {
     put('Next visit time', 'nextVisitTime', o.nextVisitTime);
   }
-  put('Interested projects', 'interestedProjects', o.interestedProjects);
+  // the Office Visit's Projects presented box (renamed from Interested Project, owner 2027-01-02)
+  put('Projects presented', 'interestedProjects', o.interestedProjects);
   put('Interested quota', 'interestedQuota', o.interestedQuota);
   out.Photos = photoCount ? String(photoCount) : 'None';
   return out;

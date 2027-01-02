@@ -84,7 +84,12 @@ describe('the message notification answers to a switch', () => {
   });
 
   it('says nothing when the switch is off', () => {
-    expect(service).toMatch(/if \(!n\) return;/);
+    // the keyed call returns before writing or popping anything while the switch is off; the toast is
+    // popped by createInApp alone (2027-01-02: the second notify:new sent here showed every line twice,
+    // and beeped outside ringing hours)
+    const notif = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'notification', 'notification.service.ts'), 'utf8');
+    expect(notif).toMatch(/async createInAppFor\([^)]*\) \{\s*if \(!\(await this\.switchOn\(key\)\)\) return null;/);
+    expect(service).not.toContain("'notify:new'");
   });
 
   it('a muted conversation is the member’s own decision, separate from the switch', () => {

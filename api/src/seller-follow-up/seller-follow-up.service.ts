@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma, SellerFollowUp, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -7,6 +7,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
+import { RingHoursService } from '../ring-hours/ring-hours.service';
 import { taskLink } from '../notification/notify-templates';
 import { CatchCron } from '../common/catch-cron';
 import { describeError } from '../common/swallow';
@@ -81,6 +82,8 @@ export class SellerFollowUpService {
     private notif: NotificationService,
     private push: PushService,
     private gate: NotificationGate,
+    // Ringing hours (owner, 2027-01-02): last and optional, so the specs that build this by hand keep working
+    @Optional() private ringHours?: RingHoursService,
   ) {}
 
   private rowOf(type: FollowUpOrigin, id: string) {
@@ -447,7 +450,12 @@ export class SellerFollowUpService {
     let rung = 0;
     for (const row of rows) {
       const v = views.find((x) => x.id === row.id)!;
-      const step = ringDecision(row, { state: v.state, live: v.live, dueAt: v.dueAt, userId: v.ownerId }, now);
+      let step = ringDecision(row, { state: v.state, live: v.live, dueAt: v.dueAt, userId: v.ownerId }, now);
+      // Ringing hours (owner, 2027-01-02: "Hold it, ring at 09:00"): a follow-up that falls outside the
+      // person's 09:00-18:00 on a working day waits, and rings at 09:00 of their next working day.
+      if (step.do === 'ring' && this.ringHours && v.ownerId && !(await this.ringHours.mayRing(v.ownerId, now).catch(() => true))) {
+        step = { do: 'wait', nextRingAt: await this.ringHours.nextRingAt(v.ownerId, now) };
+      }
       // claimed on the time it was read with: two servers, or an answer given this second, never ring twice
       const claimed = await this.prisma.sellerFollowUp.updateMany({
         where: { id: row.id, nextRingAt: row.nextRingAt, answeredAt: null, closedAt: null },

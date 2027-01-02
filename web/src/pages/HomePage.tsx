@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import OverdueTasksWidget from '../components/home/OverdueTasksWidget';
+import ContentWorkWidget from '../components/home/ContentWorkWidget';
 import WeekFigureDialog from '../components/home/WeekFigureDialog';
 import DrillDown from '../components/DrillDown';
 import { WEEK_FIGURES, weekFigureOf, type WeekFigure } from '../utils/weekFigures';
@@ -51,6 +52,7 @@ import { ONLINE_FEED_FILTER, feedTypeOf, onlineSourceChoices } from '../utils/on
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 import { ChannelChip } from '../components/ActivityChannel';
 import { usePageState } from '../hooks/usePageState';
+import { usePageScope } from '../components/pageBar/PageScope';
 
 function relTime(d?: string) {
   if (!d) return '';
@@ -211,6 +213,11 @@ export default function HomePage() {
   const [staff, setStaff] = useState<{ id: string; name: string }[]>([]);
   const [feedFrom, setFeedFrom] = usePageState('home.feedFrom', '');
   const [feedTo, setFeedTo] = usePageState('home.feedTo', '');
+  // the Dates and Seller of the phone bar are the feed's days and person (owner, 2026-12-30)
+  usePageScope({
+    dates: { value: { from: feedFrom, to: feedTo }, set: (d) => { setFeedFrom(d.from); setFeedTo(d.to); } },
+    seller: { people: staff, current: feedPerson?.id ?? null, set: (_id, who) => setFeedPerson(who) },
+  });
   const [lbMetric, setLbMetric] = usePageState('home.lbMetric', 'activity');
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
   const [pending, setPending] = useState<any[]>([]);
@@ -537,6 +544,8 @@ export default function HomePage() {
 
         {/* RIGHT column */}
         <Grid item xs={12} md={3} sx={{ order: { xs: 3, md: 3 } }}>
+          {/* the Content Planner's work for today, for the marketing team and managers (owner, 2026-12-31) */}
+          <ContentWorkWidget />
           <Paper sx={{ p: 1.5, mb: 2 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
               <Typography variant="subtitle2" fontWeight={700}>Pending Replies <Badge badgeContent={pending.length} color="error" sx={{ ml: 1 }} /></Typography>

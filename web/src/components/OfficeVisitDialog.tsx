@@ -22,6 +22,7 @@ import { businessToday } from '../utils/today';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import ProjectMultiSelect from './ProjectMultiSelect';
+import { PROJECTS_PRESENTED } from '../utils/projectsPresented';
 import { PROJECTS } from '../api/projects';
 
 interface AgencyOpt { id: string; name: string; code?: string }
@@ -641,7 +642,8 @@ export default function OfficeVisitDialog({
           </Box>
           )}
 
-          <ProjectMultiSelect value={interestedProjects} onChange={setInterestedProjects} />
+          {/* the projects shown to them; counted in the Office Visits report (owner, 2027-01-02) */}
+          <ProjectMultiSelect value={interestedProjects} onChange={setInterestedProjects} label={PROJECTS_PRESENTED} />
           <TextField select label="Interested Quota" value={interestedQuota} onChange={(e) => setInterestedQuota(e.target.value)} fullWidth size="small">
             <MenuItem value=""><em>— Not set —</em></MenuItem>
             {INTERESTED_QUOTA.map((q) => <MenuItem key={q} value={q}>{q}</MenuItem>)}

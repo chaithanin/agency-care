@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Avatar, Box, Button, Chip, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  Alert, Avatar, Box, Button, Chip, IconButton, Link as MuiLink, MenuItem, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 import LinkOffIcon from '@mui/icons-material/LinkOff';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
@@ -49,11 +50,24 @@ interface Link {
 
 interface Person { id: string; name: string; role?: string | null }
 
+/** A seller name in Mango that counts under nobody (api seller-link.rules.ts `mangoNameWork`). */
+interface MangoUnmatched {
+  name: string; key: string; rooms: number; value: number;
+  how: string; candidates: string[]; candidateNames: string[]; lastSeen: string | null;
+}
+
+/** A Mango name that matched an account with no staff profile: still counted under nobody. */
+interface MangoNoProfile {
+  name: string; key: string; userId: string; userName: string | null; rooms: number; value: number; lastSeen: string | null;
+}
+
 interface Board {
   unmatched: Unmatched[];
   links: Link[];
   people: Person[];
   totals: { names: number; deals: number; value: number };
+  /** Absent from an older server: the page then shows the deal list only. */
+  mango?: { unmatched: MangoUnmatched[]; noProfile: MangoNoProfile[]; totals: { names: number; rooms: number; value: number } };
 }
 
 const REASON: Record<string, string> = {
@@ -83,16 +97,50 @@ export default function SellerMappingPage() {
   }, []);
   useEffect(load, [load]);
 
-  const save = async (name: string, userId?: string, ignored = false) => {
+  const save = async (name: string, userId?: string, ignored = false, from: 'deals' | 'mango' = 'deals') => {
     setBusy(name);
     try {
       const { data } = await api.post<{ applied: number }>('/deals/seller-links', { name, userId, ignored });
       toast.success(ignored
         ? `“${name}” marked as not a seller`
-        : `“${name}” mapped — ${data?.applied ?? 0} deal${data?.applied === 1 ? '' : 's'} attributed`);
+        // Mango's rooms are credited from the name at every load, so there is nothing to count here:
+        // the mapping is what the reports read next time.
+        : from === 'mango'
+          ? `“${name}” mapped — its rooms sold in Mango now count under that person`
+          : `“${name}” mapped — ${data?.applied ?? 0} deal${data?.applied === 1 ? '' : 's'} attributed`);
       load();
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(''); }
   };
+
+  /** The person picker and the two answers, for one Mango name. */
+  const mapControls = (rowKey: string, name: string, notSeller = true) => (
+    <>
+      <TableCell sx={{ minWidth: 200 }}>
+        <TextField select size="small" fullWidth value={pick[rowKey] ?? ''} aria-label={`Map ${name} to`}
+          onChange={(e) => setPick((p) => ({ ...p, [rowKey]: e.target.value }))}>
+          <MenuItem value="">Choose a person…</MenuItem>
+          {(board?.people ?? []).map((p) => (
+            <MenuItem key={p.id} value={p.id}>{p.name}{p.role ? ` · ${p.role}` : ''}</MenuItem>
+          ))}
+        </TextField>
+      </TableCell>
+      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+        <Button size="small" variant="contained" disabled={!pick[rowKey] || busy === name}
+          onClick={() => save(name, pick[rowKey], false, 'mango')}>
+          Map
+        </Button>
+        {notSeller && (
+          <Tooltip title="This is not one of our sellers — Walk-in, Admin, an agency's own staff">
+            <Button size="small" sx={{ ml: 0.5 }} disabled={busy === name}
+              onClick={() => save(name, undefined, true, 'mango')}>
+              Not a seller
+            </Button>
+          </Tooltip>
+        )}
+      </TableCell>
+    </>
+  );
+  const mango = board?.mango;
 
   const remove = async (l: Link) => {
     setBusy(l.id);
@@ -123,8 +171,8 @@ export default function SellerMappingPage() {
         <Box>
           <Typography variant="h5" fontWeight={800}>Imported seller names</Typography>
           <Typography variant="body2" color="text.secondary">
-            Sales imported from Venio or a spreadsheet carry the seller as text. Map the ones that
-            did not match, so their sales count under the right person.
+            Sales imported from Venio, a spreadsheet or Mango carry the seller as text. Map the ones
+            that did not match, so their sales count under the right person.
           </Typography>
         </Box>
         <Box flexGrow={1} />
@@ -205,6 +253,101 @@ export default function SellerMappingPage() {
             </TableBody>
           </Table>
         </Paper>
+      )}
+
+      {mango && (
+        <Box mb={3}>
+          <Typography variant="subtitle2" fontWeight={800} mb={0.5}>Names from Mango</Typography>
+          <Typography variant="body2" color="text.secondary" mb={1}>
+            Every room Mango sold counts under the person its seller name matches. A name that matches
+            nobody is counted in the units sold, but on the Management Dashboard it shows under the
+            name itself, marked “not linked”, instead of under a person.
+          </Typography>
+          {mango.totals.names > 0 && (
+            <Alert severity="warning" sx={{ mb: 1.5 }}>
+              <b>{mango.totals.names}</b> Mango name{mango.totals.names === 1 ? '' : 's'} ·{' '}
+              <b>{mango.totals.rooms}</b> room{mango.totals.rooms === 1 ? '' : 's'} ·{' '}
+              <b>{formatMoney(mango.totals.value)}</b> sold in Mango and counted under nobody.
+            </Alert>
+          )}
+          {mango.unmatched.length === 0 && mango.noProfile.length === 0 ? (
+            <Paper sx={{ borderRadius: 3 }}>
+              <EmptyState
+                title="Every Mango seller name counts under a person"
+                message="Nothing is waiting. A name will appear here when Mango brings one that matches no account."
+              />
+            </Paper>
+          ) : (
+            <>
+              {mango.unmatched.length > 0 && (
+                <Paper sx={{ borderRadius: 3, mb: 1.5, overflowX: 'auto' }}>
+                  <Table size="small" aria-label="Mango seller names not mapped">
+                    <TableHead>
+                      <TableRow>
+                        {['Name in Mango', 'Rooms', 'Value', 'Last sold', 'Why it is waiting', 'Map to', ''].map((h) => (
+                          <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>
+                        ))}
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {mango.unmatched.map((u) => (
+                        <TableRow key={`mango:${u.key}`} hover>
+                          <TableCell sx={{ fontWeight: 700 }}>{u.name}</TableCell>
+                          <TableCell align="right">{u.rooms}</TableCell>
+                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatMoney(u.value)}</TableCell>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>{u.lastSeen ? formatDate(u.lastSeen) : '—'}</TableCell>
+                          <TableCell>
+                            <Typography variant="caption">{REASON[u.how] ?? u.how}</Typography>
+                            {u.candidateNames.length > 1 && (
+                              <Stack direction="row" spacing={0.5} mt={0.5} flexWrap="wrap" useFlexGap>
+                                {u.candidateNames.map((n, i) => (
+                                  <Chip key={u.candidates[i] ?? n} size="small" label={n} variant="outlined"
+                                    avatar={<Avatar src={staffPhotoFor(photos, { userId: u.candidates[i], name: n })} alt="">{initialsOf(n)}</Avatar>} />
+                                ))}
+                              </Stack>
+                            )}
+                          </TableCell>
+                          {mapControls(`mango:${u.key}`, u.name)}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </Paper>
+              )}
+              {mango.noProfile.length > 0 && (
+                <Paper sx={{ borderRadius: 3, overflowX: 'auto' }}>
+                  <Typography variant="body2" sx={{ px: 2, pt: 1.5 }}>
+                    <b>Matched an account with no staff profile.</b> The reports count people by their staff
+                    profile, so these rooms still count under nobody. Add the person in{' '}
+                    <MuiLink component={RouterLink} to="/employees">Team › Employees</MuiLink> and link the
+                    profile to the account, or map the name to the right person here.
+                  </Typography>
+                  <Table size="small" aria-label="Mango seller names matched to an account with no staff profile">
+                    <TableHead>
+                      <TableRow>
+                        {['Name in Mango', 'Account it matched', 'Rooms', 'Value', 'Last sold', 'Map to', ''].map((h) => (
+                          <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>
+                        ))}
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {mango.noProfile.map((u) => (
+                        <TableRow key={`profile:${u.key}`} hover>
+                          <TableCell sx={{ fontWeight: 700 }}>{u.name}</TableCell>
+                          <TableCell>{u.userName ? <StaffName name={u.userName} userId={u.userId} /> : u.userId}</TableCell>
+                          <TableCell align="right">{u.rooms}</TableCell>
+                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatMoney(u.value)}</TableCell>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>{u.lastSeen ? formatDate(u.lastSeen) : '—'}</TableCell>
+                          {mapControls(`profile:${u.key}`, u.name, false)}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </Paper>
+              )}
+            </>
+          )}
+        </Box>
       )}
 
       <Typography variant="subtitle2" fontWeight={800} mb={1}>Mappings already made</Typography>

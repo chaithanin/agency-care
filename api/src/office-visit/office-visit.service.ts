@@ -6,8 +6,6 @@ import { isDayString } from '../common/day-range';
 import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../automation/automation.service';
 import { NotificationService } from '../notification/notification.service';
-import { missingAgencyProfile } from '../agency/agency-profile.util';
-import { introducesNewAgency } from '../agency/agency-from-visit.rules';
 import { answersChangedType, applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
 import { normaliseNextPlanStatus } from './next-plan.rules';
 import { ambiguityMessage, dealToSync, syncAuditNote } from './deal-sync.rules';
@@ -742,20 +740,9 @@ export class OfficeVisitService {
   }
 
   async create(userId: string, dto: any, user?: RequestUser) {
-    // #5 — ถ้าผูกกับ agency ต้องมีข้อมูล agency ครบก่อน (กติกาเดียวกับ Plan/Call/LINE/Visit)
-    if (dto.agencyId && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
-      const ag = await this.db.agency.findUnique({ where: { id: String(dto.agencyId) } });
-      const missing = ag ? missingAgencyProfile(ag as never) : [];
-      // Except the New Agency visit that brought a new agency in (Add information, owner 2026-12-29:
-      // "Create now, rest in onboarding"): its profile is asked for in its onboarding, and the visit
-      // that introduced it belongs on its page. Only while it is still a new agency.
-      if (missing.length && !introducesNewAgency(dto.visitType, ag)) {
-        throw new BadRequestException({
-          message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
-          code: 'AGENCY_PROFILE_INCOMPLETE', agencyId: dto.agencyId, missing,
-        });
-      }
-    }
+    // A visit is saved whatever the agency's profile still lacks (the owner, 2027-01-02: "I can't save this visit ... that agency didn't sale for us. Please fix it remove the restrictions of those questions"). "Last Sale Date" has no answer
+    // for an agency that has not sold for us, and the photos, agents and relationship are learned by
+    // visiting. The profile is still asked for on the agency's page and in its onboarding.
     // Phase 4 — the fields follow the type: what this type hides is CLEARED, not just hidden by the
     // form, and what it needs is asked for by name. A visit with no type is still accepted (every
     // visit written before this phase has none) and simply keeps every field.

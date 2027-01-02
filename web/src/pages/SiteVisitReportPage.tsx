@@ -71,6 +71,7 @@ import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
 import { seesOnlyOwnVisits } from '../auth/visitScope';
 import ScopeNotice from '../components/ScopeNotice';
 import { TEMPLATE_FILTERS, isReportOnly, planTypeLabel } from '../utils/reportTypes';
+import { useCanExport } from '../auth/exportAccess';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface DashboardSummary {
@@ -555,6 +556,7 @@ export default function SiteVisitReportPage() {
   const { user } = useAuth();
   const isAdmin = can(user, ADMIN_ROLES);
   const isCloser = can(user, ['closer']);
+  const canExport = useCanExport();
   const isManager = isAboveSales(user);
   /**
    * The server will return only this person's own visits — so say so instead of showing a blank.
@@ -712,7 +714,7 @@ export default function SiteVisitReportPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={3}>
         <Typography variant="h5" fontWeight={800}>Site Visit Report</Typography>
         <Stack direction="row" spacing={1}>
-          {(isAdmin || isCloser) && (
+          {canExport && (isAdmin || isCloser) && (
             <Tooltip title="Export CSV">
               <Button
                 variant="outlined"
@@ -725,7 +727,7 @@ export default function SiteVisitReportPage() {
               </Button>
             </Tooltip>
           )}
-          {(isAdmin || isCloser) && (
+          {canExport && (isAdmin || isCloser) && (
             <Tooltip title="Export PDF (report format)">
               <span>
                 <Button

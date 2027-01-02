@@ -10,6 +10,7 @@ import { OfficeVisitService } from './office-visit.service';
 import { StorageService } from '../storage/storage.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { asciiFileName } from './visit-fields.rules';
+import { EXPORT_REFUSAL, mayExport } from '../common/export-access';
 
 /**
  * Phase 4 · Visit — the combined record set, the computed Last Visit, and photo access.
@@ -93,9 +94,8 @@ export class VisitRecordsController {
     if (!path) throw new BadRequestException('Please say which photo.');
     const owned = await this.visits.photoBelongsToVisit(visitId, path);
     if (!owned) throw new BadRequestException('That photo is not on this visit.');
-    if (download === '1' && !['manager', 'admin', 'super_admin'].includes(user.role)) {
-      throw new ForbiddenException('Only a manager or an administrator can download visit photos.');
-    }
+    // seeing the photo stays open; saving it is for Admin accounts only (owner, 2027-01-01)
+    if (download === '1' && !mayExport(user)) throw new ForbiddenException(EXPORT_REFUSAL);
     const { buffer, contentType } = await this.storage.getPrivate(path);
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'private, max-age=300');

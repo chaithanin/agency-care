@@ -17,6 +17,7 @@ export const CurrentUser = createParamDecorator(
 import { AuthGuard } from '@nestjs/passport';
 import { UserRole } from '@prisma/client';
 import { isMarketingPath, marketingAllowed } from '../common/marketing-preview';
+import { EXPORT_REFUSAL, mayExport } from '../common/export-access';
 
 // ---- @Public() ทำให้ route ไม่ต้อง auth ----
 export const IS_PUBLIC_KEY = 'isPublic';
@@ -103,6 +104,14 @@ const READ_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 export const ALLOW_READ_ONLY_KEY = 'allowReadOnly';
 export const AllowReadOnly = () => SetMetadata(ALLOW_READ_ONLY_KEY, true);
 
+/**
+ * A route that builds a file (CSV, Excel, PDF, a download) or hands over the rows a page turns into
+ * one: Admin and Super admin accounts only (owner, 2027-01-01; common/export-access.ts). On top of
+ * the route's own @Roles, so it can only narrow who gets in.
+ */
+export const EXPORT_ONLY_KEY = 'exportOnly';
+export const ExportOnly = () => SetMetadata(EXPORT_ONLY_KEY, true);
+
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
@@ -129,6 +138,11 @@ export class RolesGuard implements CanActivate {
     // media links) carry no user and are not touched.
     if (user && isMarketingPath(req.originalUrl ?? req.url) && !marketingAllowed(user)) {
       throw new ForbiddenException('Marketing is open to the system administrator only for now');
+    }
+
+    // Exports, prints and downloads: Admin and Super admin accounts only (owner, 2027-01-01).
+    if (this.reflector.getAllAndOverride<boolean>(EXPORT_ONLY_KEY, [context.getHandler(), context.getClass()]) === true && !mayExport(user)) {
+      throw new ForbiddenException(EXPORT_REFUSAL);
     }
 
     if (!required || required.length === 0) return true;
