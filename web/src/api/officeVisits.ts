@@ -283,6 +283,8 @@ export const PURPOSES = [
   { key: 'submit_commission_docs', label: 'Submit Documents for Commission', emoji: '💼' },
   { key: 'make_media_project', label: 'Make Photo/Video for Project', emoji: '📸' },
   { key: 'collect_receipt', label: 'Collect Receipt', emoji: '📄' },
+  // owner, 2027-01-02: "Walk-In customers comes just to see Units but now they have no intensions to Buy"
+  { key: 'walk_in_viewing', label: 'Walk-in: just viewing units, not buying yet', emoji: '🚶' },
 ] as const;
 
 /**
