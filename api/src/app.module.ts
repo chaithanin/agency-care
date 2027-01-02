@@ -144,6 +144,7 @@ import { MarketingCenterModule } from './marketing-center/marketing-center.modul
 import { SocialCenterModule } from './social-center/social-center.module';
 import { MarketingContentModule } from './marketing-content/marketing-content.module';
 import { SeoRankingModule } from './seo-ranking/seo-ranking.module';
+import { MarketingChatModule } from './marketing-chat/marketing-chat.module';
 import { PageVisitsModule } from './page-visits/page-visits.module';
 
 @Module({
@@ -301,6 +302,7 @@ import { PageVisitsModule } from './page-visits/page-visits.module';
     MarketingContentModule,
     // SEO keyword ranking report (owner, 2026-12-31): marketing staff and managers
     SeoRankingModule,
+    MarketingChatModule,
     // Page visits (owner, 2027-01-02): who opened which page, for the Activities window
     PageVisitsModule,
     SocialModule,

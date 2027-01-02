@@ -133,6 +133,14 @@ $OPTIONAL_SECRETS = [ordered]@{
   "VENIO_CLIENT_ID"         = @("venio-client-id")
   "VENIO_CLIENT_SECRET"     = @("venio-client-secret")
   "VENIO_SUBSCRIPTION_KEY"  = @("venio-subscription-key")
+  # The Marketing AI chat (2027-01-02): ChatGPT and Claude beside Gemini, picked as chips in the chat.
+  # Optional: until a key exists its chip says "Not connected yet - add the key" and cannot be picked;
+  # Gemini keeps working. Models are named in api/src/marketing-chat/marketing-chat.providers.ts.
+  # ChatGPT: an OpenAI API key (platform.openai.com -> API keys).
+  "OPENAI_API_KEY"          = @("agency-openai-api-key")
+  # Claude: an Anthropic API key (Claude Console -> API keys). Opus 5.6 needs the organisation on
+  # 30-day data retention (not zero data retention).
+  "ANTHROPIC_API_KEY"       = @("agency-anthropic-api-key")
 }
 
 # A secret counts as usable only when it HAS an enabled version.
