@@ -6143,6 +6143,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_note" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_note_at" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_note_by_id" TEXT`).catch(() => {});
+    // Whether a hold's money comes back (owner, 2027-01-02, approved as one new column): refundable |
+    // non_refundable | block_unit, or empty. The Sales & Holding report prints it.
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_refund" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "deal_follow_ups" (
         "id"         TEXT PRIMARY KEY,

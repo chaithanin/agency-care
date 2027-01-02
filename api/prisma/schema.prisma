@@ -3189,6 +3189,9 @@ model Booking {
   holdNote           String?   @map("hold_note")
   holdNoteAt         DateTime? @map("hold_note_at")
   holdNoteById       String?   @map("hold_note_by_id")
+  // Whether the hold's money comes back (owner, 2027-01-02): refundable | non_refundable | block_unit.
+  // Picked in the hold's follow-up window; the Sales & Holding report prints it. See sales-holding.rules.ts.
+  holdRefund         String?   @map("hold_refund")
   /// Where the customer stands that only a person can say (owner, 2026-12-10, 54.jpg): deciding |
   /// waiting_to_buy, or null when nobody has said. The rest of the journey - seen a project, talking
   /// online, waiting for an appointment - is read from the visits and appointments. See

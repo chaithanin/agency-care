@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { parseHoldRefund, type HoldRefund } from '../sales-holding/sales-holding.rules';
 
 /**
  * Following up a deal on hold (owner, 2026-12-05):
@@ -50,9 +51,10 @@ export function parseFollowUp(dto: { withWhom?: unknown; channel?: unknown; note
   return { withWhom: dto.withWhom as FollowUpWith, channel, note };
 }
 
-/** The hold's own fields that may change here: why it is still on hold, and its deadline. */
-export function parseHoldChange(dto: { holdNote?: unknown; expireDate?: unknown }) {
-  const out: { holdNote?: string | null; expireDate?: Date | null } = {};
+/** The hold's own fields that may change here: why it is still on hold, its deadline, and whether its money comes back. */
+export function parseHoldChange(dto: { holdNote?: unknown; expireDate?: unknown; holdRefund?: unknown }) {
+  const out: { holdNote?: string | null; expireDate?: Date | null; holdRefund?: HoldRefund | null } = {};
+  if (dto.holdRefund !== undefined) out.holdRefund = parseHoldRefund(dto.holdRefund);
   if (dto.holdNote !== undefined) {
     if (dto.holdNote === null) out.holdNote = null;
     else if (typeof dto.holdNote === 'string') {

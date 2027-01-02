@@ -175,6 +175,8 @@ export const REPORT_SECTIONS: { key: string; label: string; roles?: string[]; fe
   { key: 'kpi', label: 'KPI' },
   { key: 'seller-report', label: 'Seller Report' },
   { key: 'sale-status', label: 'Sale Status' },
+  // the Agency Support Manager and Businessman positions see it too; this search knows roles only
+  { key: 'sales-holding', label: 'Sales & Holding', roles: ['super_admin', 'admin', 'manager', 'closer'] },
   { key: 'marketing', label: 'Marketing Report' },
   { key: 'incomplete-deals', label: 'Incomplete Deals' },
   { key: 'omnichannel', label: 'Omnichannel Overview', feature: 'omnichannel' },

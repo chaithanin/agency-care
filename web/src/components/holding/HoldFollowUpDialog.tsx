@@ -10,6 +10,7 @@ import { toast } from '../toast';
 import { formatDate, formatDateTime } from '../../utils/format';
 import LoadError from '../LoadError';
 import { FeedComments } from '../FeedDetailDialog';
+import { HOLD_REFUND_LABEL, type HoldRefund } from '../../utils/salesHolding';
 
 /**
  * Following up one deal on hold (owner, 2026-12-05): "show the staff photo face, show why its still
@@ -32,6 +33,8 @@ export interface HoldSummary {
   dealId: string; since: string; deadline: string | null;
   state: 'none' | 'ok' | 'soon' | 'today' | 'overdue'; days: number | null;
   holdNote: string | null; holdNoteAt: string | null; holdNoteBy: Face | null;
+  /** Whether the hold's money comes back (owner, 2027-01-02): the Sales & Holding report prints it. */
+  holdRefund?: HoldRefund | null;
   followUps: { customer: number; agency: number; total: number; calls: number; lastAt: string | null };
   comments: number; sale: Face | null; closer: Face | null;
 }
@@ -94,7 +97,7 @@ export default function HoldFollowUpDialog({ deal, onClose, onChanged }: {
 
   if (!deal) return null;
 
-  const saveHold = async (body: { holdNote?: string | null; expireDate?: string | null }, done: string) => {
+  const saveHold = async (body: { holdNote?: string | null; expireDate?: string | null; holdRefund?: HoldRefund | null }, done: string) => {
     setBusy(true);
     try { const { data } = await api.patch<Detail>(`/holds/${deal.id}`, body); setD(data); toast.success(done); onChanged(); }
     catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
@@ -158,6 +161,19 @@ export default function HoldFollowUpDialog({ deal, onClose, onChanged }: {
                 )}
               </Box>
             </Stack>
+
+            <Box>
+              <Typography fontWeight={800} sx={{ mb: 0.5 }}>Is the hold's money refundable?</Typography>
+              <ToggleButtonGroup exclusive size="small" color="primary" value={d.holdRefund ?? null} disabled={busy}
+                aria-label="Whether the hold's money comes back"
+                onChange={(_e, v: HoldRefund | null) => saveHold({ holdRefund: v ?? null }, v ? `Marked ${HOLD_REFUND_LABEL[v]}` : 'Cleared')}
+                sx={{ flexWrap: 'wrap' }}>
+                {(Object.keys(HOLD_REFUND_LABEL) as HoldRefund[]).map((k) => (
+                  <ToggleButton key={k} value={k} sx={{ textTransform: 'none', fontWeight: 700 }}>{HOLD_REFUND_LABEL[k]}</ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+              {!d.holdRefund && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>Not chosen yet - tap one. Tap it again to clear.</Typography>}
+            </Box>
 
             <Box>
               <Typography fontWeight={800} sx={{ mb: 0.5 }}>Why is it still on hold?</Typography>
