@@ -209,12 +209,14 @@ describe('wired in', () => {
 
   it('a task given to you, a reminder or an @ rings like a phone until answered', () => {
     const t = read('web', 'src', 'components', 'NotificationToaster.tsx');
-    // 2026-12-05: being put on a meeting rings too (meetings-agenda.spec); 2026-12-08: so does every comment
-    expect(t).toContain("new Set(['record_chat', 'task_comment', 'task_assigned', 'task_remind', 'task_mention', 'meeting_tagged'])");
+    // 2026-12-05: being put on a meeting rings too (meetings-agenda.spec); 2026-12-08: so does every comment;
+    // 2027-01-02: a plan given to you, its time reminders, and the 09:00 ring (ring-hours.spec)
+    expect(t).toContain("new Set(['record_chat', 'task_comment', 'task_assigned', 'task_remind', 'task_mention', 'meeting_tagged', 'plan_assigned', 'plan_remind', 'held_digest'])");
     expect(read('web', 'src', 'utils', 'ringTone.ts')).toContain('for (const f of [440, 480])');
     expect(t).toContain('live.set(key, ringLikeAPhone());');
     // a ringing card does not hide itself
-    expect(t).toMatch(/if \(rings\) \{\s*live\.set\(key, ringLikeAPhone\(\)\);\s*\} else \{\s*beep\(\);\s*setTimeout\(\(\) => remove\(key\), AUTO_HIDE_MS\);/);
+    // ...and one outside ringing hours (quiet) makes no sound at all (2027-01-02)
+    expect(t).toMatch(/if \(rings\) \{\s*live\.set\(key, ringLikeAPhone\(\)\);\s*\} else \{\s*if \(!quiet\) beep\(\);\s*setTimeout\(\(\) => remove\(key\), AUTO_HIDE_MS\);/);
   });
 
   it('every list that shows a task opens it', () => {

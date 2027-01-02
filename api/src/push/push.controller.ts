@@ -26,7 +26,7 @@ export class PushController {
     return this.svc.unsubscribe(body.endpoint);
   }
 
-  // let a user fire a test push to their own devices
+  // let a user fire a test push to their own devices - at any hour: they asked for it just now
   @Post('test')
   @UseGuards(JwtAuthGuard)
   test(@Req() req: ReqUser) {
@@ -35,6 +35,6 @@ export class PushController {
       body: 'Push notifications are working — you will receive new task alerts on mobile',
       link: '/notifications',
       requireInteraction: true,
-    });
+    }, { anyTime: true });
   }
 }

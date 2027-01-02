@@ -16,7 +16,8 @@ import { toast } from './toast';
  * activity, Later asks when to ring again. The sound lasts a minute; then the call stays on the screen,
  * silent, and the server rings again five minutes later until it is answered.
  *
- * Mounted once in Layout. The page under it keeps what was typed in it.
+ * Mounted once in Layout. The page under it keeps what was typed in it. The ring is the tone this device
+ * chose on the Notifications page (ringTone.ts); the server rings only inside the person's ringing hours.
  */
 export default function FollowUpRing() {
   const navigate = useNavigate();

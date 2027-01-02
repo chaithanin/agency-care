@@ -25,6 +25,7 @@ import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/n
 import { CatchCron } from '../common/catch-cron';
 import { bangkokTime } from './task-repeat.rules';
 import { bangkokToday } from '../common/day-range';
+import { SOON_MINUTES, bangkokAt, clockTime, minutesLeft, timeNoticeId, timeStep } from '../ring-hours/ring-hours.rules';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { LinkedTaskService } from '../task-link/linked-task.service';
 import type {
@@ -1030,13 +1031,58 @@ export class TaskService {
    * The time set on a task has come (owner, 2026-12-05): everybody on it is rung, once. Every five
    * minutes in the working day; a task is rung when its day is today, its time has passed, it is
    * still open and it was not rung already - so a run that was missed is made up by the next one
-   * rather than lost.
+   * rather than lost. Since 2027-01-02 also 30 minutes before it (ringTasksBeforeTheirTime). Either
+   * outside the person's ringing hours is in the bell without a sound, and the 09:00 ring counts it.
    */
   @Cron('*/5 7-21 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async taskTimeCron() {
     if (!(await this.gate.isOn('task_time_reminder'))) return;
     await this.ringTasksAtTheirTime();
+    await this.ringTasksBeforeTheirTime();
+  }
+
+  /**
+   * 30 minutes before the time set on a task (owner, 2027-01-02: "On assign + 30 min before + at the
+   * time"): everybody on it, once. Only a task that existed 30 minutes before its time - one given ten
+   * minutes before was rung when it was given. No column: each reminder's notice has an id made of the
+   * task, its day and time and the person (ring-hours.rules.ts timeNoticeId), so it is written once,
+   * and a task moved to another time is reminded again at the new one. Returns how many were sent.
+   */
+  async ringTasksBeforeTheirTime(now: Date = new Date()): Promise<number> {
+    const ymd = bangkokToday(now);
+    const from = bangkokTime(now);
+    const to = bangkokTime(new Date(now.getTime() + SOON_MINUTES * 60_000));
+    const due = await this.prisma.task.findMany({
+      where: {
+        dueDate: new Date(`${ymd}T00:00:00.000Z`), dueTime: to > from ? { gt: from, lte: to } : { gt: from }, timeRemindedAt: null,
+        status: { notIn: ['done', 'cancelled'] },
+      },
+      select: { id: true, title: true, dueTime: true, createdAt: true, assignedToId: true, assigneeIds: true },
+      take: 200,
+    });
+    const owed: { id: string; userId: string; taskId: string; title: string; time: string; minutes: number }[] = [];
+    for (const t of due) {
+      const time = clockTime(t.dueTime);
+      if (!time) continue;
+      const dueAt = bangkokAt(ymd, time);
+      if (timeStep(dueAt, now, t.createdAt) !== 'soon') continue;
+      const ids = [...new Set([t.assignedToId, ...(t.assigneeIds ?? [])].filter(Boolean))];
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { userId: true } }).catch(() => []);
+      for (const userId of new Set(emps.map((e) => e.userId).filter(Boolean) as string[])) {
+        owed.push({ id: timeNoticeId('soon', 'task', t.id, ymd, time, userId), userId, taskId: t.id, title: t.title, time, minutes: minutesLeft(dueAt, now) });
+      }
+    }
+    if (!owed.length) return 0;
+    const sent = new Set((await this.prisma.inAppNotification.findMany({ where: { id: { in: owed.map((o) => o.id) } }, select: { id: true } })).map((n) => n.id));
+    let n = 0;
+    for (const o of owed) {
+      if (sent.has(o.id)) continue;
+      const made = await this.notif.createInAppFor('task_time_reminder', o.userId, `⏰ In ${o.minutes} minutes, at ${o.time} — ${o.title}`,
+        'A reminder 30 minutes before the time set on this task.', 'task_remind', taskLink(o.taskId), undefined, { id: o.id }).catch(() => null);
+      if (made) n++;
+    }
+    return n;
   }
 
   /** Split out so it can be run by hand or from a test. Returns how many tasks were rung. */

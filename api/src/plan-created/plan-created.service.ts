@@ -11,6 +11,7 @@ import type { RequestUser } from '../common/current-user.decorator';
 import {
   PLAN_CREATED_RECIPIENTS_KEY, type PlanBrief, type PlanVia, cleanRecipients, notifyWhom, planCreatedMessage, readRecipients,
 } from './plan-created.rules';
+import { PLAN_ASSIGNED_KEY, PLAN_ASSIGNED_TYPE, planAssignedMessage } from './plan-ring.rules';
 
 /** A plan as the creating path already holds it; names are looked up when the path did not read them. */
 export interface PlannedPlan {
@@ -23,6 +24,8 @@ export interface PlannedPlan {
   plannedCommunicationType?: string | null;
   agencyName?: string | null;
   employeeName?: string | null;
+  /** "HH:mm" Bangkok, when the plan has a time of day. */
+  planTime?: string | null;
 }
 
 /** Who entered the plans. A path with no person (a scheduled job) passes nobody and nothing is sent. */
@@ -57,6 +60,8 @@ export class PlanCreatedService {
    * ones that already existed).
    */
   async planned(actor: PlanActor | null | undefined, plans: PlannedPlan[], opts: { via: PlanVia; total?: number }): Promise<number> {
+    // the seller the plans are FOR is rung, whoever the list below names (owner, 2027-01-02)
+    await this.ringAssignees(actor, plans, opts);
     try {
       if (!actor?.id || !plans.length || opts.total === 0) return 0;
       // the switch first: off means not even the list is read
@@ -85,6 +90,43 @@ export class PlanCreatedService {
       return told;
     } catch (e) {
       this.logger.warn(`Plan notification skipped: ${(e as Error).message}`);
+      return 0;
+    }
+  }
+
+  /**
+   * "If we assign them in task or plan ... they phone need to ring" (owner, 2027-01-02): each seller a
+   * person entered plans for - not their own - is rung once per save, through the plan_assigned switch.
+   * The two time reminders are PlanTimeReminderService's. Returns how many were rung; never throws.
+   */
+  async ringAssignees(actor: PlanActor | null | undefined, plans: PlannedPlan[], opts: { total?: number } = {}): Promise<number> {
+    try {
+      if (!actor?.id || !plans.length || opts.total === 0) return 0;
+      if (this.gate && !(await this.gate.isOn(PLAN_ASSIGNED_KEY))) return 0;
+      const employeeIds = [...new Set(plans.map((p) => p.employeeId).filter(Boolean))];
+      const sellers = await this.prisma.employee.findMany({
+        where: { id: { in: employeeIds } }, select: { id: true, userId: true, isActive: true, user: { select: { isActive: true } } },
+      });
+      const to = sellers.filter((e) => e.userId && e.userId !== actor.id && e.isActive !== false && e.user?.isActive !== false);
+      if (!to.length) return 0;
+      const briefs = await this.briefs(plans);
+      const creatorName = actor.name?.trim()
+        || (await this.prisma.user.findUnique({ where: { id: actor.id }, select: { name: true } }).catch(() => null))?.name
+        || 'Somebody';
+      let rung = 0;
+      for (const seller of to) {
+        const theirs = plans.map((p, i) => ({ p, b: briefs[i] })).filter((x) => x.p.employeeId === seller.id);
+        // a save for one seller knows how many were really written; for several it does not, so each counts its own
+        const total = employeeIds.length === 1 ? opts.total : undefined;
+        const msg = planAssignedMessage({ creatorName, plans: theirs.map((x) => ({ ...x.b, planTime: x.p.planTime ?? null })), total });
+        if (!msg) continue;
+        const n = await this.notify.createInAppFor(PLAN_ASSIGNED_KEY, seller.userId!, msg.title, msg.body, PLAN_ASSIGNED_TYPE, msg.link, { tag: msg.tag })
+          .catch((e: Error) => { this.logger.warn(`Plan given to ${seller.userId} not rung: ${e.message}`); return null; });
+        if (n) rung++;
+      }
+      return rung;
+    } catch (e) {
+      this.logger.warn(`Plan given: ring skipped: ${(e as Error).message}`);
       return 0;
     }
   }
