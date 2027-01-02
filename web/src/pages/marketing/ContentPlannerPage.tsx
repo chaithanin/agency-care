@@ -16,6 +16,8 @@ import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import EditNoteRoundedIcon from '@mui/icons-material/EditNoteRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import PersonAddAltRoundedIcon from '@mui/icons-material/PersonAddAltRounded';
+import CloudUploadRoundedIcon from '@mui/icons-material/CloudUploadRounded';
+import EventNoteRoundedIcon from '@mui/icons-material/EventNoteRounded';
 import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import EmptyState from '../../components/EmptyState';
@@ -41,6 +43,8 @@ import TeamView from './ContentTeam';
 import ReportsView from './ContentReports';
 import { BoardView, Face } from './ContentBoard';
 import { CoverThumb } from './ContentFiles';
+import { BoxUploadDialog } from './ContentDayBox';
+import { barCards, boardEntries, type BoardGroup } from './boardGroups';
 import { NO_PROJECT, OUR_PROJECTS, projectMatches, projectOptions } from './contentProjects';
 import { dayBars, monthPieces, tallyOf, type DayBar, type MonthTally, type Stage } from './calendarLook';
 import {
@@ -80,8 +84,14 @@ const PLANNED_FILL = (hue: string) => `repeating-linear-gradient(135deg, ${alpha
  * category in its colour with how many go out that day, dashed while their cards are not made yet, a
  * red dot when some are late, a tick when all are out; the copy and design due under them when shown.
  */
-function DayBars({ bars, due, dueLate, categories, dense }: {
+function DayBars({ bars, due, dueLate, categories, dense, onBar }: {
   bars: DayBar[]; due: number; dueLate: boolean; categories: Map<string, CategoryOption>; dense: boolean;
+  /**
+   * A bar pressed opens what it counts, not the whole day (owner, 2027-01-02: "when I click on the
+   * color ... it need to take me to its correct place where I press"): one card opens itself, several
+   * open their list.
+   */
+  onBar?: (category: string, el: HTMLElement) => void;
 }) {
   const max = dense ? 4 : 5;
   return (
@@ -93,9 +103,11 @@ function DayBars({ bars, due, dueLate, categories, dense }: {
         const words = `${name}: ${b.n}${b.planned ? ` · ${b.planned} planned, card not made yet` : ''}${b.late ? ` · ${b.late} late` : ''}${b.published ? ` · ${b.published} published` : ''}`;
         return (
           <Tooltip key={b.category} title={words}>
-            <Box role="img" aria-label={words} sx={{
-              display: 'flex', alignItems: 'center', gap: 0.375, height: 18, px: 0.5, borderRadius: 0.75, minWidth: 0,
-              fontSize: 10.5, fontWeight: 700, lineHeight: 1, justifyContent: dense ? 'center' : 'flex-start',
+            <ButtonBase disabled={!onBar} onClick={onBar ? (e) => { e.stopPropagation(); onBar(b.category, e.currentTarget); } : undefined}
+              aria-label={`${words}${onBar ? (b.n === 1 ? ': open it' : ': open them') : ''}`} sx={{
+              display: 'flex', alignItems: 'center', gap: 0.375, height: 18, px: 0.5, borderRadius: 0.75, minWidth: 0, width: '100%',
+              fontSize: 10.5, fontWeight: 700, lineHeight: 1, justifyContent: dense ? 'center' : 'flex-start', fontFamily: 'inherit',
+              transition: 'filter .12s', '&:hover': { filter: 'brightness(0.92)' }, '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 1 },
               ...(onlyPlanned
                 ? { border: '1.5px dashed', borderColor: look.color, bgcolor: alpha(look.color, 0.14), color: 'text.primary' }
                 : { bgcolor: look.color, color: look.ink }),
@@ -104,7 +116,7 @@ function DayBars({ bars, due, dueLate, categories, dense }: {
               <Box component="span" sx={{ fontWeight: 800, flexShrink: 0 }}>{b.n}</Box>
               {b.late > 0 && <Box aria-hidden sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: 'error.main', border: '1px solid #fff', flexShrink: 0 }} />}
               {b.published === b.n && <CheckRoundedIcon aria-hidden sx={{ fontSize: 12, flexShrink: 0 }} />}
-            </Box>
+            </ButtonBase>
           </Tooltip>
         );
       })}
@@ -181,14 +193,25 @@ function MonthStatus({ tally, month, onClick }: { tally: MonthTally; month: stri
  * each day a piece goes out, in its category's colour; the days of the repeat plans whose cards are not
  * made yet, dashed in theirs; the copy and design due days when asked for.
  */
-function CalendarView({ items, planned, month, setMonth, onOpen, onPlan, onCategory, onNewItem, onNewPlan, phone, categories }: {
+function CalendarView({ items, planned, month, setMonth, onOpen, onPlan, onCategory, onNewItem, onNewPlan, phone, categories, onReload }: {
   items: ContentItem[]; planned: PlannedDay[]; month: string; setMonth: (m: string) => void; onOpen: (id: string) => void; onPlan: (planId: string) => void;
   onCategory: (code: string) => void; phone: boolean; categories: Map<string, CategoryOption>;
+  /** Read every card again: files were added to a bar's cards. */
+  onReload: () => void;
   /** New content, or a new repeat plan, opened with the day filled in (owner, 2027-01-01). */
   onNewItem: (seed: Partial<ItemForm>) => void; onNewPlan: (seed: Partial<PlanForm>) => void;
 }) {
   // the day pressed, and its cell for the menu to open beside
   const [dayMenu, setDayMenu] = useState<{ day: string; el: HTMLElement | null } | null>(null);
+  // a colour bar pressed: that category's pieces of that day, and the one upload for all of them
+  const [barMenu, setBarMenu] = useState<{ day: string; category: string; el: HTMLElement } | null>(null);
+  const [uploadFor, setUploadFor] = useState<BoardGroup<ContentItem> | null>(null);
+  const openBar = (day: string, category: string, el: HTMLElement) => {
+    const { cards, plans } = barCards(items, planned, day, category);
+    // one piece: straight to it
+    if (cards.length + plans.length === 1) { if (cards.length) onOpen(cards[0].id); else onPlan(plans[0].planId); return; }
+    setBarMenu({ day, category, el });
+  };
   // on a phone a day's cell has room for two names: the due days are in the day's sheet, one tap away
   const [showDue, setShowDue] = usePageState('content.calendarDue', !phone);
   const { from, to } = monthRange(month);
@@ -228,13 +251,13 @@ function CalendarView({ items, planned, month, setMonth, onOpen, onPlan, onCateg
   const tally = useMemo(() => tallyOf(pieces), [pieces]);
   const [monthOpen, setMonthOpen] = useState<{ open: MonthOpen; el: HTMLElement } | null>(null);
   // a day as its colour bars with counts (owner, 2027-01-02: "Colour bars with counts")
-  const renderDay = (_day: string, list: CalendarItem[]) => {
+  const renderDay = (day: string, list: CalendarItem[]) => {
     const es = list as CalEntry[];
     const goes = es.filter((e) => e.kind === 'publish' || e.kind === 'planned');
     const due = es.filter((e) => e.kind === 'copy' || e.kind === 'design');
     return (
       <DayBars bars={dayBars(goes.map((e) => ({ category: e.category, status: e.status, planned: e.kind === 'planned', late: e.late })))}
-        due={due.length} dueLate={due.some((e) => e.late)} categories={categories} dense={phone} />
+        due={due.length} dueLate={due.some((e) => e.late)} categories={categories} dense={phone} onBar={(category, el) => openBar(day, category, el)} />
     );
   };
 
@@ -370,6 +393,36 @@ function CalendarView({ items, planned, month, setMonth, onOpen, onPlan, onCateg
             work={work} workTitle={`On this day${work.length ? ` · ${work.length}` : ''}`} workEmpty="Nothing goes out or falls due this day, and no repeat plan falls on it." />
         );
       })()}
+
+      {barMenu && (() => {
+        const { day, category } = barMenu;
+        const { cards, plans } = barCards(items, planned, day, category);
+        const name = categoryLook(categories, category || null).name || 'No category';
+        const n = cards.length + plans.length;
+        const group = cards.length ? (boardEntries(cards, 1)[0] as { kind: 'group'; group: BoardGroup<ContentItem> } | undefined)?.group ?? null : null;
+        const canUpload = !!group && group.items.some((i) => i.status !== 'published' && i.status !== 'cancelled');
+        const work: AddWorkLine[] = [
+          ...(group?.items ?? cards).map((it) => ({
+            key: `i:${it.id}`, label: it.project || it.title, color: categoryLook(categories, it.category, { color: it.categoryColor, ink: it.categoryInk }).color,
+            cover: <CoverThumb it={it} size={32} />, onClick: () => onOpen(it.id),
+            sub: `${it.statusLabel}${it.publishTime ? ` · ${it.publishTime}` : ''}${it.files ? ` · ${it.files} file${it.files === 1 ? '' : 's'}` : ' · no file yet'}${anyLate(it) ? ' · late' : ''}`,
+          })),
+          ...plans.map((d) => ({
+            key: `x:${d.planId}`, label: d.title, sub: `planned ${d.time} · card not made yet`,
+            color: categoryLook(categories, d.category).color, planned: true, onClick: () => onPlan(d.planId),
+          })),
+        ];
+        return (
+          <AddWorkMenu open anchorEl={barMenu.el} onClose={() => setBarMenu(null)} title={`${name} · ${longDay(day)}`}
+            subtitle={`${n} piece${n === 1 ? '' : 's'}${cards.length ? `, ${cards.filter((c) => c.files > 0).length} of ${cards.length} with files` : ''}`}
+            actions={[
+              ...(canUpload ? [{ key: 'upload', label: `Upload files for all ${group!.items.length}`, icon: <CloudUploadRoundedIcon />, onClick: () => setUploadFor(group) }] : []),
+              { key: 'day', label: 'Everything on this day', icon: <EventNoteRoundedIcon />, onClick: () => setDayMenu({ day, el: barMenu.el }) },
+            ]}
+            work={work} workTitle={`${name} · ${n}`} workEmpty="Nothing of this colour on this day." />
+        );
+      })()}
+      {uploadFor && <BoxUploadDialog group={uploadFor} phone={phone} onClose={() => setUploadFor(null)} onDone={onReload} />}
 
       {key.length > 0 && (
         <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap aria-label="Colours: the categories of this month">
@@ -661,9 +714,9 @@ export default function ContentPlannerPage() {
     body = !list!.items.length
       ? <EmptyState icon={<ViewKanbanRoundedIcon />} title="No content planned yet" message="Make the first item: a post, a banner, a video or a blog. Give it a day, a writer, a designer and an approver." onCreate={() => setOpen({ id: null })} createLabel="New item" />
       : <BoardView items={items} statuses={status ? [status as Status] : BOARD} channels={channels} onOpen={(id) => setOpen({ id })} phone={phone}
-        onLocal={replace} onSaved={changed} />;
+        onLocal={replace} onSaved={changed} onReload={reload} />;
   } else if (shownView === 'calendar') {
-    body = <CalendarView items={items} planned={shownPlanned} month={month} setMonth={setMonth} onOpen={(id) => setOpen({ id })} phone={phone} categories={categories}
+    body = <CalendarView items={items} planned={shownPlanned} month={month} setMonth={setMonth} onOpen={(id) => setOpen({ id })} phone={phone} categories={categories} onReload={reload}
       onPlan={openPlan} onCategory={(c) => setCategory(category === c ? '' : c)}
       onNewItem={(seed) => setOpen({ id: null, seed })} onNewPlan={(seed) => setPlanBox({ plan: null, seed })} />;
   } else if (shownView === 'duties') {

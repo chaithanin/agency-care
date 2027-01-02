@@ -21,6 +21,8 @@ import StaffName from '../../components/StaffName';
 import { confirmAction } from '../../components/confirm';
 import { toast } from '../../components/toast';
 import { FileRows, FileViewer, ItemCover, ItemFiles } from './ContentFiles';
+import { BoxMoveAsk, BoxUploadDialog, DayBox, type BoxAsk } from './ContentDayBox';
+import { boardEntries, boxMove, boxMoveWords, groupDragId, groupKeyOfDrag, type BoardGroup } from './boardGroups';
 import {
   MIN_DELAY_REASON, SHORT_STATUS, STATUS_COLOR, anyLate, backToDraftWarning, baht, cardMedia, dropOutcome, lateWords, linkCount, longDay, needsLink, seeMoreRows, shortDay, whenShort,
   type ContentItem, type PersonRef, type Status,
@@ -223,15 +225,20 @@ type Asking = { it: ContentItem; to: Status; kind: 'note' | 'url' | null; text: 
  * go, and why not, is the server's (`moves`): while a card is held, the columns it may go to are
  * outlined, and one it may not shows the reason; dropped there, it goes back with that reason.
  */
-export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, onSaved }: {
+export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, onSaved, onReload }: {
   items: ContentItem[]; statuses: Status[]; channels: Map<string, string>; onOpen: (id: string) => void; phone: boolean;
   /** Show the card where it was dropped (or back where it was) before the server answers. */
   onLocal: (it: ContentItem) => void;
   /** The item as the server has it after the move. */
   onSaved: (it: ContentItem) => void;
+  /** Read every card again: files were added to a day box's cards. */
+  onReload?: () => void;
 }) {
-  const [held, setHeld] = useState<ContentItem | null>(null);
+  // the card held, or every card of the day box held (owner, 2027-01-02: one box per day and category)
+  const [held, setHeld] = useState<ContentItem[] | null>(null);
   const [ask, setAsk] = useState<Asking | null>(null);
+  const [boxAsk, setBoxAsk] = useState<BoxAsk | null>(null);
+  const [uploadFor, setUploadFor] = useState<BoardGroup<ContentItem> | null>(null);
   // one viewer for the board, outside the cards: nothing pressed in it reaches a card or opens the item.
   // Opening it is a step: Back closes it (a phone's Back too), Forward opens it again. Only the item's id
   // and the file's place are kept; the item is looked up, so a viewer brought back shows today's files.
@@ -273,12 +280,66 @@ export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, o
     void commit(it, to, {});
   };
 
-  const start = (s: DragStart) => setHeld(items.find((i) => i.id === s.draggableId) ?? null);
+  // ── a whole day box at once ──
+  const commitBox = async (go: ContentItem[], to: Status, extra: { note?: string; reason?: string }, of: number, skipped: { why: string }[]) => {
+    for (const it of go) onLocal({ ...it, status: to, statusLabel: SHORT_STATUS[to] });
+    let moved = 0;
+    let failed = 0;
+    // one after another: the server checks each move as it checks one card's
+    for (const it of go) {
+      try {
+        const r = await api.patch<ContentItem>(`/marketing-content/items/${it.id}/stage`, { to, ...extra });
+        onSaved(r.data);
+        moved += 1;
+      } catch {
+        onLocal(it);
+        failed += 1;
+      }
+    }
+    const words = boxMoveWords(moved, of, skipped, failed);
+    if (failed || !moved) toast.error(words); else toast.success(words);
+  };
+  const moveBox = async (box: ContentItem[], to: Status) => {
+    const m = boxMove(box, to);
+    if (!m.go.length) { toast.error(m.skipped[0]?.why ?? 'They cannot go there'); return; }
+    if (m.asks.confirm) {
+      const yes = to === 'cancelled'
+        ? await confirmAction({ title: `Cancel all ${m.go.length}?`, message: 'They leave the board and the reminders stop. Each can be reopened later.', confirmLabel: `Cancel ${m.go.length}`, destructive: true })
+        : await confirmAction({ title: `Back to ${SHORT_STATUS[to]}: ${m.go.length} cards?`, message: backToDraftWarning(box[0].status) ?? `They go back to ${SHORT_STATUS[to]}.`, confirmLabel: `Back to ${SHORT_STATUS[to]}` });
+      if (!yes) return;
+    }
+    if (m.asks.note || (m.asks.late > 0 && to !== 'cancelled')) {
+      setBoxAsk({ items: m.go, to, note: m.asks.note, late: to === 'cancelled' ? 0 : m.asks.late, due: m.asks.due });
+      return;
+    }
+    void commitBox(m.go, to, {}, box.length, m.skipped);
+  };
+  const boxOf = (key: string, status: string) => items.filter((i) => i.status === status && `${i.publishDay ?? 'none'}|${i.category}` === key);
+
+  const start = (s: DragStart) => {
+    const key = groupKeyOfDrag(s.draggableId);
+    if (key) { setHeld(boxOf(key, s.source.droppableId)); return; }
+    const it = items.find((i) => i.id === s.draggableId);
+    setHeld(it ? [it] : null);
+  };
   const drop = (r: DropResult) => {
     setHeld(null);
+    if (!r.destination || r.destination.droppableId === r.source.droppableId) return;
+    const key = groupKeyOfDrag(r.draggableId);
+    if (key) { void moveBox(boxOf(key, r.source.droppableId), r.destination.droppableId as Status); return; }
     const it = items.find((i) => i.id === r.draggableId);
-    if (!it || !r.destination || r.destination.droppableId === it.status) return;
+    if (!it || r.destination.droppableId === it.status) return;
     void moveTo(it, r.destination.droppableId as Status);
+  };
+  /** Whether what is held may go to column `s`, and why not: for a box, when at least one of its cards may. */
+  const heldVerdict = (s: Status): { refused: string } | 'ok' | null => {
+    if (!held?.length || held[0].status === s) return null;
+    if (held.length === 1) {
+      const o = dropOutcome(held[0], s);
+      return !o ? null : 'refused' in o ? o : 'ok';
+    }
+    const m = boxMove(held, s);
+    return m.go.length ? 'ok' : { refused: m.skipped[0]?.why ?? 'They cannot go there' };
   };
 
   return (
@@ -302,8 +363,9 @@ export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, o
         <Box sx={{ display: 'flex', gap: 1.5, pb: 1.5, scrollSnapType: held ? 'none' : 'x mandatory', alignItems: 'flex-start', ...(phone ? SWIPE : { overflowX: 'auto' }) }}>
           {statuses.map((s) => {
             const list = items.filter((i) => i.status === s);
-            const verdict = held && held.status !== s ? dropOutcome(held, s) : null;
-            const refused = verdict && 'refused' in verdict ? verdict.refused : null;
+            const entries = boardEntries(list);
+            const verdict = heldVerdict(s);
+            const refused = verdict && verdict !== 'ok' ? verdict.refused : null;
             return (
               <Droppable key={s} droppableId={s}>
                 {(dp, over) => (
@@ -324,7 +386,21 @@ export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, o
                       <Typography key={`why-${s}`} variant="caption" role="status" sx={{ display: 'block', px: 0.5, mb: 1, color: 'error.main', fontWeight: 700 }}>{refused}</Typography>
                     )}
                     <Box ref={dp.innerRef} {...dp.droppableProps} sx={{ minHeight: 72 }}>
-                      {list.map((it, idx) => (
+                      {entries.map((e, idx) => (e.kind === 'group' ? (
+                        <Draggable key={e.group.key} draggableId={groupDragId(e.group.key)} index={idx}>
+                          {(dg, ds) => (
+                            <Paper ref={dg.innerRef} {...dg.draggableProps} {...dg.dragHandleProps} variant="outlined" component="section"
+                              aria-label={`${e.group.categoryName}, ${e.group.day ? shortDay(e.group.day) : 'no day'}: ${e.group.items.length} cards. Space picks the box up, arrows move it, space drops it.`}
+                              sx={{
+                                mb: 1, p: 1.25, borderRadius: 2, cursor: ds.isDragging ? 'grabbing' : 'grab', overflow: 'hidden',
+                                borderLeft: 4, borderLeftColor: e.group.color ?? STATUS_COLOR[s], bgcolor: 'background.paper',
+                                boxShadow: ds.isDragging ? 8 : undefined, transition: 'box-shadow .15s', '&:hover': { boxShadow: 3 }, '&:focus-visible': { outline: 2, outlineColor: 'primary.main' },
+                              }}>
+                              <DayBox group={e.group} columns={statuses} onOpen={onOpen} onMoveAll={(box, to) => void moveBox(box, to)} onUpload={setUploadFor} />
+                            </Paper>
+                          )}
+                        </Draggable>
+                      ) : ((it) => (
                         <Draggable key={it.id} draggableId={it.id} index={idx}>
                           {(dg, ds) => (
                             <Paper ref={dg.innerRef} {...dg.draggableProps} {...dg.dragHandleProps} variant="outlined"
@@ -339,7 +415,7 @@ export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, o
                             </Paper>
                           )}
                         </Draggable>
-                      ))}
+                      ))(e.item)))}
                       {dp.placeholder}
                       {!list.length && !over.isDraggingOver && <Typography variant="caption" color="text.disabled" sx={{ px: 0.5, py: 1, display: 'block' }}>Nothing here</Typography>}
                     </Box>
@@ -350,6 +426,14 @@ export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, o
           })}
         </Box>
       </DragDropContext>
+
+      {uploadFor && (
+        <BoxUploadDialog group={uploadFor} phone={phone} onClose={() => setUploadFor(null)} onDone={() => onReload?.()} />
+      )}
+      {boxAsk && (
+        <BoxMoveAsk ask={boxAsk} onClose={() => setBoxAsk(null)}
+          onGo={(extra) => { const a = boxAsk; setBoxAsk(null); void commitBox(a.items, a.to, extra, a.items.length, []); }} />
+      )}
 
       {/* the same order the card counts in, whatever order the files came in: the cover first */}
       {viewed && filesOf && cardMedia(viewed.attachments).order.length > 0 && (
