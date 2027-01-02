@@ -24,7 +24,8 @@ import {
   type Holders, type Position, type SectionMove, type StepRow,
 } from './marketing-team.rules';
 import {
-  MAX_PLAN_COUNT, PLAN_CATEGORIES, STANDARD_PLAN_MARK, categoryColor, cleanCount, inkOn, plansFor, templateOfTitle, whenText,
+  MAX_PLAN_COUNT, PLAN_CATEGORIES, STANDARD_PLAN_MARK, STANDARD_PLAN_MOVE, STANDARD_PLAN_MOVE_MARK, categoryColor, cleanCount, inkOn, plansFor,
+  templateOfTitle, whenText,
 } from './marketing-monthly-plan';
 
 export const ASSIGNED_KEY = 'marketing_content_assigned';
@@ -1274,6 +1275,53 @@ export class MarketingContentService implements OnApplicationBootstrap {
     } catch (e) {
       this.logger.warn(`Standard marketing plan not loaded (the next start tries again): ${String((e as Error)?.message ?? e).slice(0, 200)}`);
     }
+    try {
+      const m = await this.startStandardPlanSooner();
+      this.logger.log(m.moved
+        ? `Standard marketing plan now starts on ${m.startsOn}: ${m.moved} repeat plans moved from ${STANDARD_PLAN_MOVE.was}, ${m.made} cards made`
+        : `Standard marketing plan start: ${m.why}`);
+    } catch (e) {
+      this.logger.warn(`Standard marketing plan start not moved (the next start tries again): ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+    }
+  }
+
+  /**
+   * Moves the standard plan's start to 3 January (owner, 2027-01-02: "Start tomorrow, 3 Jan"), once: its
+   * plans still waiting for 1 February, none of their cards made, start on 3 January (today, if that has
+   * gone by), and their cards for the next three weeks are made. A plan the team already moved, paused or
+   * began is left. Safe to run on every start and on two instances at once.
+   */
+  async startStandardPlanSooner(now = Date.now()): Promise<{ moved: number; made: number; startsOn: string | null; why: string }> {
+    const none = (why: string) => ({ moved: 0, made: 0, startsOn: null, why });
+    const mark = { entity: STANDARD_PLAN_MOVE_MARK.entity, entityId: STANDARD_PLAN_MOVE_MARK.entityId };
+    if (await this.prisma.auditLog.findFirst({ where: mark, select: { id: true } })) return none('moved before');
+    // nothing to move before the standard plan is there; no mark, so a later start moves it
+    if (!(await this.prisma.auditLog.findFirst({ where: { entity: STANDARD_PLAN_MARK.entity, entityId: STANDARD_PLAN_MARK.entityId }, select: { id: true } }))) {
+      return none('the standard plan is not loaded yet');
+    }
+    const today = bangkok(now).day;
+    const startsOn = STANDARD_PLAN_MOVE.startsOn > today ? STANDARD_PLAN_MOVE.startsOn : today;
+    const was = dateColumn(STANDARD_PLAN_MOVE.was);
+    const moved = await this.prisma.$transaction(async (tx) => {
+      // one instance at a time; the second finds the mark the first left, and stops
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('marketing_standard_plan'))`;
+      if (await tx.auditLog.findFirst({ where: mark, select: { id: true } })) return null;
+      const waiting = await tx.marketingContentPlan.findMany({ where: { active: true, madeUntil: null, startsOn: was }, select: { id: true, title: true }, take: 300 });
+      const ours = waiting.filter((p) => templateOfTitle(p.title));
+      if (ours.length) {
+        await tx.marketingContentPlan.updateMany({ where: { id: { in: ours.map((p) => p.id) }, active: true, madeUntil: null, startsOn: was }, data: { startsOn: dateColumn(startsOn) } });
+      }
+      await tx.auditLog.create({ data: { userId: null, action: 'update', ...mark, metadata: { from: 'start-up', was: STANDARD_PLAN_MOVE.was, startsOn, plans: ours.length } } });
+      return ours;
+    });
+    if (!moved) return none('moved before');
+    for (const p of moved) {
+      this.audit.log(undefined, 'update', 'marketing_content_plan', p.id, { title: p.title, from: 'standard_plan_start', was: STANDARD_PLAN_MOVE.was, startsOn }).catch(() => undefined);
+    }
+    if (!moved.length) return { moved: 0, made: 0, startsOn, why: `no standard plan was still waiting for ${STANDARD_PLAN_MOVE.was}` };
+    const { made } = await this.makeFromPlans(now, moved.map((p) => p.id));
+    this.changed('');
+    return { moved: moved.length, made, startsOn, why: 'moved' };
   }
 
   /** Loads the standard plan if it never was. Safe to run on every start and on two instances at once. */

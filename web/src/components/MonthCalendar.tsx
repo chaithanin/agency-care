@@ -1,4 +1,4 @@
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, type ReactElement, type ReactNode } from 'react';
 import { Box, Button, ButtonBase, Chip, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
@@ -58,7 +58,7 @@ const DAY_WORDS = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateStri
 
 
 export default function MonthCalendar({
-  month, onMonthChange, items, onItemClick, perDay = 3, emptyHint, dense = false, onMore, todayLabel, onDayClick, dayActionLabel,
+  month, onMonthChange, items, onItemClick, perDay = 3, emptyHint, dense = false, onMore, todayLabel, onDayClick, dayActionLabel, renderDay,
 }: {
   /** YYYY-MM */
   month: string;
@@ -81,6 +81,12 @@ export default function MonthCalendar({
   onDayClick?: (day: string, el: HTMLElement) => void;
   /** What the day's number says to a screen reader, e.g. "add work"; "Fri 15 Jan: add work". */
   dayActionLabel?: string;
+  /**
+   * What a day shows under its number, in place of one chip an item: for a page whose days hold more
+   * than a cell has room for (the Content Planner's colour bars with counts, owner 2027-01-02). Gets
+   * the day's items as they were passed in.
+   */
+  renderDay?: (day: string, list: CalendarItem[]) => ReactNode;
 }) {
   // The arithmetic lives in monthGrid.ts, where a test can reach it without a browser.
   const { cells, byDay, undated, plotted } = useMemo(() => buildMonthGrid(month, items), [month, items]);
@@ -158,7 +164,7 @@ export default function MonthCalendar({
                   {Number(day.slice(8))}
                 </Typography>
               )}
-              <Stack spacing={0.25} sx={{ mt: 0.25 }}>
+              {renderDay ? renderDay(day, list) : <Stack spacing={0.25} sx={{ mt: 0.25 }}>
                 {list.slice(0, perDay).map((it) => (
                   <Tooltip key={it.id} title={it.sub ? `${it.label} · ${it.sub}` : it.label}>
                     <Chip
@@ -197,7 +203,7 @@ export default function MonthCalendar({
                     +{list.length - perDay}
                   </Typography>
                 ))}
-              </Stack>
+              </Stack>}
             </Box>
           );
         })}
