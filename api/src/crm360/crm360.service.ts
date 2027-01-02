@@ -37,6 +37,7 @@ const PURPOSE_LABELS: Record<string, string> = {
   sign_other: 'Sign other Documents', collect_docs: 'Collect Signed Documents', meet_management: 'Meet Management',
   collect_cheque: 'Collect Cheque', submit_commission_docs: 'Submit Documents for Commission',
   make_media_project: 'Make Photo/Video for Project', collect_receipt: 'Collect Receipt',
+  walk_in_viewing: 'Walk-in: just viewing units, not buying yet',
 };
 const purposeLabel = (t: string): string => PURPOSE_LABELS[t] ?? t;
 
