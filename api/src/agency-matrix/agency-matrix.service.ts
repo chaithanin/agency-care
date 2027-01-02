@@ -6,7 +6,6 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
-import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { bangkokToday, requireDayUTC } from '../common/day-range';
 import { CALL_TEXT_TEMPLATE_KEY, checkCallOrText } from '../common/call-or-text';
 import { NO_CALL_OR_TEXT } from '../visit/plan-category.rules';
@@ -834,20 +833,8 @@ export class AgencyMatrixService {
       }
     }
 
-    // ── #5 ทุกกิจกรรม (Plan/Call/LINE/Visit/ฯลฯ) ทำได้ต่อเมื่อข้อมูล agency ครบ ──
-    // ใช้กติกาเดียวกับตอนสร้าง agency + ตอนวางแผน. ปิดได้ด้วย AGENCY_PROFILE_REQUIRED=off
-    if (process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
-      const ag = await this.prisma.agency.findUnique({ where: { id: body.agencyId } });
-      const missing = ag ? missingAgencyProfile(ag as never) : [];
-      if (missing.length) {
-        throw new BadRequestException({
-          message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
-          code: 'AGENCY_PROFILE_INCOMPLETE',
-          agencyId: body.agencyId,
-          missing,
-        });
-      }
-    }
+    // ── Every activity (Plan/Call/LINE/Visit/…) is saved whatever the agency's profile still lacks ──
+    // (the owner, 2027-01-02: "I can't save this visit ... that agency didn't sale for us. Please fix it remove the restrictions of those questions"). The profile is still asked for on the agency's page and in its onboarding.
 
     // ── ตรวจก่อนวางแผน (P): ADS / Promotion / Open-Close ──
     // ต้องตอบครบ 3 ข้อ ข้อไหนตอบว่า "ทำ" ต้องแนบรูป — ปิดกติกาได้ด้วย MATRIX_PLAN_PRECHECK=off

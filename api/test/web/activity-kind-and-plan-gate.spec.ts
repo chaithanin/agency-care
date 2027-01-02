@@ -50,13 +50,12 @@ describe('a report is titled by what it actually was', () => {
   });
 });
 
-describe('planning is not gated on the agency being complete', () => {
-  it('a plan goes through; every other activity type still does not', () => {
-    expect(MATRIX).toMatch(/const needsProfile = !existing && !locked && cell\.type !== 'plan';/);
-  });
-
-  it('the gate itself is still there for the rest', () => {
-    expect(MATRIX).toMatch(/const profileBlocked = needsProfile && !!profile && !profile\.complete;/);
+describe('no activity is gated on the agency being complete', () => {
+  // A plan went through from 2026-10-26; every other activity from 2027-01-02 (owner: "I can't save
+  // this visit ... that agency didn't sale for us. Please fix it remove the restrictions").
+  it('the Matrix dialog neither asks for the profile nor stops on it', () => {
+    expect(MATRIX).not.toMatch(/needsProfile|profileBlocked|profile-status/);
+    expect(MATRIX).not.toContain('Please complete Agency Information before creating activities');
   });
 
   it('the required list is unchanged — this is about when it is asked, not what it asks', () => {

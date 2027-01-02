@@ -33,7 +33,6 @@ import { NotificationService } from '../notification/notification.service';
 import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
 import { TagService } from '../tag/tag.service';
-import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
 import { loadDealActivity } from './deal-activity';
@@ -842,18 +841,8 @@ export class DealsService {
       const str0 = (v: unknown) => (v == null ? null : String(v).trim() || null);
       await assertMayAttach(this.prisma, await this.sight.sightFor(user), { leadId: str0(dto.leadId), agencyId: str0(dto.agencyId) });
     }
-    // #5 — ต้องมีข้อมูล agency ครบก่อนสร้าง Booking (กติกาเดียวกับ Plan/Call/LINE/Visit)
-    // _system: auto lead→deal linkage from Lead Registration must NOT be blocked by the agency gate
-    if (dto.agencyId && !dto._system && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
-      const ag = await this.prisma.agency.findUnique({ where: { id: String(dto.agencyId) } });
-      const missing = ag ? missingAgencyProfile(ag as never) : [];
-      if (missing.length) {
-        throw new BadRequestException({
-          message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
-          code: 'AGENCY_PROFILE_INCOMPLETE', agencyId: dto.agencyId, missing,
-        });
-      }
-    }
+    // A deal is saved whatever its agency's profile still lacks (the owner, 2027-01-02: "I can't save this visit ... that agency didn't sale for us. Please fix it remove the restrictions of those questions"): an agency's first sale has no
+    // "Last Sale Date" before it. The profile is still asked for on the agency's page and in its onboarding.
     const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
     const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
     const stageKey = str(dto.stage) || 'open';

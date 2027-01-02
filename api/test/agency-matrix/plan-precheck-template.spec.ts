@@ -39,7 +39,7 @@ function make(prisma: any): AgencyMatrixService {
 }
 
 // Minimal Prisma mock that lets upsertMark() reach and pass the gate:
-//  - agency.findUnique → null  ⇒ the AGENCY_PROFILE_REQUIRED block computes missing=[] (no throw)
+//  - agency.findUnique → null  (no longer read for a mark since 2027-01-02: no activity waits for the agency's profile)
 //  - agencyActivityMark.findUnique → null ⇒ no prior checked plan (legacy gate WOULD fire w/o template)
 //  - agencyActivityMark.upsert → saved mark (proves the normal flow proceeded)
 function prismaMock() {
