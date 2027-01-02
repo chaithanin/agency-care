@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Optional, Param, Patch, Post, Query } from '@nestjs/common';
 import { canManageNotifications } from '../notification-outbox/channels';
 import { IsOptional, IsString, IsBoolean } from 'class-validator';
 import { NotificationService } from './notification.service';
@@ -7,6 +7,7 @@ import { PlanEscalationService } from './plan-escalation.service';
 import { LineService } from './line.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { ToMeService } from '../to-me/to-me.service';
 
 class RunDto {
   @IsOptional()
@@ -43,6 +44,7 @@ export class NotificationController {
     private smart: SmartNotificationService,
     private escalation: PlanEscalationService,
     private line: LineService,
+    @Optional() private toMe?: ToMeService,
   ) {}
 
   /** LINE Checker — one-shot health of every condition a LINE report must pass. */
@@ -92,9 +94,18 @@ export class NotificationController {
     return this.service.getMyNotifications(user.id, limit ? Number(limit) : 50);
   }
 
+  /**
+   * The bell's count, and To me's with it (owner, 2027-01-02): `toMe` is everything red in To me,
+   * `waiting` the approvals and requests waiting for you now. One request a minute serves the bell
+   * and every To me button. If To me cannot be read, the bell's own count still comes back.
+   */
   @Get('my/unread-count')
-  getUnreadCount(@CurrentUser() user: RequestUser) {
-    return this.service.getUnreadCount(user.id);
+  async getUnreadCount(@CurrentUser() user: RequestUser) {
+    const [bell, toMe] = await Promise.all([
+      this.service.getUnreadCount(user.id),
+      this.toMe ? this.toMe.counts(user).catch(() => null) : Promise.resolve(null),
+    ]);
+    return { ...bell, toMe: toMe?.toMe ?? null, waiting: toMe?.waiting ?? null };
   }
 
   @Patch('my/:id/read')

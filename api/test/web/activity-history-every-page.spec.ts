@@ -232,7 +232,8 @@ describe('4. the labelled Activities button on the working pages', () => {
     expect(drawer).toMatch(/startIcon=\{<HistoryRoundedIcon \/>\}[\s\S]{0,200}Activities\s*<\/Button>/);
     expect(drawer).toMatch(/narrow \? \(\s*<Tooltip title="Activities/);
     expect(drawer).toMatch(/AUDIT_ROLES = \['manager', 'super_admin', 'admin'\] as const;/);
-    // both buttons refuse everybody else before rendering anything
+    // both Activities buttons refuse everybody else before rendering anything (the To me button
+    // beside the page's one is everybody's: test/to-me/to-me-web.spec.ts)
     expect(drawer.match(/if \(!can\(user, AUDIT_ROLES\)\) return null;/g)).toHaveLength(2);
   });
 

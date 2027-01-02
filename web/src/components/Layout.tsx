@@ -85,6 +85,7 @@ import SalesSupportRing from './SalesSupportRing';
 import ChatDock from './ChatDock';
 import NotificationCenter from './NotificationCenter';
 import ActivityHistoryButton from './ActivityHistoryDrawer';
+import { ToMeButton } from './ToMe';
 import ErrorBoundary from './ErrorBoundary';
 import GoogleTranslate from './GoogleTranslate';
 import PeopleAltRoundedIcon from '@mui/icons-material/PeopleAltRounded';
@@ -1072,6 +1073,9 @@ export default function Layout({ children }: { children: ReactNode }) {
 
               {/* Google Translate — translates the whole page into another language (default: English) */}
               <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center' }}><GoogleTranslate /></Box>
+
+              {/* To me beside Activities on every page, for everybody (owner, 2027-01-02: "Both") */}
+              <ToMeButton />
 
               {/* Activities on every page (owner, 2026-11-26; who opened it too, 2027-01-02) — managers and admins, like the audit log */}
               <ActivityHistoryButton />
