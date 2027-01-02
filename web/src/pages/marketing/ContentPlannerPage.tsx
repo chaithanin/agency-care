@@ -27,12 +27,14 @@ import SearchField from '../../components/SearchField';
 import { CardSkeleton } from '../../components/Skeletons';
 import StaffName from '../../components/StaffName';
 import { InPageBar, useHasPageBar, useTabInView } from '../../components/pageBar/PageBar';
+import { toast } from '../../components/toast';
 import { usePageState } from '../../hooks/usePageState';
 import { useRealtime } from '../../realtime/realtime';
 import ContentItemDialog, { type Form as ItemForm } from './ContentItemDialog';
 import ContentPlanDialog, { type Form as PlanForm } from './ContentPlanDialog';
 import AddWorkMenu, { type AddWorkLine } from './AddWorkMenu';
 import MonthlyPlanDialog from './MonthlyPlanDialog';
+import PlanCount from './PlanCount';
 import { AddMemberDialog, PositionDialog } from './PositionDialogs';
 import DutiesView from './ContentDuties';
 import TeamView from './ContentTeam';
@@ -41,8 +43,8 @@ import { BoardView, Face } from './ContentBoard';
 import { CoverThumb } from './ContentFiles';
 import { NO_PROJECT, projectMatches, projectOptions } from './contentProjects';
 import {
-  BOARD, STATUS_COLOR, anyLate, baht, cardMedia, categoryLook, longDay, monthRange, planSeedOfDay, plansByPosition, repeatWords, shortDay, todayBkk,
-  type CategoryOption, type ContentItem, type ListResult, type Plan, type PlannedDay, type PlannerMeta, type Status,
+  BOARD, STATUS_COLOR, anyLate, baht, cardMedia, categoryLook, countOfTitle, longDay, monthRange, planSeedOfDay, plansByPosition, repeatWords, shortDay,
+  titleWithCount, todayBkk, type CategoryOption, type ContentItem, type ListResult, type Plan, type PlannedDay, type PlannerMeta, type Status,
 } from './contentPlanner';
 
 type View = 'board' | 'calendar' | 'duties' | 'team' | 'plans' | 'reports';
@@ -275,6 +277,8 @@ function CalendarView({ items, planned, month, setMonth, onOpen, onPlan, onCateg
 /**
  * The repeat plans under the position each belongs to (owner, 2027-01-01: "set recurring task under
  * each position related to the content"), each in its category's colour; the monthly plan loads from here.
+ * Each card's − / + changes how many one card is (owner, 2027-01-02: "increase or decrease according to
+ * plan"), for its writer or a manager: its next cards carry the new amount.
  */
 function PlansView({ meta, meId, tick, onChanged, categories }: {
   meta: PlannerMeta; meId: string; tick: number; onChanged: () => void; categories: Map<string, CategoryOption>;
@@ -290,6 +294,21 @@ function PlansView({ meta, meId, tick, onChanged, categories }: {
   useEffect(() => { load(); }, [load, tick, mine]);
   const groups = useMemo(() => plansByPosition(plans ?? [], meta.sections, meta.roles), [plans, meta.sections, meta.roles]);
   const holder = (id: string | null) => (id ? meta.people.find((p) => p.id === id) ?? null : null);
+  const [saving, setSaving] = useState<string | null>(null);
+  const mayChange = (p: Plan) => !!meta.viewerLeads || p.ownerId === meId;
+  const setCount = async (p: Plan, n: number) => {
+    const title = titleWithCount(p.title, n);
+    setSaving(p.id);
+    // shown at once; the server's answer (or its refusal) follows
+    setPlans((ps) => ps?.map((x) => (x.id === p.id ? { ...x, title } : x)) ?? ps);
+    try {
+      await api.patch(`/marketing-content/plans/${p.id}`, { title });
+      onChanged();
+    } catch (e) {
+      setPlans((ps) => ps?.map((x) => (x.id === p.id ? { ...x, title: p.title } : x)) ?? ps);
+      toast.error(errMsg(e));
+    } finally { setSaving(null); }
+  };
 
   return (
     <Stack spacing={1.5}>
@@ -323,6 +342,7 @@ function PlansView({ meta, meId, tick, onChanged, categories }: {
                     <Stack direction="row" spacing={1} alignItems="center">
                       <RepeatRoundedIcon color={p.active ? 'primary' : 'disabled'} />
                       <Typography variant="subtitle2" sx={{ fontWeight: 800, flex: 1, minWidth: 0 }} noWrap>{p.title}</Typography>
+                      {mayChange(p) && <PlanCount compact value={countOfTitle(p.title)} onChange={(n) => void setCount(p, n)} disabled={saving === p.id} what={p.title} />}
                       <Chip size="small" label={p.active ? 'On' : 'Paused'} color={p.active ? 'success' : 'default'} sx={{ fontWeight: 700 }} />
                     </Stack>
                     <Typography variant="body2" sx={{ mt: 0.5, fontWeight: 600 }}>{repeatWords(p)}</Typography>

@@ -135,10 +135,31 @@ export interface TemplatePlan {
   writer: { person: PersonRef | null; via: 'holder' | 'manager' | 'nobody' | 'you' } | null;
   designer: { person: PersonRef | null; via: 'holder' | 'manager' | 'nobody' | 'you' } | null;
   when: string; channels: string[]; brief: string; copyLeadDays: number; designLeadDays: number; exists: boolean; first: string[];
+  /** How many pieces one card is (the "· N" of its title), and its project when it is one project's. */
+  count?: number; project?: string | null;
 }
 export interface MonthlyTemplate {
   startsOn: string; today: string; nextMonth: string; canLoad: boolean; plans: TemplatePlan[];
   categories: (CategoryOption & { missing: boolean })[];
+  maxCount?: number;
+}
+
+// ── a plan's amount (owner, 2027-01-02: "fix the amount of the post, increase or decrease") ──────
+
+/** The most pieces one card of a plan can be (as the server says). */
+export const MAX_PLAN_COUNT = 50;
+
+/** "Google My Business · 13" → 13; a title with no "· N" is one piece. */
+export const countOfTitle = (title: string): number => {
+  const m = /·\s*(\d+)\s*$/.exec(title.trim());
+  return m ? Number(m[1]) : 1;
+};
+
+/** The title for an amount: "· N" from 2, none for one piece. */
+export function titleWithCount(title: string, count: number): string {
+  const n = Math.min(MAX_PLAN_COUNT, Math.max(1, Math.round(count)));
+  const base = title.trim().replace(/\s*·\s*\d+\s*$/, '');
+  return n > 1 ? `${base} · ${n}` : base;
 }
 
 /** The colour a category is drawn in; grey for one with none (or an older server). */

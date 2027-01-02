@@ -6,8 +6,8 @@ import {
 } from '../../src/marketing-content/marketing-content.rules';
 import { ROLE_DESIGNS_ON, handOver, roleOfSection } from '../../src/marketing-content/marketing-team.rules';
 import {
-  MONTHLY_PLAN, OLD_CATEGORY_COLORS, PAID_PROJECTS, PLAN_CATEGORIES, PROJECTS, categoryColor, contrast, countOfTitle, inkOn, plansFor,
-  templateOfTitle, whenText,
+  MAX_PLAN_COUNT, MONTHLY_PLAN, OLD_CATEGORY_COLORS, PAID_PROJECTS, PLAN_CATEGORIES, PROJECTS, STANDARD_PLAN_MARK, baseTitle, categoryColor, cleanCount,
+  contrast, countOfTitle, inkOn, plansFor, projectSlug, templateOfTitle, titleWithCount, whenText,
 } from '../../src/marketing-content/marketing-monthly-plan';
 
 /**
@@ -149,12 +149,14 @@ describe('every category has a colour of its own', () => {
 describe('the monthly plan follows the GTG plan and the owner\'s split', () => {
   const by = (key: string) => MONTHLY_PLAN.find((t) => t.key === key)!;
 
-  it('16 repeat plans, one card per task per day, each under its position', () => {
-    expect(MONTHLY_PLAN).toHaveLength(16);
-    expect(new Set(MONTHLY_PLAN.map((t) => t.title)).size).toBe(16);
+  it('26 repeat plans, one card per task per day, each under its position', () => {
+    expect(MONTHLY_PLAN).toHaveLength(26);
+    expect(new Set(MONTHLY_PLAN.map((t) => t.title)).size).toBe(26);
+    expect(new Set(MONTHLY_PLAN.map((t) => t.key)).size).toBe(26);
     const under = Object.fromEntries(MONTHLY_PLAN.map((t) => [t.key, t.writer]));
     expect(under).toEqual({
-      stories_main: 'marketing_manager', stories_projects: 'marketing_manager', posts_main: 'marketing_manager', construction: 'marketing_manager',
+      stories_main: 'marketing_manager', ...Object.fromEntries(PROJECTS.map((p) => [`story_${projectSlug(p)}`, 'marketing_manager'])),
+      posts_main: 'marketing_manager', construction: 'marketing_manager',
       agency_promo: 'marketing_manager', price_list: 'marketing_manager',
       video_main: 'video_creation', investment_video: 'video_creation', ad_videos: 'video_creation',
       gmb: 'seo_web_email', blogs: 'seo_web_email', pr_1: 'seo_web_email', pr_2: 'seo_web_email', newsletter: 'seo_web_email',
@@ -176,8 +178,7 @@ describe('the monthly plan follows the GTG plan and the owner\'s split', () => {
   });
 
   it('the counts and days of the plan\'s table', () => {
-    expect(by('stories_main')).toMatchObject({ repeat: 'weekly', weekdays: [0, 1, 2, 3, 4, 5, 6] });
-    expect(by('stories_projects').brief).toContain(PROJECTS.join(', '));
+    expect(by('stories_main')).toMatchObject({ repeat: 'weekly', weekdays: [0, 1, 2, 3, 4, 5, 6], project: null });
     expect(PROJECTS).toHaveLength(11);
     expect(by('posts_main').weekdays).toHaveLength(2); // 2 a week per page
     expect(by('video_main').weekdays).toHaveLength(1); // 1 a week per page
@@ -247,7 +248,7 @@ describe('each task says how many pieces one card is, and a card finds its task 
   it('counts the "· N" of the title, else one', () => {
     const count = Object.fromEntries(MONTHLY_PLAN.map((t) => [t.key, t.count]));
     expect(count).toEqual({
-      stories_main: 6, stories_projects: 11, posts_main: 2, construction: 1, agency_promo: 1, price_list: 1,
+      stories_main: 6, ...Object.fromEntries(PROJECTS.map((p) => [`story_${projectSlug(p)}`, 1])), posts_main: 2, construction: 1, agency_promo: 1, price_list: 1,
       video_main: 2, investment_video: 1, ad_videos: 8, gmb: 13, blogs: 3, pr_1: 1, pr_2: 1, newsletter: 1, photo_ads: 12, ads_check: 1,
     });
     expect(countOfTitle('Something · 0x')).toBe(1);
@@ -257,7 +258,12 @@ describe('each task says how many pieces one card is, and a card finds its task 
   it('finds the task of a plan, and of a card made from it (" · 5 Jan", " · 5 Sept"), and nothing for a plan made by hand', () => {
     expect(templateOfTitle('Google My Business · 13')?.key).toBe('gmb');
     expect(templateOfTitle('Google My Business · 13 · 5 Jan')?.key).toBe('gmb');
-    expect(templateOfTitle('Stories – project pages · 11 · 25 Sept')?.key).toBe('stories_projects');
+    expect(templateOfTitle('Story – The Cloud · 25 Sept')?.key).toBe('story_the_cloud');
+    // the amount the team gave it since is not looked at
+    expect(templateOfTitle('Google My Business · 8')?.key).toBe('gmb');
+    expect(templateOfTitle('Story – The Cloud · 2 · 5 Jan')?.key).toBe('story_the_cloud');
+    expect(templateOfTitle('Stories – main pages · 4 · 1 Feb')?.key).toBe('stories_main');
+    expect(templateOfTitle('Newsletter · 3')).toBeNull(); // not a title of the plan's
     expect(templateOfTitle('stories – MAIN pages · 6 · 1 Feb')?.key).toBe('stories_main');
     expect(templateOfTitle('PR / press release (2 of 2) · 22 Feb')?.key).toBe('pr_2');
     expect(templateOfTitle('Weekly project spotlight · 4 Jan')).toBeNull();
@@ -311,7 +317,7 @@ describe('"1st working day" and "last week of the month" with no new kind of rep
 
 // ── the links of one card ──────────────────────────────────────────────────────────────────────
 
-describe('one card, several links ("Stories – project pages · 11")', () => {
+describe('one card, several links ("Stories – main pages · 6")', () => {
   it('one per line, or split by spaces or commas; each once; each https', () => {
     expect(publishedLinks('https://fb.com/s/1\nhttps://fb.com/s/2 , https://fb.com/s/1 https://ig.com/s/3')).toEqual({ links: ['https://fb.com/s/1', 'https://fb.com/s/2', 'https://ig.com/s/3'], problem: null });
     expect(publishedLinks('https://fb.com/s/1\nhttp://fb.com/s/2').problem).toMatch(/Every link must start with https/);
@@ -374,7 +380,9 @@ describe('loading the monthly plan', () => {
     const t = await svc.monthlyTemplate(me('freya'), {});
     expect(t.startsOn).toBe(nextMonth());
     expect(t.canLoad).toBe(true);
-    expect(t.plans).toHaveLength(16);
+    expect(t.plans).toHaveLength(26);
+    expect(t.maxCount).toBe(MAX_PLAN_COUNT);
+    expect(t.plans.find((p) => p.key === 'story_the_cloud')).toMatchObject({ title: 'Story – The Cloud', count: 1, project: 'The Cloud', exists: false });
     const gmb = t.plans.find((p) => p.key === 'gmb')!;
     expect(gmb).toMatchObject({ roleName: 'SEO / Website / Email marketing', writer: { person: { id: 'thom', name: 'Thom' }, via: 'holder' }, color: '#00695C', ink: '#FFFFFF', exists: false });
     expect(gmb.first).toHaveLength(3);
@@ -390,21 +398,21 @@ describe('loading the monthly plan', () => {
     await expect(svc.loadMonthly(me('thom'), { startsOn: nextMonth() })).rejects.toThrow('Only a manager or the Marketing manager can load the monthly plan');
   });
 
-  it('makes the 16 repeat plans once: pressing again adds nothing', async () => {
+  it('makes the 26 repeat plans once: pressing again adds nothing', async () => {
     const { db, svc, audit } = setup();
     const r = await svc.loadMonthly(me('boss', 'manager'), { startsOn: nextMonth(), approverId: 'boss' });
-    expect(r.created).toHaveLength(16);
+    expect(r.created).toHaveLength(26);
     expect(r.skipped).toEqual([]);
-    expect(db.marketingContentPlan.rows).toHaveLength(16);
+    expect(db.marketingContentPlan.rows).toHaveLength(26);
     const plan = (title: string) => db.marketingContentPlan.rows.find((p: Rec) => p.title === title);
     expect(plan('Price list to agencies – sale + rent')).toMatchObject({ repeat: 'monthly', monthDay: 1, weekdays: [1, 2, 3, 4, 5], category: 'price_list', ownerId: 'freya', designerId: 'freya', approverId: 'boss', createdById: 'boss' });
     expect(plan('Google My Business · 13')).toMatchObject({ section: 'seo_blog', ownerId: 'thom', copyLeadDays: 9, designLeadDays: 7 });
     expect(audit.log).toHaveBeenCalledWith('boss', 'create', 'marketing_content_plan', expect.any(String), expect.objectContaining({ from: 'monthly_plan' }));
     const again = await svc.loadMonthly(me('boss', 'manager'), { startsOn: nextMonth() });
     expect(again.created).toEqual([]);
-    expect(again.skipped).toHaveLength(16);
+    expect(again.skipped).toHaveLength(26);
     expect(again.skipped[0].why).toBe('Already a repeat plan');
-    expect(db.marketingContentPlan.rows).toHaveLength(16);
+    expect(db.marketingContentPlan.rows).toHaveLength(26);
   });
 
   it('only the plans ticked; a start before today or a non-manager approver is refused', async () => {
@@ -418,20 +426,23 @@ describe('loading the monthly plan', () => {
 
   it('starting today makes the first three weeks of cards at once, with one note a person', async () => {
     const { db, svc, sent } = setup();
-    const r = await svc.loadMonthly(me('boss', 'manager'), { startsOn: today(), keys: ['stories_main', 'stories_projects', 'gmb'] });
+    const r = await svc.loadMonthly(me('boss', 'manager'), { startsOn: today(), keys: ['stories_main', 'story_the_cloud', 'gmb'] });
     expect(r.made).toBeGreaterThan(40); // two daily plans and two days a week, for 22 days
     expect(db.marketingContentItem.rows.every((i: Rec) => i.status === 'draft')).toBe(true);
     const stories = db.marketingContentItem.rows.filter((i: Rec) => i.category === 'stories');
-    expect(stories[0].title).toMatch(/^Stories – (main|project) pages · (6|11) · /);
-    // each plan was loaded on its own: each makes its own note ("from a repeat plan")
+    expect(stories.map((i: Rec) => i.title).every((t: string) => /^(Stories – main pages · 6|Story – The Cloud) · /.test(t))).toBe(true);
+    // a project's Story carries its project, for the Project filter
+    expect(stories.filter((i: Rec) => i.title.startsWith('Story – The Cloud')).every((i: Rec) => i.project === 'The Cloud')).toBe(true);
+    // the plans loaded together make one note a person (26 plans are not 26 notes)
     const toFreya = sent.filter((s) => s.to === 'freya');
-    expect(toFreya.length).toBe(2);
-    expect(toFreya[0].title).toMatch(/new content items from a repeat plan$/);
+    expect(toFreya).toHaveLength(1);
+    expect(toFreya[0].title).toMatch(/new content items from 2 repeat plans$/);
+    expect(sent.filter((s) => s.to === 'thom')).toHaveLength(1);
   });
 
   it('the nightly run tells each person once, however many plans made cards', async () => {
     const { db, svc, sent } = setup();
-    await svc.loadMonthly(me('boss', 'manager'), { startsOn: nextMonth(), keys: ['stories_main', 'stories_projects', 'posts_main'] });
+    await svc.loadMonthly(me('boss', 'manager'), { startsOn: nextMonth(), keys: ['stories_main', 'story_the_cloud', 'posts_main'] });
     // the night: the plans were made up to yesterday, and make their next day now
     for (const p of db.marketingContentPlan.rows) { p.madeUntil = null; p.startsOn = new Date(`${today()}T00:00:00Z`); }
     db.marketingContentItem.rows.length = 0;
@@ -448,7 +459,7 @@ describe('loading the monthly plan', () => {
     expect((await svc.monthlyTemplate(me('freya'), {})).categories.filter((c) => c.missing)).toHaveLength(14);
     const r = await svc.loadMonthly(me('freya'), { startsOn: nextMonth() });
     expect(r.categoriesAdded).toHaveLength(14);
-    expect(r.created).toHaveLength(16);
+    expect(r.created).toHaveLength(26);
     expect(db.masterData.rows.find((m: Rec) => m.code === 'stories')).toMatchObject({ nameEn: 'Stories', isActive: true, metadata: { color: '#C2185B' } });
     const meta = await svc.meta(me('freya'));
     expect(meta.categories.find((c) => c.code === 'stories')).toMatchObject({ color: '#C2185B', ink: '#FFFFFF' });
@@ -461,7 +472,7 @@ describe('loading the monthly plan', () => {
       { id: 'm2', category: 'marketing_content_category', code: 'gmb', nameEn: 'GMB', nameTh: 'GMB', sortOrder: 1, isActive: false, metadata: null },
     ]);
     const r = await svc.loadMonthly(me('freya'), { startsOn: nextMonth() });
-    expect(r.created).toHaveLength(15);
+    expect(r.created).toHaveLength(25);
     expect(r.skipped).toEqual([{ key: 'gmb', title: 'Google My Business · 13', why: 'Choose one of the categories' }]);
   });
 
@@ -494,5 +505,145 @@ describe('the routes', () => {
     expect(names).toEqual(expect.arrayContaining(['template', 'loadTemplate', 'planDays']));
     const path = (m: string) => Reflect.getMetadata('path', (MarketingContentController.prototype as any)[m]);
     expect([path('template'), path('loadTemplate'), path('planDays')]).toEqual(['plans/template', 'plans/template', 'plans/days']);
+  });
+});
+
+// ── 2027-01-02: a Story a day for each project, the amounts, the standard plan at the deploy ───
+
+describe('a Story a day for every project (owner, 2027-01-02: "story make it every projects 1 story per day")', () => {
+  const stories = MONTHLY_PLAN.filter((t) => t.key.startsWith('story_'));
+
+  it('one plan per project, every day, with its project for the Project filter', () => {
+    expect(stories.map((t) => t.project)).toEqual([...PROJECTS]);
+    for (const t of stories) {
+      expect(t).toMatchObject({ category: 'stories', section: 'post', writer: 'marketing_manager', repeat: 'weekly', weekdays: [0, 1, 2, 3, 4, 5, 6], count: 1 });
+      expect(t.title).toBe(`Story – ${t.project}`);
+      expect(t.brief).toContain(`1 Story today on the ${t.project} page.`);
+    }
+    // the old single card for the eleven is gone
+    expect(MONTHLY_PLAN.some((t) => /project pages/.test(t.title))).toBe(false);
+    expect(projectSlug('LOVE IT Wongamat Beach')).toBe('love_it_wongamat_beach');
+  });
+
+  it('the plan it makes carries the project, and so does each card', () => {
+    const plan = plansFor({ marketing_manager: 'freya' }, { startsOn: '2027-02-01', approverId: null, loaderId: 'boss' }).find((x) => x.template.key === 'story_the_cloud')!.plan!;
+    expect(plan).toMatchObject({ title: 'Story – The Cloud', project: 'The Cloud', ownerId: 'freya' });
+    expect(itemOfPlan({ ...plan, id: 'p1' }, '2027-02-03')).toMatchObject({ title: 'Story – The Cloud · 3 Feb', project: 'The Cloud' });
+  });
+});
+
+describe('how many one card is, up or down (owner: "option to fix the amount of the post increase or decrease")', () => {
+  it('the title says it: "· N" from 2, none for one piece; the amount stays between 1 and 50', () => {
+    expect(titleWithCount('Stories – main pages · 6', 8)).toBe('Stories – main pages · 8');
+    expect(titleWithCount('Stories – main pages · 6', 1)).toBe('Stories – main pages');
+    expect(titleWithCount('Story – The Cloud', 2)).toBe('Story – The Cloud · 2');
+    expect(titleWithCount('Blogs · 3', 0)).toBe('Blogs');
+    expect(titleWithCount('Blogs · 3', 500)).toBe(`Blogs · ${MAX_PLAN_COUNT}`);
+    expect(baseTitle(' Google My Business · 13 ')).toBe('Google My Business');
+    expect(countOfTitle(titleWithCount('Google My Business · 13', 20))).toBe(20);
+    expect([cleanCount(3), cleanCount('7'), cleanCount(0), cleanCount(51), cleanCount(2.5), cleanCount('x'), cleanCount(null)]).toEqual([3, 7, null, null, null, null, null]);
+  });
+
+  it('a changed amount goes in the title, and the brief says it is not the plan\'s own', () => {
+    const rows = plansFor({ marketing_manager: 'freya' }, { startsOn: '2027-02-01', approverId: null, loaderId: 'boss', counts: { stories_main: 8, gmb: 13, blogs: 99 } });
+    const of = (k: string) => rows.find((r) => r.template.key === k)!.plan!;
+    expect(of('stories_main').title).toBe('Stories – main pages · 8');
+    expect(of('stories_main').visualGuide).toMatch(/^How many: 8 \(the plan's standard is 6\)\.\n6 Stories today/);
+    expect(of('gmb').title).toBe('Google My Business · 13'); // the same as the plan's: nothing said
+    expect(of('gmb').visualGuide).not.toMatch(/^How many/);
+    expect(of('blogs').title).toBe('Blogs · 3'); // not 1 to 50: the plan's own
+  });
+
+  it('the load takes the amounts; one that is not 1 to 50 is refused; a plan of the task at another amount counts as there', async () => {
+    const { db, svc } = setup();
+    await expect(svc.loadMonthly(me('freya'), { startsOn: nextMonth(), keys: ['gmb'], counts: { gmb: 0 } })).rejects.toThrow('How many must be a whole number from 1 to 50');
+    await expect(svc.loadMonthly(me('freya'), { startsOn: nextMonth(), keys: ['gmb'], counts: [5] })).rejects.toThrow('The amounts must be a list of plans and numbers');
+    const r = await svc.loadMonthly(me('freya'), { startsOn: nextMonth(), keys: ['gmb', 'story_the_cloud'], counts: { gmb: 10, story_the_cloud: 2 } });
+    expect(r.created.map((c) => c.title)).toEqual(['Story – The Cloud · 2', 'Google My Business · 10']);
+    expect(db.marketingContentPlan.rows.find((p: Rec) => p.title === 'Story – The Cloud · 2')).toMatchObject({ project: 'The Cloud' });
+    // pressing again, at the plan's own amounts: the tasks are there already
+    const again = await svc.loadMonthly(me('freya'), { startsOn: nextMonth(), keys: ['gmb', 'story_the_cloud'] });
+    expect(again.created).toEqual([]);
+    expect(again.skipped.map((s) => s.why)).toEqual(['Already a repeat plan', 'Already a repeat plan']);
+    const t = await svc.monthlyTemplate(me('freya'), {});
+    expect(t.plans.filter((p) => p.exists).map((p) => p.key).sort()).toEqual(['gmb', 'story_the_cloud']);
+  });
+
+  it('a plan changed to another amount later keeps being found as its task', async () => {
+    const { db, svc } = setup();
+    await svc.loadMonthly(me('freya'), { startsOn: nextMonth(), keys: ['posts_main'] });
+    const p = db.marketingContentPlan.rows[0];
+    await svc.savePlan(me('freya'), p.id, { title: titleWithCount(p.title, 3) });
+    expect(db.marketingContentPlan.rows[0].title).toBe('Posts – main pages · 3');
+    expect((await svc.monthlyTemplate(me('freya'), {})).plans.find((x) => x.key === 'posts_main')!.exists).toBe(true);
+  });
+});
+
+describe('the standard plan, loaded once at the deploy (owner chose "Load it for me at the deploy")', () => {
+  const withLock = (s: ReturnType<typeof setup>) => { s.db.$executeRaw = jest.fn(async () => 1); return s; };
+
+  it('the 26 plans from the first of next month, no approver, each to its position; then never again', async () => {
+    const s = withLock(setup());
+    const r = await s.svc.loadStandardPlan();
+    expect(r).toMatchObject({ created: 26, startsOn: nextMonth(), why: 'loaded' });
+    expect(s.db.$executeRaw).toHaveBeenCalledTimes(1); // the lock: one instance at a time
+    const plans = s.db.marketingContentPlan.rows;
+    expect(plans).toHaveLength(26);
+    expect(plans.every((p: Rec) => p.approverId === null && p.active === true)).toBe(true);
+    expect(plans.every((p: Rec) => p.startsOn.toISOString().slice(0, 10) === nextMonth())).toBe(true);
+    const by = (t: string) => plans.find((p: Rec) => p.title === t);
+    expect(by('Google My Business · 13')).toMatchObject({ ownerId: 'thom', createdById: 'freya' });
+    expect(by('Story – LOVE IT Wongamat Beach')).toMatchObject({ ownerId: 'freya', project: 'LOVE IT Wongamat Beach' });
+    expect(by('Video – main pages · 2')).toMatchObject({ ownerId: 'freya' }); // Video Creation is open: the Marketing manager
+    // the mark, and one note to the Marketing manager
+    expect(s.db.auditLog.rows.filter((a: Rec) => a.entity === STANDARD_PLAN_MARK.entity && a.entityId === STANDARD_PLAN_MARK.entityId)).toHaveLength(1);
+    expect(s.sent.filter((n) => /standard marketing plan is loaded: 26 repeat plans/.test(n.title)).map((n) => n.to)).toEqual(['freya']);
+    expect(s.audit.log).toHaveBeenCalledWith(undefined, 'create', 'marketing_content_plan', expect.any(String), expect.objectContaining({ from: 'standard_plan' }));
+    // the next start: nothing, even after the team changed or paused plans
+    plans[0].title = 'Stories – main pages · 9'; plans[1].active = false;
+    const again = await s.svc.loadStandardPlan();
+    expect(again).toMatchObject({ created: 0, why: 'loaded before' });
+    expect(s.db.marketingContentPlan.rows).toHaveLength(26);
+  });
+
+  it('a plan the team loaded by hand is left, at whatever amount; the rest are added', async () => {
+    const s = withLock(setup());
+    await s.svc.loadMonthly(me('freya'), { startsOn: nextMonth(), keys: ['gmb'], counts: { gmb: 10 } });
+    const r = await s.svc.loadStandardPlan();
+    expect(r.created).toBe(25);
+    expect(s.db.marketingContentPlan.rows.filter((p: Rec) => templateOfTitle(p.title)?.key === 'gmb').map((p: Rec) => p.title)).toEqual(['Google My Business · 10']);
+  });
+
+  it('with no Marketing manager, the first super admin gets them; with nobody at all, nothing and no mark', async () => {
+    const s = withLock(setup([]));
+    s.db.user.rows.push({ id: 'owner', name: 'Owner', role: 'super_admin', additionalRoles: [], isActive: true, photoUrl: null, employee: null });
+    const r = await s.svc.loadStandardPlan();
+    expect(r.created).toBe(26);
+    expect(s.db.marketingContentPlan.rows.every((p: Rec) => p.ownerId === 'owner' && p.createdById === 'owner')).toBe(true);
+    const none = withLock(setup([]));
+    expect(await none.svc.loadStandardPlan()).toMatchObject({ created: 0, why: 'nobody to give it to (no Marketing manager and no super admin)' });
+    expect(none.db.auditLog.rows).toHaveLength(0);
+  });
+
+  it('when the mark is there already, or another instance left it while this one waited, it stops', async () => {
+    const s = withLock(setup());
+    s.db.auditLog.rows.push({ id: 'm', entity: STANDARD_PLAN_MARK.entity, entityId: STANDARD_PLAN_MARK.entityId, action: 'create' });
+    expect(await s.svc.loadStandardPlan()).toMatchObject({ created: 0, why: 'loaded before' });
+    const t = withLock(setup());
+    // the other instance finishes while this one waits for the lock
+    t.db.$executeRaw = jest.fn(async () => { t.db.auditLog.rows.push({ id: 'm2', entity: STANDARD_PLAN_MARK.entity, entityId: STANDARD_PLAN_MARK.entityId, action: 'create' }); return 1; });
+    expect(await t.svc.loadStandardPlan()).toMatchObject({ created: 0, why: 'loaded before' });
+    expect(t.db.marketingContentPlan.rows).toHaveLength(0);
+  });
+
+  it('runs after the database changes, off the boot, once per start, and not in tests', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '../../src/marketing-content/marketing-content.service.ts'), 'utf8') as string;
+    const boot = src.slice(src.indexOf('onApplicationBootstrap() {'), src.indexOf('async loadStandardPlan('));
+    expect(boot).toContain("process.env.JEST_WORKER_ID || process.env.MARKETING_STANDARD_PLAN === 'off'");
+    expect(boot).toContain('this.prisma.migrationsDone');
+    expect(boot).toMatch(/t\.unref\(\)/);
+    expect(src).toContain("SELECT pg_advisory_xact_lock(hashtext('marketing_standard_plan'))");
+    const s = setup();
+    expect(() => s.svc.onApplicationBootstrap()).not.toThrow(); // under jest: nothing is scheduled
   });
 });

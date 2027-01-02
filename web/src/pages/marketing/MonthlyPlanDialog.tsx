@@ -8,7 +8,8 @@ import { api, errMsg } from '../../api/client';
 import { toast } from '../../components/toast';
 import StaffName from '../../components/StaffName';
 import { PersonPick } from './ContentItemDialog';
-import { shortDay, type MonthlyTemplate, type PlannerMeta, type TemplatePlan } from './contentPlanner';
+import { MAX_PLAN_COUNT, countOfTitle, shortDay, titleWithCount, type MonthlyTemplate, type PlannerMeta, type TemplatePlan } from './contentPlanner';
+import PlanCount from './PlanCount';
 
 /** "9 days before", "on the day" */
 const before = (n: number) => (n > 0 ? `${n} day${n === 1 ? '' : 's'} before` : 'on the day');
@@ -29,7 +30,9 @@ function Who({ label, w }: { label: string; w: TemplatePlan['writer'] }) {
 /**
  * The GTG Online Marketing Plan 2026 into the Creation & Posting Calendar (owner, 2027-01-01): each of
  * its repeating tasks, under the position it belongs to, with its colour and who gets it today. Nothing
- * is saved until "Load" is pressed; a plan of the same name already there is left as it is.
+ * is saved until "Load" is pressed; a plan of the task already there is left as it is. Since 2027-01-02
+ * the server loads it once by itself at the deploy (the owner's "standard plan"), so this adds what is
+ * missing, each with its amount (− / +).
  */
 export default function MonthlyPlanDialog({ meta, onClose, onLoaded }: { meta: PlannerMeta; onClose: () => void; onLoaded: () => void }) {
   const theme = useTheme();
@@ -38,6 +41,8 @@ export default function MonthlyPlanDialog({ meta, onClose, onLoaded }: { meta: P
   const [approverId, setApproverId] = useState('');
   const [t, setT] = useState<MonthlyTemplate | null>(null);
   const [off, setOff] = useState<Set<string>>(new Set());
+  // the amounts changed here, by plan: the rest keep the plan's own
+  const [counts, setCounts] = useState<Record<string, number>>({});
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ created: number; made: number; skipped: { title: string; why: string }[] } | null>(null);
@@ -61,17 +66,25 @@ export default function MonthlyPlanDialog({ meta, onClose, onLoaded }: { meta: P
   const person = (id: string | null) => (id ? meta.people.find((p) => p.id === id) ?? null : null);
   const chosen = (t?.plans ?? []).filter((p) => !p.exists && !off.has(p.key));
   const toggle = (key: string) => setOff((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  const standard = (p: TemplatePlan) => p.count ?? countOfTitle(p.title);
+  const countOf = (p: TemplatePlan) => counts[p.key] ?? standard(p);
+  const setCount = (p: TemplatePlan, n: number) => setCounts((c) => {
+    const next = { ...c };
+    if (n === standard(p)) delete next[p.key]; else next[p.key] = n;
+    return next;
+  });
+  const changed = Object.fromEntries(chosen.filter((p) => counts[p.key] !== undefined).map((p) => [p.key, counts[p.key]]));
 
   const load = async () => {
     if (!t) return;
     setBusy(true); setErr('');
     try {
       const r = await api.post<{ created: { id: string; title: string }[]; skipped: { title: string; why: string }[]; made: number }>(
-        '/marketing-content/plans/template', { startsOn, approverId: approverId || null, keys: chosen.map((p) => p.key) },
+        '/marketing-content/plans/template', { startsOn, approverId: approverId || null, keys: chosen.map((p) => p.key), ...(Object.keys(changed).length ? { counts: changed } : {}) },
       );
       setDone({ created: r.data.created.length, made: r.data.made, skipped: r.data.skipped.filter((s) => s.why !== 'Already a repeat plan') });
       toast.success(`${r.data.created.length} repeat plan${r.data.created.length === 1 ? '' : 's'} loaded${r.data.made ? `, ${r.data.made} cards made for the next 3 weeks` : ''}`);
-      setOff(new Set()); setReads((n) => n + 1);
+      setOff(new Set()); setCounts({}); setReads((n) => n + 1);
       onLoaded();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
@@ -84,8 +97,9 @@ export default function MonthlyPlanDialog({ meta, onClose, onLoaded }: { meta: P
       </DialogTitle>
       <DialogContent dividers sx={{ px: { xs: 2, md: 3 } }}>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          GTG Online Marketing Plan 2026: Marketing&apos;s repeating tasks, each under its position, one card a task a day. Whoever holds the position gets it,
-          and it moves when the person changes. As the plan says, each card is sent for approval a week before it goes out. Nothing is saved until you press Load; every plan can be changed afterwards.
+          GTG Online Marketing Plan 2026, the standard plan: Marketing&apos;s repeating tasks, each under its position, one card a task a day, and a Story a day for each project.
+          Whoever holds the position gets it, and it moves when the person changes. As the plan says, each card is sent for approval a week before it goes out.
+          The standard plan is loaded by itself at the deploy; here you add any plan that is missing, with − / + for how many. Every plan can be changed afterwards in Repeat plans.
         </Typography>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
         {done && (
@@ -125,15 +139,19 @@ export default function MonthlyPlanDialog({ meta, onClose, onLoaded }: { meta: P
                 <Stack divider={<Box sx={{ borderTop: 1, borderColor: 'divider' }} />}>
                   {plans.map((p) => {
                     const on = !p.exists && !off.has(p.key);
+                    const n = countOf(p);
                     return (
                       <Stack key={p.key} direction="row" spacing={1} alignItems="flex-start" sx={{ py: 0.75, opacity: p.exists ? 0.6 : 1 }}>
                         <Checkbox size="small" checked={on} disabled={p.exists || busy} onChange={() => toggle(p.key)} inputProps={{ 'aria-label': `Load ${p.title}` }} sx={{ p: 0.5, mt: -0.25 }} />
                         <Box sx={{ flex: 1, minWidth: 0 }}>
                           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
                             <Chip size="small" label={p.categoryName} sx={{ bgcolor: p.color, color: p.ink, fontWeight: 700, height: 20, fontSize: 11 }} />
-                            <Typography variant="body2" sx={{ fontWeight: 700 }}>{p.title}</Typography>
-                            {p.exists && <Chip size="small" variant="outlined" label="Already a plan" sx={{ height: 20, fontSize: 11 }} />}
+                            <Typography variant="body2" sx={{ fontWeight: 700, flex: 1, minWidth: 0 }}>{n === standard(p) ? p.title : titleWithCount(p.title, n)}</Typography>
+                            {p.exists
+                              ? <Chip size="small" variant="outlined" label="Already a plan" sx={{ height: 20, fontSize: 11 }} />
+                              : <PlanCount value={n} onChange={(v) => setCount(p, v)} disabled={busy || !on} max={t?.maxCount ?? MAX_PLAN_COUNT} what={p.title} />}
                           </Stack>
+                          {n !== standard(p) && <Typography variant="caption" color="warning.main" display="block">The plan says {standard(p)}: this loads {n}.</Typography>}
                           <Typography variant="caption" display="block" sx={{ mt: 0.25 }}>
                             {p.when} · {p.sectionName}{p.channels.filter((c) => c !== p.sectionName).length ? ` · ${p.channels.filter((c) => c !== p.sectionName).join(', ')}` : ''} · copy due {before(p.copyLeadDays)}{p.designLeadDays !== p.copyLeadDays ? `, sent for approval ${before(p.designLeadDays)}` : ''}
                           </Typography>

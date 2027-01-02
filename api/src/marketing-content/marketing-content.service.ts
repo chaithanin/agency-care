@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -23,7 +23,9 @@ import {
   rolesChangeableBy, routeSection, sectionFigures, teamGroups, timeView, windowOf,
   type Holders, type Position, type SectionMove, type StepRow,
 } from './marketing-team.rules';
-import { PLAN_CATEGORIES, categoryColor, inkOn, plansFor, whenText } from './marketing-monthly-plan';
+import {
+  MAX_PLAN_COUNT, PLAN_CATEGORIES, STANDARD_PLAN_MARK, categoryColor, cleanCount, inkOn, plansFor, templateOfTitle, whenText,
+} from './marketing-monthly-plan';
 
 export const ASSIGNED_KEY = 'marketing_content_assigned';
 export const APPROVAL_KEY = 'marketing_content_approval';
@@ -93,7 +95,7 @@ const SENT_AS: Record<string, string> = { budgetSatang: 'budget' };
  * Nothing here publishes anything anywhere: "Published" is the team's word, with the link they paste.
  */
 @Injectable()
-export class MarketingContentService {
+export class MarketingContentService implements OnApplicationBootstrap {
   private readonly logger = new Logger(MarketingContentService.name);
 
   constructor(
@@ -1061,11 +1063,13 @@ export class MarketingContentService {
    * Makes each active plan's items up to three weeks ahead. A day already made is never made twice:
    * the (plan, day) pair is unique, and `madeUntil` moves only forward.
    */
-  async makeFromPlans(now = Date.now(), onlyPlanId?: string) {
+  async makeFromPlans(now = Date.now(), only?: string | readonly string[]) {
     const today = bangkok(now).day;
-    const plans = await this.prisma.marketingContentPlan.findMany({ where: { active: true, ...(onlyPlanId ? { id: onlyPlanId } : {}) } });
+    const ids = only === undefined ? null : typeof only === 'string' ? [only] : [...only];
+    if (ids && !ids.length) return { plans: 0, made: 0 };
+    const plans = await this.prisma.marketingContentPlan.findMany({ where: { active: true, ...(ids ? { id: ids.length === 1 ? ids[0] : { in: ids } } : {}) } });
     let made = 0;
-    // one note a person a run, however many plans made their cards (the monthly plan has sixteen)
+    // one note a person a run, however many plans made their cards (the monthly plan has twenty-six)
     const told = new Map<string, { count: number; titles: string[] }>();
     for (const p of plans) {
       const v = this.planValues(p) as CleanPlan;
@@ -1124,10 +1128,11 @@ export class MarketingContentService {
     const rows = plansFor(holders, { startsOn, approverId, loaderId: me.id }, positions);
     const names = await this.names(rows.flatMap((r) => [r.writer.userId, r.designer?.userId]));
     const catOf = new Map(cats.map((c) => [c.code, c]));
-    const had = new Set(existing.map((p) => p.title));
+    // a plan of the task is there already, whatever amount the team gave it since ("· 8" for "· 6")
+    const had = this.templateKeysOf(existing);
     const placed = (x: { userId: string | null; via: string } | null) => (x ? { person: x.userId ? names.get(x.userId) ?? null : null, via: x.via } : null);
     return {
-      startsOn, today, nextMonth: nextMonthStart(today), canLoad: this.mayLoad(me, holders),
+      startsOn, today, nextMonth: nextMonthStart(today), canLoad: this.mayLoad(me, holders), maxCount: MAX_PLAN_COUNT,
       plans: rows.map(({ template: t, writerRole, designerRole, writer, designer }) => {
         const color = catOf.get(t.category)?.color ?? categoryColor(t.category);
         return {
@@ -1136,7 +1141,7 @@ export class MarketingContentService {
           role: writerRole, roleName: positionName(positions, writerRole), designerRole, designerRoleName: designerRole ? positionName(positions, designerRole) : null,
           writer: placed(writer), designer: placed(designer),
           when: whenText(t), channels: t.channels.map((c) => CHANNEL_LABEL[c]), brief: t.brief,
-          copyLeadDays: t.copyLeadDays, designLeadDays: t.designLeadDays, exists: had.has(t.title),
+          copyLeadDays: t.copyLeadDays, designLeadDays: t.designLeadDays, exists: had.has(t.key), count: t.count, project: t.project,
           first: planDays({ repeat: t.repeat, weekdays: t.weekdays, monthDay: t.monthDay, startsOn, endsOn: null, active: true }, startsOn, addDays(startsOn, 45)).slice(0, 3),
         };
       }),
@@ -1153,7 +1158,7 @@ export class MarketingContentService {
    * colours, as the load asks; with none there, they are the planner's own already. A category the team
    * switched off stays off (its plans are skipped, and say why).
    */
-  private async ensurePlanCategories(me: RequestUser): Promise<string[]> {
+  private async ensurePlanCategories(byId: string | null): Promise<string[]> {
     const rows = await this.prisma.masterData.findMany({ where: { category: CATEGORY_MASTER }, select: { code: true, isActive: true } });
     if (!rows.some((r) => r.isActive)) return [];
     const have = new Set(rows.map((r) => r.code));
@@ -1163,14 +1168,20 @@ export class MarketingContentService {
       data: add.map((c, i) => ({ category: CATEGORY_MASTER, code: c.code, nameEn: c.name, nameTh: c.name, sortOrder: i, isActive: true, metadata: { color: c.color } })),
       skipDuplicates: true,
     });
-    this.audit.log(me.id, 'create', 'master_data', CATEGORY_MASTER, { added: add.map((c) => c.code) }).catch(() => undefined);
+    this.audit.log(byId ?? undefined, 'create', 'master_data', CATEGORY_MASTER, { added: add.map((c) => c.code) }).catch(() => undefined);
     return add.map((c) => c.code);
   }
 
+  /** The tasks of the monthly plan these plans come from, by their titles (the amount is not looked at). */
+  private templateKeysOf(plans: readonly { title: string }[]): Set<string> {
+    return new Set(plans.map((p) => templateOfTitle(p.title)?.key).filter((k): k is string => !!k));
+  }
+
   /**
-   * Loads the monthly plan as repeat plans: { startsOn, approverId?, keys? } (keys: only those). A plan
-   * of the same name already there is skipped, so pressing twice adds nothing. Each plan's first three
-   * weeks are made at once, like a plan saved by hand.
+   * Loads the monthly plan as repeat plans: { startsOn, approverId?, keys?, counts? } (keys: only those;
+   * counts: a task's amount, 1 to 50, when it is not the plan's own). A plan of the task already there is
+   * skipped, whatever its amount, so pressing twice adds nothing. Each plan's first three weeks are made
+   * at once, like a plan saved by hand, with one note a person for all of them.
    */
   async loadMonthly(me: RequestUser, b: Record<string, unknown>) {
     const [holders, positions] = await Promise.all([this.holders(), this.positions()]);
@@ -1182,11 +1193,12 @@ export class MarketingContentService {
     const approverId = typeof b.approverId === 'string' && b.approverId.trim() ? b.approverId.trim().slice(0, 40) : null;
     if (approverId && !(await this.mayApprove(approverId))) throw new BadRequestException('The approver must be a manager, an admin or the super admin');
     const keys = Array.isArray(b.keys) ? new Set(b.keys.filter((k): k is string => typeof k === 'string')) : null;
-    const categoriesAdded = await this.ensurePlanCategories(me);
+    const counts = this.cleanCounts(b.counts);
+    const categoriesAdded = await this.ensurePlanCategories(me.id);
     const cats = (await this.categories()).map((c) => c.code);
     const skipped: { key: string; title: string; why: string }[] = [];
     const todo: { key: string; value: CleanPlan }[] = [];
-    for (const r of plansFor(holders, { startsOn, approverId, loaderId: me.id }, positions)) {
+    for (const r of plansFor(holders, { startsOn, approverId, loaderId: me.id, counts }, positions)) {
       const t = r.template;
       if (keys && !keys.has(t.key)) continue;
       const { value, problems } = cleanPlan(r.plan ? { ...r.plan, workingDay: r.plan.repeat === 'monthly' && r.plan.weekdays.length > 0 } : {}, cats);
@@ -1194,23 +1206,122 @@ export class MarketingContentService {
       try { await this.assertPeople(value); } catch (e) { skipped.push({ key: t.key, title: t.title, why: (e as Error).message }); continue; }
       todo.push({ key: t.key, value });
     }
-    const created = await this.prisma.$transaction(async (tx) => {
-      // read again inside: a plan of the name made since the page opened is not made twice
-      const had = new Set((await tx.marketingContentPlan.findMany({ select: { title: true }, take: 1000 })).map((p) => p.title));
-      const out: { id: string; key: string; title: string }[] = [];
-      for (const { key, value } of todo) {
-        if (had.has(value.title)) { skipped.push({ key, title: value.title, why: 'Already a repeat plan' }); continue; }
-        const row = await tx.marketingContentPlan.create({ data: { ...planColumns(value), createdById: me.id } });
-        had.add(value.title);
-        out.push({ id: row.id, key, title: row.title });
-      }
-      return out;
-    });
+    const created = await this.prisma.$transaction(async (tx) => this.createPlans(tx, todo, skipped, me.id));
     for (const c of created) this.audit.log(me.id, 'create', 'marketing_content_plan', c.id, { title: c.title, from: 'monthly_plan', startsOn }).catch(() => undefined);
-    let made = 0;
-    for (const c of created) made += (await this.makeFromPlans(Date.now(), c.id)).made;
+    const { made } = await this.makeFromPlans(Date.now(), created.map((c) => c.id));
     if (created.length) this.changed('');
     return { created, skipped, made, categoriesAdded, startsOn };
+  }
+
+  /** The amounts asked for: { key: 1-50 }. One that is not a whole number from 1 to 50 is refused. */
+  private cleanCounts(raw: unknown): Record<string, number> {
+    if (raw == null) return {};
+    if (typeof raw !== 'object' || Array.isArray(raw)) throw new BadRequestException('The amounts must be a list of plans and numbers');
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const n = cleanCount(v);
+      if (n === null) throw new BadRequestException(`How many must be a whole number from 1 to ${MAX_PLAN_COUNT}`);
+      out[k.slice(0, 60)] = n;
+    }
+    return out;
+  }
+
+  /**
+   * The plans made, in the transaction: read again inside, so a plan of the task made since the page
+   * opened (or by another instance starting) is not made twice.
+   */
+  private async createPlans(
+    tx: Pick<PrismaService, 'marketingContentPlan'>, todo: readonly { key: string; value: CleanPlan }[], skipped: { key: string; title: string; why: string }[], byId: string,
+  ) {
+    const existing = await tx.marketingContentPlan.findMany({ select: { title: true }, take: 1000 });
+    const titles = new Set(existing.map((p) => p.title));
+    const keys = this.templateKeysOf(existing);
+    const out: { id: string; key: string; title: string }[] = [];
+    for (const { key, value } of todo) {
+      if (keys.has(key) || titles.has(value.title)) { skipped.push({ key, title: value.title, why: 'Already a repeat plan' }); continue; }
+      const row = await tx.marketingContentPlan.create({ data: { ...planColumns(value), createdById: byId } });
+      titles.add(value.title); keys.add(key);
+      out.push({ id: row.id, key, title: row.title });
+    }
+    return out;
+  }
+
+  // ── the standard plan, loaded once at the deploy (owner, 2027-01-02) ────────────────────────────
+  //
+  // "make it as standard plan". The owner chose "Load it for me at the deploy": the server adds the
+  // monthly plan's repeat plans once, from the first of next month, with no approver (chosen on each card).
+  // Whoever holds each position gets its plans (the Marketing manager while one is open); with no
+  // Marketing manager either, the first super admin, who hands them on. Once is once: the audit log keeps
+  // a mark, and a plan of a task already there (loaded by hand, or renamed to another amount) is left.
+
+  onApplicationBootstrap() {
+    if (process.env.JEST_WORKER_ID || process.env.MARKETING_STANDARD_PLAN === 'off') return;
+    // after the database changes (the plans' columns must be there), and never holding the boot up
+    const t = setTimeout(() => { void this.standardPlanWhenReady(0); }, 30_000);
+    if (typeof t.unref === 'function') t.unref();
+  }
+
+  private async standardPlanWhenReady(tries: number) {
+    if (!this.prisma.migrationsDone) {
+      if (tries >= 90) { this.logger.warn('Standard marketing plan not loaded: the database changes did not finish in 15 minutes; the next start tries again'); return; }
+      const t = setTimeout(() => { void this.standardPlanWhenReady(tries + 1); }, 10_000);
+      if (typeof t.unref === 'function') t.unref();
+      return;
+    }
+    try {
+      const r = await this.loadStandardPlan();
+      this.logger.log(r.created ? `Standard marketing plan loaded: ${r.created} repeat plans from ${r.startsOn}` : `Standard marketing plan: ${r.why}`);
+    } catch (e) {
+      this.logger.warn(`Standard marketing plan not loaded (the next start tries again): ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+    }
+  }
+
+  /** Loads the standard plan if it never was. Safe to run on every start and on two instances at once. */
+  async loadStandardPlan(now = Date.now()): Promise<{ created: number; made: number; startsOn: string | null; why: string }> {
+    const none = (why: string) => ({ created: 0, made: 0, startsOn: null, why });
+    const marked = () => this.prisma.auditLog.findFirst({ where: { entity: STANDARD_PLAN_MARK.entity, entityId: STANDARD_PLAN_MARK.entityId }, select: { id: true } });
+    if (await marked()) return none('loaded before');
+    const [holders, positions] = await Promise.all([this.holders(), this.positions()]);
+    const loaderId = holders[MANAGER_SLOT] ?? (await this.prisma.user.findFirst({
+      where: { isActive: true, role: 'super_admin' }, orderBy: { createdAt: 'asc' }, select: { id: true },
+    }))?.id ?? null;
+    if (!loaderId) return none('nobody to give it to (no Marketing manager and no super admin)');
+    const startsOn = nextMonthStart(bangkok(now).day);
+    await this.ensurePlanCategories(null);
+    const cats = (await this.categories()).map((c) => c.code);
+    const skipped: { key: string; title: string; why: string }[] = [];
+    const todo: { key: string; value: CleanPlan }[] = [];
+    for (const r of plansFor(holders, { startsOn, approverId: null, loaderId }, positions)) {
+      const t = r.template;
+      const { value, problems } = cleanPlan(r.plan ? { ...r.plan, workingDay: r.plan.repeat === 'monthly' && r.plan.weekdays.length > 0 } : {}, cats);
+      if (!value) { skipped.push({ key: t.key, title: t.title, why: problems.join('; ') }); continue; }
+      try { await this.assertPeople(value); } catch (e) { skipped.push({ key: t.key, title: t.title, why: (e as Error).message }); continue; }
+      todo.push({ key: t.key, value });
+    }
+    // nothing could be made (a category switched off, say): no mark, so the next start tries again
+    if (!todo.length) return none(`nothing could be made${skipped[0] ? ` (${skipped[0].title}: ${skipped[0].why})` : ''}`);
+    const created = await this.prisma.$transaction(async (tx) => {
+      // one instance at a time; the second finds the mark the first left, and stops
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('marketing_standard_plan'))`;
+      if (await tx.auditLog.findFirst({ where: { entity: STANDARD_PLAN_MARK.entity, entityId: STANDARD_PLAN_MARK.entityId }, select: { id: true } })) return null;
+      const out = await this.createPlans(tx, todo, skipped, loaderId);
+      await tx.auditLog.create({
+        data: {
+          userId: null, action: 'create', entity: STANDARD_PLAN_MARK.entity, entityId: STANDARD_PLAN_MARK.entityId,
+          metadata: { from: 'start-up', startsOn, plans: out.length, givenTo: loaderId, skipped: skipped.map((s) => `${s.title}: ${s.why}`).slice(0, 40) },
+        },
+      });
+      return out;
+    });
+    if (!created) return none('loaded before');
+    for (const c of created) this.audit.log(undefined, 'create', 'marketing_content_plan', c.id, { title: c.title, from: 'standard_plan', startsOn }).catch(() => undefined);
+    const { made } = await this.makeFromPlans(now, created.map((c) => c.id));
+    if (created.length) {
+      this.changed('');
+      await this.tell(ASSIGNED_KEY, [loaderId], null, `The standard marketing plan is loaded: ${created.length} repeat plans`,
+        `From ${startsOn}, one card a task a day, under each position. Change any amount with − / + in Repeat plans.`, `${PAGE}?view=plans`);
+    }
+    return { created: created.length, made, startsOn, why: created.length ? 'loaded' : `every task already had a plan${skipped.length ? `; ${skipped.length} skipped` : ''}` };
   }
 
   /**
