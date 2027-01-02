@@ -7,7 +7,7 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { api, errMsg } from '../../api/client';
 import { toast } from '../../components/toast';
 import { PersonPick, Section } from './ContentItemDialog';
-import { GUIDE_HINT, WEEKDAYS, countOfTitle, titleWithCount, todayBkk, type Plan, type PlannerMeta } from './contentPlanner';
+import { GUIDE_HINT, WEEKDAYS, countOfTitle, heldPlaces, openName, titleWithCount, todayBkk, type Plan, type PlannerMeta } from './contentPlanner';
 import PlanCount from './PlanCount';
 
 export interface Form {
@@ -47,6 +47,11 @@ export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved, 
   const team = meta.people.filter((p) => p.team || p.id === f.ownerId || p.id === f.designerId);
   const staff = [...team, ...meta.people.filter((p) => !team.includes(p))];
   const approvers = meta.people.filter((p) => p.approver && p.id !== f.ownerId);
+  // the places an open position holds on the cards it makes (2027-01-02): shown as the position's; the
+  // plan keeps the Marketing manager's id as stored, and she approves that work when nobody is picked
+  const held = heldPlaces(f, meta);
+  const managerName = meta.people.find((p) => p.id === held.managerId)?.name ?? 'the Marketing manager';
+  const heldApproves = !f.approverId && !!held.managerId && (!!held.write || (!!held.design && f.ownerId !== held.managerId));
 
   const save = async () => {
     setBusy(true); setErr('');
@@ -159,9 +164,13 @@ export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved, 
               </Stack>
             </Box>
             <TextField fullWidth size="small" label="Project" value={f.project} onChange={(e) => set('project', e.target.value)} placeholder="Optional" />
-            <PersonPick label="Writes the copy" value={f.ownerId} onChange={(v) => set('ownerId', v)} people={staff} allowNone={false} />
-            <PersonPick label="Makes the design" value={f.designerId} onChange={(v) => set('designerId', v)} people={staff} helper={f.designerId ? undefined : 'Nobody: the writer designs it too'} />
-            <PersonPick label="Approves it" value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers} />
+            <PersonPick label="Writes the copy" value={f.ownerId} onChange={(v) => set('ownerId', v)} people={staff} allowNone={false}
+              openAs={held.write ? openName(meta, held.write) : null} helper={held.write ? `The position is open: ${managerName} approves its work` : undefined} />
+            <PersonPick label="Makes the design" value={f.designerId} onChange={(v) => set('designerId', v)} people={staff}
+              openAs={held.design && f.designerId ? openName(meta, held.design) : null}
+              helper={f.designerId ? (held.design && !held.write ? `The position is open: ${managerName} approves its work` : undefined) : 'Nobody: the writer designs it too'} />
+            <PersonPick label="Approves it" value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers}
+              helper={heldApproves ? `Nobody picked: ${managerName} approves it` : undefined} />
             <TextField fullWidth multiline minRows={3} label="Copy to start from" value={f.copyText} onChange={(e) => set('copyText', e.target.value)} inputProps={{ maxLength: 10000 }} />
             <TextField fullWidth multiline minRows={3} label="Visual guideline and brief" value={f.visualGuide} onChange={(e) => set('visualGuide', e.target.value)} placeholder={GUIDE_HINT} inputProps={{ maxLength: 4000 }}
               helperText="What to make: every card of the plan carries it" />

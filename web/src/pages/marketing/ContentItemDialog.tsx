@@ -23,7 +23,7 @@ import { confirmAction } from '../../components/confirm';
 import { toast } from '../../components/toast';
 import {
   ACTION_LABEL, GUIDE_HINT, MAX_ESTIMATE_HOURS, STATUS_COLOR, STEPS, backToDraftWarning, baht, cardMedia, categoryLook, hoursOfMinutes, linkCount, linksOf, longDay,
-  minutesOfHours, needsLink, shortDay, stepIndex,
+  heldPlaces, minutesOfHours, needsLink, openName, shortDay, stepIndex,
   type Action, type ContentItem, type PersonRef, type PlannerMeta, type PlannerPerson,
 } from './contentPlanner';
 import MarketingChatBar from '../../components/marketing-chat/MarketingChatBar';
@@ -130,12 +130,15 @@ function PlanGlance({ item, f, meta, has }: { item: ContentItem | null; f: Form;
   const look = f.category ? categoryLook(cats, f.category, item?.category === f.category ? { color: item.categoryColor, ink: item.categoryInk } : undefined) : null;
   const cover = item ? cardMedia(item.attachments).cover : null;
   const first = (id: string | null | undefined) => meta.people.find((p) => p.id === id)?.name.split(' ')[0] ?? null;
+  // a place an open position holds shows the position, not the Marketing manager it is stored on (2027-01-02)
+  const held = heldPlaces(f, meta);
+  const position = (code: string) => meta.roles?.find((r) => r.code === code)?.name ?? null;
   const [outDay = '', outTime = ''] = f.publishAt ? f.publishAt.split('T') : [];
   const open = !!item && item.status !== 'published' && item.status !== 'cancelled';
   const approach = meta.approaches.find((a) => a.code === f.approach)?.name ?? '';
   const dates = [
-    ...(has('write_copy') ? [{ key: 'copy', icon: <EditNoteRoundedIcon />, name: 'Copy', day: f.copyDueOn, sub: first(f.ownerId), late: open && !!item?.late.copy && f.copyDueOn === item.copyDueOn, field: 'ci-copy' }] : []),
-    ...(has('design') ? [{ key: 'design', icon: <BrushRoundedIcon />, name: 'Design', day: f.designDueOn, sub: first(f.designerId || f.ownerId), late: open && !!item?.late.design && f.designDueOn === item.designDueOn, field: 'ci-design' }] : []),
+    ...(has('write_copy') ? [{ key: 'copy', icon: <EditNoteRoundedIcon />, name: 'Copy', day: f.copyDueOn, sub: held.write ? position(held.write) : first(f.ownerId), late: open && !!item?.late.copy && f.copyDueOn === item.copyDueOn, field: 'ci-copy' }] : []),
+    ...(has('design') ? [{ key: 'design', icon: <BrushRoundedIcon />, name: 'Design', day: f.designDueOn, sub: held.design ? position(held.design) : first(f.designerId || f.ownerId), late: open && !!item?.late.design && f.designDueOn === item.designDueOn, field: 'ci-design' }] : []),
     { key: 'out', icon: <CampaignRoundedIcon />, name: 'Goes out', day: outDay, sub: outTime || null, late: open && !!item?.late.publish && outDay === item.publishDay, field: 'ci-publish' },
   ];
   return (
@@ -186,13 +189,22 @@ function PlanGlance({ item, f, meta, has }: { item: ContentItem | null; f: Form;
   );
 }
 
-/** A person picker with faces, for the item and the repeat plan. */
-export function PersonPick({ label, value, onChange, people, disabled, helper, allowNone = true }: {
+/**
+ * A person picker with faces, for the item and the repeat plan. `openAs`: the open position this place
+ * is read as (2027-01-02: "Video Creation (open)"), shown instead of the Marketing manager it is stored
+ * on; the value stays as stored, and only a person picked here changes it.
+ */
+export function PersonPick({ label, value, onChange, people, disabled, helper, allowNone = true, openAs }: {
   label: string; value: string; onChange: (v: string) => void; people: PlannerPerson[]; disabled?: boolean; helper?: string; allowNone?: boolean;
+  openAs?: string | null;
 }) {
   return (
     <TextField select fullWidth size="small" label={label} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} helperText={helper}
-      SelectProps={{ renderValue: (v) => { const p = people.find((x) => x.id === v); return p ? <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={22} /> : <Typography variant="body2" color="text.secondary">Nobody yet</Typography>; }, displayEmpty: true }}
+      SelectProps={{ renderValue: (v) => {
+        if (openAs) return <Typography variant="body2" noWrap sx={{ fontWeight: 700, color: 'warning.dark' }}>{openAs}</Typography>;
+        const p = people.find((x) => x.id === v);
+        return p ? <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={22} /> : <Typography variant="body2" color="text.secondary">Nobody yet</Typography>;
+      }, displayEmpty: true }}
       InputLabelProps={{ shrink: true }}>
       {allowNone && <MenuItem value=""><em>Nobody yet</em></MenuItem>}
       {people.map((p) => (
@@ -293,6 +305,12 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
   const team = meta.people.filter((p) => p.team || p.id === f.ownerId || p.id === f.designerId);
   const staff = [...team, ...meta.people.filter((p) => !team.includes(p))];
   const approvers = meta.people.filter((p) => p.approver && p.id !== f.ownerId);
+  // the places an open position holds (2027-01-02): shown as the position's; with no approver picked the
+  // Marketing manager approves that work (marketing-team.rules.ts approverOf), never her own copy
+  const held = heldPlaces(f, meta);
+  const heldApprover = !f.approverId && held.managerId && (held.write || (held.design && f.ownerId !== held.managerId))
+    ? meta.people.find((p) => p.id === held.managerId)?.name ?? 'The Marketing manager' : null;
+  const heldHelper = (code: string | null) => (code ? `The position is open: ${meta.people.find((p) => p.id === held.managerId)?.name ?? 'the Marketing manager'} approves its work` : undefined);
   // anyone else may be tagged: not the item's own writer, designer or approver, who are on it already
   const taggable = staff.filter((p) => ![f.ownerId, f.designerId, f.approverId].includes(p.id));
   const shownTags = f.taggedIds.filter((t) => ![f.ownerId, f.designerId, f.approverId].includes(t));
@@ -521,11 +539,15 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
 
             <Section title="People">
               <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))' } }}>
-                <PersonPick label={has('write_copy') ? label('write_copy', 'Writes the copy') : 'Does it'} value={f.ownerId} onChange={(v) => set('ownerId', v)} people={staff} disabled={locked} allowNone={false} />
-                {has('design') && <PersonPick label={label('design', 'Makes the design')} value={f.designerId} onChange={(v) => set('designerId', v)} people={staff} disabled={locked} helper={f.designerId ? undefined : 'Nobody: the writer does it'} />}
+                <PersonPick label={has('write_copy') ? label('write_copy', 'Writes the copy') : 'Does it'} value={f.ownerId} onChange={(v) => set('ownerId', v)} people={staff} disabled={locked} allowNone={false}
+                  openAs={held.write ? openName(meta, held.write) : null} helper={heldHelper(held.write)} />
+                {has('design') && <PersonPick label={label('design', 'Makes the design')} value={f.designerId} onChange={(v) => set('designerId', v)} people={staff} disabled={locked}
+                  openAs={held.design && f.designerId ? openName(meta, held.design) : null}
+                  helper={f.designerId ? (held.write ? undefined : heldHelper(held.design)) : 'Nobody: the writer does it'} />}
                 {has('approve') && (
                   <Box sx={{ gridColumn: { xs: has('design') ? 'span 2' : 'auto', sm: 'auto' }, minWidth: 0 }}>
-                    <PersonPick label={has('design') ? 'Approves it' : label('approve', 'Approves it')} value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers} disabled={locked} helper="A manager, an admin or the super admin" />
+                    <PersonPick label={has('design') ? 'Approves it' : label('approve', 'Approves it')} value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers} disabled={locked}
+                      helper={heldApprover ? `Nobody picked: ${heldApprover} approves it` : 'A manager, an admin or the super admin'} />
                   </Box>
                 )}
               </Box>

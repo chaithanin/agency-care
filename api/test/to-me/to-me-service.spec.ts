@@ -23,6 +23,9 @@ function fakeDb(over: Partial<Record<string, Row[]>> = {}) {
     inAppNotification: table('inAppNotification'),
     task: table('task'),
     marketingContentItem: table('marketingContentItem'),
+    // who holds each marketing position: the Marketing manager also approves an open position's work (2027-01-02)
+    marketingRoleHolder: table('marketingRoleHolder'),
+    marketingPosition: table('marketingPosition'),
     unitRequest: table('unitRequest'),
     agencyDiscountRequest: table('agencyDiscountRequest'),
     agency: table('agency'),
@@ -105,6 +108,17 @@ describe('the waiting sources ask the rules each page decides by', () => {
     expect(calls.marketingContentItem[0].where).toEqual({ status: 'waiting_approval', ownerId: { not: 'u-me' }, OR: [{ approverId: 'u-me' }] });
     await src('content items for approval').read(db as never, user({ role: 'manager', activeRole: 'manager' }));
     expect(calls.marketingContentItem[1].where).toEqual({ status: 'waiting_approval', ownerId: { not: 'u-me' }, OR: [{ approverId: 'u-me' }, { approverId: null }] });
+    // nobody here holds the Marketing manager position: no second read
+    expect(calls.marketingRoleHolder).toHaveLength(2);
+    expect(calls.marketingContentItem).toHaveLength(2);
+  });
+
+  it('content items: the Marketing manager also has an open position\'s work stored on her (content-open-positions.spec.ts)', async () => {
+    const { db, calls } = fakeDb({ marketingRoleHolder: [{ role: 'marketing_manager', userId: 'u-me' }] });
+    await src('content items for approval').read(db as never, user({ role: 'marketing', activeRole: 'marketing' }));
+    expect(calls.marketingContentItem[1].where).toEqual({
+      status: 'waiting_approval', AND: [{ OR: [{ ownerId: 'u-me' }, { designerId: 'u-me' }] }, { OR: [{ approverId: 'u-me' }, { approverId: null }] }],
+    });
   });
 
   it('unit requests given to you as closer, until the appointment is set', async () => {

@@ -21,9 +21,42 @@ import { AD_TASK_SOURCE, MATERIAL_TASK_SOURCE } from '../agency-request-task/age
 import { AGENCY_TEAM_REQUEST_SOURCE, CHAT_MESSAGE_SOURCE, RECORD_MESSAGE_SOURCE } from '../task-link/task-link.rules';
 import { seenBy } from '../task/task-private.rules';
 import { LEAD_ROLES } from '../marketing-content/marketing-content.rules';
+import { MANAGER_SLOT, approverOf, isHeld, openPlaces, positionName, positionsOf, type Holders } from '../marketing-content/marketing-team.rules';
 import { userGrants } from '../auth/guards';
 import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from '../agency/agency-approval.rules';
 import type { ToMeItem, ToMeKind } from './to-me.rules';
+
+interface HeldApproval {
+  item: { id: string; title: string; project: string | null; ownerId: string; submittedAt: Date | null; createdAt: Date };
+  /** The open position that writes it, by name; null: its writer is a person. */
+  writer: string | null;
+}
+
+/**
+ * The Content Planner items an open position made that wait for the Marketing manager: nobody else has
+ * them (marketing-team.rules.ts approverOf). Empty for anyone who does not hold that position now.
+ */
+async function openPositionApprovals(db: PrismaService, user: RequestUser): Promise<HeldApproval[]> {
+  const rows = await db.marketingRoleHolder.findMany({ where: { toAt: null }, select: { role: true, userId: true } });
+  const holders: Holders = {};
+  for (const r of rows) holders[r.role] = r.userId;
+  if (holders[MANAGER_SLOT] !== user.id) return [];
+  const positions = positionsOf(await db.marketingPosition.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }).catch(() => []));
+  const items = await db.marketingContentItem.findMany({
+    where: { status: 'waiting_approval', AND: [{ OR: [{ ownerId: user.id }, { designerId: user.id }] }, { OR: [{ approverId: user.id }, { approverId: null }] }] },
+    orderBy: { submittedAt: 'desc' },
+    take: WAITING_LIMIT,
+    select: { id: true, title: true, project: true, ownerId: true, designerId: true, approverId: true, section: true, submittedAt: true, createdAt: true },
+  });
+  const out: HeldApproval[] = [];
+  for (const i of items) {
+    const p = openPlaces(i, holders, positions);
+    // hers to decide, and never her own copy
+    if (!isHeld(p) || approverOf(i, p) !== user.id || (i.ownerId === user.id && !p.write)) continue;
+    out.push({ item: i, writer: p.write ? positionName(positions, p.write) : null });
+  }
+  return out;
+}
 
 export interface WaitingSource {
   name: string;
@@ -167,15 +200,25 @@ export const WAITING_SOURCES: WaitingSource[] = [
         take: WAITING_LIMIT,
         select: { id: true, title: true, project: true, ownerId: true, submittedAt: true, createdAt: true },
       });
-      const names = await namesOf(db, items.map((i) => i.ownerId));
-      return items.map((i): ToMeItem => {
-        const who = names.get(i.ownerId);
-        return {
-          id: `content:${i.id}`, kind: 'approval', from: 'Content Planner', title: i.title, body: i.project || null,
-          who: who ? { name: who, userId: i.ownerId } : null,
-          at: iso(i.submittedAt ?? i.createdAt), link: `/marketing/content?item=${enc(i.id)}`, pending: true,
-        };
+      // the Marketing manager approves an open position's work (owner, 2027-01-02: "But yes she need to
+      // approve it"). It is stored on her id, so the read above leaves it out; a failure here never
+      // takes the rest of her approvals with it
+      const held = await openPositionApprovals(db, user).catch(() => [] as HeldApproval[]);
+      const seen = new Set(items.map((i) => i.id));
+      const more = held.filter((h) => !seen.has(h.item.id));
+      const names = await namesOf(db, [...items.map((i) => i.ownerId), ...more.filter((h) => !h.writer).map((h) => h.item.ownerId)]);
+      const line = (i: { id: string; title: string; project: string | null; submittedAt: Date | null; createdAt: Date }, who: ToMeItem['who']): ToMeItem => ({
+        id: `content:${i.id}`, kind: 'approval', from: 'Content Planner', title: i.title, body: i.project || null, who,
+        at: iso(i.submittedAt ?? i.createdAt), link: `/marketing/content?item=${enc(i.id)}`, pending: true,
       });
+      const byOwner = (ownerId: string) => { const who = names.get(ownerId); return who ? { name: who, userId: ownerId } : null; };
+      const mine = items.map((i) => line(i, byOwner(i.ownerId)));
+      if (!more.length) return mine;
+      return [
+        ...mine,
+        // its writer is the open position ("Video Creation (open)"), not her
+        ...more.map((h) => line(h.item, h.writer ? { name: `${h.writer} (open)`, userId: null } : byOwner(h.item.ownerId))),
+      ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, WAITING_LIMIT);
     },
   },
   {

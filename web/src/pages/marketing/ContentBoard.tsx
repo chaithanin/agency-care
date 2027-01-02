@@ -24,7 +24,7 @@ import { FileRows, FileViewer, ItemCover, ItemFiles } from './ContentFiles';
 import { BoxMoveAsk, BoxUploadDialog, DayBox, type BoxAsk } from './ContentDayBox';
 import { boardEntries, boxMove, boxMoveWords, groupDragId, groupKeyOfDrag, type BoardGroup } from './boardGroups';
 import {
-  MIN_DELAY_REASON, SHORT_STATUS, STATUS_COLOR, anyLate, backToDraftWarning, baht, cardMedia, dropOutcome, lateWords, linkCount, longDay, needsLink, seeMoreRows, shortDay, whenShort,
+  MIN_DELAY_REASON, SHORT_STATUS, STATUS_COLOR, anyLate, backToDraftWarning, baht, cardMedia, cardPeople, dropOutcome, lateWords, linkCount, longDay, needsLink, seeMoreRows, shortDay, whenShort,
   type ContentItem, type PersonRef, type Status,
 } from './contentPlanner';
 
@@ -68,9 +68,11 @@ function LatestUpdate({ u }: { u: NonNullable<ContentItem['update']> }) {
   );
 }
 
-const PEOPLE = (it: ContentItem): [string, PersonRef | null][] => [
-  ['Writes the copy', it.owner], ['Makes the design', it.designer ?? it.owner], ['Approves it', it.approver],
-];
+// an open position's places show the position, not the Marketing manager they are stored on (2027-01-02)
+const PEOPLE = (it: ContentItem): [string, PersonRef | null][] => {
+  const p = cardPeople(it);
+  return [['Writes the copy', p.owner], ['Makes the design', p.designer ?? p.owner], ['Approves it', p.approver]];
+};
 
 /** The people tagged on a card (owner, 2026-12-31): their faces after the item's own people, three and "+n". */
 function TaggedFaces({ people }: { people: PersonRef[] }) {
@@ -107,6 +109,7 @@ function ItemCard({ it, channels, columns, onMoveTo, onView }: {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const next = nextLine(it);
   const late = anyLate(it);
+  const people = cardPeople(it);
   const rows = more ? seeMoreRows(it, (c) => channels.get(c) ?? c) : [];
   const targets = columns.filter((s) => s !== it.status);
   return (
@@ -137,9 +140,9 @@ function ItemCard({ it, channels, columns, onMoveTo, onView }: {
       {/* keyed by when: a newer update is a new element, swapped whole, so a translating phone never runs the two together */}
       {it.update && <LatestUpdate key={it.update.at} u={it.update} />}
       <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 1 }}>
-        <Face p={it.owner} title="Writes the copy" />
-        {it.designer && it.designer.id !== it.owner?.id && <Face p={it.designer} title="Makes the design" />}
-        <Face p={it.approver} title="Approves it" />
+        <Face p={people.owner} title="Writes the copy" />
+        {people.designer && people.designer.id !== people.owner?.id && <Face p={people.designer} title="Makes the design" />}
+        <Face p={people.approver} title="Approves it" />
         <TaggedFaces people={it.tagged ?? []} />
         <Box sx={{ flex: 1 }} />
         {it.files > 0 && (
