@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  DEFAULT_CATEGORIES, MAX_TAGGED, UNTITLED, afterAction, cardFilesOf, cleanItem, decide, decideMove, dutiesOf, editEffect, fileKind, fileTypeLabel,
+  DEFAULT_CATEGORIES, MAX_TAGGED, UNTITLED, afterAction, cardFilesOf, cleanItem, decide, decideMove, dutiesOf, editEffect, fileKind, fileTypeLabel, flowOf,
   latestUpdate, mayWorkOnContent, moveOptions, movePath, personLine, taggedLineOn, type ItemState,
 } from '../../src/marketing-content/marketing-content.rules';
 import {
@@ -47,15 +47,22 @@ describe('which column a card may be dropped on', () => {
     expect(movePath('copy_ready', 'waiting_approval')).toEqual({ actions: ['design_ready', 'submit'] });
   });
 
-  it('NEGATIVE: never past the approver, back only to Draft, never out of Published', () => {
-    expect(movePath('draft', 'approved')).toEqual({ refused: expect.stringMatching(/Only its approver approves it/) });
-    expect(movePath('design_ready', 'changes_asked')).toEqual({ refused: expect.stringMatching(/Only its approver asks for changes/) });
+  it('back to any stage of its making: to Draft, then on to it (owner, 2027-01-02: "Free while it\'s made", forward or back)', () => {
+    expect(movePath('design_ready', 'copy_ready')).toEqual({ actions: ['to_draft', 'copy_ready'] });
+    expect(movePath('waiting_approval', 'design_ready')).toEqual({ actions: ['to_draft', 'copy_ready', 'design_ready'] });
+    expect(movePath('approved', 'design_ready')).toEqual({ actions: ['to_draft', 'copy_ready', 'design_ready'] });
+    expect(movePath('approved', 'waiting_approval')).toEqual({ actions: ['to_draft', 'copy_ready', 'design_ready', 'submit'] });
+    // a type without a step skips its column on the way back too
+    expect(movePath('waiting_approval', 'copy_ready', flowOf('report'))).toEqual({ actions: ['to_draft', 'copy_ready'] });
+  });
+
+  it('NEGATIVE: never past the approver, never out of Published', () => {
+    expect(movePath('draft', 'approved')).toEqual({ refused: expect.stringMatching(/Its approver approves it \(with none chosen, a manager\)/) });
+    expect(movePath('design_ready', 'changes_asked')).toEqual({ refused: expect.stringMatching(/Its approver asks for changes/) });
     expect(movePath('copy_ready', 'published')).toEqual({ refused: 'It can be marked published once it is approved' });
-    // a step back that is not to Draft is made in the item (owner, 2026-12-31: back to Draft only)
-    expect(movePath('design_ready', 'copy_ready')).toEqual({ refused: expect.stringMatching(/Cards move forward, or back to Draft/) });
-    expect(movePath('waiting_approval', 'design_ready')).toEqual({ refused: expect.stringMatching(/waiting for its approver/) });
-    expect(movePath('approved', 'design_ready')).toEqual({ refused: expect.stringMatching(/goes back to Design ready by itself/) });
     expect(movePath('published', 'approved')).toEqual({ refused: 'Published content stays published' });
+    expect(movePath('published', 'copy_ready')).toEqual({ refused: 'Published content stays published' });
+    expect(movePath('cancelled', 'copy_ready')).toEqual({ refused: expect.stringMatching(/cancelled: reopen it first/) });
     expect(movePath('published', 'draft')).toEqual({ refused: 'Published content stays published: it cannot go back to Draft' });
     expect(movePath('draft', 'draft')).toEqual({ refused: 'It is already in Draft' });
     expect(movePath('draft', 'somewhere')).toEqual({ refused: 'Choose a column to move it to' });
@@ -188,11 +195,8 @@ describe('a drop is checked as the buttons are', () => {
   });
 
   it('NEGATIVE: it stops at the first step still missing something, with that step\'s reason', () => {
-    expect(decideMove(item({ copyText: '' }), 'waiting_approval', writer)).toEqual({ refused: 'Write the copy first' });
-    expect(decideMove(item({ canvaUrl: null }), 'waiting_approval', writer)).toEqual({ refused: 'Paste the Canva link or add the design file first' });
-    // a design file counts as the design, as it does for the button
-    expect(decideMove(item({ canvaUrl: null }), 'waiting_approval', writer, { files: 1 })).toMatchObject({ to: 'waiting_approval' });
-    expect(decideMove(item({ approverId: null }), 'waiting_approval', writer)).toEqual({ refused: 'Choose who approves it first' });
+    // nothing typed in first while it is made (owner, 2027-01-02): no copy, no design, no approver chosen
+    expect(decideMove(item({ copyText: '', canvaUrl: null, approverId: null }), 'waiting_approval', writer)).toMatchObject({ to: 'waiting_approval', actions: ['copy_ready', 'design_ready', 'submit'] });
     expect(decideMove(item({ title: 'Untitled' }), 'waiting_approval', writer)).toEqual({ refused: 'Give it a title first' });
     expect(decideMove(item({ category: '' }), 'waiting_approval', writer)).toEqual({ refused: 'Choose a category first' });
   });
@@ -224,7 +228,8 @@ describe('a drop is checked as the buttons are', () => {
     const by = Object.fromEntries(opts.map((o) => [o.to, o]));
     expect(Object.keys(by)).toEqual(['copy_ready', 'design_ready', 'waiting_approval', 'changes_asked', 'approved', 'published', 'cancelled']);
     expect(by.copy_ready).toEqual({ to: 'copy_ready', missing: null, asks: null, late: 0, due: null });
-    expect(by.design_ready.missing).toBe('Paste the Canva link or add the design file first');
+    expect(by.design_ready.missing).toBeNull();
+    expect(by.approved.missing).toMatch(/Its approver approves it/);
     expect(by.cancelled).toEqual({ to: 'cancelled', missing: null, asks: 'confirm', late: 0, due: null });
   });
 });
@@ -316,11 +321,13 @@ describe('the Board, read as source', () => {
     expect(commit).toMatch(/catch \(e\) \{\s*onLocal\(it\);/);
   });
 
-  it('back to Draft asks first, saying what it undoes; the people tagged show on the card with their faces', () => {
+  it('a move back asks first, saying what it undoes, never as a Cancel; the people tagged show on the card with their faces', () => {
     const moveTo = board.slice(board.indexOf('const moveTo = async'), board.indexOf('const start = '));
-    expect(moveTo).toContain("to === 'draft'");
-    expect(moveTo).toContain('message: backToDraftWarning(it.status)');
-    expect(moveTo.indexOf('confirmAction')).toBeLessThan(moveTo.indexOf('if (yes) void commit(it, to, {})'));
+    expect(moveTo).toContain("const yes = to === 'cancelled'");
+    expect(moveTo).toContain('title: `Back to ${SHORT_STATUS[to]}: “${it.title}”?`, message: backToDraftWarning(it.status)');
+    expect(moveTo.indexOf('confirmAction')).toBeLessThan(moveTo.indexOf('if (!yes) return;'));
+    // back into its making, a late step still asks why
+    expect(moveTo).toContain("if (o.late > 0 && to !== 'cancelled') { setAsk(");
     expect(board).toContain('<TaggedFaces people={it.tagged ?? []} />');
     expect(board).toContain('<Face key={p.id} p={p} title="Tagged" />');
     expect(board).toContain('aria-label={`Tagged: ${people.map((p) => p.name).join(\', \')}`}');
@@ -488,6 +495,7 @@ describe('every uploaded file on the card (owner, 2026-12-31: "every file we upl
     const files = WEB('src', 'pages', 'marketing', 'ContentFiles.tsx');
     const board = WEB('src', 'pages', 'marketing', 'ContentBoard.tsx');
     const page = WEB('src', 'pages', 'marketing', 'ContentPlannerPage.tsx');
+    const menu = WEB('src', 'pages', 'marketing', 'AddWorkMenu.tsx');
     const picture = files.slice(files.indexOf('export function Picture'), files.indexOf('const KIND_ICON'));
 
     it('NEGATIVE: a photo that cannot be fetched or drawn is a plain placeholder, never a broken image', () => {
@@ -545,7 +553,9 @@ describe('every uploaded file on the card (owner, 2026-12-31: "every file we upl
       expect(rows).toContain('fileSize(f.size)');
       expect(rows).toContain('<span>·</span><StaffName inline name={f.by.name} userId={f.by.id}');
       expect(page).toContain('<CoverThumb it={it} size={32} />');
-      expect(page).toContain('<CoverThumb it={byId.get(e.itemId)!} size={32} />');
+      // the day's sheet, in place of the list under the calendar (owner, 2027-01-02)
+      expect(page).toContain('cover: <CoverThumb it={it} size={32} />,');
+      expect(menu).toContain('{w.cover && <Box sx={{ mr: 1, display: \'flex\' }}>{w.cover}</Box>}');
       expect(page).toContain('avatar: cover');
     });
   });

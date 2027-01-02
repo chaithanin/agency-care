@@ -13,6 +13,8 @@ export interface AddWorkLine {
   key: string; label: string; sub?: string;
   /** Its category's colour: a dot before the name (dashed: planned, its card not made yet). */
   color?: string; planned?: boolean; onClick: () => void;
+  /** Its cover, after the name's dot, where it has one (owner, 2026-12-31: every uploaded file shows). */
+  cover?: ReactNode;
 }
 
 /**
@@ -59,6 +61,7 @@ export default function AddWorkMenu({ anchorEl, open, onClose, title, subtitle, 
                     ...(w.planned ? { border: '2px dashed', borderColor: w.color ?? 'text.disabled', bgcolor: w.color ? alpha(w.color, 0.16) : undefined } : { bgcolor: w.color ?? 'text.disabled' }),
                   }} />
                 </ListItemIcon>
+                {w.cover && <Box sx={{ mr: 1, display: 'flex' }}>{w.cover}</Box>}
                 <ListItemText primary={w.label} secondary={w.sub} primaryTypographyProps={{ noWrap: true, fontWeight: 600 }} secondaryTypographyProps={{ noWrap: true }} />
               </ListItemButton>
             ))}

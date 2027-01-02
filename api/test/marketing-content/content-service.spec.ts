@@ -453,10 +453,11 @@ describe('the Board as a pipeline (owner, 2026-12-31)', () => {
 
   it('NEGATIVE: a drop that breaks a rule is refused with the reason, and nothing moves, not even part of the way', async () => {
     const { svc, db } = setup();
-    const it = await svc.create(me('writer'), { ...NEW, copyText: 'Hello' }); // no design yet
-    await expect(svc.move(me('writer'), it.id, { to: 'waiting_approval' })).rejects.toThrow('Paste the Canva link or add the design file first');
+    // no category: copy ready and design ready would pass, sending it would not, so nothing is written
+    const it = await svc.create(me('writer'), { ...NEW, category: '', copyText: 'Hello' });
+    await expect(svc.move(me('writer'), it.id, { to: 'waiting_approval' })).rejects.toThrow('Choose a category first');
     expect(db.marketingContentItem.rows[0].status).toBe('draft');
-    await expect(svc.move(me('writer'), it.id, { to: 'approved' })).rejects.toThrow(/Only its approver approves it/);
+    await expect(svc.move(me('writer'), it.id, { to: 'approved' })).rejects.toThrow(/Its approver approves it/);
     await expect(svc.move(me('writer'), it.id, { to: 'draft' })).rejects.toThrow('It is already in Draft');
     await expect(svc.move(me('writer'), it.id, { to: 'nowhere' })).rejects.toThrow('Choose a column to move it to');
     // a teammate who is not on it may open it but not move it; a manager may; somebody outside the planner may not even open it
@@ -482,6 +483,35 @@ describe('the Board as a pipeline (owner, 2026-12-31)', () => {
     await expect(svc.move(me('writer'), it.id, { to: 'published', url: 'https://www.facebook.com/p/1' })).resolves.toMatchObject({ status: 'published', publishedUrl: 'https://www.facebook.com/p/1' });
   });
 
+  it('a plan card with nothing typed in and no approver goes to Waiting approval, and any manager decides it (owner, 2027-01-02)', async () => {
+    const { svc, db } = setup();
+    const it = await svc.create(me('writer'), { ...NEW, approverId: null, designerId: null });
+    await expect(svc.move(me('writer'), it.id, { to: 'waiting_approval' })).resolves.toMatchObject({ status: 'waiting_approval' });
+    await expect(svc.move(me('designer', 'marketing'), it.id, { to: 'approved' })).rejects.toThrow('No approver is chosen for it: a manager decides it');
+    await expect(svc.move(me('other', 'manager'), it.id, { to: 'approved' })).resolves.toMatchObject({ status: 'approved' });
+    expect(db.marketingApproval.rows).toHaveLength(1);
+  });
+
+  it('back from Approved to Design ready: written once, the approval no longer counts, its approver told', async () => {
+    const { svc, db, sent } = setup();
+    const it = await svc.create(me('writer'), { ...READY });
+    await svc.move(me('writer'), it.id, { to: 'waiting_approval' });
+    await svc.move(me('boss', 'manager'), it.id, { to: 'approved' });
+    const version = db.marketingContentItem.rows[0].version;
+    sent.length = 0;
+    const writes = jest.spyOn(db.marketingContentItem, 'updateMany');
+    await expect(svc.move(me('writer'), it.id, { to: 'design_ready' })).resolves.toMatchObject({ status: 'design_ready' });
+    expect(writes).toHaveBeenCalledTimes(1);
+    const row = db.marketingContentItem.rows[0];
+    expect(row).toMatchObject({ submittedAt: null, decidedAt: null, decidedById: null, version: version + 1 });
+    expect(sent.map((s) => `${s.key}>${s.to}`)).toEqual(['marketing_content_approval>boss']);
+    // never out of Published
+    await svc.move(me('writer'), it.id, { to: 'waiting_approval' });
+    await svc.move(me('boss', 'manager'), it.id, { to: 'approved' });
+    await svc.move(me('writer'), it.id, { to: 'published', url: 'https://www.facebook.com/p/1' });
+    await expect(svc.move(me('writer'), it.id, { to: 'copy_ready' })).rejects.toThrow('Published content stays published');
+  });
+
   it('each card says which columns it may go to, and why not the others', async () => {
     const { svc } = setup();
     await svc.create(me('writer'), { ...NEW, copyText: 'Hello' });
@@ -489,8 +519,10 @@ describe('the Board as a pipeline (owner, 2026-12-31)', () => {
     const why = Object.fromEntries(card.moves.map((m) => [m.to, m.missing]));
     expect(card.moves.map((m) => m.to)).not.toContain('draft');
     expect(why.copy_ready).toBeNull();
-    expect(why.design_ready).toBe('Paste the Canva link or add the design file first');
-    expect(why.approved).toMatch(/Only its approver approves it/);
+    // nothing typed in first while it is made (owner, 2027-01-02)
+    expect(why.design_ready).toBeNull();
+    expect(why.waiting_approval).toBeNull();
+    expect(why.approved).toMatch(/Its approver approves it/);
     expect(why.published).toBe('It can be marked published once it is approved');
     expect(card.moves.find((m) => m.to === 'cancelled')).toMatchObject({ missing: null, asks: 'confirm' });
   });

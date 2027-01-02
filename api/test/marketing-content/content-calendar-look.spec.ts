@@ -81,6 +81,21 @@ describe('on the page', () => {
     expect(page).toContain(': pieces[open].map(({ it }) => {');
     expect(page).toContain('const tally = useMemo(() => tallyOf(pieces), [pieces]);');
   });
+  it('no list of the whole month under the calendar: a day opens when its date is pressed (owner, 2027-01-02)', () => {
+    expect(page).not.toContain('>Day by day<');
+    expect(page).not.toContain('content-day-');
+    expect(page).not.toContain("'Due days in the list below'");
+    expect(page).toContain("'Due days: tap a day'");
+    expect(page).toContain('onDayClick={(day, el) => setDayMenu({ day, el })}');
+  });
+  it("the day's sheet has what goes out, the plans' days, and the copy and design due that day", () => {
+    const sheet = page.slice(page.indexOf('{dayMenu && (() => {'), page.indexOf('workEmpty="Nothing goes out or falls due this day'));
+    expect(sheet).toContain('items.filter((it) => it.publishDay === day)');
+    expect(sheet).toContain('planned.filter((d) => d.day === day)');
+    expect(sheet).toContain("all.filter((e) => e.date === day && (e.kind === 'copy' || e.kind === 'design'))");
+    expect(sheet).toContain('onClick: () => onOpen(e.itemId)');
+    expect(sheet).toContain(' · goes out ${shortDay(it.publishDay)}');
+  });
   it('the shared calendar keeps its chips for every other page', () => {
     expect(calendar).toContain('renderDay?: (day: string, list: CalendarItem[]) => ReactNode;');
     expect(calendar).toContain('{renderDay ? renderDay(day, list) : <Stack spacing={0.25} sx={{ mt: 0.25 }}>');

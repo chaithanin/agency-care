@@ -542,7 +542,8 @@ export class MarketingContentService implements OnApplicationBootstrap {
   /**
    * A card dropped on another column of the Board (owner, 2026-12-31). One step is the item's own
    * button (act). Several steps ahead (Draft → Waiting for approval, or for work with no approval on to
-   * Published) are each checked in turn first, then written together with a row for each finished
+   * Published), or back to an earlier stage (to Draft, then on to it: owner, 2027-01-02), are each
+   * checked in turn first, then written together with a row for each finished
    * step, or not at all: an item is never left half way. A late step needs the reason first, as on a
    * button; one reason covers the late steps of one move. Refused: why, and nothing moves.
    */

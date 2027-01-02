@@ -36,7 +36,8 @@ function nextLine(it: ContentItem): { text: string; late: boolean } | null {
   switch (it.status) {
     case 'draft': return { text: it.copyDueOn ? `Copy due ${shortDay(it.copyDueOn)}` : 'Copy: no due day yet', late: it.late.copy };
     case 'copy_ready': return { text: it.designDueOn ? `Design due ${shortDay(it.designDueOn)}` : 'Design: no due day yet', late: it.late.design };
-    case 'design_ready': return { text: it.approver ? 'Ready to send for approval' : 'Choose who approves it', late: it.late.publish };
+    // with no approver chosen, any manager decides it (owner, 2027-01-02)
+    case 'design_ready': return { text: it.approver ? 'Ready to send for approval' : 'Ready to send: a manager approves it', late: it.late.publish };
     case 'waiting_approval': return { text: 'Waiting for the approver', late: it.late.publish };
     case 'changes_asked': return { text: 'Changes asked: see the note', late: it.late.copy || it.late.design || it.late.publish };
     case 'approved': return { text: it.publishDay ? 'Approved: ready to go out' : 'Approved: choose the day it goes out', late: it.late.publish };
@@ -89,7 +90,8 @@ function asksLine(it: ContentItem, to: Status, asks: string | null, late = 0): s
   const why = late > 0 ? `${lateWords(late)}: asks why` : null;
   if (asks === 'note') return why ? `${why}, and what needs to change` : 'Asks what needs to change';
   if (asks === 'url') return why ? `${why}, and the link to the post` : 'Asks for the link to the post';
-  if (asks === 'confirm') return to === 'draft' ? `Asks first: ${it.status === 'approved' ? 'it needs approving again' : 'the approval request is taken back'}` : 'Asks first';
+  // back from a decision: what it undoes (to Draft or, owner 2027-01-02, to any stage of its making)
+  if (asks === 'confirm') return to !== 'cancelled' ? `Asks first: ${it.status === 'approved' ? 'it needs approving again' : 'the approval request is taken back'}${why ? `; ${why}` : ''}` : 'Asks first';
   return why;
 }
 
@@ -254,10 +256,16 @@ export function BoardView({ items, statuses, channels, onOpen, phone, onLocal, o
     if (!o) return;
     if ('refused' in o) { toast.error(o.refused); return; }
     if (o.asks === 'confirm') {
-      const yes = to === 'draft'
-        ? await confirmAction({ title: `Back to Draft: “${it.title}”?`, message: backToDraftWarning(it.status) ?? 'It goes back to Draft.', confirmLabel: 'Back to Draft' })
-        : await confirmAction({ title: `Cancel “${it.title}”?`, message: 'It leaves the board and the reminders stop. It can be reopened later.', confirmLabel: 'Cancel item', destructive: true });
-      if (yes) void commit(it, to, {});
+      // a move back asks first when it undoes the approval or the request (owner, 2027-01-02: forward or back)
+      const yes = to === 'cancelled'
+        ? await confirmAction({ title: `Cancel “${it.title}”?`, message: 'It leaves the board and the reminders stop. It can be reopened later.', confirmLabel: 'Cancel item', destructive: true })
+        : await confirmAction({
+          title: `Back to ${SHORT_STATUS[to]}: “${it.title}”?`, message: backToDraftWarning(it.status) ?? `It goes back to ${SHORT_STATUS[to]}.`, confirmLabel: `Back to ${SHORT_STATUS[to]}`,
+        });
+      if (!yes) return;
+      // back into its making, a step there may be late: its reason is asked, as on any move
+      if (o.late > 0 && to !== 'cancelled') { setAsk({ it, to, kind: null, text: '', late: o.late, due: o.due, reason: '' }); return; }
+      void commit(it, to, {});
       return;
     }
     const kind = o.asks === 'note' || o.asks === 'url' ? o.asks : null;

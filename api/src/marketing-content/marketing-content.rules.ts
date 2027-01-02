@@ -421,6 +421,8 @@ export function mayAct(action: Action, item: ItemState, actor: Actor): string | 
     case 'approve':
     case 'ask_changes':
       if (actor.id === item.ownerId) return 'The person who writes it cannot decide it';
+      // with no approver chosen, any manager decides it (owner, 2027-01-02: "Any manager approves it")
+      if (!item.approverId) return isLead(actor) ? null : 'No approver is chosen for it: a manager decides it';
       return actor.id === item.approverId || isSuperAdmin(actor) ? null : 'Only the approver picked for this item can decide it';
     case 'cancel':
     case 'reopen':
@@ -432,22 +434,21 @@ export function mayAct(action: Action, item: ItemState, actor: Actor): string | 
   }
 }
 
-/** What the item still lacks for an action: the copy, a design, an approver, a note, a link. */
+/**
+ * What the item still lacks for an action: for the approver, a title and (where its type has them) a
+ * category; a note; a link. A card moves on through its making with nothing typed in first (owner,
+ * 2027-01-02: "Free while it's made"): the copy, the design and an approver are not asked for, and
+ * with no approver any manager decides it (mayAct).
+ */
 export function missingFor(action: Action, item: ItemState, opts: { files?: number; note?: string | null; url?: string | null } = {}): string | null {
   const f = flowOf(item.section);
-  const design = !!item.canvaUrl || (opts.files ?? 0) > 0;
-  const copy = !!item.copyText.trim() || !flowHas(f, 'write_copy');
-  const writeFirst = `${f.labels.write_copy} first`;
-  const designFirst = 'Paste the Canva link or add the design file first';
-  const designed = design || !flowHas(f, 'design');
   switch (action) {
-    case 'copy_ready': return copy ? null : writeFirst;
-    case 'design_ready': return !copy ? writeFirst : design ? null : designFirst;
+    case 'copy_ready':
+    case 'design_ready': return null;
     case 'submit':
       if (!item.title.trim() || item.title === UNTITLED) return 'Give it a title first';
       if (!item.category && f.needsCategory) return 'Choose a category first';
-      if (!item.approverId) return 'Choose who approves it first';
-      return !copy ? writeFirst : designed ? null : designFirst;
+      return null;
     case 'ask_changes': return (opts.note ?? '').trim() ? null : 'Say what needs to change';
     case 'publish': return item.channels.some((c) => (ONLINE as readonly string[]).includes(c)) ? publishedLinkProblem(opts.url) : null;
     default: return null;
@@ -533,11 +534,13 @@ export function afterAction(
  *     missing something: Draft → Copy ready → Design ready → Waiting for approval for most work (a drop
  *     on Waiting for approval sends it). A type of work without a step skips its column (SEO work has no
  *     design, a report no design, admin work only "done"), and one without approval goes on to Published;
- *   - never past the approver: only they approve it or ask for changes, from Waiting for approval;
- *   - back only to Draft (owner, 2026-12-31: "Allow dragging back to Draft"), from any stage before
- *     Published, by anyone on the item or a manager; an approval already given no longer counts
- *     (afterAction). Published stays published. Any other step back is made in the item: an approved
- *     one whose copy or design changes goes back to Design ready by itself (editEffect).
+ *   - never past the approver: only they (with none chosen, a manager) approve it or ask for changes,
+ *     from Waiting for approval;
+ *   - back to Draft (owner, 2026-12-31: "Allow dragging back to Draft"), or to any stage of its making
+ *     (owner, 2027-01-02: "Free while it's made": forward or back), from any stage before Published, by
+ *     anyone on the item or a manager: back to Draft, then on to that stage. An approval already given,
+ *     or a request not yet decided, no longer counts (afterAction), so the page asks first. Published
+ *     stays published.
  */
 const MAKING_STEP: Partial<Record<Status, DutyKind>> = { copy_ready: 'write_copy', design_ready: 'design', waiting_approval: 'approve', changes_asked: 'approve', approved: 'approve' };
 const STEP_WORD: Partial<Record<DutyKind, string>> = { write_copy: 'copy', design: 'design', approve: 'approval' };
@@ -565,14 +568,18 @@ export function movePath(from: string, to: string, f: Flow = flowOf(null)): { ac
   const i = making.indexOf(from as Status);
   const j = making.indexOf(to);
   if (i >= 0 && j > i) return { actions: making.slice(i, j).map((s, k) => stepBetween(s, making[i + k + 1], f)!) };
+  // back to an earlier stage of its making, or from a decision back into it: to Draft, then on to it
+  if (j > 0 && to !== 'published' && BEFORE_PUBLISHED.includes(from as Status)) {
+    return { actions: ['to_draft', ...making.slice(0, j).map((s, k) => stepBetween(s, making[k + 1], f)!)] };
+  }
   if (from === 'published') return { refused: to === 'draft' ? 'Published content stays published: it cannot go back to Draft' : 'Published content stays published' };
   if (from === 'cancelled') return { refused: 'It is cancelled: reopen it first (it goes back to Draft)' };
-  if (to === 'approved') return { refused: 'Only its approver approves it, once it is waiting for approval: send it for approval first' };
-  if (to === 'changes_asked') return { refused: 'Only its approver asks for changes, once it is waiting for approval' };
+  if (to === 'approved') return { refused: 'Its approver approves it (with none chosen, a manager), once it is waiting for approval: send it for approval first' };
+  if (to === 'changes_asked') return { refused: 'Its approver asks for changes (with none chosen, a manager), once it is waiting for approval' };
   if (to === 'published') return { refused: flowHas(f, 'approve') ? 'It can be marked published once it is approved' : 'It can be marked done once its own steps are done' };
   if (from === 'waiting_approval') return { refused: 'It is waiting for its approver: they approve it or ask for changes. Or take it back to Draft' };
   if (from === 'approved') return { refused: 'It is approved. Change its copy or design in the item, and it goes back to Design ready by itself' };
-  return { refused: 'Cards move forward, or back to Draft. To change what it says, open it and edit it' };
+  return { refused: 'Cards move forward or back while they are made. To change what it says, open it and edit it' };
 }
 
 /** What a drop asks before it is made: what needs to change, the link to the post, or a yes to cancel. */
@@ -601,8 +608,8 @@ export function decideMove(
     state = { ...state, status: d.to };
   }
   const last = path.actions[path.actions.length - 1];
-  // back to Draft asks first only when it undoes something the approver has: their approval, or the request
-  const undoes = last === 'to_draft' && (item.status === 'approved' || item.status === 'waiting_approval');
+  // a move back asks first only when it undoes something the approver has: their approval, or the request
+  const undoes = path.actions[0] === 'to_draft' && (item.status === 'approved' || item.status === 'waiting_approval');
   const asks: MoveAsk = last === 'ask_changes' ? 'note' : last === 'publish' ? 'url' : last === 'cancel' || undoes ? 'confirm' : null;
   return { to: state.status as Status, actions: path.actions, froms, asks };
 }
