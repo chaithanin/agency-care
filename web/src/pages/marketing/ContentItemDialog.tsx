@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton,
+  Alert, Box, Button, ButtonBase, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton,
   InputAdornment, MenuItem, Paper, Stack, TextField, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
+import AddPhotoAlternateRoundedIcon from '@mui/icons-material/AddPhotoAlternateRounded';
+import EditNoteRoundedIcon from '@mui/icons-material/EditNoteRounded';
+import BrushRoundedIcon from '@mui/icons-material/BrushRounded';
+import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import PaletteRoundedIcon from '@mui/icons-material/PaletteRounded';
@@ -11,12 +16,14 @@ import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
 import { api, errMsg } from '../../api/client';
 import Attachments from '../../components/Attachments';
 import ContentGallery from './ContentGallery';
+import { Picture } from './ContentFiles';
 import RecordChat from '../../components/RecordChat';
 import StaffName from '../../components/StaffName';
 import { confirmAction } from '../../components/confirm';
 import { toast } from '../../components/toast';
 import {
-  ACTION_LABEL, GUIDE_HINT, MAX_ESTIMATE_HOURS, STATUS_COLOR, STEPS, backToDraftWarning, baht, hoursOfMinutes, linkCount, linksOf, minutesOfHours, needsLink, shortDay, stepIndex,
+  ACTION_LABEL, GUIDE_HINT, MAX_ESTIMATE_HOURS, STATUS_COLOR, STEPS, backToDraftWarning, baht, cardMedia, categoryLook, hoursOfMinutes, linkCount, linksOf, longDay,
+  minutesOfHours, needsLink, shortDay, stepIndex,
   type Action, type ContentItem, type PersonRef, type PlannerMeta, type PlannerPerson,
 } from './contentPlanner';
 
@@ -83,13 +90,96 @@ function PublishedLinks({ links }: { links: string[] }) {
 
 export function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
-    <Box sx={{ mt: 2.5 }}>
-      <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
+    <Box sx={{ mt: 2 }}>
+      <Stack direction="row" alignItems="center" sx={{ mb: 0.75 }}>
         <Typography variant="overline" sx={{ fontWeight: 800, letterSpacing: 0.8, color: 'text.secondary', flex: 1, lineHeight: 1.6 }}>{title}</Typography>
         {right}
       </Stack>
       {children}
     </Box>
+  );
+}
+
+/** Two fields a row on a phone, four on a wider screen: the window asks less scrolling (owner, 2027-01-02: "Saving space"). */
+const FIELDS = { display: 'grid', gap: 1.25, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(4, minmax(0, 1fr))' } } as const;
+const WIDE = { gridColumn: 'span 2' } as const;
+const ROW = { gridColumn: '1 / -1' } as const;
+
+/** Takes the person to a field below, and opens its date picker where the browser has one. */
+function jumpTo(id: string) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (el instanceof HTMLInputElement && !el.disabled) {
+    el.focus({ preventScroll: true });
+    try { (el as HTMLInputElement & { showPicker?: () => void }).showPicker?.(); } catch { /* the browser said no: the field is in view and focused */ }
+  }
+}
+
+/**
+ * The top of an item (owner, 2027-01-02: "more easy view or professional, easy date of creativity
+ * plan. With the photo of the front. Saving space and big wording"): its cover photo, its category
+ * and project, and the plan's dates - copy, design, goes out - in big words, a late one in red. A
+ * date takes the person to its field; the photo to the files.
+ */
+function PlanGlance({ item, f, meta, has }: { item: ContentItem | null; f: Form; meta: PlannerMeta; has: (k: string) => boolean }) {
+  const cats = useMemo(() => new Map(meta.categories.map((c) => [c.code, c])), [meta.categories]);
+  const look = f.category ? categoryLook(cats, f.category, item?.category === f.category ? { color: item.categoryColor, ink: item.categoryInk } : undefined) : null;
+  const cover = item ? cardMedia(item.attachments).cover : null;
+  const first = (id: string | null | undefined) => meta.people.find((p) => p.id === id)?.name.split(' ')[0] ?? null;
+  const [outDay = '', outTime = ''] = f.publishAt ? f.publishAt.split('T') : [];
+  const open = !!item && item.status !== 'published' && item.status !== 'cancelled';
+  const approach = meta.approaches.find((a) => a.code === f.approach)?.name ?? '';
+  const dates = [
+    ...(has('write_copy') ? [{ key: 'copy', icon: <EditNoteRoundedIcon />, name: 'Copy', day: f.copyDueOn, sub: first(f.ownerId), late: open && !!item?.late.copy && f.copyDueOn === item.copyDueOn, field: 'ci-copy' }] : []),
+    ...(has('design') ? [{ key: 'design', icon: <BrushRoundedIcon />, name: 'Design', day: f.designDueOn, sub: first(f.designerId || f.ownerId), late: open && !!item?.late.design && f.designDueOn === item.designDueOn, field: 'ci-design' }] : []),
+    { key: 'out', icon: <CampaignRoundedIcon />, name: 'Goes out', day: outDay, sub: outTime || null, late: open && !!item?.late.publish && outDay === item.publishDay, field: 'ci-publish' },
+  ];
+  return (
+    <Paper variant="outlined" aria-label="The plan at a glance" sx={{
+      p: 1.25, mb: 1.5, borderRadius: 2.5, display: 'grid', columnGap: 1.5, rowGap: 1,
+      gridTemplateColumns: { xs: '76px minmax(0, 1fr)', sm: '112px minmax(0, 1fr)' },
+      gridTemplateAreas: { xs: '"photo head" "dates dates"', sm: '"photo head" "photo dates"' },
+    }}>
+      <ButtonBase onClick={() => jumpTo('ci-files')} aria-label={cover ? 'Its photos and files' : 'Add a photo'}
+        sx={{
+          gridArea: 'photo', width: '100%', aspectRatio: '1 / 1', alignSelf: 'start', borderRadius: 2, overflow: 'hidden', flexDirection: 'column', gap: 0.25,
+          ...(cover ? {} : item?.canvaUrl ? { bgcolor: 'rgba(0,196,204,.12)' } : { border: '2px dashed', borderColor: 'divider', color: 'text.secondary', bgcolor: 'action.hover' }),
+        }}>
+        {cover ? <Picture id={cover.id} alt="" />
+          : item?.canvaUrl ? <PaletteRoundedIcon sx={{ fontSize: 30, color: '#00C4CC' }} />
+            : <><AddPhotoAlternateRoundedIcon sx={{ fontSize: 26 }} /><Typography sx={{ fontSize: 12, fontWeight: 700 }}>{item ? 'Add photo' : 'Photo'}</Typography></>}
+      </ButtonBase>
+      <Box sx={{ gridArea: 'head', minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 0.5 }}>
+        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+          {look && <Chip size="small" label={look.name} sx={{ bgcolor: look.color, color: look.ink, fontWeight: 800, height: 24 }} />}
+          {approach && <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{approach}</Typography>}
+          {item && item.files > 0 && <Typography variant="caption" color="text.secondary">· {item.files} file{item.files === 1 ? '' : 's'}</Typography>}
+        </Stack>
+        <Typography sx={{ fontSize: { xs: 17, sm: 19 }, fontWeight: 800, lineHeight: 1.25, overflowWrap: 'anywhere' }} color={f.project ? 'text.primary' : 'text.disabled'}>
+          {f.project || 'No project yet'}
+        </Typography>
+      </Box>
+      <Box sx={{ gridArea: 'dates', display: 'grid', gridTemplateColumns: `repeat(${dates.length}, minmax(0, 1fr))`, gap: 0.75 }}>
+        {dates.map((d) => (
+          <ButtonBase key={d.key} onClick={() => jumpTo(d.field)} aria-label={`${d.name}: ${d.day ? longDay(d.day) : 'no date yet'}${d.late ? ', late' : ''}. Change it`}
+            sx={{
+              flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', minWidth: 0, px: 1, py: 0.75, borderRadius: 1.5,
+              bgcolor: (t) => (d.late ? alpha(t.palette.error.main, 0.1) : t.palette.action.hover), '&:hover': { bgcolor: 'action.selected' },
+            }}>
+            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ color: d.late ? 'error.main' : 'text.secondary', '& svg': { fontSize: 16 } }}>
+              {d.icon}<Typography sx={{ fontSize: 12, fontWeight: 700, lineHeight: 1.2 }}>{d.name}</Typography>
+            </Stack>
+            <Typography sx={{ fontSize: { xs: 15, sm: 17 }, fontWeight: 800, lineHeight: 1.25, mt: 0.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%', color: d.late ? 'error.main' : d.day ? 'text.primary' : 'text.disabled' }}>
+              {d.day ? longDay(d.day) : 'Not set'}
+            </Typography>
+            <Typography sx={{ fontSize: 12, lineHeight: 1.3, maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: d.late ? 800 : 500 }} color={d.late ? 'error.main' : 'text.secondary'}>
+              {d.late ? 'Late' : d.sub ?? '\u00a0'}
+            </Typography>
+          </ButtonBase>
+        ))}
+      </Box>
+    </Paper>
   );
 }
 
@@ -287,6 +377,7 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
       <DialogContent dividers sx={{ px: { xs: 2, md: 3 } }}>
         {loading ? <Box sx={{ py: 6, textAlign: 'center' }}><CircularProgress /></Box> : (
           <>
+            <PlanGlance item={item} f={f} meta={meta} has={has} />
             {item && step >= 0 && (
               <Stack direction="row" spacing={0.5} sx={{ mb: 2, pb: 0.5, overflowX: 'auto', scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } }} aria-label="Where it is">
                 {strip.map((s, i, all) => ({ s, i, step: stripAt(status), last: i === all.length - 1 })).map(({ s, i, step, last }) => (
@@ -318,9 +409,9 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
             })()}
 
             {item && item.actions.length > 0 && (
-              <Paper variant="outlined" sx={{ p: 1.5, mb: 1, borderRadius: 2, bgcolor: 'action.hover' }}>
-                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>Next step</Typography>
-                <Stack direction="row" spacing={1} sx={{ mt: 0.75 }} flexWrap="wrap" useFlexGap>
+              <Paper variant="outlined" sx={{ p: 1, px: 1.25, mb: 1, borderRadius: 2, bgcolor: 'action.hover' }}>
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 800, mr: 0.25 }}>Next step</Typography>
                   {item.actions.map((a) => {
                     const quiet = a.action === 'cancel' || a.action === 'ask_changes' || a.action === 'to_draft';
                     return (
@@ -374,54 +465,56 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
               helperText={!item ? 'Fill in what you have now and Save. The rest can be added later.' : undefined} />
 
             <Section title="Plan">
-              <Stack spacing={1.5}>
+              <Box sx={FIELDS}>
                 {!!meta.sections?.length && (
-                  <TextField select fullWidth size="small" label="Type of work" value={f.section} onChange={(e) => pickSection(e.target.value)} disabled={locked}
-                    helperText={sectionInfo ? `Steps: ${sectionInfo.steps.map((x) => x.label).join(' → ')}` : 'Post, design, video, SEO, website, e-mail, ads, a report or admin work'}>
+                  <TextField select fullWidth size="small" label="Type of work" value={f.section} onChange={(e) => pickSection(e.target.value)} disabled={locked} sx={WIDE}
+                    // the steps show in the strip at the top once it is made: said here only while it is new
+                    helperText={item ? undefined : sectionInfo ? `Steps: ${sectionInfo.steps.map((x) => x.label).join(' → ')}` : 'Post, design, video, SEO, website, e-mail, ads, a report or admin work'}>
                     <MenuItem value=""><em>Not chosen yet</em></MenuItem>
                     {meta.sections.map((x) => <MenuItem key={x.code} value={x.code}>{x.name}</MenuItem>)}
                   </TextField>
                 )}
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                  <TextField select fullWidth size="small" label={sectionInfo && !sectionInfo.needsCategory ? 'Category (optional)' : 'Category'} value={f.category} onChange={(e) => set('category', e.target.value)} disabled={locked}>
-                    <MenuItem value=""><em>Not chosen yet</em></MenuItem>
-                    {meta.categories.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
-                  </TextField>
-                  <TextField select fullWidth size="small" label="Approach" value={f.approach} onChange={(e) => set('approach', e.target.value)} disabled={locked}>
-                    {meta.approaches.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
-                  </TextField>
-                </Stack>
-                <Box>
+                <TextField select fullWidth size="small" label={sectionInfo && !sectionInfo.needsCategory ? 'Category (optional)' : 'Category'} value={f.category} onChange={(e) => set('category', e.target.value)} disabled={locked}>
+                  <MenuItem value=""><em>Not chosen yet</em></MenuItem>
+                  {meta.categories.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
+                </TextField>
+                <TextField select fullWidth size="small" label="Approach" value={f.approach} onChange={(e) => set('approach', e.target.value)} disabled={locked}>
+                  {meta.approaches.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
+                </TextField>
+                <Box sx={ROW}>
                   <Typography variant="caption" color="text.secondary">Channels</Typography>
                   <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
                     {meta.channels.map((c) => {
                       const on = f.channels.includes(c.code);
-                      return <Chip key={c.code} label={c.name} clickable={!locked} color={on ? 'primary' : 'default'} variant={on ? 'filled' : 'outlined'}
-                        onClick={locked ? undefined : () => set('channels', on ? f.channels.filter((x) => x !== c.code) : [...f.channels, c.code])} sx={{ fontWeight: on ? 700 : 500 }} />;
+                      return <Chip key={c.code} size="small" label={c.name} clickable={!locked} color={on ? 'primary' : 'default'} variant={on ? 'filled' : 'outlined'}
+                        onClick={locked ? undefined : () => set('channels', on ? f.channels.filter((x) => x !== c.code) : [...f.channels, c.code])} sx={{ fontWeight: on ? 700 : 500, height: 30 }} />;
                     })}
                   </Stack>
                 </Box>
-                <TextField fullWidth size="small" label="Project" value={f.project} onChange={(e) => set('project', e.target.value)} disabled={locked} placeholder="e.g. The Panora Pattaya" />
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                  <TextField fullWidth size="small" type="datetime-local" label="Goes out (Bangkok)" value={f.publishAt} onChange={(e) => set('publishAt', e.target.value)} disabled={locked} InputLabelProps={{ shrink: true }} />
-                  <TextField fullWidth size="small" type="date" label="Copy due" value={f.copyDueOn} onChange={(e) => set('copyDueOn', e.target.value)} disabled={locked} InputLabelProps={{ shrink: true }}
-                    error={!!item?.late.copy} helperText={item?.late.copy ? 'Late' : undefined} />
-                  <TextField fullWidth size="small" type="date" label="Design due" value={f.designDueOn} onChange={(e) => set('designDueOn', e.target.value)} disabled={locked} InputLabelProps={{ shrink: true }}
-                    error={!!item?.late.design} helperText={item?.late.design ? 'Late' : undefined} />
-                </Stack>
+                <TextField fullWidth size="small" label="Project" value={f.project} onChange={(e) => set('project', e.target.value)} disabled={locked} placeholder="e.g. The Panora Pattaya" sx={WIDE} />
+                <TextField fullWidth size="small" type="datetime-local" label="Goes out (Bangkok)" value={f.publishAt} onChange={(e) => set('publishAt', e.target.value)} disabled={locked}
+                  id="ci-publish" InputLabelProps={{ shrink: true }} sx={WIDE} error={!!item?.late.publish && item.status !== 'published' && item.status !== 'cancelled'} />
+                <TextField fullWidth size="small" type="date" label="Copy due" value={f.copyDueOn} onChange={(e) => set('copyDueOn', e.target.value)} disabled={locked} InputLabelProps={{ shrink: true }}
+                  id="ci-copy" error={!!item?.late.copy} helperText={item?.late.copy ? 'Late' : undefined} />
+                <TextField fullWidth size="small" type="date" label="Design due" value={f.designDueOn} onChange={(e) => set('designDueOn', e.target.value)} disabled={locked} InputLabelProps={{ shrink: true }}
+                  id="ci-design" error={!!item?.late.design} helperText={item?.late.design ? 'Late' : undefined} />
                 {/* how long the work takes (owner, 2026-12-31): My duties adds it up per day and week */}
-                <TextField size="small" type="number" label="How long (hours)" value={f.estimateHours} onChange={(e) => set('estimateHours', e.target.value)} disabled={locked}
-                  inputProps={{ min: 0, max: MAX_ESTIMATE_HOURS, step: 0.5, inputMode: 'decimal' }} sx={{ maxWidth: { sm: 280 } }}
-                  error={hoursWrong} helperText={hoursWrong ? `Between 0 and ${MAX_ESTIMATE_HOURS} hours (one week)` : 'All its steps together, roughly. For planning the day and the week'} />
-              </Stack>
+                <TextField fullWidth size="small" type="number" label="How long (hours)" value={f.estimateHours} onChange={(e) => set('estimateHours', e.target.value)} disabled={locked}
+                  inputProps={{ min: 0, max: MAX_ESTIMATE_HOURS, step: 0.5, inputMode: 'decimal' }} sx={WIDE}
+                  error={hoursWrong} helperText={hoursWrong ? `Between 0 and ${MAX_ESTIMATE_HOURS} hours (one week)` : undefined} />
+              </Box>
             </Section>
 
             <Section title="People">
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+              <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))' } }}>
                 <PersonPick label={has('write_copy') ? label('write_copy', 'Writes the copy') : 'Does it'} value={f.ownerId} onChange={(v) => set('ownerId', v)} people={staff} disabled={locked} allowNone={false} />
-                {has('design') && <PersonPick label={label('design', 'Makes the design')} value={f.designerId} onChange={(v) => set('designerId', v)} people={staff} disabled={locked} helper={f.designerId ? undefined : 'Nobody: the writer designs it too'} />}
-                {has('approve') && <PersonPick label={has('design') ? 'Approves it' : label('approve', 'Approves it')} value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers} disabled={locked} helper="A manager, an admin or the super admin" />}
-              </Stack>
+                {has('design') && <PersonPick label={label('design', 'Makes the design')} value={f.designerId} onChange={(v) => set('designerId', v)} people={staff} disabled={locked} helper={f.designerId ? undefined : 'Nobody: the writer does it'} />}
+                {has('approve') && (
+                  <Box sx={{ gridColumn: { xs: has('design') ? 'span 2' : 'auto', sm: 'auto' }, minWidth: 0 }}>
+                    <PersonPick label={has('design') ? 'Approves it' : label('approve', 'Approves it')} value={f.approverId} onChange={(v) => set('approverId', v)} people={approvers} disabled={locked} helper="A manager, an admin or the super admin" />
+                  </Box>
+                )}
+              </Box>
               <Box sx={{ mt: 1.5 }}>
                 <TagPick value={shownTags} onChange={(v) => set('taggedIds', v)} people={taggable} known={item?.tagged ?? []} disabled={status === 'cancelled'} />
               </Box>
@@ -453,7 +546,7 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
               {item && (item.attachments?.length ?? 0) > 0 && (
                 <Box sx={{ mt: 1.5 }}><ContentGallery itemId={item.id} title={item.title} files={item.attachments ?? []} /></Box>
               )}
-              <Box sx={{ mt: 1.5 }}>
+              <Box sx={{ mt: 1.5, scrollMarginTop: 16 }} id="ci-files">
                 {item ? <Attachments entity="marketing_content" id={item.id} label="Photos and design files" onChanged={() => void load(item.id)} readOnly={locked} />
                   : <Typography variant="body2" color="text.secondary">Photos and files can be added once the item is made.</Typography>}
               </Box>
