@@ -80,7 +80,7 @@ const SUMMARY_AGENCY = {
 const extra = <T>(read: () => Promise<T>, fallback: T): Promise<T> => Promise.resolve().then(read).catch(() => fallback);
 
 /** A card of the board's Not started column: an agency added in the window with no onboarding yet. */
-interface PipelineNotStartedCard {
+export interface PipelineNotStartedCard {
   agencyId: string;
   agencyName: string;
   agencyCode: string;
