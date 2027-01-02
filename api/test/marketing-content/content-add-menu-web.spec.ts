@@ -16,6 +16,9 @@ const team = WEB('pages', 'marketing', 'ContentTeam.tsx');
 const planDialog = WEB('pages', 'marketing', 'ContentPlanDialog.tsx');
 const itemDialog = WEB('pages', 'marketing', 'ContentItemDialog.tsx');
 const helpers = WEB('pages', 'marketing', 'contentPlanner.ts');
+// a day of the Calendar opens its list now (owner, 2027-01-02: "in the all day view as list clear easy list")
+const daySheet = WEB('pages', 'marketing', 'DayPlanSheet.tsx');
+const dayPlan = WEB('pages', 'marketing', 'dayPlan.ts');
 
 describe('the small menu works with a finger', () => {
   it('is a sheet from the bottom on a phone and a small menu beside the press on a larger screen', () => {
@@ -38,28 +41,28 @@ describe('a calendar day', () => {
     expect(calendar).toContain(`closest('button, a, [role="button"]')`);
     expect(calendar).toContain('aria-label={`${DAY_WORDS(day)}: ${dayActionLabel ?? \'open\'}`}');
   });
-  it('offers new content and a new repeat plan on that day, and what goes out that day, the repeat plans\' first', () => {
-    expect(page).toContain('onDayClick={(day, el) => setDayMenu({ day, el })}');
-    expect(page).toContain("label: 'New content on this day'");
-    expect(page).toContain("label: 'New repeat plan from this day'");
-    expect(page).toContain('items.filter((it) => it.publishDay === day)');
-    expect(page).toContain('Number(!a.planId) - Number(!b.planId)');
-    expect(page).toContain('planned.filter((d) => d.day === day)');
+  it('offers new content and a new repeat plan on that day, and what goes out that day with the repeat plans\' days', () => {
+    expect(page).toContain('onDayClick={(day) => setSheet({ day })}');
+    expect(daySheet).toContain('>New content on this day</Button>');
+    expect(daySheet).toContain('>New repeat plan from this day</Button>');
+    expect(dayPlan).toContain("if (it.publishDay !== day || it.status === 'cancelled') continue;");
+    expect(dayPlan).toContain('if (d.day !== day) continue;');
   });
   it('fills the day in: the content goes out that day; the plan starts that day, on its weekday and day of the month', () => {
-    expect(page).toContain('onNewItem({ publishAt: `${day}T10:00` })');
-    expect(page).toContain('onNewPlan(planSeedOfDay(day))');
+    expect(page).toContain('onNewItem({ publishAt: `${sheet.day}T10:00` })');
+    expect(page).toContain('onNewPlan(planSeedOfDay(sheet.day))');
     expect(helpers).toContain("return { startsOn: day, repeat: 'weekly', weekdays: [new Date(`${day}T00:00:00Z`).getUTCDay()], monthDay: String(Number(day.slice(8))) };");
   });
   it('on a phone the whole day is one place for a finger: its bars open the day too', () => {
     expect(page).toContain('onItemClick={phone ? undefined :');
-    expect(page).toContain('onDayClick={(day, el) => setDayMenu({ day, el })}');
+    expect(page).toContain('onDayClick={(day) => setSheet({ day })}');
     // its bars are drawn, not chips with a "+N" of their own, and nothing scrolls to a list under the calendar
     expect(page).toContain('renderDay={renderDay}');
     expect(page).not.toContain('onMore=');
   });
   it('does not start a repeat plan on a day gone by', () => {
-    expect(page).toContain("disabled: past ? 'A repeat plan starts today or later' : undefined");
+    expect(daySheet).toContain('onClick={onNewPlan} disabled={past}');
+    expect(daySheet).toContain("export const REPEAT_FROM_TODAY = 'A repeat plan starts today or later';");
   });
   it('opens a plan where it was pressed, not on another tab', () => {
     expect(page).toContain('onPlan={openPlan}');
