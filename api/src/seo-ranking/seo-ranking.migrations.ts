@@ -34,6 +34,25 @@ export function seedKeywordsSql(keywords: readonly string[] = KEYWORDS_FROM_FILE
    ON CONFLICT DO NOTHING`;
 }
 
+/**
+ * "Import a report" (owner, 2027-01-02): a week read from the SEO team's own Excel sheet is kept in
+ * seo_ranking_weeks with status 'imported'. No new table or column: the status column's CHECK, which
+ * allows only 'ready' and 'failed', is replaced by one that allows 'imported' too. Two plain statements
+ * the start-up skipper reads (src/prisma/startup-skip.ts): the old CHECK is dropped while it is there
+ * (a no-op after the first start), the new one is added once and skipped from then on. With the skipper
+ * off, or two instances starting at once, PostgreSQL answers that it exists, which is what it wants.
+ *
+ * Older code never writes 'imported' and reads such a week as a failed one, so rolling back is safe.
+ * To undo: DELETE FROM "seo_ranking_weeks" WHERE "status" = 'imported';
+ *   ALTER TABLE "seo_ranking_weeks" DROP CONSTRAINT IF EXISTS "seo_ranking_weeks_status_kinds_check";
+ *   ALTER TABLE "seo_ranking_weeks" ADD CONSTRAINT "seo_ranking_weeks_status_check" CHECK ("status" IN ('ready','failed'));
+ */
+export const WEEK_STATUS_CHECK = 'seo_ranking_weeks_status_kinds_check';
+export const SEO_WEEK_STATUS_STATEMENTS: readonly string[] = [
+  `ALTER TABLE "seo_ranking_weeks" DROP CONSTRAINT IF EXISTS "seo_ranking_weeks_status_check"`,
+  `ALTER TABLE "seo_ranking_weeks" ADD CONSTRAINT "${WEEK_STATUS_CHECK}" CHECK ("status" IN ('ready','failed','imported'))`,
+];
+
 export const SEO_RANKING_MIGRATION_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS "seo_keywords" (
      "id" TEXT PRIMARY KEY,
@@ -56,6 +75,7 @@ export const SEO_RANKING_MIGRATION_STATEMENTS: readonly string[] = [
      "keyword_count" INTEGER NOT NULL DEFAULT 0,
      "ran_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
      "run_by_id" TEXT)`,
+  ...SEO_WEEK_STATUS_STATEMENTS, // 'imported' too (owner, 2027-01-02)
   `CREATE UNIQUE INDEX IF NOT EXISTS "seo_ranking_weeks_site_week_to_key" ON "seo_ranking_weeks"("site", "week_to")`,
   seedKeywordsSql(),
 ];
@@ -63,6 +83,10 @@ export const SEO_RANKING_MIGRATION_STATEMENTS: readonly string[] = [
 /** Throws if a statement fails; the caller logs "ready" or the error, and goes on either way. */
 export async function applySeoRankingMigrations(db: Exec) {
   for (const sql of SEO_RANKING_MIGRATION_STATEMENTS) {
-    await db.$executeRawUnsafe(sql);
+    await db.$executeRawUnsafe(sql).catch((e: unknown) => {
+      // the widened status check is there already: what the statement wants
+      if (sql === SEO_WEEK_STATUS_STATEMENTS[1] && /already exists/i.test((e as Error)?.message ?? '')) return;
+      throw e;
+    });
   }
 }

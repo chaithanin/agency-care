@@ -23,7 +23,7 @@ export function headOf(r: WeekRecord): SeoWeekHead {
     weekTo: fromDbDay(r.weekTo),
     prevFrom: fromDbDay(r.prevFrom),
     prevTo: fromDbDay(r.prevTo),
-    status: (r.status === 'ready' ? 'ready' : 'failed') as WeekStatus,
+    status: (r.status === 'ready' || r.status === 'imported' ? r.status : 'failed') as WeekStatus,
     error: r.error,
     keywordCount: r.keywordCount,
     ranAt: r.ranAt,

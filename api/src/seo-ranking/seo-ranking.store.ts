@@ -16,7 +16,14 @@ export interface SeoKeywordRow {
   createdAt: Date;
 }
 
-export type WeekStatus = 'ready' | 'failed';
+/**
+ * ready = fetched from Search Console; failed = a fetch that did not work (no figures); imported = the
+ * SEO team's own weekly sheet, read from an Excel file (owner, 2027-01-02: "Import a report").
+ */
+export type WeekStatus = 'ready' | 'failed' | 'imported';
+
+/** A week the page can show: fetched or imported. */
+export const hasFigures = (status: WeekStatus | null | undefined): boolean => status === 'ready' || status === 'imported';
 
 export interface SeoWeekHead {
   site: string;
@@ -43,6 +50,6 @@ export interface SeoRankingStore {
   /** Every stored week of the site, newest first, without its rows. */
   weeks(site: string): Promise<SeoWeekHead[]>;
   week(site: string, weekTo: string): Promise<SeoWeekRow | null>;
-  /** Stores a week; a second run of the same week replaces it. */
+  /** Stores a week; a second run of the same week replaces it (the service decides when it may). */
   saveWeek(row: SeoWeekRow): Promise<void>;
 }

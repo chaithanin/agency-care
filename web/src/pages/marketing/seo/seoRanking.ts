@@ -16,13 +16,19 @@ export interface UrlRow {
   ctr: number;
   move: Move;
   page: string;
+  /** The team's own note, from an imported report. */
+  note?: string;
 }
 export interface KeywordResult { number: number; keyword: string; rows: UrlRow[] }
 
+/** ready = fetched from Search Console; imported = the SEO team's own sheet, read from Excel; failed = no figures. */
+export type WeekStatus = 'ready' | 'failed' | 'imported';
 export interface WeekHead {
   weekFrom: string; weekTo: string; prevFrom: string; prevTo: string;
-  status: 'ready' | 'failed'; error: string | null; keywordCount: number; ranAt: string; byHand: boolean;
+  status: WeekStatus; error: string | null; keywordCount: number; ranAt: string; byHand: boolean;
 }
+/** A week the page can show: fetched or imported. */
+export const hasFigures = (w: { status: WeekStatus }) => w.status === 'ready' || w.status === 'imported';
 export interface Summary { keywords: number; onPage1: number; up: number; down: number; new: number; gone: number; notInGoogle: number; impressions: number; clicks: number }
 export interface Connection { connected: boolean; sample: boolean; reason: string | null; text: string | null; detail: string | null }
 export interface SeoMeta {
@@ -37,6 +43,28 @@ export interface SeoMeta {
 }
 export interface WeekResult { week: WeekHead; keywords: KeywordResult[]; summary: Summary }
 export interface Keyword { id: string; number: number; keyword: string }
+
+/** The two spans of an imported report, YYYY-MM-DD; null where they could not be read. */
+export interface ImportSpans { weekFrom: string | null; weekTo: string | null; prevFrom: string | null; prevTo: string | null }
+/** What the server read from a report file, before it is saved (POST /seo-ranking/import, dryRun). */
+export interface ImportPreview {
+  dryRun: true;
+  fileName: string;
+  sheetName: string;
+  site: string;
+  fromFile: ImportSpans & { currentText: string; previousText: string };
+  week: ImportSpans;
+  problem: string | null;
+  existing: { status: WeekStatus; ranAt: string } | null;
+  canSave: boolean;
+  keywordCount: number;
+  rowCount: number;
+  blankRows: number;
+  notInList: number;
+  summary: Summary;
+  keywords: KeywordResult[];
+}
+export interface ImportSaved { status: 'imported'; weekTo: string; replaced: WeekStatus | null; summary: Summary }
 
 export type Tone = 'yellow' | 'orange' | 'red' | 'muted';
 export interface SheetCell { text: string; tone?: Tone; link?: string }

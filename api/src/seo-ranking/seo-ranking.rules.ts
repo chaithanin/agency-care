@@ -174,6 +174,8 @@ export interface UrlRow {
   ctr: number;
   move: Move;
   page: string;
+  /** The team's own note for the row, kept from an imported report (seo-ranking.import.ts). */
+  note?: string;
 }
 
 export interface KeywordResult { number: number; keyword: string; rows: UrlRow[] }
@@ -319,7 +321,7 @@ export function rowCells(r: UrlRow): SheetCell[] {
     { text: `${r.ctr}%` },
     { text: r.page, tone: pageTone(r) },
     r.url ? { text: r.url, link: r.url } : { text: '' },
-    { text: '' },
+    { text: r.note ?? '' },
   ];
 }
 
@@ -353,11 +355,14 @@ export function sheetGroups(site = SITE): SheetGroup[] {
   ];
 }
 
-export function toSheet(results: readonly KeywordResult[], w: Windows, site = SITE): Sheet {
+/** Where an imported week's figures came from (owner, 2027-01-02: "Import a report"). */
+export const IMPORTED_SOURCE = 'Imported from the SEO team\'s own report, not fetched from Google Search Console.';
+
+export function toSheet(results: readonly KeywordResult[], w: Windows, site = SITE, imported = false): Sheet {
   const n = String(results.length).padStart(3, '0');
   return {
     title: `Keywords Ranking ${n}: ${site}, Google Search`,
-    subtitle: `${spanLabel(w.current)} compared with ${spanLabel(w.previous)}. Data from Google Search Console.`,
+    subtitle: `${spanLabel(w.current)} compared with ${spanLabel(w.previous)}. ${imported ? IMPORTED_SOURCE : 'Data from Google Search Console.'}`,
     groups: sheetGroups(site),
     columns: sheetColumns(w),
     blocks: results.map((k) => ({ number: k.number, keyword: k.keyword, rows: k.rows.map(rowCells) })),

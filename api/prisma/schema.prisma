@@ -7242,7 +7242,7 @@ model SeoRankingWeek {
   weekTo       DateTime @map("week_to") @db.Date
   prevFrom     DateTime @map("prev_from") @db.Date // the 7 days before: "Initial Ranking"
   prevTo       DateTime @map("prev_to") @db.Date
-  status       String // ready | failed
+  status       String // ready | failed | imported (the SEO team's own sheet, read from Excel; 2027-01-02)
   error        String? // why it failed, e.g. not connected to Search Console
   rows         Json     @default("[]") // per keyword: its URL rows (positions, impressions, clicks)
   keywordCount Int      @default(0) @map("keyword_count")

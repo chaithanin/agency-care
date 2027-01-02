@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { ConflictException } from '@nestjs/common';
 import {
-  SEO_RANKING_MIGRATION_STATEMENTS, applySeoRankingMigrations, seedKeywordId, seedKeywordsSql,
+  SEO_RANKING_MIGRATION_STATEMENTS, SEO_WEEK_STATUS_STATEMENTS, applySeoRankingMigrations, seedKeywordId, seedKeywordsSql,
 } from '../../src/seo-ranking/seo-ranking.migrations';
 import { PrismaSeoRankingStore, fromDbDay, toDbDay } from '../../src/seo-ranking/seo-ranking.prisma-store';
 import { MemorySeoRankingStore } from '../../src/seo-ranking/seo-ranking.memory-store';
@@ -33,8 +33,9 @@ describe('the start-up migration: exactly the approved change', () => {
     ]);
     expect(SQL).toMatch(/"seo_keywords"\("site", "keyword"\)/);
     expect(SQL).toMatch(/"seo_ranking_weeks"\("site", "week_to"\)/);
-    // additive only: no existing table or row is touched, and the only INSERT is into the new list
-    expect(SQL).not.toMatch(/ALTER TABLE|DROP |DELETE |UPDATE |TRUNCATE/i);
+    // additive only: no existing table or row is touched, and the only INSERT is into the new list; the one
+    // later change, the status CHECK widened for imported weeks (owner, 2027-01-02), is in seo-import.spec.ts
+    expect(SQL.replace(SEO_WEEK_STATUS_STATEMENTS.join('\n'), '')).not.toMatch(/ALTER TABLE|DROP |DELETE |UPDATE |TRUNCATE/i);
     expect(SQL.match(/INSERT INTO "(\w+)"/g)).toEqual(['INSERT INTO "seo_keywords"']);
     expect(SQL).not.toMatch(/REFERENCES|FOREIGN KEY/i);
   });
@@ -54,6 +55,8 @@ describe('the start-up migration: exactly the approved change', () => {
 
   it('every statement can run again on the next start-up', () => {
     for (const s of SEO_RANKING_MIGRATION_STATEMENTS) {
+      // the status CHECK: DROP ... IF EXISTS, and an ADD whose "already exists" is taken as done (seo-import.spec.ts)
+      if (SEO_WEEK_STATUS_STATEMENTS.includes(s)) continue;
       expect(s).toMatch(/IF NOT EXISTS|ON CONFLICT DO NOTHING/);
     }
   });
