@@ -99,6 +99,32 @@ export function windowStart(today: string, months: number = PIPELINE_MONTHS): st
   return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(d, last))).toISOString().slice(0, 10);
 }
 
+/**
+ * What `GET /agency-onboarding/pipeline` is asked. New Acquisition sends `since`, `q` and `sellerId`.
+ * The Onboarding page (owner, 2026-12-31) sends `mode: 'onboarding'` with its own filters: Status,
+ * Phase, and Active from/to (the last activity), the same ones its cards are read with.
+ */
+export interface PipelineOpts {
+  since?: string;
+  q?: string;
+  sellerId?: string;
+  mode?: string;
+  status?: string;
+  phase?: string;
+  from?: string;
+  to?: string;
+}
+
+/** The Onboarding page's own filters that are set, trimmed; none = `{}`. */
+export function pageFiltersOf(opts: Pick<PipelineOpts, 'status' | 'phase' | 'from' | 'to'>): { status?: string; phase?: string; from?: string; to?: string } {
+  const out: { status?: string; phase?: string; from?: string; to?: string } = {};
+  for (const k of ['status', 'phase', 'from', 'to'] as const) {
+    const v = opts[k]?.trim();
+    if (v) out[k] = v;
+  }
+  return out;
+}
+
 /** The Bangkok day a moment falls on, `yyyy-mm-dd`. */
 export function bangkokDayOf(at: Date | string | null | undefined): string | null {
   if (!at) return null;
@@ -157,19 +183,24 @@ const time = (at: Date | string | null | undefined) => (at ? new Date(at).getTim
 /**
  * The board. Within a column: the ones waiting on somebody first, then the newest agency first,
  * then by name, so the order never shuffles between two loads.
+ *
+ * `everyOnboarding`: the Onboarding page's own board (owner, 2026-12-31: "option to see as … pipeline
+ * view"). There the page's filters decide which onboardings are shown, as they do for its cards, so a
+ * finished onboarding of an agency added before the window stays on it. New Acquisition leaves it off.
  */
 export function buildPipeline<O extends PipelineOnboarding, N extends PipelineNotStarted>(
   phases: readonly { no: number; name: string }[],
   onboardings: readonly O[],
   notStarted: readonly N[],
   since: string,
+  opts: { everyOnboarding?: boolean } = {},
 ): PipelineColumn<O, N>[] {
   const columns = pipelineColumns(phases).map((c): PipelineColumn<O, N> => ({ ...c, count: 0, attention: 0, added: 0, cards: [] }));
   const byKey = new Map(columns.map((c) => [c.key, c]));
   const inWindow = (at: Date | string | null | undefined) => { const d = bangkokDayOf(at); return !!d && d >= since; };
 
   for (const o of onboardings) {
-    if (!onBoard(o, since)) continue;
+    if (!opts.everyOnboarding && !onBoard(o, since)) continue;
     const col = byKey.get(columnOf(o));
     if (!col) continue;
     col.cards.push({ kind: 'onboarding', ...o });

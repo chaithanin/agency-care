@@ -58,8 +58,33 @@ export class AgencyOnboardingController {
     @Query('since') since?: string,
     @Query('q') q?: string,
     @Query('sellerId') sellerId?: string,
+    // The Onboarding page's board (owner, 2026-12-31): `mode=onboarding` and the page's own filters
+    @Query('mode') mode?: string,
+    @Query('status') status?: string,
+    @Query('phase') phase?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
-    return this.svc.pipeline(await this.svc.actorOf(user), { since, q, sellerId }, user);
+    const page = mode === 'onboarding' ? { mode, status, phase, from, to } : {};
+    return this.svc.pipeline(await this.svc.actorOf(user), { since, q, sellerId, ...page }, user);
+  }
+
+  /**
+   * The Onboarding page's Calendar view (owner, 2026-12-31): its onboardings on their next follow-up,
+   * start, phase-finished and completion days, through the page's filters and the caller's sight.
+   * Declared before `:agencyId`, like `pipeline`.
+   */
+  @Get('calendar')
+  async calendar(
+    @CurrentUser() user: RequestUser,
+    @Query('q') q?: string,
+    @Query('sellerId') sellerId?: string,
+    @Query('status') status?: string,
+    @Query('phase') phase?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.svc.calendar(await this.svc.actorOf(user), { q, sellerId, status, phase, from, to }, user);
   }
 
   /** agency ที่ยังไม่มี onboarding — สำหรับกล่อง Start Onboarding. The caller's own agencies. */

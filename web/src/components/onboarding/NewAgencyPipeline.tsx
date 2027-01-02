@@ -38,8 +38,8 @@ import { statusBarColor, type OnbListItem } from './types';
  * with a required item left. A card moves when its checklist is ticked (onboarding-pipeline.rules.ts).
  */
 
-type OnbCard = OnbListItem & { kind: 'onboarding'; province?: string | null; addedAt?: string | null };
-interface NewCard {
+export type OnbCard = OnbListItem & { kind: 'onboarding'; province?: string | null; addedAt?: string | null };
+export interface NewCard {
   kind: 'not_started';
   agencyId: string;
   agencyName: string;
@@ -51,17 +51,41 @@ interface NewCard {
   employeeId: string | null;
   employeeName: string;
 }
-type PipeCard = OnbCard | NewCard;
-interface PipeColumn { key: string; label: string; color: string; phase?: number; count: number; attention: number; added: number; cards: PipeCard[] }
-interface Pipeline { since: string; today: string; months: number; columns: PipeColumn[]; total: number; truncated: boolean; can: { start: boolean } }
+export type PipeCard = OnbCard | NewCard;
+export interface PipeColumn { key: string; label: string; color: string; phase?: number; count: number; attention: number; added: number; cards: PipeCard[] }
+export interface Pipeline {
+  since: string;
+  /** The Onboarding page's To day, Not started's last day (null: up to today). */
+  until?: string | null;
+  today: string; months: number; columns: PipeColumn[]; total: number; truncated: boolean;
+  /** The Onboarding page picked a Status or Phase, which no not-started agency has. */
+  notStartedHidden?: boolean;
+  can: { start: boolean };
+}
 interface EmpOption { id: string; name: string }
+
+/**
+ * The board inside the Onboarding page's Pipeline view (owner, 2027-01-02: "Thisnis pipline of new
+ * agench and onboarding agency" - this very board, Not started included). That page's own filter bar
+ * (search, Status, Phase, Active from/to) drives it, so the board's Search, Seller and Added since are
+ * not drawn there; its counts, its board/table switch and Refresh are.
+ */
+export interface PipelineEmbed {
+  /** The Onboarding page's filters that are set (`filterParams`: q, status, phase, from, to). */
+  params: Record<string, string>;
+  /** Opens an onboarding on the Onboarding page. */
+  onOpen: (agencyId: string) => void;
+}
 
 const NOT_STARTED = 'not_started';
 const WAITS = new Set(['need_attention', 'waiting_agency']);
 
-export default function NewAgencyPipeline() {
+export default function NewAgencyPipeline({ embed }: { embed?: PipelineEmbed } = {}) {
   const navigate = useNavigate();
-  const [view, setView] = usePageState<'kanban' | 'list'>('acq.view', 'kanban', { url: 'view' });
+  const embedded = !!embed;
+  // board or table - New Acquisition keeps it in the address as `view`; on the Onboarding page `view`
+  // is that page's own Cards / Pipeline / Calendar switch, so there it is `layout`
+  const [view, setView] = usePageState<'kanban' | 'list'>(embedded ? 'onboarding.pipe.layout' : 'acq.view', 'kanban', { url: embedded ? 'layout' : 'view' });
   const [q, setQ] = usePageState('acq.q', '');
   const [seller, setSeller] = usePageState<EmpOption | null>('acq.seller', null);
   /** '' = the owner's window, two months back - the server says which day that is. */
@@ -72,31 +96,38 @@ export default function NewAgencyPipeline() {
   const [sellers, setSellers] = useState<EmpOption[]>([]);
   const [starting, setStarting] = useState<string | null>(null);
   const asked = useRef(0);
+  const pageQuery = embed ? JSON.stringify(embed.params) : '';
+  const searching = embed ? (embed.params.q ?? '') : q;
 
   useEffect(() => {
+    if (embedded) return; // no Seller box on the Onboarding page
     api.get<EmpOption[]>('/employees/options', { params: { position: 'sales,closer' } })
       .then((r) => setSellers(r.data ?? [])).catch(() => setSellers([]));
-  }, []);
+  }, [embedded]);
 
   const load = useCallback(() => {
     const n = ++asked.current;
     setLoading(true); setError(null);
     api.get<Pipeline>('/agency-onboarding/pipeline', {
-      params: { since: since || undefined, q: q.trim() || undefined, sellerId: seller?.id || undefined },
+      params: embedded
+        ? { ...JSON.parse(pageQuery), mode: 'onboarding' }
+        : { since: since || undefined, q: q.trim() || undefined, sellerId: seller?.id || undefined },
     })
       // an older, slower answer never replaces a newer one
       .then((r) => { if (n === asked.current) setData(r.data); })
       .catch((e) => { if (n === asked.current) setError(errMsg(e)); })
       .finally(() => { if (n === asked.current) setLoading(false); });
-  }, [since, q, seller]);
+  }, [embedded, pageQuery, since, q, seller]);
 
   useEffect(() => {
-    const t = setTimeout(load, q ? 350 : 0);
+    const t = setTimeout(load, searching ? 350 : 0);
     return () => clearTimeout(t);
-  }, [load, q]);
+  }, [load, searching]);
 
   // the onboarding opened from here goes Back to here, as it does to the Onboarding list
-  const openOnboarding = (agencyId: string) => navigate(`/onboarding?agency=${encodeURIComponent(agencyId)}`, { state: { fromList: true } });
+  const openOnboarding = (agencyId: string) => (embed
+    ? embed.onOpen(agencyId)
+    : navigate(`/onboarding?agency=${encodeURIComponent(agencyId)}`, { state: { fromList: true } }));
   const openAgency = (agencyId: string) => navigate(`/agencies/${encodeURIComponent(agencyId)}`);
   const open = (c: PipeCard) => (c.kind === 'onboarding' ? openOnboarding(c.agencyId) : openAgency(c.agencyId));
 
@@ -113,8 +144,12 @@ export default function NewAgencyPipeline() {
 
   const columns = data?.columns ?? [];
   const attention = columns.reduce((n, c) => n + c.attention, 0);
-  const firstDay = since || data?.since || '';
-  const filtered = !!(q.trim() || seller || since);
+  const firstDay = embedded ? (data?.since ?? '') : (since || data?.since || '');
+  const filtered = embed ? Object.keys(embed.params).length > 0 : !!(q.trim() || seller || since);
+  const hidden = !!data?.notStartedHidden;
+  const addedDays = data?.until
+    ? `from ${formatDate(firstDay)} to ${formatDate(data.until)}`
+    : `since ${firstDay ? formatDate(firstDay) : 'two months ago'}`;
 
   return (
     <Box>
@@ -130,28 +165,38 @@ export default function NewAgencyPipeline() {
         </ToggleButtonGroup>
         <Tooltip title="Refresh"><span><IconButton size="small" onClick={load} disabled={loading} aria-label="Refresh"><RefreshIcon fontSize="small" /></IconButton></span></Tooltip>
       </Stack>
-      <Typography variant="body2" color="text.secondary" mb={1.5}>
-        Every agency still being onboarded, and every agency added since {firstDay ? formatDate(firstDay) : 'two months ago'}.
-        A card moves to the next phase when its onboarding checklist is ticked. Press a card to open its onboarding.
-      </Typography>
+      {embed ? (
+        <Typography variant="body2" color="text.secondary" mb={1.5}>
+          Every onboarding the filters above let through{hidden ? '' : `, and every agency added ${addedDays} with no onboarding yet`}.
+          A card moves to the next phase when its onboarding checklist is ticked. Press a card to open its onboarding.
+          {hidden && ' Not started stays empty while a Status or Phase is picked: an agency with no onboarding has neither.'}
+        </Typography>
+      ) : (
+        <Typography variant="body2" color="text.secondary" mb={1.5}>
+          Every agency still being onboarded, and every agency added since {firstDay ? formatDate(firstDay) : 'two months ago'}.
+          A card moves to the next phase when its onboarding checklist is ticked. Press a card to open its onboarding.
+        </Typography>
+      )}
 
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} mb={1.5} alignItems={{ sm: 'center' }} flexWrap="wrap" useFlexGap>
-        <TextField size="small" label="Search agency or seller" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 240 }} />
-        <Autocomplete size="small" options={sellers} value={seller} onChange={(_, v) => setSeller(v)}
-          getOptionLabel={(o) => o.name} isOptionEqualToValue={(a, b) => a.id === b.id}
-          renderInput={(p) => <TextField {...p} label="Seller" />} sx={{ minWidth: 220 }} />
-        <TextField size="small" type="date" label="Added since" InputLabelProps={{ shrink: true }}
-          value={firstDay} onChange={(e) => setSince(e.target.value)}
-          inputProps={{ max: data?.today }} sx={{ width: 180 }}
-          helperText={since ? undefined : `Last ${data?.months ?? 2} months`} />
-        {filtered && <Button size="small" onClick={() => { setQ(''); setSeller(null); setSince(''); }}>Clear</Button>}
-      </Stack>
+      {!embed && (
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} mb={1.5} alignItems={{ sm: 'center' }} flexWrap="wrap" useFlexGap>
+          <TextField size="small" label="Search agency or seller" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 240 }} />
+          <Autocomplete size="small" options={sellers} value={seller} onChange={(_, v) => setSeller(v)}
+            getOptionLabel={(o) => o.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+            renderInput={(p) => <TextField {...p} label="Seller" />} sx={{ minWidth: 220 }} />
+          <TextField size="small" type="date" label="Added since" InputLabelProps={{ shrink: true }}
+            value={firstDay} onChange={(e) => setSince(e.target.value)}
+            inputProps={{ max: data?.today }} sx={{ width: 180 }}
+            helperText={since ? undefined : `Last ${data?.months ?? 2} months`} />
+          {filtered && <Button size="small" onClick={() => { setQ(''); setSeller(null); setSince(''); }}>Clear</Button>}
+        </Stack>
+      )}
 
       {loading && <LinearProgress sx={{ mb: 1 }} />}
       {error && !data && <LoadError what="the new-agency pipeline" error={error} onRetry={load} />}
       {data?.truncated && (
         <Typography variant="caption" color="warning.main" display="block" mb={1}>
-          More than 500 agencies were added since {formatDate(firstDay)}: Not started shows the newest 500. Pick a later day to see the rest.
+          More than 500 agencies were added since {formatDate(firstDay)}: Not started shows the newest 500. Pick a later {embed ? 'Active from day' : 'day'} to see the rest.
         </Typography>
       )}
 
@@ -159,37 +204,60 @@ export default function NewAgencyPipeline() {
         <Paper variant="outlined">
           <EmptyState icon={<RocketLaunchIcon />}
             title={filtered ? 'No agency matches this selection' : 'No agency being onboarded'}
-            message={filtered ? 'Clear the search, the seller or the date to see more.' : 'A new agency appears here as soon as it is added.'} />
+            message={filtered
+              ? (embed ? 'Clear the search, status, phase or dates to see more.' : 'Clear the search, the seller or the date to see more.')
+              : 'A new agency appears here as soon as it is added.'} />
         </Paper>
       ) : data && view === 'kanban' ? (
-        <Box sx={{ display: 'flex', gap: 1.5, overflowX: 'auto', pb: 1, alignItems: 'flex-start' }}>
-          {columns.map((col) => (
-            <Box key={col.key} sx={{ width: col.count ? { xs: 290, sm: 440 } : 250, flexShrink: 0 }}>
-              <Box sx={{ bgcolor: col.color, color: '#fff', px: 1.5, py: 0.75, borderRadius: '8px 8px 0 0' }}>
-                <Typography fontWeight={700} fontSize={13} noWrap title={col.label}>{col.label}</Typography>
-                <Typography fontSize={11} sx={{ opacity: 0.9 }}>
-                  {col.count} agenc{col.count === 1 ? 'y' : 'ies'}
-                  {!!col.attention && ` · ${col.attention} waiting`}
-                  {col.key !== NOT_STARTED && !!col.added && ` · ${col.added} added lately`}
-                </Typography>
-              </Box>
-              <Box sx={{
-                bgcolor: 'background.paper', border: '1px solid', borderTop: 'none', borderColor: 'divider',
-                borderRadius: '0 0 8px 8px', minHeight: 100, maxHeight: '68vh', overflowY: 'auto', p: 0.75,
-              }}>
-                {col.cards.map((c) => (
-                  <AgencyCard key={c.agencyId} card={c} onClick={() => open(c)}
-                    onStart={data.can.start && c.kind === 'not_started' ? () => start(c) : undefined}
-                    starting={starting === c.agencyId} />
-                ))}
-                {!col.count && <Typography fontSize={12} color="text.disabled" sx={{ textAlign: 'center', py: 2 }}>Empty</Typography>}
-              </Box>
-            </Box>
-          ))}
-        </Box>
+        <PipelineBoard columns={columns} onOpen={open} onStart={data.can.start ? start : undefined} starting={starting}
+          notStartedNote={hidden ? 'Not shown while a Status or Phase is picked' : undefined} />
       ) : data ? (
         <PipelineTable columns={columns} onOpen={open} />
       ) : null}
+    </Box>
+  );
+}
+
+/**
+ * The board itself: a coloured column per phase, a Leads card per agency. Drawn by New Acquisition
+ * and, through it, by the Onboarding page's Pipeline view (owner, 2026-12-31: "its need to be look
+ * like this … the same page just like it"), so the two always look and act the same. A press opens
+ * the card; `onStart`, when given, puts Start onboarding on the cards that have none.
+ */
+export function PipelineBoard({ columns, onOpen, onStart, starting, notStartedNote }: {
+  columns: PipeColumn[];
+  onOpen: (c: PipeCard) => void;
+  onStart?: (c: NewCard) => void;
+  /** The agency whose onboarding is being started, if any. */
+  starting: string | null;
+  /** Said in an empty Not started column instead of "Empty" - why it is empty. */
+  notStartedNote?: string;
+}) {
+  return (
+    <Box sx={{ display: 'flex', gap: 1.5, overflowX: 'auto', pb: 1, alignItems: 'flex-start' }}>
+      {columns.map((col) => (
+        <Box key={col.key} sx={{ width: col.count ? { xs: 290, sm: 440 } : 250, flexShrink: 0 }}>
+          <Box sx={{ bgcolor: col.color, color: '#fff', px: 1.5, py: 0.75, borderRadius: '8px 8px 0 0' }}>
+            <Typography fontWeight={700} fontSize={13} noWrap title={col.label}>{col.label}</Typography>
+            <Typography fontSize={11} sx={{ opacity: 0.9 }}>
+              {col.count} agenc{col.count === 1 ? 'y' : 'ies'}
+              {!!col.attention && ` · ${col.attention} waiting`}
+              {col.key !== NOT_STARTED && !!col.added && ` · ${col.added} added lately`}
+            </Typography>
+          </Box>
+          <Box sx={{
+            bgcolor: 'background.paper', border: '1px solid', borderTop: 'none', borderColor: 'divider',
+            borderRadius: '0 0 8px 8px', minHeight: 100, maxHeight: '68vh', overflowY: 'auto', p: 0.75,
+          }}>
+            {col.cards.map((c) => (
+              <AgencyCard key={c.agencyId} card={c} onClick={() => onOpen(c)}
+                onStart={onStart && c.kind === 'not_started' ? () => onStart(c) : undefined}
+                starting={starting === c.agencyId} />
+            ))}
+            {!col.count && <Typography fontSize={12} color="text.disabled" sx={{ textAlign: 'center', py: 2, px: 1 }}>{col.key === NOT_STARTED && notStartedNote ? notStartedNote : 'Empty'}</Typography>}
+          </Box>
+        </Box>
+      ))}
     </Box>
   );
 }

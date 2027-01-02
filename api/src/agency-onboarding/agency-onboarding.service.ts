@@ -22,7 +22,12 @@ import {
 } from './onboarding-catalogue';
 import { activeTopics, type ChecklistTopicRow } from './onboarding-checklist.rules';
 import { agencyChatLinks } from './onboarding-agency.rules';
-import { NOT_STARTED_CAP, PIPELINE_MONTHS, buildPipeline, validDay, windowStart } from './onboarding-pipeline.rules';
+import {
+  NOT_STARTED_CAP, PIPELINE_MONTHS, buildPipeline, pageFiltersOf, validDay, windowStart, type PipelineOpts,
+} from './onboarding-pipeline.rules';
+import {
+  calendarEntries, followUpOwed, itemStamps, phaseDoneDays, sortEntries, type CalendarEntry, type CalendarOnboarding,
+} from './onboarding-calendar.rules';
 import { visible } from '../inbox/inbox.rules';
 import {
   OnboardingActor, assertCan, can, capabilities, resolveOnboardingRole,
@@ -73,6 +78,19 @@ const SUMMARY_AGENCY = {
 
 /** A read that is extra to a page: a failure, or a test double without it, gives the fallback, not an error. */
 const extra = <T>(read: () => Promise<T>, fallback: T): Promise<T> => Promise.resolve().then(read).catch(() => fallback);
+
+/** A card of the board's Not started column: an agency added in the window with no onboarding yet. */
+interface PipelineNotStartedCard {
+  agencyId: string;
+  agencyName: string;
+  agencyCode: string;
+  province: string | null;
+  addedAt: Date;
+  approvalStatus: string;
+  agencyStatus: string;
+  employeeId: string | null;
+  employeeName: string;
+}
 
 /** A seller was given an onboarding's plan task: told by the notification service, which registers here. */
 export interface PlanTaskOpened { employeeId: string; agencyId: string; agencyName: string; taskId: string }
@@ -586,21 +604,45 @@ export class AgencyOnboardingService {
    */
   async pipeline(
     actor: OnboardingActor,
-    opts: { since?: string; q?: string; sellerId?: string } = {},
+    opts: PipelineOpts = {},
     viewer?: OnboardingViewer,
   ) {
     const today = bangkokToday();
-    const since = validDay(opts.since) ?? windowStart(today);
     const q = opts.q?.trim() || undefined;
     const sellerId = opts.sellerId?.trim() || undefined;
-    const { items, can } = await this.list(actor, { q, sellerId }, viewer);
+    // The Onboarding page's board (owner, 2026-12-31 / 2027-01-02: "the same component, embedded"):
+    // its own Status, Phase and Active from/to go to the list as they do for its cards, and every
+    // onboarding they let through is on the board.
+    const page = opts.mode === 'onboarding';
+    const pageFilters = page ? pageFiltersOf(opts) : {};
+    // Not started under those filters. An agency with no onboarding has no status and no phase, so
+    // picking either leaves the column empty (and not one agency is read for it). Its one date is
+    // the day it was added, so Active from/to picks the agencies added in those days; with no From
+    // day the window is the usual two months, counted back from To when To is set.
+    const notStartedHidden = page && !!(pageFilters.status || pageFilters.phase);
+    const from = page ? validDay(pageFilters.from) : null;
+    const until = page ? validDay(pageFilters.to) : null;
+    const since = from ?? validDay(opts.since) ?? windowStart(until ?? today);
+    const { items, can } = await this.list(actor, { q, sellerId, ...pageFilters }, viewer);
+
+    if (notStartedHidden) {
+      const columns = buildPipeline(ONBOARDING_PHASES, items, [] as PipelineNotStartedCard[], since, { everyOnboarding: true });
+      return {
+        since, until, today, months: PIPELINE_MONTHS, columns,
+        total: columns.reduce((n, c) => n + c.count, 0), truncated: false, notStartedHidden, can: { start: !!can.reassign },
+      };
+    }
 
     // The agencies added since the window opened, in the caller's sight - then those with no onboarding.
     // Read in that order, not "no onboarding" first: the IN list stays the size of two months of agencies.
     const scoped = viewer ? agencySightWhere(await this.sight.sightFor(viewer)) : null;
     const added = await this.prisma.agency.findMany({
       where: {
-        createdAt: { gte: businessDayStart(parseDayUTC(since)!) },
+        createdAt: {
+          gte: businessDayStart(parseDayUTC(since)!),
+          // the To day counts whole, to its Bangkok midnight
+          ...(until ? { lt: businessDayStart(new Date(parseDayUTC(until)!.getTime() + 86400000)) } : {}),
+        },
         ...(scoped ? { AND: [scoped] } : {}),
         ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' as const } }, { code: { contains: q, mode: 'insensitive' as const } }] } : {}),
       },
@@ -622,7 +664,7 @@ export class AgencyOnboardingService {
     const notStarted = window
       .filter((a) => !started.has(a.id))
       .filter((a) => !sellerId || a.assignments.some((s) => s.employeeId === sellerId))
-      .map((a) => {
+      .map((a): PipelineNotStartedCard => {
         const main = mainSellerId(a.assignments);
         const seller = a.assignments.find((s) => s.employeeId === main) ?? null;
         return {
@@ -638,17 +680,86 @@ export class AgencyOnboardingService {
         };
       });
 
-    const columns = buildPipeline(ONBOARDING_PHASES, items, notStarted, since);
+    const columns = buildPipeline(ONBOARDING_PHASES, items, notStarted, since, { everyOnboarding: page });
     return {
       since,
+      /** The Onboarding page's To day, the window's last day (null: up to today). */
+      until,
       today,
       months: PIPELINE_MONTHS,
       columns,
       total: columns.reduce((n, c) => n + c.count, 0),
       /** More agencies were added in the window than one board reads; the oldest of them are not shown. */
       truncated,
+      /** The Onboarding page picked a Status or Phase, which no not-started agency has. */
+      notStartedHidden: false,
       can: { start: !!can.reassign },
     };
+  }
+
+  /**
+   * The Onboarding page's Calendar view (owner, 2026-12-31; onboarding-calendar.rules.ts): each
+   * onboarding the page's filters let through, on its next follow-up, its start, the day each phase
+   * was finished and its completion. The onboardings are `list()`'s rows, so the calendar and the
+   * cards cannot disagree: the same sight, the same search, Status, Phase and Active from/to.
+   */
+  async calendar(
+    actor: OnboardingActor,
+    opts: { q?: string; sellerId?: string; status?: string; phase?: string; from?: string; to?: string } = {},
+    viewer?: OnboardingViewer,
+  ) {
+    const today = bangkokToday();
+    const q = opts.q?.trim() || undefined;
+    const sellerId = opts.sellerId?.trim() || undefined;
+    const { items } = await this.list(actor, { q, sellerId, ...pageFiltersOf(opts) }, viewer);
+    const ids = items.map((i) => i.agencyId);
+    if (!ids.length) return { today, onboardings: 0, entries: [] as CalendarEntry[], noFollowUp: [] as CalendarOnboarding[] };
+
+    const [rows, agencies, docs, banks, activities, topics] = await Promise.all([
+      this.prisma.agencyOnboardingPhase.findMany({
+        where: { agencyId: { in: ids } }, select: { agencyId: true, checklist: true, createdAt: true, completedAt: true },
+      }),
+      this.prisma.agency.findMany({ where: { id: { in: ids } }, select: SUMMARY_AGENCY }),
+      this.prisma.agencyOnboardingDocument.findMany({
+        where: { agencyId: { in: ids } }, select: { agencyId: true, docKey: true, status: true, verifiedAt: true },
+      }),
+      this.prisma.agencyOnboardingBank.findMany({
+        where: { agencyId: { in: ids } }, select: { agencyId: true, accountType: true, accountNumber: true, updatedAt: true },
+      }),
+      this.prisma.agencyOnboardingActivity.findMany({
+        where: { agencyId: { in: ids } }, select: { agencyId: true, type: true, createdAt: true, nextFollowUp: true },
+      }),
+      this.checklistTopics(),
+    ]);
+    const rowOf = new Map(rows.map((r) => [r.agencyId, r]));
+    const agencyOf = new Map(agencies.map((a) => [a.id, a]));
+    const phaseName = (no: number) => ONBOARDING_PHASES.find((p) => p.no === no)?.name ?? '';
+
+    const entries: CalendarEntry[] = [];
+    const noFollowUp: CalendarOnboarding[] = [];
+    for (const i of items) {
+      const row = rowOf.get(i.agencyId);
+      const agency = agencyOf.get(i.agencyId);
+      const o: CalendarOnboarding = {
+        agencyId: i.agencyId, agencyName: i.agencyName, agencyCode: i.agencyCode, status: i.status,
+        phase: i.phase, employeeId: i.employeeId, employeeName: i.employeeName,
+      };
+      const mineDocs = docs.filter((d) => d.agencyId === i.agencyId);
+      const bank = banks.find((b) => b.agencyId === i.agencyId) ?? null;
+      const checklist = this.checklistOf(row ?? null);
+      const summary = agency ? this.summaryOf(agency as never, mineDocs, bank, checklist, topics) : null;
+      const followUp = followUpOwed(activities.filter((a) => a.agencyId === i.agencyId), today, i.status === 'completed');
+      if (!followUp) noFollowUp.push(o);
+      entries.push(...calendarEntries(o, {
+        startedAt: row?.createdAt ?? null,
+        completedAt: row?.completedAt ?? null,
+        phasesDone: summary
+          ? phaseDoneDays(summary.items, itemStamps({ checklist, docs: mineDocs, bankSavedAt: bank?.updatedAt ?? null }))
+          : [],
+        followUp,
+      }, phaseName));
+    }
+    return { today, onboardings: items.length, entries: sortEntries(entries), noFollowUp };
   }
 
   /** agency ที่ยังไม่มี onboarding — ใช้ในกล่อง Start Onboarding. The caller's own agencies (2026-12-10). */
