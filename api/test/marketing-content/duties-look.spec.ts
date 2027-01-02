@@ -3,7 +3,8 @@ import { join } from 'path';
 import { dutiesOf, type DutyItem } from '../../src/marketing-content/marketing-content.rules';
 import { windowOf } from '../../src/marketing-content/marketing-team.rules';
 import { DUTY_STAGES, NO_TYPE, calendarDays, calendarWeeks, dayLoad, filterDuties, filterOn, planOfDay, stageOfDuty } from '../../../web/src/pages/marketing/dutiesLook';
-import { NO_PROJECT, projectKey, projectMatches, projectOptions } from '../../../web/src/pages/marketing/contentProjects';
+import { NO_PROJECT, OUR_PROJECTS, projectKey, projectMatches, projectOptions } from '../../../web/src/pages/marketing/contentProjects';
+import { PROJECTS } from '../../src/marketing-content/marketing-monthly-plan';
 import { addedBy, addedView, nextOf, peopleOf, type AddedItem } from '../../../web/src/pages/marketing/addedWork';
 import type { Duty } from '../../../web/src/pages/marketing/contentPlanner';
 
@@ -134,7 +135,27 @@ describe('the Project filter', () => {
     expect(projectMatches('Arcadia', NO_PROJECT)).toBe(false);
   });
 
+  // owner, 2027-01-02: "Please fix not all projects showing up now. You already know all our projects
+  // names please insert them to there"
+  it('lists every one of the company\'s projects, with 0 when no work has it', () => {
+    const o = projectOptions(['Love it', 'love it', 'the cloud'], OUR_PROJECTS);
+    expect(o).toHaveLength(OUR_PROJECTS.length + 1);
+    for (const name of OUR_PROJECTS) expect(o.map((x) => x.name)).toContain(name);
+    expect(o.find((x) => x.key === 'the cloud')).toEqual({ key: 'the cloud', name: 'The Cloud', n: 1 });
+    expect(o.find((x) => x.key === 'marina golden bay')).toEqual({ key: 'marina golden bay', name: 'Marina Golden Bay', n: 0 });
+    expect(o.find((x) => x.key === 'love it')).toEqual({ key: 'love it', name: 'Love it', n: 2 });
+    expect(o.map((x) => x.name)).toEqual([...o.map((x) => x.name)].sort((a, b) => a.localeCompare(b)));
+    expect(projectOptions([], OUR_PROJECTS).every((x) => x.n === 0)).toBe(true);
+  });
+
+  it('names the same projects as the standard plan\'s Story cards', () => {
+    expect([...OUR_PROJECTS]).toEqual([...PROJECTS]);
+  });
+
   it('is on My duties and on the Board and Calendar filters, with All projects', () => {
+    expect(page).toContain("projectOptions(t ? [...t.list, ...t.undated].map((d) => d.project) : [], OUR_PROJECTS)");
+    expect(page).toContain('projects.push(...projectOptions(added.map((it) => it.project), OUR_PROJECTS));');
+    expect(plannerPage).toContain(".map((it) => it.project), OUR_PROJECTS);");
     expect(page).toContain('<MenuItem value="">All projects</MenuItem>');
     expect(plannerPage).toContain('<MenuItem value="">All projects</MenuItem>');
     expect(plannerPage).toContain('if (!projectMatches(it.project, project)) return false;');

@@ -265,6 +265,17 @@ export function templateOfTitle(title: string): PlanTemplate | null {
 /** The mark of the standard plan's load at the deploy, in the audit log: one, ever. */
 export const STANDARD_PLAN_MARK = { entity: 'marketing_standard_plan', entityId: 'gtg-online-marketing-plan-2026' } as const;
 
+/**
+ * The standard plan starts sooner (owner, 2027-01-02, on an empty January: "Since you already uploaded
+ * the content topics you need to show it nicely professionally here in the Callander so we can see the
+ * work status and waht is in the plan. Now there is nothing to see on the Callander"; their choice:
+ * "Start tomorrow, 3 Jan"). Once, at the deploy: the standard plans still waiting for 1 February, with
+ * no card made, start on 3 January instead (today, if that day has gone by).
+ */
+export const STANDARD_PLAN_MOVE = { was: '2027-02-01', startsOn: '2027-01-03' } as const;
+/** The mark of that move, in the audit log: one, ever. */
+export const STANDARD_PLAN_MOVE_MARK = { entity: 'marketing_standard_plan', entityId: 'gtg-online-marketing-plan-2026:start-2027-01-03' } as const;
+
 // ── the plans for today's role holders ─────────────────────────────────────────────────────────
 
 /** Who gets one place of a plan: the position's holder, else the Marketing manager while it is open. */

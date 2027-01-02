@@ -29,7 +29,7 @@ import {
   type CategoryOption, type ContentItem, type Duty, type DutiesResult, type ListResult, type PlannedDay, type PlannerMeta, type TimeWindow,
 } from './contentPlanner';
 import { CoverThumb } from './ContentFiles';
-import { NO_PROJECT, projectOptions } from './contentProjects';
+import { NO_PROJECT, OUR_PROJECTS, projectOptions } from './contentProjects';
 import { DUTY_STAGES, NO_TYPE, calendarDays, calendarWeeks, dayLoad, filterDuties, filterOn, planOfDay } from './dutiesLook';
 import { addedBy, addedView, peopleOf, type NextStep } from './addedWork';
 
@@ -450,8 +450,8 @@ export default function DutiesView({ meta, meId, tick, onOpen, onPlan, who, setW
   const list = t ? filterDuties(t.list, f, typeName) : [];
   const undated = t ? filterDuties(t.undated, f, typeName) : [];
   const clear = () => { setQ(''); setStage(''); setType(''); setProject(''); setPerson(''); };
-  // the projects of this person's work in these days, A to Z; the one chosen stays a choice
-  const projects = t ? projectOptions([...t.list, ...t.undated].map((d) => d.project)) : [];
+  // the company's projects and any other of this person's work in these days, A to Z; the one chosen stays a choice
+  const projects = projectOptions(t ? [...t.list, ...t.undated].map((d) => d.project) : [], OUR_PROJECTS);
   if (project && project !== NO_PROJECT && !projects.some((p) => p.key === project)) projects.push({ key: project, name: project, n: 0 });
   // each day of the week: everything due on it, late or not, in its categories (under a filter, what is shown)
   const weekLoad = w?.kind === 'week' && t ? dayLoad(list, t.days.map((x) => x.day)) : [];
@@ -461,9 +461,9 @@ export default function DutiesView({ meta, meId, tick, onOpen, onPlan, who, setW
   const addedPeople = useMemo(() => peopleOf(added, uid), [added, uid]);
   const av = w && mode === 'added' ? addedView(added, w, { q, person, stage, type, project }, typeName) : null;
   if (mode === 'added') {
-    // the projects of what they added, not of their duties
+    // the company's projects and those of what they added, not of their duties
     projects.length = 0;
-    projects.push(...projectOptions(added.map((it) => it.project)));
+    projects.push(...projectOptions(added.map((it) => it.project), OUR_PROJECTS));
     if (project && project !== NO_PROJECT && !projects.some((p) => p.key === project)) projects.push({ key: project, name: project, n: 0 });
   }
   const addedOn = on + Number(!!person);

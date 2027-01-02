@@ -6,7 +6,8 @@ import {
 } from '../../src/marketing-content/marketing-content.rules';
 import { ROLE_DESIGNS_ON, handOver, roleOfSection } from '../../src/marketing-content/marketing-team.rules';
 import {
-  MAX_PLAN_COUNT, MONTHLY_PLAN, OLD_CATEGORY_COLORS, PAID_PROJECTS, PLAN_CATEGORIES, PROJECTS, STANDARD_PLAN_MARK, baseTitle, categoryColor, cleanCount,
+  MAX_PLAN_COUNT, MONTHLY_PLAN, OLD_CATEGORY_COLORS, PAID_PROJECTS, PLAN_CATEGORIES, PROJECTS, STANDARD_PLAN_MARK, STANDARD_PLAN_MOVE_MARK, baseTitle,
+  categoryColor, cleanCount,
   contrast, countOfTitle, inkOn, plansFor, projectSlug, templateOfTitle, titleWithCount, whenText,
 } from '../../src/marketing-content/marketing-monthly-plan';
 
@@ -645,5 +646,81 @@ describe('the standard plan, loaded once at the deploy (owner chose "Load it for
     expect(src).toContain("SELECT pg_advisory_xact_lock(hashtext('marketing_standard_plan'))");
     const s = setup();
     expect(() => s.svc.onApplicationBootstrap()).not.toThrow(); // under jest: nothing is scheduled
+  });
+});
+
+describe('the standard plan starts on 3 January (owner chose "Start tomorrow, 3 Jan")', () => {
+  const withLock = (s: ReturnType<typeof setup>) => { s.db.$executeRaw = jest.fn(async () => 1); return s; };
+  const JAN2 = Date.parse('2027-01-02T03:00:00Z'); // 10:00 in Bangkok, the day the owner chose
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const loaded = async () => { const s = withLock(setup()); await s.svc.loadStandardPlan(JAN2); return s; };
+
+  it('moves the 26 plans from 1 February to 3 January and makes their cards for 3 to 23 January, once', async () => {
+    const s = await loaded();
+    expect(s.db.marketingContentPlan.rows.every((p: Rec) => day(p.startsOn) === '2027-02-01')).toBe(true);
+    expect(s.db.marketingContentItem.rows).toHaveLength(0); // February is more than three weeks away
+    const notesBefore = s.sent.length;
+    const r = await s.svc.startStandardPlanSooner(JAN2);
+    expect(r).toMatchObject({ moved: 26, startsOn: '2027-01-03', why: 'moved' });
+    expect(s.db.marketingContentPlan.rows.every((p: Rec) => day(p.startsOn) === '2027-01-03')).toBe(true);
+    const items = s.db.marketingContentItem.rows;
+    expect(r.made).toBe(items.length);
+    const days = items.map((it: Rec) => it.planDay as string).sort();
+    expect(days[0]).toBe('2027-01-03');
+    expect(days[days.length - 1]).toBe('2027-01-23');
+    // each project's Story every day from the 3rd to the 23rd, under its project
+    const story = s.db.marketingContentPlan.rows.find((p: Rec) => p.title === 'Story – The Cloud');
+    const stories = items.filter((it: Rec) => it.planId === story.id);
+    expect(stories).toHaveLength(21);
+    expect(stories.every((it: Rec) => it.project === 'The Cloud')).toBe(true);
+    // nothing is born late: copy and design fall due today at the earliest
+    expect(items.every((it: Rec) => day(it.copyDueOn) >= '2027-01-02' && day(it.designDueOn) >= '2027-01-02')).toBe(true);
+    // one note a person, however many plans made cards
+    const notes = s.sent.slice(notesBefore);
+    expect(notes.length).toBeGreaterThan(0);
+    expect(new Set(notes.map((n) => n.to)).size).toBe(notes.length);
+    // the mark, then never again
+    expect(s.db.auditLog.rows.filter((a: Rec) => a.entity === STANDARD_PLAN_MOVE_MARK.entity && a.entityId === STANDARD_PLAN_MOVE_MARK.entityId)).toHaveLength(1);
+    expect(s.audit.log).toHaveBeenCalledWith(undefined, 'update', 'marketing_content_plan', expect.any(String), expect.objectContaining({ from: 'standard_plan_start', was: '2027-02-01', startsOn: '2027-01-03' }));
+    expect(await s.svc.startStandardPlanSooner(JAN2)).toMatchObject({ moved: 0, why: 'moved before' });
+    expect(s.db.marketingContentItem.rows).toHaveLength(items.length);
+  });
+
+  it('leaves a plan the team moved, paused or began, and a plan of their own', async () => {
+    const s = await loaded();
+    const rows = s.db.marketingContentPlan.rows;
+    rows[0].startsOn = new Date('2027-01-20T00:00:00Z'); // moved by hand
+    rows[1].active = false; // paused
+    rows[2].madeUntil = '2027-02-05'; // its cards begun
+    rows.push({ id: 'own', title: 'Our own launch plan', active: true, madeUntil: null, startsOn: new Date('2027-02-01T00:00:00Z') });
+    const r = await s.svc.startStandardPlanSooner(JAN2);
+    expect(r.moved).toBe(23);
+    expect(day(rows[0].startsOn)).toBe('2027-01-20');
+    expect(day(rows[1].startsOn)).toBe('2027-02-01');
+    expect(day(rows[2].startsOn)).toBe('2027-02-01');
+    expect(day(rows.find((p: Rec) => p.id === 'own').startsOn)).toBe('2027-02-01');
+  });
+
+  it('after 3 January it starts today; before the standard plan is loaded it waits, with no mark', async () => {
+    const s = await loaded();
+    expect(await s.svc.startStandardPlanSooner(Date.parse('2027-01-05T03:00:00Z'))).toMatchObject({ moved: 26, startsOn: '2027-01-05' });
+    const t = withLock(setup());
+    expect(await t.svc.startStandardPlanSooner(JAN2)).toMatchObject({ moved: 0, why: 'the standard plan is not loaded yet' });
+    expect(t.db.auditLog.rows).toHaveLength(0);
+  });
+
+  it('stops when another instance moved it while this one waited for the lock', async () => {
+    const s = await loaded();
+    s.db.$executeRaw = jest.fn(async () => { s.db.auditLog.rows.push({ id: 'm2', entity: STANDARD_PLAN_MOVE_MARK.entity, entityId: STANDARD_PLAN_MOVE_MARK.entityId, action: 'update' }); return 1; });
+    expect(await s.svc.startStandardPlanSooner(JAN2)).toMatchObject({ moved: 0, why: 'moved before' });
+    expect(s.db.marketingContentPlan.rows.every((p: Rec) => day(p.startsOn) === '2027-02-01')).toBe(true);
+  });
+
+  it('runs at start-up right after the load, each in its own try', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '../../src/marketing-content/marketing-content.service.ts'), 'utf8') as string;
+    const ready = src.slice(src.indexOf('private async standardPlanWhenReady('), src.indexOf('async startStandardPlanSooner('));
+    expect(ready.indexOf('await this.loadStandardPlan()')).toBeGreaterThan(0);
+    expect(ready.indexOf('await this.startStandardPlanSooner()')).toBeGreaterThan(ready.indexOf('await this.loadStandardPlan()'));
+    expect(ready.match(/try \{/g)).toHaveLength(2);
   });
 });

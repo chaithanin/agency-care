@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Typography, useMediaQuery, useTheme,
+  Alert, Box, Button, ButtonBase, Chip, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
@@ -15,6 +16,7 @@ import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import PaletteRoundedIcon from '@mui/icons-material/PaletteRounded';
 import EventRoundedIcon from '@mui/icons-material/EventRounded';
 import EditNoteRoundedIcon from '@mui/icons-material/EditNoteRounded';
+import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import PersonAddAltRoundedIcon from '@mui/icons-material/PersonAddAltRounded';
 import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
@@ -41,7 +43,8 @@ import TeamView from './ContentTeam';
 import ReportsView from './ContentReports';
 import { BoardView, Face } from './ContentBoard';
 import { CoverThumb } from './ContentFiles';
-import { NO_PROJECT, projectMatches, projectOptions } from './contentProjects';
+import { NO_PROJECT, OUR_PROJECTS, projectMatches, projectOptions } from './contentProjects';
+import { dayBars, monthPieces, tallyOf, type DayBar, type MonthTally, type Stage } from './calendarLook';
 import {
   BOARD, STATUS_COLOR, anyLate, baht, cardMedia, categoryLook, countOfTitle, longDay, monthRange, planSeedOfDay, plansByPosition, repeatWords, shortDay,
   titleWithCount, todayBkk, type CategoryOption, type ContentItem, type ListResult, type Plan, type PlannedDay, type PlannerMeta, type Status,
@@ -69,7 +72,111 @@ const MONTH_LABEL = (ym: string) => {
 const tone = (s: Status): CalendarItem['color'] =>
   s === 'published' || s === 'approved' ? 'success' : s === 'waiting_approval' ? 'warning' : s === 'changes_asked' ? 'error' : s === 'cancelled' ? 'default' : 'primary';
 
-type CalEntry = CalendarItem & { itemId: string; kind: 'publish' | 'copy' | 'design' | 'planned'; status: Status | null };
+type CalEntry = CalendarItem & { itemId: string; kind: 'publish' | 'copy' | 'design' | 'planned'; status: Status | null; category: string | null; late: boolean };
+
+/** The dashes of a planned day whose card is not made yet, as a fill: the key's "Planned" look. */
+const PLANNED_FILL = (hue: string) => `repeating-linear-gradient(135deg, ${alpha(hue, 0.55)} 0 3px, ${alpha(hue, 0.16)} 3px 6px)`;
+
+/**
+ * A day of the calendar as its colour bars (owner, 2027-01-02: "Colour bars with counts"): one bar a
+ * category in its colour with how many go out that day, dashed while their cards are not made yet, a
+ * red dot when some are late, a tick when all are out; the copy and design due under them when shown.
+ */
+function DayBars({ bars, due, dueLate, categories, dense }: {
+  bars: DayBar[]; due: number; dueLate: boolean; categories: Map<string, CategoryOption>; dense: boolean;
+}) {
+  const max = dense ? 4 : 5;
+  return (
+    <Stack spacing={0.25} sx={{ mt: 0.25 }}>
+      {bars.slice(0, max).map((b) => {
+        const look = categoryLook(categories, b.category || null);
+        const name = look.name || 'No category';
+        const onlyPlanned = b.planned === b.n;
+        const words = `${name}: ${b.n}${b.planned ? ` · ${b.planned} planned, card not made yet` : ''}${b.late ? ` · ${b.late} late` : ''}${b.published ? ` · ${b.published} published` : ''}`;
+        return (
+          <Tooltip key={b.category} title={words}>
+            <Box role="img" aria-label={words} sx={{
+              display: 'flex', alignItems: 'center', gap: 0.375, height: 18, px: 0.5, borderRadius: 0.75, minWidth: 0,
+              fontSize: 10.5, fontWeight: 700, lineHeight: 1, justifyContent: dense ? 'center' : 'flex-start',
+              ...(onlyPlanned
+                ? { border: '1.5px dashed', borderColor: look.color, bgcolor: alpha(look.color, 0.14), color: 'text.primary' }
+                : { bgcolor: look.color, color: look.ink }),
+            }}>
+              {!dense && <Box component="span" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</Box>}
+              <Box component="span" sx={{ fontWeight: 800, flexShrink: 0 }}>{b.n}</Box>
+              {b.late > 0 && <Box aria-hidden sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: 'error.main', border: '1px solid #fff', flexShrink: 0 }} />}
+              {b.published === b.n && <CheckRoundedIcon aria-hidden sx={{ fontSize: 12, flexShrink: 0 }} />}
+            </Box>
+          </Tooltip>
+        );
+      })}
+      {bars.length > max && <Typography variant="caption" color="text.secondary" sx={{ pl: 0.5, fontSize: 10.5, lineHeight: 1.2 }}>+{bars.length - max} more</Typography>}
+      {due > 0 && (
+        <Typography variant="caption" aria-label={`${due} copy or design due${dueLate ? ', some late' : ''}`}
+          sx={{ display: 'flex', alignItems: 'center', gap: 0.25, pl: 0.25, fontSize: 10.5, lineHeight: 1.2, color: dueLate ? 'error.main' : 'text.secondary' }}>
+          <EditNoteRoundedIcon sx={{ fontSize: 13 }} />{due}{dense ? '' : ' due'}
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
+/** What a figure of the month opens: a stage's pieces, or the late ones. */
+type MonthOpen = Stage | 'late';
+const OPEN_NAME: Record<MonthOpen, string> = {
+  planned: 'Planned, card not made yet', making: 'Being made', approval: 'Waiting approval', approved: 'Approved', published: 'Published', late: 'Late',
+};
+
+/**
+ * Where the month's work stands, above its calendar (owner, 2027-01-02: "so we can see the work status
+ * and waht is in the plan"): how many pieces go out in it, one bar of them by stage, and the count of
+ * each stage, late apart. Each figure opens the pieces it counts (the dashboard rule of 2026-11-10).
+ */
+function MonthStatus({ tally, month, onClick }: { tally: MonthTally; month: string; onClick: (open: MonthOpen, el: HTMLElement) => void }) {
+  const stages: { key: Stage; label: string; hint: string; n: number; color: string; planned?: boolean }[] = [
+    { key: 'planned', label: 'Planned', hint: 'card not made yet', n: tally.planned, color: '#90A4AE', planned: true },
+    { key: 'making', label: 'Being made', hint: 'copy and design', n: tally.making, color: STATUS_COLOR.copy_ready },
+    { key: 'approval', label: 'Waiting approval', hint: 'with the approver', n: tally.approval, color: STATUS_COLOR.waiting_approval },
+    { key: 'approved', label: 'Approved', hint: 'ready to go out', n: tally.approved, color: STATUS_COLOR.approved },
+    { key: 'published', label: 'Published', hint: 'out', n: tally.published, color: STATUS_COLOR.published },
+  ];
+  const share = (n: number) => `${Math.round((n / Math.max(1, tally.total)) * 100)}%`;
+  return (
+    <Paper variant="outlined" component="section" aria-label={`Where the work of ${MONTH_LABEL(month)} stands`} sx={{ p: 1.5, borderRadius: 2 }}>
+      <Stack direction="row" alignItems="baseline" spacing={1} flexWrap="wrap" useFlexGap>
+        <Typography variant="overline" sx={{ fontWeight: 800, color: 'text.secondary', lineHeight: 1.6 }}>The plan · {MONTH_LABEL(month)}</Typography>
+        <Typography variant="h6" sx={{ fontWeight: 800 }}>{tally.total}</Typography>
+        <Typography variant="caption" color="text.secondary">
+          {tally.total ? `piece${tally.total === 1 ? '' : 's'} go out this month` : 'Nothing goes out this month yet'}
+        </Typography>
+        {tally.late > 0 && <Chip size="small" color="error" label={`${tally.late} late`} onClick={(e) => onClick('late', e.currentTarget)} aria-label={`${tally.late} late: open them`} sx={{ height: 20, fontWeight: 700 }} />}
+      </Stack>
+      {tally.total > 0 && (
+        <>
+          <Box role="img" aria-label={stages.filter((s) => s.n).map((s) => `${s.label} ${s.n}`).join(', ')}
+            sx={{ display: 'flex', height: 10, borderRadius: 5, overflow: 'hidden', bgcolor: 'action.hover', mt: 1 }}>
+            {stages.filter((s) => s.n).map((s) => (
+              <Box key={s.key} sx={{ width: share(s.n), minWidth: 4, ...(s.planned ? { backgroundImage: PLANNED_FILL(s.color) } : { bgcolor: s.color }) }} />
+            ))}
+          </Box>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(3, minmax(0, 1fr))', sm: 'repeat(5, minmax(0, 1fr))' }, gap: 1.25, mt: 1.25 }}>
+            {stages.map((s) => (
+              <ButtonBase key={s.key} disabled={!s.n} onClick={(e) => onClick(s.key, e.currentTarget)} aria-label={`${s.label}: ${s.n}${s.n ? ', open them' : ''}`}
+                sx={{
+                  display: 'block', textAlign: 'left', borderRadius: 1, borderLeft: '3px solid', borderColor: s.color, pl: 1, py: 0.25, minWidth: 0,
+                  ...(s.planned ? { borderLeftStyle: 'dashed' } : {}), '&:hover': { bgcolor: 'action.hover' }, '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main' },
+                }}>
+                <Typography variant="h6" sx={{ fontWeight: 800, lineHeight: 1.15, color: s.n ? 'text.primary' : 'text.disabled' }}>{s.n}</Typography>
+                <Typography variant="caption" sx={{ display: 'block', fontWeight: 700, lineHeight: 1.2 }} noWrap>{s.label}</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }} noWrap>{s.hint}</Typography>
+              </ButtonBase>
+            ))}
+          </Box>
+        </>
+      )}
+    </Paper>
+  );
+}
 
 /**
  * The Creation & Posting Calendar (owner, 2027-01-01: "every category need to have different color"):
@@ -94,17 +201,17 @@ function CalendarView({ items, planned, month, setMonth, onOpen, onPlan, onCateg
       const cover = !phone && (cardMedia(it.attachments).cover || it.canvaUrl) ? <CoverThumb it={it} size={16} /> : undefined;
       const look = it.category ? categoryLook(categories, it.category, { color: it.categoryColor, ink: it.categoryInk }) : null;
       if (it.publishDay) out.push({
-        id: `p:${it.id}`, itemId: it.id, kind: 'publish', status: it.status, date: it.publishDay,
+        id: `p:${it.id}`, itemId: it.id, kind: 'publish', status: it.status, date: it.publishDay, category: it.category || null, late: anyLate(it),
         label: `${it.status === 'published' ? '✓ ' : ''}${it.title}`, sub: `${it.categoryName} · ${it.statusLabel}${it.publishTime ? ` · ${it.publishTime}` : ''}`,
         color: tone(it.status), hue: look?.color, ink: look?.ink, avatar: cover,
       });
-      if (it.copyDueOn && (it.status === 'draft' || it.status === 'changes_asked')) out.push({ id: `c:${it.id}`, itemId: it.id, kind: 'copy', status: it.status, date: it.copyDueOn, label: `Copy · ${it.title}`, sub: it.late.copy ? 'Copy late' : 'Copy due', color: it.late.copy ? 'error' : 'default' });
-      if (it.designDueOn && ['draft', 'copy_ready', 'changes_asked'].includes(it.status)) out.push({ id: `d:${it.id}`, itemId: it.id, kind: 'design', status: it.status, date: it.designDueOn, label: `Design · ${it.title}`, sub: it.late.design ? 'Design late' : 'Design due', color: it.late.design ? 'error' : 'default' });
+      if (it.copyDueOn && (it.status === 'draft' || it.status === 'changes_asked')) out.push({ id: `c:${it.id}`, itemId: it.id, kind: 'copy', status: it.status, category: it.category || null, late: it.late.copy, date: it.copyDueOn, label: `Copy · ${it.title}`, sub: it.late.copy ? 'Copy late' : 'Copy due', color: it.late.copy ? 'error' : 'default' });
+      if (it.designDueOn && ['draft', 'copy_ready', 'changes_asked'].includes(it.status)) out.push({ id: `d:${it.id}`, itemId: it.id, kind: 'design', status: it.status, category: it.category || null, late: it.late.design, date: it.designDueOn, label: `Design · ${it.title}`, sub: it.late.design ? 'Design late' : 'Design due', color: it.late.design ? 'error' : 'default' });
     }
     // a repeat plan's day before its card is made (three weeks ahead): the whole month's plan shows now
     for (const d of planned) {
       const look = categoryLook(categories, d.category);
-      out.push({ id: `x:${d.planId}:${d.day}`, itemId: d.planId, kind: 'planned', status: null, date: d.day, label: d.title, sub: `${look.name} · planned ${d.time} · its card is made three weeks before`, hue: look.color, ink: look.ink, planned: true });
+      out.push({ id: `x:${d.planId}:${d.day}`, itemId: d.planId, kind: 'planned', status: null, category: d.category || null, late: false, date: d.day, label: d.title, sub: `${look.name} · planned ${d.time} · its card is made three weeks before`, hue: look.color, ink: look.ink, planned: true });
     }
     return out;
   }, [items, planned, phone, categories]);
@@ -116,6 +223,22 @@ function CalendarView({ items, planned, month, setMonth, onOpen, onPlan, onCateg
     for (const d of planned) if (d.day >= from && d.day <= to) seen.set(d.category, (seen.get(d.category) ?? 0) + 1);
     return [...categories.values()].filter((c) => seen.has(c.code)).map((c) => ({ ...categoryLook(categories, c.code), code: c.code, n: seen.get(c.code)! }));
   }, [items, planned, categories, from, to]);
+
+  // where the month's work stands (owner, 2027-01-02: "so we can see the work status and waht is in the plan"):
+  // each figure is the length of the list it opens
+  const pieces = useMemo(() => monthPieces(items.map((it) => ({ it, status: it.status, publishDay: it.publishDay, late: anyLate(it) })), planned, from, to), [items, planned, from, to]);
+  const tally = useMemo(() => tallyOf(pieces), [pieces]);
+  const [monthOpen, setMonthOpen] = useState<{ open: MonthOpen; el: HTMLElement } | null>(null);
+  // a day as its colour bars with counts (owner, 2027-01-02: "Colour bars with counts")
+  const renderDay = (_day: string, list: CalendarItem[]) => {
+    const es = list as CalEntry[];
+    const goes = es.filter((e) => e.kind === 'publish' || e.kind === 'planned');
+    const due = es.filter((e) => e.kind === 'copy' || e.kind === 'design');
+    return (
+      <DayBars bars={dayBars(goes.map((e) => ({ category: e.category, status: e.status, planned: e.kind === 'planned', late: e.late })))}
+        due={due.length} dueLate={due.some((e) => e.late)} categories={categories} dense={phone} />
+    );
+  };
 
   // the money: what this month's posts cost, by category (owner: "if there is any budget involved show it")
   const spend = useMemo(() => {
@@ -141,6 +264,26 @@ function CalendarView({ items, planned, month, setMonth, onOpen, onPlan, onCateg
 
   return (
     <Stack spacing={1.5}>
+      <MonthStatus tally={tally} month={month} onClick={(open, el) => setMonthOpen({ open, el })} />
+      {monthOpen && (() => {
+        const { open } = monthOpen;
+        const work: AddWorkLine[] = open === 'planned'
+          ? pieces.planned.map((d) => {
+            const look = categoryLook(categories, d.category);
+            return { key: `x:${d.planId}:${d.day}`, label: d.title, sub: `${shortDay(d.day)} · ${look.name} · planned ${d.time} · card not made yet`, color: look.color, planned: true, onClick: () => onPlan(d.planId) };
+          })
+          : pieces[open].map(({ it }) => {
+            const look = categoryLook(categories, it.category, { color: it.categoryColor, ink: it.categoryInk });
+            return {
+              key: `i:${it.id}`, label: it.title, color: it.category ? look.color : undefined, onClick: () => onOpen(it.id),
+              sub: `${it.publishDay ? shortDay(it.publishDay) : ''} · ${it.categoryName} · ${it.statusLabel}${anyLate(it) ? ' · late' : ''}`,
+            };
+          });
+        return (
+          <AddWorkMenu open anchorEl={monthOpen.el} onClose={() => setMonthOpen(null)} title={`${OPEN_NAME[open]} · ${MONTH_LABEL(month)}`}
+            subtitle={`${work.length} piece${work.length === 1 ? '' : 's'}, by the day it goes out`} actions={[]} work={work} workEmpty="None this month." />
+        );
+      })()}
       <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
         <Stack direction="row" alignItems="baseline" spacing={1} flexWrap="wrap" useFlexGap>
           <Typography variant="overline" sx={{ fontWeight: 800, color: 'text.secondary', lineHeight: 1.6 }}>Budget · {MONTH_LABEL(month)}</Typography>
@@ -191,7 +334,7 @@ function CalendarView({ items, planned, month, setMonth, onOpen, onPlan, onCateg
         </Paper>
       )}
 
-      <MonthCalendar month={month} onMonthChange={setMonth} items={entries} perDay={phone ? 2 : 3} dense={phone} todayLabel="Today"
+      <MonthCalendar month={month} onMonthChange={setMonth} items={entries} perDay={phone ? 2 : 3} dense={phone} todayLabel="Today" renderDay={renderDay}
         // on a phone a day is one place for a finger: its chips are two letters wide, so the day opens, with all its work in the menu
         onItemClick={phone ? undefined : (c) => (c.id.startsWith('x:') ? onPlan(c.id.split(':')[1]) : onOpen(c.id.slice(2)))}
         onDayClick={(day, el) => setDayMenu({ day, el })} dayActionLabel="add work or open its repeat plans"
@@ -477,9 +620,9 @@ export default function ContentPlannerPage() {
       return true;
     });
   }, [list, q, category, channel, personId, status, project]);
-  // the projects of the month's work, A to Z; the one chosen stays a choice
+  // the company's projects and any other of the month's work, A to Z; the one chosen stays a choice
   const projects = useMemo(() => {
-    const o = projectOptions((list?.items ?? []).filter((it) => it.status !== 'cancelled').map((it) => it.project));
+    const o = projectOptions((list?.items ?? []).filter((it) => it.status !== 'cancelled').map((it) => it.project), OUR_PROJECTS);
     if (project && project !== NO_PROJECT && !o.some((x) => x.key === project)) o.push({ key: project, name: project, n: 0 });
     return o;
   }, [list, project]);
