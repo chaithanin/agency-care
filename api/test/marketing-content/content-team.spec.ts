@@ -635,7 +635,8 @@ describe('how long the work takes (estimate_minutes)', () => {
     expect(d.time).toMatchObject({ count: 1, minutes: 90, noTime: 0 });
     const duties = WEB('pages', 'marketing', 'ContentDuties.tsx');
     expect(duties).toContain('${hoursText(t.minutes)}${t.noTime ? ` (${t.noTime} without a time)` : \'\'}');
-    expect(duties).toContain('hoursText(d.minutes).replace(');
+    // under each day's bar, now on the sliding day strip (2027-01-02)
+    expect(WEB('pages', 'marketing', 'ContentDayStrip.tsx')).toContain('hoursText(d.minutes).replace(');
   });
 
   it('the item asks "How long (hours)" and sends minutes', () => {
