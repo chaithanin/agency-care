@@ -51,9 +51,12 @@ describe('a calendar day', () => {
     expect(page).toContain('onNewPlan(planSeedOfDay(day))');
     expect(helpers).toContain("return { startsOn: day, repeat: 'weekly', weekdays: [new Date(`${day}T00:00:00Z`).getUTCDay()], monthDay: String(Number(day.slice(8))) };");
   });
-  it('on a phone the whole day is one place for a finger: its chips and "+N" open the day too', () => {
+  it('on a phone the whole day is one place for a finger: its bars open the day too', () => {
     expect(page).toContain('onItemClick={phone ? undefined :');
-    expect(page).toContain('onMore={phone ? (day) => setDayMenu({ day, el: null })');
+    expect(page).toContain('onDayClick={(day, el) => setDayMenu({ day, el })}');
+    // its bars are drawn, not chips with a "+N" of their own, and nothing scrolls to a list under the calendar
+    expect(page).toContain('renderDay={renderDay}');
+    expect(page).not.toContain('onMore=');
   });
   it('does not start a repeat plan on a day gone by', () => {
     expect(page).toContain("disabled: past ? 'A repeat plan starts today or later' : undefined");

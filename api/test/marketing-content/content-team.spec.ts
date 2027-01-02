@@ -172,7 +172,8 @@ describe('each type of work has its own short step list', () => {
     const base = { status: 'copy_ready', ownerId: 'w', designerId: null, approverId: 'boss', createdById: 'w', copyText: 'Figures', canvaUrl: null, channels: [], title: 'December report', category: '' };
     expect(missingFor('submit', { ...base, section: 'report' })).toBeNull();
     expect(missingFor('submit', { ...base, section: 'post', status: 'design_ready' })).toBe('Choose a category first');
-    expect(missingFor('submit', { ...base, section: 'post', status: 'design_ready', category: 'project' })).toBe('Paste the Canva link or add the design file first');
+    // its design is not asked for first (owner, 2027-01-02: "Free while it's made")
+    expect(missingFor('submit', { ...base, section: 'post', status: 'design_ready', category: 'project' })).toBeNull();
     // an admin job needs no copy at all
     expect(missingFor('publish', { ...base, copyText: '', section: 'admin', status: 'draft' })).toBeNull();
   });
