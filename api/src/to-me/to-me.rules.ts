@@ -26,9 +26,9 @@
 
 export type ToMeKind = 'approval' | 'request' | 'mention' | 'tag' | 'reply';
 
-/** The words on the chip, and the order the kinds are shown in. */
+/** The words on the chip, and the order the kinds are shown in ("For approval": owner, 2027-01-02). */
 export const KIND_LABEL: Record<ToMeKind, string> = {
-  approval: 'Approval',
+  approval: 'For approval',
   request: 'Request',
   mention: 'Mention',
   tag: 'Tag',
@@ -50,6 +50,13 @@ export interface ToMeItem {
   who: { name: string; userId?: string | null; employeeId?: string | null } | null;
   /** When it came in (ISO). */
   at: string;
+  /**
+   * The work's own day, YYYY-MM-DD in Bangkok (owner, 2027-01-02: the Today / Tomorrow / This week /
+   * This month filter goes by it): a content item's publish day, a task's due date, a leave's first
+   * day (to-me.days.ts). Null or absent where the work has no day of its own; the list then goes by
+   * the day it came in (`at`).
+   */
+  day?: string | null;
   link: string | null;
   /** The red mark. */
   pending: boolean;

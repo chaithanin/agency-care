@@ -14,6 +14,17 @@ import { ROLES_KEY } from '../../src/auth/guards';
  * Owner, 2026-12-30: one approver picked on each item; marketing staff and managers; reminders; repeat plans.
  */
 
+// This spec's days (copy due 2 Jan 2027, design 3 Jan, publishing 5 Jan) were written on 2 Jan 2027. Only the
+// clock is fixed to that morning so they never turn late by themselves, as they did at Bangkok midnight
+// on 3 Jan; timers and promises stay real.
+beforeAll(() => {
+  jest.useFakeTimers({
+    now: new Date('2027-01-02T03:00:00Z'),
+    doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+  });
+});
+afterAll(() => jest.useRealTimers());
+
 // ── a small in-memory Prisma: just the filters the service uses ─────────────────────────────────
 type Rec = Record<string, any>;
 function matches(row: Rec, where: Rec | undefined): boolean {

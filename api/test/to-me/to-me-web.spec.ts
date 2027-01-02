@@ -74,9 +74,12 @@ describe('the list', () => {
     expect(tome).toContain('<Heading text="Mentions, tags and replies" sub="Red until you open it" />');
   });
 
-  it('a filter per kind with its own red count: Approvals, Requests, Mentions, Tags, Replies', () => {
-    for (const k of ['Approvals', 'Requests', 'Mentions', 'Tags', 'Replies']) expect(tome).toContain(`many: '${k}'`);
+  it('a filter per kind with its own red count: For approval, Requests, Mentions, Tags, Replies', () => {
+    // the words and the order live in utils/toMe.ts (to-me-filter.spec.ts holds them); "For approval" since 2027-01-02
+    const rules = web('utils', 'toMe.ts');
+    for (const k of ['For approval', 'Requests', 'Mentions', 'Tags', 'Replies']) expect(rules).toContain(`many: '${k}'`);
     expect(tome).toContain("[{ key: 'all' as const, many: 'All' }, ...KINDS]");
+    expect(tome).toContain('const n = reds[k.key];');
   });
 
   it('opening a note marks its bell row read; a waiting item stays red until it is decided', () => {

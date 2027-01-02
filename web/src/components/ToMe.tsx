@@ -1,13 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Badge, Box, Button, Chip, IconButton, List, ListItemButton, Popover, Stack, Tooltip, Typography,
+  Badge, Box, Button, Chip, IconButton, List, ListItemButton, ListItemText, Menu, MenuItem, Popover, Stack, Tooltip, Typography,
   useMediaQuery, useTheme,
 } from '@mui/material';
 import AlternateEmailRoundedIcon from '@mui/icons-material/AlternateEmailRounded';
 import MarkEmailReadRoundedIcon from '@mui/icons-material/MarkEmailReadRounded';
+import EventRoundedIcon from '@mui/icons-material/EventRounded';
+import ArrowDropDownRoundedIcon from '@mui/icons-material/ArrowDropDownRounded';
 import { api, errMsg } from '../api/client';
+import { usePageState } from '../hooks/usePageState';
 import { formatDate } from '../utils/format';
+import { businessToday } from '../utils/today';
+import {
+  KIND, KINDS, WHEN, WHENS, emptyText, isKindChoice, isNarrowed, isWhen, redCounts, rowDayTag, shownRows, whenCaption,
+  type KindChoice, type ToMeAnswer, type ToMeItem, type ToMeWhen,
+} from '../utils/toMe';
+import SearchField from './SearchField';
 import StaffName from './StaffName';
 import LoadError from './LoadError';
 import { ListSkeleton } from './Skeletons';
@@ -17,34 +26,8 @@ import { oneLessToMe, setToMeCount, useToMeCount } from './toMeCount';
  * To me (owner, 2027-01-02): where other people mention you, tag you, ask you for something, wait for
  * your approval, or answer under what you wrote — red until it is dealt with. The same list opens
  * from the bell's To me tab and from the To me button beside Activities. The rules are in
- * api/src/to-me/to-me.rules.ts.
+ * api/src/to-me/to-me.rules.ts; the kind, the days and the search are decided in utils/toMe.ts.
  */
-
-export type ToMeKind = 'approval' | 'request' | 'mention' | 'tag' | 'reply';
-
-export interface ToMeItem {
-  id: string;
-  kind: ToMeKind;
-  from: string;
-  title: string;
-  body: string | null;
-  who: { name: string; userId?: string | null; employeeId?: string | null } | null;
-  at: string;
-  link: string | null;
-  pending: boolean;
-  noticeId?: string;
-}
-
-interface ToMeAnswer { waiting: ToMeItem[]; notes: ToMeItem[]; count: number; waitingCount: number }
-
-const KINDS: { key: ToMeKind; label: string; many: string; color: 'error' | 'warning' | 'info' | 'secondary' | 'success' }[] = [
-  { key: 'approval', label: 'Approval', many: 'Approvals', color: 'error' },
-  { key: 'request', label: 'Request', many: 'Requests', color: 'warning' },
-  { key: 'mention', label: 'Mention', many: 'Mentions', color: 'info' },
-  { key: 'tag', label: 'Tag', many: 'Tags', color: 'secondary' },
-  { key: 'reply', label: 'Reply', many: 'Replies', color: 'success' },
-];
-const KIND = Object.fromEntries(KINDS.map((k) => [k.key, k])) as Record<ToMeKind, (typeof KINDS)[number]>;
 
 /** "5m ago", "3h ago", then the day. */
 export function whenText(iso: string, now = new Date()): string {
@@ -55,12 +38,27 @@ export function whenText(iso: string, now = new Date()): string {
   return formatDate(iso, { day: 'numeric', month: 'short' });
 }
 
-/** The list itself: what waits for you first, then the notes. `onGo` closes whatever holds it. */
+/**
+ * The list itself: what waits for you first, then the notes. `onGo` closes whatever holds it.
+ *
+ * Above the kind chips, one row that fits a phone: a search box and the date choice (owner,
+ * 2027-01-02: "search filter for today tomorrow this week this month"). The kind, the date and the
+ * search stay with the page for Back and Forward (hooks/usePageState); the chips' red counts follow
+ * the date and the search.
+ */
 export function ToMeList({ onGo }: { onGo?: () => void }) {
   const navigate = useNavigate();
   const [answer, setAnswer] = useState<ToMeAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [kind, setKind] = useState<ToMeKind | 'all'>('all');
+  const [kindKept, setKind] = usePageState<string>('toMe.kind', 'all');
+  const [whenKept, setWhen] = usePageState<string>('toMe.when', 'any');
+  const [q, setQ] = usePageState('toMe.q', '');
+  const kind: KindChoice = isKindChoice(kindKept) ? kindKept : 'all';
+  const when: ToMeWhen = isWhen(whenKept) ? whenKept : 'any';
+  const [dayMenu, setDayMenu] = useState<HTMLElement | null>(null);
+  // a phone's box is narrow: fewer words, so the hint is not cut in the middle of one
+  const theme = useTheme();
+  const roomy = useMediaQuery(theme.breakpoints.up('sm'));
 
   const load = useCallback(() => {
     setError(null);
@@ -70,9 +68,15 @@ export function ToMeList({ onGo }: { onGo?: () => void }) {
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  // the day is read when the list comes in, so a list left open past midnight moves with its next load
+  const now = useMemo(() => new Date(), [answer]); // eslint-disable-line react-hooks/exhaustive-deps
+  const today = businessToday(now);
   const all = useMemo(() => [...(answer?.waiting ?? []), ...(answer?.notes ?? [])], [answer]);
-  const red = (k: ToMeKind | 'all') => all.filter((i) => i.pending && (k === 'all' || i.kind === k)).length;
-  const shown = (rows: ToMeItem[]) => rows.filter((i) => kind === 'all' || i.kind === kind);
+  const reds = useMemo(() => redCounts(all, { when, q }, now), [all, when, q, now]);
+  const choice = { kind, when, q };
+  const shown = (rows: ToMeItem[]) => shownRows(rows, choice, now);
+  const narrowed = isNarrowed(choice);
+  const clear = () => { setWhen('any'); setQ(''); };
 
   const open = async (it: ToMeItem) => {
     // a note is dealt with once it is opened; a waiting item only when it is decided
@@ -93,9 +97,37 @@ export function ToMeList({ onGo }: { onGo?: () => void }) {
 
   return (
     <Box>
+      {/* search + the date choice: one row, so it fits a phone above the chips */}
+      <Stack direction="row" spacing={0.75} alignItems="center" sx={{ px: 1.5, pt: 1 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <SearchField value={q} onChange={setQ} placeholder={roomy ? 'Search title, project, person' : 'Search title, person'} width="100%" />
+        </Box>
+        <Button size="small" aria-haspopup="menu" aria-label={`Day: ${WHEN[when].label}`}
+          variant={when === 'any' ? 'outlined' : 'contained'} onClick={(e) => setDayMenu(e.currentTarget)}
+          startIcon={<EventRoundedIcon fontSize="small" />} endIcon={<ArrowDropDownRoundedIcon />}
+          sx={{ flexShrink: 0, minHeight: 40, whiteSpace: 'nowrap', textTransform: 'none', fontWeight: 700, px: 1, '& .MuiButton-startIcon': { mr: 0.5 }, '& .MuiButton-endIcon': { ml: 0 } }}>
+          {WHEN[when].label}
+        </Button>
+        <Menu anchorEl={dayMenu} open={!!dayMenu} onClose={() => setDayMenu(null)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+          {WHENS.map((w) => (
+            <MenuItem key={w.key} selected={w.key === when} dense onClick={() => { setWhen(w.key); setDayMenu(null); }}>
+              <ListItemText primary={w.label} secondary={whenCaption(w.key, now)} />
+            </MenuItem>
+          ))}
+        </Menu>
+      </Stack>
+      {narrowed && (
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 2, pt: 0.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
+            Showing {waiting.length + notes.length} of {all.length}{when !== 'any' && ` · ${whenCaption(when, now)}`}
+          </Typography>
+          <Button size="small" onClick={clear} sx={{ flexShrink: 0, minWidth: 0, textTransform: 'none' }}>Clear</Button>
+        </Stack>
+      )}
       <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" sx={{ px: 1.5, py: 1 }}>
         {[{ key: 'all' as const, many: 'All' }, ...KINDS].map((k) => {
-          const n = red(k.key);
+          const n = reds[k.key];
           return (
             <Chip key={k.key} size="small" clickable
               color={kind === k.key ? 'primary' : 'default'} variant={kind === k.key ? 'filled' : 'outlined'}
@@ -108,16 +140,15 @@ export function ToMeList({ onGo }: { onGo?: () => void }) {
       {waiting.length === 0 && notes.length === 0 ? (
         <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
           <MarkEmailReadRoundedIcon sx={{ fontSize: 40, opacity: 0.35 }} />
-          <Typography variant="body2" sx={{ mt: 1 }}>
-            {kind === 'all' ? 'Nobody is waiting for you.' : `No ${KIND[kind].many.toLowerCase()} for you.`}
-          </Typography>
+          <Typography variant="body2" sx={{ mt: 1 }}>{emptyText(choice)}</Typography>
+          {narrowed && <Button size="small" onClick={clear} sx={{ mt: 1 }}>Clear the search and day</Button>}
         </Box>
       ) : (
         <List dense disablePadding sx={{ maxHeight: '60vh', overflowY: 'auto' }}>
           {waiting.length > 0 && <Heading text="Waiting for you" sub="Red until it is decided or answered" />}
-          {waiting.map((it) => <Row key={it.id} it={it} onOpen={open} />)}
+          {waiting.map((it) => <Row key={it.id} it={it} today={today} onOpen={open} />)}
           {notes.length > 0 && <Heading text="Mentions, tags and replies" sub="Red until you open it" />}
-          {notes.map((it) => <Row key={it.id} it={it} onOpen={open} />)}
+          {notes.map((it) => <Row key={it.id} it={it} today={today} onOpen={open} />)}
         </List>
       )}
     </Box>
@@ -133,8 +164,10 @@ function Heading({ text, sub }: { text: string; sub: string }) {
   );
 }
 
-function Row({ it, onOpen }: { it: ToMeItem; onOpen: (it: ToMeItem) => void }) {
+function Row({ it, today, onOpen }: { it: ToMeItem; today: string; onOpen: (it: ToMeItem) => void }) {
   const k = KIND[it.kind];
+  // the work's own day on the right (a publish day, a due date), red when it has gone by
+  const day = rowDayTag(it, today);
   return (
     <ListItemButton onClick={() => onOpen(it)}
       sx={{ px: 2, alignItems: 'flex-start', bgcolor: it.pending ? 'rgba(211, 47, 47, 0.06)' : 'transparent' }}>
@@ -142,11 +175,17 @@ function Row({ it, onOpen }: { it: ToMeItem; onOpen: (it: ToMeItem) => void }) {
         {it.pending && <Box role="img" aria-label="Waiting" title="Not dealt with yet" sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: 'error.main' }} />}
       </Box>
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mb: 0.25 }}>
-          <Chip size="small" color={k.color} label={k.label} sx={{ height: 18, fontSize: 10, fontWeight: 700 }} />
+        <Stack direction="row" spacing={0.75} useFlexGap alignItems="center" sx={{ mb: 0.25 }}>
+          <Chip size="small" color={k.color} label={k.label} sx={{ height: 18, fontSize: 10, fontWeight: 700, flexShrink: 0 }} />
           <Typography variant="caption" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
             {it.from} · {whenText(it.at)}
           </Typography>
+          {day && (
+            <Typography variant="caption" noWrap title={day.late ? 'Its day has gone by' : 'The day this work is for'}
+              sx={{ ml: 'auto', flexShrink: 0, color: day.late ? 'error.main' : 'text.secondary', fontWeight: day.late ? 800 : 600 }}>
+              {day.text}
+            </Typography>
+          )}
         </Stack>
         {it.who && <StaffName name={it.who.name} userId={it.who.userId} employeeId={it.who.employeeId} size={22} bold />}
         <Typography sx={{ fontWeight: it.pending ? 700 : 500, fontSize: 14, mt: 0.25 }}>{it.title}</Typography>
@@ -166,7 +205,7 @@ export function ToMeButton({ inBar = false }: { inBar?: boolean }) {
   const labelled = useMediaQuery(theme.breakpoints.up(inBar ? 'sm' : 'lg'));
   const count = useToMeCount();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const tip = count > 0 ? `To me: ${count} waiting for you` : 'To me - mentions, tags, requests and approvals for you';
+  const tip = count > 0 ? `To me: ${count} waiting for you` : 'To me - for approval, requests, mentions, tags and replies';
   const icon = (
     <Badge badgeContent={count > 0 ? count : undefined} color="error" max={99}>
       <AlternateEmailRoundedIcon fontSize="small" />
