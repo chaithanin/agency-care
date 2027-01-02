@@ -21,14 +21,16 @@ import { InboxIntakeModule } from '../inbox/inbox-intake.module';
 import { LineAccountModule } from '../line-account/line-account.module';
 import { LineOaWebhookController } from './line-oa-webhook.controller';
 import { ToMeModule } from '../to-me/to-me.module';
+import { HeldDigestService } from './held-digest.service';
 
 // AgencyOnboardingModule: the 09:00 reminder reads the Onboarding page's own list. No cycle -
 // AgencyOnboardingService depends on Prisma and Audit only, and never on this module.
 // ToMeModule: the bell's unread count carries To me's count (2027-01-02). No cycle - it reads Prisma only.
+// HeldDigestService: the 09:00 ring for what came in after ringing hours (2027-01-02); RingHoursService is global.
 @Module({
   imports: [LineContactModule, LineRichMenuModule, AgencyOnboardingModule, InboxIntakeModule, LineAccountModule, ToMeModule, JwtModule.register({})],
   controllers: [NotificationController, LineWebhookController, LineOaWebhookController, TelegramWebhookController, WhatsAppWebhookController, WeComController],
-  providers: [NotificationService, SmartNotificationService, LineService, TelegramService, WhatsAppService, WeComService, MessagingService, PlanEscalationService, AgencyLineBotService],
+  providers: [NotificationService, SmartNotificationService, LineService, TelegramService, WhatsAppService, WeComService, MessagingService, PlanEscalationService, AgencyLineBotService, HeldDigestService],
   exports: [NotificationService, SmartNotificationService, LineService, TelegramService, WhatsAppService, WeComService, MessagingService, PlanEscalationService],
 })
 export class NotificationModule {}

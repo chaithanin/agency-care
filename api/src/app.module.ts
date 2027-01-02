@@ -104,6 +104,7 @@ import { GoFiveModule } from './gofive/gofive.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { WorkflowModule } from './workflow/workflow.module';
 import { PushModule } from './push/push.module';
+import { RingHoursModule } from './ring-hours/ring-hours.module';
 import { NotificationGateModule } from './notification-gate/notification-gate.module';
 import { WorkVisibilityModule } from './common/work-visibility.module';
 import { CustomerLeadModule } from './customer-lead/customer-lead.module';
@@ -275,6 +276,7 @@ import { PageVisitsModule } from './page-visits/page-visits.module';
     CalendarModule,
     WorkflowModule,
     PushModule,
+    RingHoursModule, // @Global - ringing hours: may this person be rung now? (2027-01-02)
     NotificationGateModule, // @Global — every sender asks the same on/off switches
     WorkVisibilityModule, // @Global — every gate asks the same "whose work may I see"
     CustomerLeadModule,

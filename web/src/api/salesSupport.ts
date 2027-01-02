@@ -30,6 +30,8 @@ export interface PendingInquiries {
   enabled: boolean;
   now: string;
   remindEveryMinutes: number;
+  /** Outside this person's ringing hours (09:00-18:00 on their working days): show, do not ring. */
+  quiet?: boolean;
   items: PendingInquiry[];
 }
 

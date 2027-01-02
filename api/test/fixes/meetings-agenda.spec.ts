@@ -257,7 +257,7 @@ describe('wired', () => {
     for (const key of ['meeting_tagged', 'meeting_agenda_reminder', 'week_plan_reminder']) {
       expect(NOTIFICATIONS.find((x) => x.key === key)).toBeDefined();
     }
-    expect(read('web', 'src', 'components', 'NotificationToaster.tsx')).toContain("'task_mention', 'meeting_tagged'])");
+    expect(read('web', 'src', 'components', 'NotificationToaster.tsx')).toContain("'task_mention', 'meeting_tagged',");
   });
   it('the meeting page shows the team\'s agenda and, for a Monday meeting, the week', () => {
     const p = read('web', 'src', 'pages', 'management', 'MeetingDetailPage.tsx');

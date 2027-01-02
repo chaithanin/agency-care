@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma, type TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -6,6 +6,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { TaskService } from '../task/task.service';
+import { RingHoursService } from '../ring-hours/ring-hours.service';
 import type { RequestUser } from '../common/current-user.decorator';
 import { CatchCron } from '../common/catch-cron';
 import { bangkokToday } from '../common/day-range';
@@ -89,6 +90,8 @@ export class SalesSupportService {
     private readonly realtime: RealtimeGateway,
     private readonly gate: NotificationGate,
     private readonly tasks: TaskService,
+    // Ringing hours (owner, 2027-01-02): last and optional, so the spec that builds this by hand keeps working
+    @Optional() private readonly ringHours?: RingHoursService,
   ) {}
 
   // ─── a request arrives ─────────────────────────────────────────────────────
@@ -296,9 +299,13 @@ export class SalesSupportService {
    * The inquiries waiting on THIS person: they hold a task of one, and nobody has taken it. `enabled` is
    * false while an administrator has switched the notification (or the In-app channel) off on the
    * Notification Center page - the banner and the ring of the app are part of that notification.
+   *
+   * `quiet` is true outside the person's ringing hours (09:00-18:00 Bangkok on their working days; owner,
+   * 2027-01-02): the banner still shows what is waiting, and the app does not ring for it.
    */
-  async pending(userId: string, now: Date = new Date()): Promise<{ enabled: boolean; now: string; remindEveryMinutes: number; items: PendingInquiry[] }> {
-    const base = { now: now.toISOString(), remindEveryMinutes: REMINDER_EVERY_MS / 60_000 };
+  async pending(userId: string, now: Date = new Date()): Promise<{ enabled: boolean; now: string; remindEveryMinutes: number; quiet: boolean; items: PendingInquiry[] }> {
+    const quiet = this.ringHours ? !(await this.ringHours.mayRing(userId, now).catch(() => true)) : false;
+    const base = { now: now.toISOString(), remindEveryMinutes: REMINDER_EVERY_MS / 60_000, quiet };
     const enabled = (await this.gate.isOn(REQUEST_EVENT)) && (await this.gate.channelOn('in_app'));
     if (!enabled) return { ...base, enabled: false, items: [] };
     const me = await this.prisma.employee.findUnique({ where: { userId }, select: { id: true } });

@@ -29,6 +29,8 @@ const BAHT = (n: number) => `฿${n.toLocaleString('en-US')}`;
  *
  * Mounted once in Layout, for staff only (the route is refused for an agency account; the first refusal
  * turns the whole thing off). Never throws without an AudioContext: the card still shows, silent.
+ * It rings in the tone this device chose on the Notifications page, and never while the server says
+ * `quiet` (outside the person's ringing hours, 2027-01-02).
  * The notification switches on the Notification Center page decide whether anything is listed at all.
  */
 export default function SalesSupportRing() {
@@ -66,7 +68,9 @@ export default function SalesSupportRing() {
       const now = nextRing(rung.current, list);
       rung.current = now.rung;
       setItems(list);
-      if (now.ring.length) ring();
+      // outside the person's ringing hours (09:00-18:00 on their working days) the banner shows, silent;
+      // the next reminder round inside them rings again
+      if (now.ring.length && !res?.quiet) ring();
       if (!list.length) { stopRing.current(); stopRing.current = () => {}; }
     } catch (e) {
       // not allowed (an agency account) or signed out: nothing to show and nothing to keep asking.
