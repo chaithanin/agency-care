@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   IconButton, Badge, Popover, Box, Typography, List, ListItemButton,
-  ListItemText, Divider, Button, Tooltip, Stack, Chip,
+  ListItemText, Divider, Button, Tooltip, Stack, Chip, Tabs, Tab,
 } from '@mui/material';
 import NotificationsRoundedIcon from '@mui/icons-material/NotificationsRounded';
 import NotificationsNoneRoundedIcon from '@mui/icons-material/NotificationsNoneRounded';
@@ -13,6 +13,8 @@ import { subscribeRealtime } from '../realtime/realtime';
 import { formatDate } from '../utils/format';
 import LoadError from './LoadError';
 import { ListSkeleton } from './Skeletons';
+import { ToMeList } from './ToMe';
+import { setToMeCount, useToMeCount, useWaitingCount } from './toMeCount';
 
 interface Notif { id: string; title: string; body: string; type: string; read: boolean; link?: string; createdAt: string; }
 
@@ -41,12 +43,22 @@ export default function NotificationCenter() {
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // "Both" (owner, 2027-01-02): a To me tab in here, beside All, with To me's red count
+  const [tab, setTab] = useState<'all' | 'toMe'>('all');
+  const toMe = useToMeCount();
+  // what waits for your approval or answer is red on the bell until it is dealt with, read or not
+  const waiting = useWaitingCount();
+  const red = unread + waiting;
 
   const loadCount = useCallback(() => {
     // Once the session is over, or with no token to send, this can only ever be refused — so do
     // not ask (2026-10-08; the credential half 2026-10-31). See client.ts hasCredentials.
     if (isSessionOver() || !hasCredentials()) return;
-    api.get('/notifications/my/unread-count').then((r) => setUnread(r.data?.count ?? 0)).catch(() => {});
+    // the same answer carries To me's count, so the To me buttons make no request of their own
+    api.get('/notifications/my/unread-count').then((r) => {
+      setUnread(r.data?.count ?? 0);
+      setToMeCount({ toMe: r.data?.toMe, waiting: r.data?.waiting });
+    }).catch(() => {});
   }, []);
 
   const loadItems = useCallback(() => {
@@ -72,13 +84,15 @@ export default function NotificationCenter() {
     return () => { unsub(); unsubSession(); clearInterval(iv); };
   }, [loadCount]);
 
-  const onOpen = (e: React.MouseEvent<HTMLElement>) => { setAnchor(e.currentTarget); loadItems(); };
+  // the bell opens on To me while something there is red
+  const onOpen = (e: React.MouseEvent<HTMLElement>) => { setAnchor(e.currentTarget); setTab(toMe > 0 ? 'toMe' : 'all'); loadItems(); };
   const onClose = () => setAnchor(null);
 
   const markAllRead = async () => {
     await api.patch('/notifications/my/read-all').catch(() => {});
     setItems((prev) => prev.map((n) => ({ ...n, read: true })));
     setUnread(0);
+    loadCount(); // To me's notes were read too; what waits for you stays red
   };
 
   const onItem = async (n: Notif) => {
@@ -86,6 +100,7 @@ export default function NotificationCenter() {
       await api.patch(`/notifications/my/${n.id}/read`).catch(() => {});
       setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
       setUnread((u) => Math.max(0, u - 1));
+      loadCount(); // it may have been one of To me's notes
     }
     onClose();
     if (n.link) navigate(n.link);
@@ -96,9 +111,9 @@ export default function NotificationCenter() {
   return (
     <>
       <Tooltip title="Notifications">
-        <IconButton onClick={onOpen} aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
+        <IconButton onClick={onOpen} aria-label={red > 0 ? `Notifications, ${unread} unread${waiting > 0 ? `, ${waiting} waiting for you` : ''}` : 'Notifications'}
           sx={{ color: 'text.secondary', border: '1px solid', borderColor: 'divider', borderRadius: 2.5, px: 1 }}>
-          <Badge badgeContent={unread > 0 ? unread : undefined} color="error" max={99}>
+          <Badge badgeContent={red > 0 ? red : undefined} color="error" max={99}>
             <NotificationsRoundedIcon fontSize="small" />
           </Badge>
         </IconButton>
@@ -114,13 +129,19 @@ export default function NotificationCenter() {
           <Typography variant="subtitle2" fontWeight={800}>
             Notifications{unread > 0 && <Chip size="small" color="error" label={unread} sx={{ ml: 1, height: 18 }} />}
           </Typography>
-          {items.some((n) => !n.read) && (
+          {tab === 'all' && items.some((n) => !n.read) && (
             <Button size="small" startIcon={<DoneAllRoundedIcon />} onClick={markAllRead}>Mark all read</Button>
           )}
         </Stack>
+        <Tabs value={tab} onChange={(_e, v) => setTab(v)} variant="fullWidth" sx={{ minHeight: 36, '& .MuiTab-root': { minHeight: 36, py: 0.5, textTransform: 'none', fontWeight: 700 } }}>
+          <Tab value="all" label="All" />
+          <Tab value="toMe" label={<Badge badgeContent={toMe > 0 ? toMe : undefined} color="error" max={99} sx={{ '& .MuiBadge-badge': { right: -14 } }}>To me</Badge>} />
+        </Tabs>
         <Divider />
 
-        {loading ? (
+        {tab === 'toMe' ? (
+          <ToMeList onGo={onClose} />
+        ) : loading ? (
           <ListSkeleton rows={3} />
         ) : error ? (
           <Box sx={{ px: 1.5 }}><LoadError compact what="notifications" error={error} onRetry={loadItems} /></Box>

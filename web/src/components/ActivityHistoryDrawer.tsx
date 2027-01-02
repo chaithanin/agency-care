@@ -14,6 +14,7 @@ import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { can } from '../auth/roleAccess';
+import { ToMeButton } from './ToMe';
 import LoadError from './LoadError';
 import StaffName from './StaffName';
 import FeedDetailDialog from './FeedDetailDialog';
@@ -449,10 +450,22 @@ function peopleOf(accounts: Account[]): Person[] {
 }
 
 /**
- * The labelled "Activities" button for a page's own toolbar (icon only on a phone). It knows the
- * page's record type from the route, so a page adds `<PageHistoryButton />` and nothing else.
+ * The page bar's buttons: To me, then the labelled "Activities" button (icon only on a phone). It
+ * knows the page's record type from the route, so a page adds `<PageHistoryButton />` and nothing
+ * else. To me is for everybody (owner, 2027-01-02: "a button beside the Activities clock"); Activities
+ * stays with the roles that read the audit log.
  */
 export function PageHistoryButton() {
+  // one item in the page's row, whatever holds it, with a little room between the two
+  return (
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+      <ToMeButton inBar />
+      <PageActivitiesButton />
+    </Box>
+  );
+}
+
+function PageActivitiesButton() {
   const { user } = useAuth();
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down('sm'));
