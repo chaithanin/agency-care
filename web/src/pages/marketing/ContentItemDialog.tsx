@@ -26,6 +26,9 @@ import {
   minutesOfHours, needsLink, shortDay, stepIndex,
   type Action, type ContentItem, type PersonRef, type PlannerMeta, type PlannerPerson,
 } from './contentPlanner';
+import MarketingChatBar from '../../components/marketing-chat/MarketingChatBar';
+import { pickFill } from '../../components/marketing-chat/MarketingChatPanel';
+import type { FillHandler } from '../../components/marketing-chat/marketingChat';
 
 /** The form: what can be typed into an item. Dates as the inputs hold them (Bangkok wall clock). */
 export interface Form {
@@ -274,6 +277,17 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
   const status = item?.status ?? 'draft';
   const locked = status === 'published' || status === 'cancelled';
   const contentLocked = locked || status === 'waiting_approval';
+  // the Marketing AI chat in the bottom bar (owner, 2027-01-02): it reads the form as it is now and fills
+  // it in, visibly, with Undo; Save stays the person's. A new item not saved yet is filled the same way.
+  const fillFromChat: FillHandler = (fields) => {
+    const before: Partial<Form> = {};
+    setF((x) => {
+      for (const k of Object.keys(fields) as (keyof Form)[]) (before as Record<string, unknown>)[k] = x[k];
+      return { ...x, ...(fields as unknown as Partial<Form>) };
+    });
+    return () => setF((x) => ({ ...x, ...before }));
+  };
+  const chatContext = () => ({ path: window.location.pathname, item: { id: currentId, status: item?.status ?? null, form: pickFill(f as unknown as Record<string, unknown>) } });
   const reapprove = status === 'approved' && dirtyKeys.some((k) => CONTENT.includes(k));
 
   const team = meta.people.filter((p) => p.team || p.id === f.ownerId || p.id === f.designerId);
@@ -593,13 +607,14 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
         )}
       </DialogContent>
       <Divider />
-      <DialogActions sx={{ px: 2, py: 1.25 }}>
+      {/* the status on its own line on a phone; the chat box, Close and Save below it (owner, 2027-01-02) */}
+      <DialogActions disableSpacing sx={{ px: 2, py: 1.25, gap: 1, flexWrap: { xs: 'wrap', md: 'nowrap' } }}>
         {/*
           What the footer says changes as the item is saved. Each wording is its own keyed element, swapped
           whole: a phone that translates the page wraps text in its own tags, and a text node React
           changed in place left the old words beside the new ones ("Make itemSave", 2026-12-31).
         */}
-        <Box sx={{ flex: 1, minWidth: 0 }} aria-live="polite">
+        <Box sx={{ flex: { xs: '1 0 100%', md: '0 1 auto' }, minWidth: 0, maxWidth: { md: 240 }, mr: { md: 'auto' } }} aria-live="polite">
           {saveState === 'saved' ? (
             <Typography key="saved" variant="caption" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'success.main', fontWeight: 700 }}>
               <CheckCircleRoundedIcon sx={{ fontSize: 16 }} />Saved{item?.createdBy ? ` · made by ${item.createdBy.name}` : ''}
@@ -610,6 +625,8 @@ export default function ContentItemDialog({ id, meta, meId, onClose, onChanged, 
             <Typography key="empty" variant="caption" color="text.secondary">Type a title or anything to save</Typography>
           )}
         </Box>
+        {/* the AI chat, always in the bar: a new item and a saved one alike */}
+        <MarketingChatBar context={chatContext} onFill={fillFromChat} />
         <Button onClick={() => void tryClose()} sx={{ textTransform: 'none' }}>Close</Button>
         {(!item || (!locked || status === 'published')) && (
           // one Save, always called Save: the label never changes under a translating browser
