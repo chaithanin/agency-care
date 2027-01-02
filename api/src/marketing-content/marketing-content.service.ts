@@ -6,6 +6,8 @@ import { NotificationService } from '../notification/notification.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CatchCron } from '../common/catch-cron';
 import { EXTERNAL_ROLES } from '../common/deal-visibility';
+import { ledTeamOf } from '../common/customer-sight';
+import { WorkVisibilityService } from '../common/work-visibility';
 import type { RequestUser } from '../common/current-user.decorator';
 import { bangkok } from '../social-center/social-plan.rules';
 import { can } from '../common/role-access';
@@ -20,8 +22,9 @@ import { reportLineOf } from './report-line.rules';
 import {
   MANAGER_SLOT, activePositions, applyMoves, approverOf, asHeld, cleanPosition, designsOnOf, fillPatch, handOver, heldItems, holdersDuring, isHeld, isTimeWindow,
   managerPatch, mayAddPosition, mayChangeRole, mayEditPosition, newPositionId, openPlaces, openRolesOf, openWorkOf, personFigures, positionName, positionOf,
-  positionsOf, retireRefusal, roleOfSection, rolesChangeableBy, routeSection, sectionFigures, stepCountsAs, teamGroups, timeView, windowOf,
-  type Holders, type OpenContext, type Position, type SectionMove, type StepRow,
+  positionsOf, retireRefusal, roleOfSection, rolesChangeableBy, routeSection, sectionFigures, stepCountsAs, stripDuties, stripRange, teamGroups, timeView, windowOf,
+  GROUP_LABEL, groupDuties, groupPeople, isDutyGroup, mayViewGroup,
+  type DutyGroup, type Holders, type OpenContext, type Position, type SectionMove, type StepRow,
 } from './marketing-team.rules';
 import {
   MAX_PLAN_COUNT, PLAN_CATEGORIES, STANDARD_PLAN_MARK, STANDARD_PLAN_MOVE, STANDARD_PLAN_MOVE_MARK, categoryColor, cleanCount, inkOn, plansFor,
@@ -419,10 +422,14 @@ export class MarketingContentService implements OnApplicationBootstrap {
   /**
    * The board and the calendar: every open item whatever its date, and the published or cancelled ones
    * whose publish day (or, undated, whose making) is in the range. Filters as the page sends them.
+   *
+   * `dated=1`: only the items whose publish day is in the range, open or not - what goes out on those
+   * days. My duties' sliding strip reads its days' plan so, a few weeks at a time, without every open
+   * item again on each read (2027-01-02).
    */
   async list(me: RequestUser, q: Record<string, string>) {
     const r = rangeOf(q.from, q.to);
-    const and: Record<string, unknown>[] = [{
+    const and: Record<string, unknown>[] = [q.dated === '1' ? { publishAt: { gte: r.start, lte: r.end } } : {
       OR: [
         { status: { in: [...OPEN] } },
         { publishAt: { gte: r.start, lte: r.end } },
@@ -687,7 +694,18 @@ export class MarketingContentService implements OnApplicationBootstrap {
     return heldItems(rows, ctx.holders, ctx.positions);
   }
 
-  async duties(me: RequestUser, userId?: string, window?: string) {
+  /**
+   * `range` (from, to): My duties' sliding strip (owner, 2027-01-02) - the person's duties due on those
+   * days, late ones on their own day, as `strip`. Without it the reply is as it always was.
+   * `who` (all · team · marketing): a group's duties instead of one person's (groupDuties below).
+   */
+  async duties(me: RequestUser, userId?: string, window?: string, range?: { from?: string; to?: string }, who?: string) {
+    const days = range ? stripRange(range.from, range.to) : null;
+    if (days && 'error' in days) throw new BadRequestException(days.error);
+    if (who !== undefined && who !== '') {
+      if (!isDutyGroup(who)) throw new BadRequestException('Whose duties: all, team or marketing');
+      return this.groupDuties(me, who, window, days);
+    }
     const uid = str(userId, 40) || me.id;
     const rows = await this.prisma.marketingContentItem.findMany({
       where: { status: { in: [...OPEN] }, OR: [{ ownerId: uid }, { designerId: uid }, { approverId: uid }, { taggedIds: { has: uid } }] }, take: 2000,
@@ -708,7 +726,59 @@ export class MarketingContentService implements OnApplicationBootstrap {
       dueToday: all.filter((d) => d.today),
       upcoming: all.filter((d) => !d.overdue && !d.today && !!d.due && d.due <= addDays(today, 7)),
       later: all.filter((d) => !d.overdue && !d.today && (!d.due || d.due > addDays(today, 7))),
+      ...(days ? { strip: stripDuties(all, days) } : {}),
     };
+  }
+
+  /**
+   * A group's duties (owner, 2027-01-02: "add option to add all or team or marketing team or me"):
+   * everyone's in it, each line saying whose, with the same time view and strip as one person's. Only
+   * managers and the Marketing manager may ask (mayViewGroup); anyone else is refused in words.
+   */
+  private async groupDuties(me: RequestUser, group: DutyGroup, window: string | undefined, days: { from: string; to: string } | null) {
+    const holders = await this.holders();
+    const refused = mayViewGroup(this.actor(me), holders);
+    if (refused) throw new ForbiddenException(refused);
+    const open = { status: { in: [...OPEN] } };
+    let ids: string[];
+    let rows: Row[];
+    if (group === 'all') {
+      rows = await this.prisma.marketingContentItem.findMany({ where: open, take: 5000 });
+      ids = groupPeople('all', { items: rows, marketing: [], holders: {}, led: [] });
+    } else {
+      const marketing = group === 'marketing' ? (await this.people()).filter((p) => p.team).map((p) => p.id) : [];
+      ids = groupPeople(group, { items: [], marketing, holders: group === 'marketing' ? holders : {}, led: group === 'team' ? await this.ledUserIds(me) : [] });
+      rows = ids.length ? await this.prisma.marketingContentItem.findMany({
+        where: { ...open, OR: [{ ownerId: { in: ids } }, { designerId: { in: ids } }, { approverId: { in: ids } }, { taggedIds: { hasSome: ids } }] }, take: 5000,
+      }) : [];
+    }
+    const today = bangkok(Date.now()).day;
+    // an open position's places are the position's, as in one person's duties (owner, 2027-01-02)
+    const all = groupDuties(ids, await this.heldRows(rows), today);
+    const names = await this.names(ids);
+    const w = windowOf(isTimeWindow(window) ? window : 'today', Date.now());
+    return {
+      person: null, today,
+      group: { who: group, label: GROUP_LABEL[group], people: ids.map((id) => names.get(id) ?? { id, name: 'Unknown', photoUrl: null }).sort((a, b) => a.name.localeCompare(b.name)) },
+      window: w, time: timeView(all, w),
+      canPick: true,
+      overdue: all.filter((d) => d.overdue),
+      dueToday: all.filter((d) => d.today),
+      upcoming: all.filter((d) => !d.overdue && !d.today && !!d.due && d.due <= addDays(today, 7)),
+      later: all.filter((d) => !d.overdue && !d.today && (!d.due || d.due > addDays(today, 7))),
+      ...(days ? { strip: stripDuties(all, days) } : {}),
+    };
+  }
+
+  /**
+   * The login ids of the people this person leads: the members of the teams whose leader is set to
+   * them (common/customer-sight.ts ledTeamOf), their employee record found as everywhere else.
+   */
+  private async ledUserIds(me: RequestUser): Promise<string[]> {
+    const employeeId = await new WorkVisibilityService(this.prisma).employeeIdFor(me);
+    if (!employeeId) return [];
+    const { members } = await ledTeamOf(this.prisma, employeeId);
+    return [...new Set(members.map((m) => m.userId).filter((x): x is string => !!x))];
   }
 
   /** Each member's duties today and their work in the period (this week unless the page says). */

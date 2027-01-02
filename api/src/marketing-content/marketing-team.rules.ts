@@ -21,7 +21,7 @@
  */
 import { bangkok } from '../social-center/social-plan.rules';
 import {
-  OPEN, addDays, dayOf, dutiesOf, isLead, positionRef, publishDay, weekStart, SECTION_LABEL,
+  OPEN, addDays, dayOf, dutiesOf, isDay, isLead, positionRef, publishDay, weekStart, SECTION_LABEL,
   type Actor, type Duty, type DutyItem, type DutyKind, type OpenPlaces, type Section,
 } from './marketing-content.rules';
 
@@ -476,6 +476,86 @@ export function timeView(duties: Duty[], w: { kind: TimeWindow; from: string; to
     // the items whose time nobody has said yet: their line carries the work, with no minutes on it
     noTime: shown.filter((d) => d.minutes === null).length,
   };
+}
+
+// ── the sliding day strip of My duties (owner, 2027-01-02) ─────────────────────────────────────
+//
+// "this place need to be slide from right to left interactive slider from side to side for long time
+// so we can see the past and future if we slide it". The owner chose "As far as you slide" (more days
+// load as either end comes near) and "Duties + what goes out" on each day. The strip asks for its days
+// a few weeks at a time; these say which days, and which of the person's duties are on them.
+
+/** The most days one strip request covers. */
+export const STRIP_MAX_DAYS = 120;
+
+/**
+ * The days a strip request asks for, `from`..`to` (YYYY-MM-DD, Bangkok days). Neither given: null, and
+ * the duties reply is exactly as it was. Only one given, or a value that is not a day: an error. Given
+ * backwards: turned round. Longer than STRIP_MAX_DAYS: cut at that many days from `from`.
+ */
+export function stripRange(from: unknown, to: unknown): { from: string; to: string } | { error: string } | null {
+  const given = (v: unknown) => v !== undefined && v !== null && v !== '';
+  if (!given(from) && !given(to)) return null;
+  if (!isDay(from) || !isDay(to)) return { error: 'The days to show are from and to, each a day as YYYY-MM-DD' };
+  let [f, t] = from <= to ? [from, to] : [to, from];
+  if (t > addDays(f, STRIP_MAX_DAYS - 1)) t = addDays(f, STRIP_MAX_DAYS - 1);
+  return { from: f, to: t };
+}
+
+/**
+ * A person's duties due on the strip's days, each on its own due day - a late one too, still marked
+ * late (timeView lists late work apart, not on its day; the strip shows it on the day it was due, in
+ * red). By due day, then as `duties` lists them. No due day: not on any day of the strip.
+ */
+export function stripDuties(duties: readonly Duty[], r: { from: string; to: string }): { from: string; to: string; duties: Duty[] } {
+  const on = duties.filter((d) => !!d.due && d.due >= r.from && d.due <= r.to);
+  return { from: r.from, to: r.to, duties: on.map((d, i) => ({ d, i })).sort((a, b) => a.d.due!.localeCompare(b.d.due!) || a.i - b.i).map((x) => x.d) };
+}
+
+// ── a group's duties on My duties (owner, 2027-01-02) ───────────────────────────────────────────
+//
+// "Here add option to add all or team or marketing team or me or task that is assignment someone". The
+// owner chose: "Whose duties" offers All · Team · Marketing team · Me · one person; Team is "People I
+// lead" (the teams whose leader is set to them, common/customer-sight.ts ledTeamOf); and the groups are
+// for "Managers + leaders" - the people who may pick another person's duties now.
+
+export const DUTY_GROUPS = ['all', 'team', 'marketing'] as const;
+export type DutyGroup = (typeof DUTY_GROUPS)[number];
+export const isDutyGroup = (v: unknown): v is DutyGroup => (DUTY_GROUPS as readonly unknown[]).includes(v);
+export const GROUP_LABEL: Record<DutyGroup, string> = { all: 'All', team: 'Team', marketing: 'Marketing team' };
+
+export const GROUP_REFUSED = 'Only managers and the Marketing manager can see the duties of All, Team or the Marketing team. You can see your own.';
+
+/** Who may look at a group's duties: managers, and the Marketing manager - the people the page lets pick anyone. */
+export function mayViewGroup(actor: Actor, holders: Holders): string | null {
+  if (!actor.id) return 'Sign in first';
+  return isLead(actor) || holders[MANAGER_SLOT] === actor.id ? null : GROUP_REFUSED;
+}
+
+/**
+ * The people of a group, each once:
+ *   all        everyone with marketing work now - on an open item as its writer, designer, approver or
+ *              tagged - managers included
+ *   team       the people of the teams they lead (`led`)
+ *   marketing  the marketing team (by role or department) and whoever holds a marketing position
+ */
+export function groupPeople(group: DutyGroup, src: {
+  items: readonly Pick<DutyItem, 'ownerId' | 'designerId' | 'approverId' | 'taggedIds'>[];
+  marketing: readonly string[]; holders: Holders; led: readonly string[];
+}): string[] {
+  const ids = group === 'all'
+    ? src.items.flatMap((it) => [it.ownerId, it.designerId, it.approverId, ...(it.taggedIds ?? [])])
+    : group === 'team' ? [...src.led] : [...src.marketing, ...Object.values(src.holders)];
+  return [...new Set(ids.filter((x): x is string => !!x))];
+}
+
+/**
+ * Everyone's duties in a group, each line saying whose it is (`userId`): late first, then by due day,
+ * then the item, then the person - as one person's list is.
+ */
+export function groupDuties(people: readonly string[], items: DutyItem[], today: string): Duty[] {
+  return people.flatMap((uid) => dutiesOf(uid, items, today, { tagged: true }).map((d) => ({ ...d, userId: uid })))
+    .sort((a, b) => Number(b.overdue) - Number(a.overdue) || (a.due ?? '9999').localeCompare(b.due ?? '9999') || a.title.localeCompare(b.title) || (a.userId ?? '').localeCompare(b.userId ?? ''));
 }
 
 // ── the Team tab: the role slots first, then whoever else has work ──────────────────────────────

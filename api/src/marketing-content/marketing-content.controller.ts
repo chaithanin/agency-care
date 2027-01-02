@@ -48,11 +48,15 @@ export class MarketingContentController {
     return this.svc.act(me, id, action, { note: v.note, url: v.url, reason: v.reason });
   }
 
-  /** One person's duties; `window` = today · week · plan (the month) for the time view. */
+  /**
+   * One person's duties; `window` = today · week · plan (the month) for the time view; `from` and `to`
+   * (YYYY-MM-DD, at most 120 days) add `strip`, their duties due on those days, for the sliding day strip;
+   * `who` = all · team · marketing: a group's duties instead (managers and the Marketing manager).
+   */
   @Get('duties')
   duties(@CurrentUser() me: RequestUser, @Query() q: Record<string, unknown>) {
     const v = qs(q);
-    return this.svc.duties(me, v.userId, v.window);
+    return this.svc.duties(me, v.userId, v.window, v.from !== undefined || v.to !== undefined ? { from: v.from, to: v.to } : undefined, v.who);
   }
 
   /** The Marketing reports: by section and by person, for from-to, with q · section · personId. */

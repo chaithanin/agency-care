@@ -106,6 +106,8 @@ export interface Duty {
   project?: string;
   /** The item's time, on the one line of theirs that carries its work; null: not said yet; absent: no hours on this line. */
   minutes?: number | null;
+  /** Whose duty it is, on a group's list (All, Team, Marketing team); absent on one person's. */
+  userId?: string;
 }
 export type TimeWindow = 'today' | 'week' | 'plan';
 export interface DutiesResult {
@@ -119,6 +121,10 @@ export interface DutiesResult {
     minutes?: number; noTime?: number;
   };
   canPick?: boolean;
+  /** Asked for with from and to (My duties' sliding day strip, 2027-01-02): their duties due on those days, late ones on their own day. */
+  strip?: { from: string; to: string; duties: Duty[] };
+  /** Asked for with who (All, Team, Marketing team; 2027-01-02): the group, its people; each duty says whose. */
+  group?: { who: 'all' | 'team' | 'marketing'; label: string; people: PersonRef[] };
 }
 export interface TeamLine {
   person: PersonRef; team: boolean; today: number; overdue: number; open: number; published: number; onTime: number; decided: number; duties: Duty[];

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import {
-  Box, Button, ButtonBase, Chip, MenuItem, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography, useMediaQuery, useTheme,
+  Autocomplete, Avatar, Box, Button, ButtonBase, Chip, InputAdornment, MenuItem, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
+  useMediaQuery, useTheme,
 } from '@mui/material';
 import ChecklistRoundedIcon from '@mui/icons-material/ChecklistRounded';
 import EditNoteRoundedIcon from '@mui/icons-material/EditNoteRounded';
@@ -16,22 +17,30 @@ import SearchOffRoundedIcon from '@mui/icons-material/SearchOffRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import RepeatRoundedIcon from '@mui/icons-material/RepeatRounded';
 import AssignmentIndRoundedIcon from '@mui/icons-material/AssignmentIndRounded';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
+import Diversity3RoundedIcon from '@mui/icons-material/Diversity3Rounded';
+import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import { api, errMsg } from '../../api/client';
 import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
 import { CardSkeleton } from '../../components/Skeletons';
 import SearchField from '../../components/SearchField';
 import StaffName from '../../components/StaffName';
+import { initialsOf } from '../../components/PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../../hooks/useStaffPhotos';
 import { InPageBar, useHasPageBar } from '../../components/pageBar/PageBar';
 import { usePageState } from '../../hooks/usePageState';
 import {
-  NO_COLOR, SHORT_STATUS, STATUS_COLOR, WEEKDAYS, categoryLook, hoursText, longDay, shortDay,
-  type CategoryOption, type ContentItem, type Duty, type DutiesResult, type ListResult, type PlannedDay, type PlannerMeta, type TimeWindow,
+  NO_COLOR, SHORT_STATUS, STATUS_COLOR, categoryLook, hoursText, longDay, shortDay,
+  type CategoryOption, type ContentItem, type Duty, type DutiesResult, type ListResult, type PersonRef, type PlannedDay, type PlannerMeta, type TimeWindow,
 } from './contentPlanner';
 import { CoverThumb } from './ContentFiles';
 import { NO_PROJECT, OUR_PROJECTS, projectOptions } from './contentProjects';
-import { DUTY_STAGES, NO_TYPE, calendarDays, calendarWeeks, dayLoad, filterDuties, filterOn, planOfDay } from './dutiesLook';
+import { ALL_STEPS, DUTY_STAGES, NO_TYPE, QUICK_CHIPS, calendarDays, calendarWeeks, dayLoad, filterDuties, filterOn, isQuickKey, planOfDay } from './dutiesLook';
 import { addedBy, addedView, peopleOf, type NextStep } from './addedWork';
+import { DayStrip, useDayStrip } from './ContentDayStrip';
+import { goingOut, stripLoad } from './dutyStrip';
+import { dutiesParams, groupOfWho, whoFilter, whoOptions, whoValue, type WhoGroup, type WhoOption } from './dutiesWho';
 
 /**
  * My duties (owner, 2026-12-31): "Give them to option to see what they need to do today this week this
@@ -57,6 +66,11 @@ export const DUTY_ICON: Record<string, ReactElement> = {
 
 type Cats = Map<string, CategoryOption>;
 
+/** On a group's list (All, Team, Marketing team), whose each duty is: its row shows their face and name. */
+const WhoseDuty = createContext<Map<string, PersonRef> | null>(null);
+/** A duty's row key: a group has several people's lines on one item. */
+const rowKey = (d: Duty) => `${d.userId ?? ''}:${d.itemId}:${d.kind}`;
+
 /** A category's colour as a small dot and its name: how every line here says its category. */
 function CategoryTag({ cats, code }: { cats: Cats; code: string | null | undefined }) {
   if (!code) return null;
@@ -71,6 +85,8 @@ function CategoryTag({ cats, code }: { cats: Cats; code: string | null | undefin
 
 export function DutyRow({ d, onOpen, cats }: { d: Duty; onOpen: (id: string) => void; cats?: Cats }) {
   const look = cats && d.category ? categoryLook(cats, d.category) : null;
+  const whose = useContext(WhoseDuty);
+  const who = d.userId ? whose?.get(d.userId) ?? null : null;
   return (
     <Paper variant="outlined" role="button" tabIndex={0} onClick={() => onOpen(d.itemId)} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(d.itemId); }}
       sx={{
@@ -86,6 +102,7 @@ export function DutyRow({ d, onOpen, cats }: { d: Duty; onOpen: (id: string) => 
         {cats && d.category && (
           <Typography variant="caption" color="text.secondary" component="div" sx={{ display: 'flex', minWidth: 0 }}><CategoryTag cats={cats} code={d.category} /></Typography>
         )}
+        {who && <Box sx={{ mt: 0.25 }}><StaffName name={who.name} userId={who.id} photoUrl={who.photoUrl} size={20} variant="caption" /></Box>}
       </Box>
       <Stack alignItems="flex-end" spacing={0.25} sx={{ flexShrink: 0 }}>
         <Typography variant="caption" sx={{ fontWeight: 700, color: d.overdue ? 'error.main' : 'text.primary' }}>
@@ -102,44 +119,6 @@ export function DutyRow({ d, onOpen, cats }: { d: Duty; onOpen: (id: string) => 
 const WINDOW_LABEL: Record<TimeWindow, string> = { today: 'Today', week: 'This week', plan: 'This month' };
 const isWindow = (v: unknown): v is TimeWindow => v === 'today' || v === 'week' || v === 'plan';
 const MONTH = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-
-type Load = ReturnType<typeof dayLoad>[number];
-
-/**
- * The week's seven days, each one a button: how much is due on it, late or not, as a bar in the
- * colours of its categories; its hours under it. Pressing a day shows that day; pressing it again
- * shows the whole week.
- */
-function WeekStrip({ load, today, picked, onPick, cats }: { load: Load[]; today: string; picked: string | null; onPick: (day: string | null) => void; cats: Cats }) {
-  const most = Math.max(1, ...load.map((d) => d.count));
-  return (
-    <Stack direction="row" spacing={0.75} aria-label="Due each day this week: press a day to see it">
-      {load.map((d) => {
-        const wd = WEEKDAYS[new Date(`${d.day}T00:00:00Z`).getUTCDay()];
-        const chosen = picked === d.day;
-        const isToday = d.day === today;
-        return (
-          <ButtonBase key={d.day} onClick={() => onPick(chosen ? null : d.day)} aria-pressed={chosen}
-            aria-label={`${longDay(d.day)}: ${d.count ? `${d.count} due${d.late ? `, ${d.late} late` : ''}` : 'nothing due'}. Show this day`}
-            sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'stretch', p: 0.5, borderRadius: 2, border: 2, borderColor: chosen ? 'primary.main' : 'transparent', bgcolor: chosen ? 'action.selected' : 'transparent' }}>
-            <Box sx={{ position: 'relative', height: 56, display: 'flex', flexDirection: 'column-reverse', borderRadius: 1, bgcolor: 'action.hover', overflow: 'hidden', outline: d.late ? '2px solid' : 'none', outlineColor: 'error.main', outlineOffset: -2 }}>
-              {d.parts.map((p) => (
-                <Box key={p.category || '-'} sx={{ height: `${(p.n / most) * 100}%`, bgcolor: p.category ? categoryLook(cats, p.category).color : NO_COLOR, flexShrink: 0 }} />
-              ))}
-              {d.count > 0 && (
-                <Box component="span" sx={{ position: 'absolute', top: 3, left: '50%', transform: 'translateX(-50%)', px: 0.75, borderRadius: 999, bgcolor: 'background.paper', fontSize: 11, fontWeight: 800, lineHeight: '16px', color: d.late ? 'error.main' : 'text.primary' }}>{d.count}</Box>
-              )}
-            </Box>
-            <Typography variant="caption" sx={{ mt: 0.25, textAlign: 'center', fontWeight: isToday || chosen ? 800 : 500, color: isToday ? 'primary.main' : 'text.secondary', fontSize: 11, lineHeight: 1.3 }}>
-              {wd} {Number(d.day.slice(8))}
-            </Typography>
-            {!!d.minutes && <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center', display: 'block', fontSize: 10, lineHeight: 1.2 }}>{hoursText(d.minutes).replace('≈ ', '')}</Typography>}
-          </ButtonBase>
-        );
-      })}
-    </Stack>
-  );
-}
 
 /** The colours on screen and their categories: the key under the bars and the calendar. */
 function ColourKey({ list, cats }: { list: Duty[]; cats: Cats }) {
@@ -163,7 +142,8 @@ interface PlanData { from: string; to: string; items: ContentItem[]; planned: Pl
  * made yet. Each line in its category's colour; each opens its item, or its repeat plan.
  */
 function DayView({ day, today, duties, plan, personId, mine, cats, onOpen, onPlan, onClose, closeLabel, planOnly = false }: {
-  day: string; today: string; duties: Duty[]; plan: PlanData | null | undefined; personId: string; mine: boolean; cats: Cats;
+  /** `personId`: whose marks the plan's cards "Yours"/"Theirs"; a group's people, on a group. */
+  day: string; today: string; duties: Duty[]; plan: PlanData | null | undefined; personId: string | readonly string[]; mine: boolean; cats: Cats;
   onOpen: (id: string) => void; onPlan?: (planId: string) => void; onClose?: () => void; closeLabel?: string;
   /** Today's list already shows the duties: only the plan of the day under it. */
   planOnly?: boolean;
@@ -186,7 +166,7 @@ function DayView({ day, today, duties, plan, personId, mine, cats, onOpen, onPla
         <>
           <Typography variant="overline" sx={{ fontWeight: 800, color: 'text.secondary', display: 'block' }}>{mine ? 'My duties' : 'Their duties'} this day · {duties.length}</Typography>
           <Stack spacing={1} sx={{ mb: 1.5 }}>
-            {duties.length ? duties.map((d) => <DutyRow key={`${d.itemId}:${d.kind}`} d={d} onOpen={onOpen} cats={cats} />)
+            {duties.length ? duties.map((d) => <DutyRow key={rowKey(d)} d={d} onOpen={onOpen} cats={cats} />)
               : <Typography variant="body2" color="text.secondary">Nothing {mine ? 'of yours' : 'of theirs'} is due this day.</Typography>}
           </Stack>
         </>
@@ -352,7 +332,7 @@ function DutyCalendar({ list, undated, from, to, today, cats, onOpen, renderDay 
                     {!phone && ds.slice(0, 3).map((x) => {
                       const look = x.category ? categoryLook(cats, x.category) : null;
                       return (
-                        <Typography key={`${x.itemId}:${x.kind}`} variant="caption" noWrap
+                        <Typography key={rowKey(x)} variant="caption" noWrap
                           sx={{ display: 'block', mt: 0.25, px: 0.5, borderRadius: 0.75, fontSize: 11, fontWeight: 600, bgcolor: look?.color ?? NO_COLOR, color: look?.ink ?? '#fff', borderLeft: x.overdue ? '3px solid' : 'none', borderLeftColor: 'error.main' }}>
                           {x.title}
                         </Typography>
@@ -372,16 +352,68 @@ function DutyCalendar({ list, undated, from, to, today, cats, onOpen, renderDay 
       {before.length > 0 && (
         <Stack spacing={1}>
           <Typography variant="overline" sx={{ fontWeight: 800, color: 'error.main' }}>Late from before · {before.length}</Typography>
-          {before.map((d) => <DutyRow key={`${d.itemId}:${d.kind}`} d={d} onOpen={onOpen} cats={cats} />)}
+          {before.map((d) => <DutyRow key={rowKey(d)} d={d} onOpen={onOpen} cats={cats} />)}
         </Stack>
       )}
       {without.length > 0 && (
         <Stack spacing={1}>
           <Typography variant="overline" sx={{ fontWeight: 800, color: 'text.secondary' }}>No due day yet · {without.length}</Typography>
-          {without.map((d) => <DutyRow key={`${d.itemId}:${d.kind}`} d={d} onOpen={onOpen} cats={cats} />)}
+          {without.map((d) => <DutyRow key={rowKey(d)} d={d} onOpen={onOpen} cats={cats} />)}
         </Stack>
       )}
     </Stack>
+  );
+}
+
+const GROUP_ICON: Record<WhoGroup, ReactElement> = {
+  all: <GroupsRoundedIcon fontSize="small" />, team: <Diversity3RoundedIcon fontSize="small" />, marketing: <CampaignRoundedIcon fontSize="small" />,
+};
+/** What the page calls a group's list. */
+const GROUP_TITLE: Record<WhoGroup, string> = { all: "Everyone's duties", team: "My team's duties", marketing: "Marketing team's duties" };
+
+/**
+ * "Whose duties" (owner, 2027-01-02: "Here add option to add all or team or marketing team or me or task
+ * that is assignment someone"): All, Team (the people I lead) and Marketing team for those who may see a
+ * group, then Me, then one person at a time - each with their face; typing a name searches.
+ */
+function WhosePicker({ options, value, onPick }: { options: WhoOption[]; value: WhoOption; onPick: (o: WhoOption) => void }) {
+  const photos = useStaffPhotos();
+  const face = (o: WhoOption) => {
+    const g = groupOfWho(o.value);
+    if (g) return <Avatar sx={{ width: 26, height: 26, bgcolor: 'primary.main', color: 'primary.contrastText' }}>{GROUP_ICON[g]}</Avatar>;
+    const p = o.person;
+    return <Avatar src={p?.photoUrl || staffPhotoFor(photos, { userId: p?.id, name: p?.name })} sx={{ width: 26, height: 26, fontSize: 11 }}>{initialsOf(p?.name ?? o.label)}</Avatar>;
+  };
+  return (
+    <Autocomplete
+      size="small" options={options} value={value} disableClearable sx={{ minWidth: 260 }}
+      onChange={(_, o) => { if (o) onPick(o); }}
+      getOptionLabel={(o) => o.label}
+      isOptionEqualToValue={(a, b) => a.value === b.value}
+      filterOptions={(opts, { inputValue }) => whoFilter(opts, inputValue)}
+      // tapping the box selects its text, so typing a name replaces it at once
+      selectOnFocus handleHomeEndKeys openOnFocus
+      noOptionsText="Nobody by that name"
+      renderOption={({ key, ...li }, o) => (
+        <li key={key ?? o.value} {...li}>
+          {o.kind === 'group' ? (
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+              {face(o)}
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="body2" sx={{ fontWeight: 800, lineHeight: 1.2 }}>{o.label}</Typography>
+                <Typography variant="caption" color="text.secondary">{o.sub}</Typography>
+              </Box>
+            </Stack>
+          ) : (
+            <StaffName name={o.kind === 'me' ? o.person?.name ?? 'Me' : o.label} userId={o.person?.id} photoUrl={o.person?.photoUrl} size={24} sub={o.kind === 'me' ? 'Me' : o.sub} />
+          )}
+        </li>
+      )}
+      renderInput={(params) => (
+        <TextField {...params} label="Whose duties" placeholder="Type a name to search"
+          InputProps={{ ...params.InputProps, startAdornment: <InputAdornment position="start" sx={{ ml: 0.5 }}>{face(value)}</InputAdornment> }} />
+      )}
+    />
   );
 }
 
@@ -390,7 +422,13 @@ export default function DutiesView({ meta, meId, tick, onOpen, onPlan, who, setW
   /** Opens a repeat plan, from a day's plan (its day whose card is not made yet). */
   onPlan?: (planId: string) => void;
 }) {
-  const uid = who || meId;
+  // All, Team and Marketing team: managers and the Marketing manager, who may pick anyone (owner: "Managers + leaders")
+  const canGroups = !!meta.viewerLeads || !!meta.viewerIsManager;
+  const group: WhoGroup | null = canGroups ? groupOfWho(who) : null;
+  // one person's: theirs; a group's "Tasks I added" and "Yours" are the viewer's own
+  const uid = groupOfWho(who) ? meId : who || meId;
+  const whoseKey = group ? `@${group}` : uid;
+  const whose = useMemo(() => dutiesParams(whoseKey, meId) as Record<string, string>, [whoseKey, meId]);
   const [rawWindow, setWindow] = usePageState<TimeWindow>('content.dutiesWindow', 'today');
   const win: TimeWindow = isWindow(rawWindow) ? rawWindow : 'today';
   // their duties, or the tasks they added to the team (owner, 2027-01-02)
@@ -406,18 +444,24 @@ export default function DutiesView({ meta, meId, tick, onOpen, onPlan, who, setW
   const [type, setType] = usePageState('content.dutiesType', '');
   const [project, setProject] = usePageState('content.dutiesProject', '');
   const [person, setPerson] = usePageState('content.addedPerson', '');
-  // the day pressed on the week's bars; another week, person or look starts with the whole week again
-  const [picked, setPicked] = useState<string | null>(null);
-  useEffect(() => { setPicked(null); }, [shownWin, look, uid, mode]);
+  // the quick chips: Due, For approval, Approved, For design (owner, 2027-01-02); several on is any of them
+  const [rawQuick, setQuick] = usePageState<string[]>('content.dutiesQuick', []);
+  const quick = useMemo(() => (Array.isArray(rawQuick) ? rawQuick.filter(isQuickKey) : []), [rawQuick]);
+  // the day pressed on the strip, kept for Back and Forward with the week, look, person and view it was
+  // pressed in: another of those starts with the whole week again
+  const [rawPicked, setRawPicked] = usePageState<{ day: string; for: string } | null>('content.dutiesDay', null);
+  const pickFor = `${shownWin}|${look}|${whoseKey}|${mode}`;
+  const picked = rawPicked && typeof rawPicked.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawPicked.day) && rawPicked.for === pickFor ? rawPicked.day : null;
+  const setPicked = useCallback((day: string | null) => setRawPicked(day ? { day, for: pickFor } : null), [setRawPicked, pickFor]);
   const [data, setData] = useState<DutiesResult | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => {
     let live = true;
-    api.get<DutiesResult>('/marketing-content/duties', { params: { userId: uid, window: shownWin } })
+    api.get<DutiesResult>('/marketing-content/duties', { params: { ...whose, window: shownWin } })
       .then((r) => { if (live) { setData(r.data); setErr(''); } })
       .catch((e) => { if (live) setErr(errMsg(e)); });
     return () => { live = false; };
-  }, [uid, shownWin, tick]);
+  }, [whose, shownWin, tick]);
   const t = data?.time;
   const w = data?.window;
   // the plan of these days, for the day pressed: what goes out, and the repeat plans' days not made yet
@@ -438,24 +482,51 @@ export default function DutiesView({ meta, meId, tick, onOpen, onPlan, who, setW
     return () => { live = false; };
   }, [from, to, tick]);
   const cats: Cats = useMemo(() => new Map(meta.categories.map((c) => [c.code, c])), [meta.categories]);
-  const people = [...meta.people.filter((p) => p.team), ...meta.people.filter((p) => !p.team)];
+  // `mine`: the viewer's own ("Tasks I added"); `own`: their own duties on screen, not a group's
   const mine = uid === meId;
+  const own = mine && !group;
+  // a group's people, for the face on each of its rows
+  const groupPeople = useMemo(() => new Map((data?.group?.people ?? []).map((p) => [p.id, p])), [data?.group]);
+  const marks: string | string[] = group ? [...groupPeople.keys()] : uid;
   // managers and the Marketing manager pick anyone; a teammate sent here from the Team tab sees whose it is
   const canPick = !!data?.canPick || !!meta.viewerLeads || !!meta.viewerIsManager || !mine;
+  const whoChoices = useMemo(() => whoOptions(meta.people, meId, canGroups), [meta.people, meId, canGroups]);
+  const whoShown = whoValue(whoChoices, group ? `@${group}` : uid === meId ? '' : uid, data?.person ?? null);
   const span = !w ? '' : w.kind === 'today' ? longDay(w.today) : w.kind === 'week' ? `${shortDay(w.from)} – ${shortDay(w.to)}` : MONTH(w.from);
-  // the search and the filters, on the list and on the calendar alike
-  const f = { q, stage, type, project };
+  // the search and the filters, on the list, the strip and the calendar alike
+  const f = { q, stage, type, project, quick };
   const on = filterOn(f);
   const typeName = (code: string) => meta.sections?.find((x) => x.code === code)?.name ?? code;
-  const list = t ? filterDuties(t.list, f, typeName) : [];
-  const undated = t ? filterDuties(t.undated, f, typeName) : [];
-  const clear = () => { setQ(''); setStage(''); setType(''); setProject(''); setPerson(''); };
+  // a type of work's steps, for For design; a type the page does not know has them all
+  const stepsOf = useCallback((section: string | undefined) => meta.sections?.find((x) => x.code === section)?.steps.map((s) => s.kind) ?? ALL_STEPS, [meta.sections]);
+  const list = t ? filterDuties(t.list, f, typeName, stepsOf) : [];
+  const undated = t ? filterDuties(t.undated, f, typeName, stepsOf) : [];
+  const clear = () => { setQ(''); setStage(''); setType(''); setProject(''); setPerson(''); setQuick([]); };
   // the company's projects and any other of this person's work in these days, A to Z; the one chosen stays a choice
   const projects = projectOptions(t ? [...t.list, ...t.undated].map((d) => d.project) : [], OUR_PROJECTS);
   if (project && project !== NO_PROJECT && !projects.some((p) => p.key === project)) projects.push({ key: project, name: project, n: 0 });
   // each day of the week: everything due on it, late or not, in its categories (under a filter, what is shown)
   const weekLoad = w?.kind === 'week' && t ? dayLoad(list, t.days.map((x) => x.day)) : [];
-  const dayDuties = (day: string) => list.filter((d) => d.due === day);
+
+  // the day strip slides (owner, 2027-01-02: "slide ... for long time so we can see the past and future")
+  const stripOn = mode === 'duties' && look === 'list' && w?.kind === 'week';
+  const strip = useDayStrip({ on: stripOn, whose, today: w?.today, centre: picked ?? w?.today ?? null, picked, tick });
+  const sd = strip.data;
+  const stripList = useMemo(() => (sd ? filterDuties(sd.duties, { q, stage, type, project, quick }, (c) => meta.sections?.find((x) => x.code === c)?.name ?? c, stepsOf) : []),
+    [sd, q, stage, type, project, quick, meta.sections, stepsOf]);
+  const stripDays = useMemo(() => (sd ? stripLoad(stripList, sd.days) : []), [sd, stripList]);
+  const stripOut = useMemo(() => (sd ? goingOut(sd.items, sd.planned) : new Map<string, { n: number; went: number }>()), [sd]);
+  const weekOut = useMemo(() => (plan ? goingOut(plan.items, plan.planned) : new Map<string, { n: number; went: number }>()), [plan]);
+  // the days on screen, for the colours' key under the strip
+  const [inView, setInView] = useState<{ first: string; last: string } | null>(null);
+  const onView = useCallback((first: string, last: string) => setInView((p) => (p && p.first === first && p.last === last ? p : { first, last })), []);
+  const keyList = sd && inView ? stripList.filter((d) => !!d.due && d.due >= inView.first && d.due <= inView.last) : list;
+  // a day's duties: from the strip when it has read the day, else from the week
+  const dayDuties = (day: string) => (strip.has(day) ? stripList : list).filter((d) => d.due === day);
+  // a day's plan: the week's, or the strip's for a day outside this week
+  const planOf = (day: string): PlanData | null | undefined => (w && day >= w.from && day <= w.to ? plan
+    : sd && strip.has(day) ? { from: sd.from, to: sd.to, items: sd.items, planned: sd.planned } : undefined);
+
   // the tasks they added to the team, in the same time, with the same search and filters, and the person
   const added = useMemo(() => (plan ? addedBy(plan.items, uid) : []), [plan, uid]);
   const addedPeople = useMemo(() => peopleOf(added, uid), [added, uid]);
@@ -466,20 +537,23 @@ export default function DutiesView({ meta, meId, tick, onOpen, onPlan, who, setW
     projects.push(...projectOptions(added.map((it) => it.project), OUR_PROJECTS));
     if (project && project !== NO_PROJECT && !projects.some((p) => p.key === project)) projects.push({ key: project, name: project, n: 0 });
   }
-  const addedOn = on + Number(!!person);
+  // the quick chips are for duties: what they added counts its own filters
+  const addedOn = filterOn({ q, stage, type, project }) + Number(!!person);
   const search = <SearchField value={q} onChange={setQ} placeholder={mode === 'added' ? 'Search what you added: title, project, person, step' : 'Search duties: title, project, step, type, stage'} width="100%" />;
   const dayView = (day: string, duties: Duty[], close?: () => void, closeLabel?: string, planOnly = false) => (
-    <DayView day={day} today={w?.today ?? day} duties={duties} plan={plan} personId={uid} mine={mine} cats={cats} onOpen={onOpen} onPlan={onPlan}
+    <DayView day={day} today={w?.today ?? day} duties={duties} plan={planOf(day)} personId={marks} mine={own} cats={cats} onOpen={onOpen} onPlan={onPlan}
       onClose={close} closeLabel={closeLabel} planOnly={planOnly} />
   );
+  const title = mode === 'added' ? (mine ? 'Tasks I added to teams' : `Tasks ${data?.person?.name ?? 'they'} added to teams`)
+    : group ? GROUP_TITLE[group] : mine ? 'My duties' : data?.person?.name ? `${data.person.name}'s duties` : 'Their duties';
 
   return (
+    <WhoseDuty.Provider value={group ? groupPeople : null}>
     <Stack spacing={2}>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="h6" sx={{ fontWeight: 800 }}>
-            {mode === 'added' ? (mine ? 'Tasks I added to teams' : `Tasks ${data?.person?.name ?? 'they'} added to teams`)
-              : mine ? 'My duties' : data?.person?.name ? `${data.person.name}'s duties` : 'Their duties'}{span ? ` · ${span}` : ''}
+            {title}{span ? ` · ${span}` : ''}
           </Typography>
           {mode === 'added' && av && (
             <Typography variant="body2" color="text.secondary">
@@ -494,15 +568,12 @@ export default function DutiesView({ meta, meId, tick, onOpen, onPlan, who, setW
               {/* the hours of it (owner, 2026-12-31): only what has a time; the rest is said, never guessed */}
               {t.count > 0 && !!t.minutes ? ` · ${hoursText(t.minutes)}${t.noTime ? ` (${t.noTime} without a time)` : ''}` : ''}
               {t.busiest.length > 0 && w?.kind !== 'today' ? ` · Busiest: ${t.busiest.map((b) => `${longDay(b.day)} (${b.count})`).join(', ')}` : ''}
+              {group && data?.group ? ` · ${data.group.people.length} ${data.group.people.length === 1 ? 'person' : 'people'}` : ''}
             </Typography>
           )}
         </Box>
         {canPick && (
-          <TextField select size="small" label="Whose duties" value={uid} onChange={(e) => setWho(e.target.value === meId ? '' : e.target.value)} sx={{ minWidth: 240 }}
-            SelectProps={{ renderValue: (v) => { const p = meta.people.find((x) => x.id === v); return p ? <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={22} /> : 'Me'; } }}>
-            {!people.some((p) => p.id === meId) && <MenuItem value={meId}>Me</MenuItem>}
-            {people.map((p) => <MenuItem key={p.id} value={p.id}><StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={24} sub={p.id === meId ? 'Me' : p.team ? 'Marketing' : 'Manager'} /></MenuItem>)}
-          </TextField>
+          <WhosePicker options={whoChoices} value={whoShown} onPick={(o) => setWho(o.value === meId ? '' : o.value)} />
         )}
       </Stack>
 
@@ -557,10 +628,25 @@ export default function DutiesView({ meta, meId, tick, onOpen, onPlan, who, setW
             <MenuItem value={NO_TYPE}>No type yet</MenuItem>
           </TextField>
         </Stack>
+        {/* the quick chips: pressed on, pressed again off; several on show any of them */}
+        {mode === 'duties' && (
+          <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" role="group" aria-label="Quick filters: duties that are any of these">
+            {QUICK_CHIPS.map((c) => {
+              const pressed = quick.includes(c.key);
+              return (
+                <Chip key={c.key} label={c.label} title={c.hint} aria-pressed={pressed} color={pressed ? 'primary' : 'default'} variant={pressed ? 'filled' : 'outlined'}
+                  onClick={() => setQuick(pressed ? quick.filter((k) => k !== c.key) : [...quick, c.key])} sx={{ fontWeight: 700, height: 32, fontSize: 14 }} />
+              );
+            })}
+          </Stack>
+        )}
         {(mode === 'added' ? addedOn : on) > 0 && <Button onClick={clear} sx={{ textTransform: 'none', fontWeight: 700, alignSelf: { xs: 'flex-start', sm: 'center' } }}>Clear</Button>}
       </Stack>
       {mode === 'duties' && t && on > 0 && (
         <Typography variant="body2" color="text.secondary">Showing {list.length + undated.length} of {t.count}</Typography>
+      )}
+      {mode === 'duties' && group === 'team' && data?.group && !data.group.people.length && (
+        <Typography variant="body2" color="text.secondary">You lead no team yet: a team&apos;s leader is set on the team, in its record.</Typography>
       )}
 
       {err && <LoadError what="the duties" error={err} />}
@@ -587,15 +673,21 @@ export default function DutiesView({ meta, meId, tick, onOpen, onPlan, who, setW
         <DutyCalendar list={list} undated={undated} from={w.from} to={w.to} today={w.today} cats={cats} onOpen={onOpen} renderDay={(day, duties) => dayView(day, duties)} />
       ) : t && w && (
         <>
-          {w.kind === 'week' && weekLoad.length === 7 && (
+          {w.kind === 'week' && (
             <Stack spacing={0.75}>
-              <WeekStrip load={weekLoad} today={w.today} picked={picked} onPick={setPicked} cats={cats} />
-              <ColourKey list={list} cats={cats} />
-              {!picked && <Typography variant="caption" color="text.secondary">Press a day to see its plan and {mine ? 'your' : 'their'} duties on it.</Typography>}
+              {/* the strip slides into the past and the future; an older server: the week's seven days, as before */}
+              {strip.state === 'none' ? (
+                weekLoad.length === 7 && <DayStrip load={weekLoad} out={weekOut} today={w.today} picked={picked} onPick={setPicked} cats={cats} />
+              ) : (
+                <DayStrip load={stripDays} out={stripOut} today={w.today} picked={picked} onPick={setPicked} cats={cats} reading={!sd}
+                  busy={strip.busy} failed={strip.failed} onMore={strip.more} jump={strip.jump} onToday={() => strip.jumpTo(w.today)} onView={onView} onSeen={strip.onSeen} />
+              )}
+              <ColourKey list={keyList} cats={cats} />
+              {!picked && <Typography variant="caption" color="text.secondary">Slide for the days before and after. Press a day to see its plan and {own ? 'your' : 'their'} duties on it.</Typography>}
             </Stack>
           )}
           {w.kind === 'week' && picked ? dayView(picked, dayDuties(picked), () => setPicked(null), 'Whole week') : !list.length && !undated.length ? (on > 0 ? (
-            <EmptyState icon={<SearchOffRoundedIcon />} title="Nothing matches" message="No duty in this time has those words, project, stage or type.">
+            <EmptyState icon={<SearchOffRoundedIcon />} title="Nothing matches" message="No duty in this time has those words, project, stage, type or quick filter.">
               <Button onClick={clear} sx={{ textTransform: 'none', fontWeight: 700 }}>Clear the search</Button>
             </EmptyState>
           ) : (
@@ -603,23 +695,23 @@ export default function DutiesView({ meta, meId, tick, onOpen, onPlan, who, setW
               message="Items where this person writes, designs, approves or is tagged show here: late first, then by the day they are due." />
           )) : (
             <Stack spacing={1}>
-              {list.map((d) => <DutyRow key={`${d.itemId}:${d.kind}`} d={d} onOpen={onOpen} cats={cats} />)}
+              {list.map((d) => <DutyRow key={rowKey(d)} d={d} onOpen={onOpen} cats={cats} />)}
               {undated.length > 0 && (
                 <>
                   <Typography variant="overline" sx={{ fontWeight: 800, color: 'text.secondary', pt: 1 }}>No due day yet · {undated.length}</Typography>
-                  {undated.map((d) => <DutyRow key={`${d.itemId}:${d.kind}`} d={d} onOpen={onOpen} cats={cats} />)}
+                  {undated.map((d) => <DutyRow key={rowKey(d)} d={d} onOpen={onOpen} cats={cats} />)}
                 </>
               )}
             </Stack>
           )}
           {/* today: what goes out today for the team, under the duties */}
           {w.kind === 'today' && plan && (() => {
-            const { out, planned } = planOfDay(plan.items, plan.planned, w.today, uid);
+            const { out, planned } = planOfDay(plan.items, plan.planned, w.today, marks);
             return out.length + planned.length > 0 ? dayView(w.today, [], undefined, undefined, true) : null;
           })()}
         </>
       )}
     </Stack>
+    </WhoseDuty.Provider>
   );
 }
-

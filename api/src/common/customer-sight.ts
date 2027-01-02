@@ -57,6 +57,22 @@ export type Sight =
 /** A deal-heavy seller has a few hundred; this only stops a runaway read. */
 const DEAL_CAP = 5000;
 
+/**
+ * The teams an employee LEADS - the leader set on the team (Team.leaderId), active teams only, whatever
+ * the leader's role - and those teams' active members. The one way a leader's people are read: the
+ * sight below, and My duties' "Team" in the Content Planner (owner, 2027-01-02: "the people I lead").
+ */
+export async function ledTeamOf(prisma: Pick<PrismaService, 'team' | 'employee'>, employeeId: string): Promise<{ teamIds: string[]; members: { id: string; userId: string | null }[] }> {
+  const led = await prisma.team.findMany({ where: { leaderId: employeeId, isActive: true }, select: { id: true } });
+  if (!led.length) return { teamIds: [], members: [] };
+  const teamIds = led.map((t) => t.id);
+  const members = await prisma.employee.findMany({
+    where: { teamId: { in: teamIds }, isActive: true },
+    select: { id: true, userId: true },
+  });
+  return { teamIds, members };
+}
+
 export const NOT_YOUR_CUSTOMER = 'This customer is not yours. Ask a manager to add you to its deal.';
 export const NOT_YOUR_AGENCY = 'This agency is not yours. Ask a manager to assign it to you or add you to its deal.';
 
@@ -126,13 +142,10 @@ export class CustomerSightService {
       // The leader SET ON THE TEAM (Team.leaderId), whatever their role — the owner's words were
       // "the team leader set on the team". The closer role alone no longer opens a team, and a
       // closer's own deals are theirs through the deal like anybody's.
-      const led = await this.prisma.team.findMany({ where: { leaderId: me, isActive: true }, select: { id: true } });
-      if (led.length) {
-        teamIds = led.map((t) => t.id);
-        const members = await this.prisma.employee.findMany({
-          where: { teamId: { in: teamIds }, isActive: true },
-          select: { id: true, userId: true },
-        });
+      const led = await ledTeamOf(this.prisma, me);
+      if (led.teamIds.length) {
+        teamIds = led.teamIds;
+        const members = led.members;
         employeeIds = [...new Set([me, ...members.map((m) => m.id)])];
         userIds = [...new Set([user.id, ...members.map((m) => m.userId).filter((x): x is string => !!x)])];
       }

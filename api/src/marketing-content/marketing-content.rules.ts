@@ -867,6 +867,8 @@ export interface Duty {
    * Absent on their other lines, on an approval and on a tagged line: those add no hours.
    */
   minutes?: number | null;
+  /** Whose duty it is, on a group's list (My duties' All, Team or Marketing team, 2027-01-02); absent on one person's. */
+  userId?: string;
 }
 
 /** What the item waits for, said to the people tagged on it: its next step. */
