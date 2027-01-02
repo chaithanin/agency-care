@@ -4,7 +4,7 @@ import { join } from 'path';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { AgencyFromVisitService } from '../../src/agency/agency-from-visit.service';
 import {
-  CERTIFICATE_DOC_KEY, NEW_AGENCY_LINKS, alreadyListed, certificateProblem, introducesNewAgency, phoneKey, readNewAgency, samePhone, websiteOf,
+  CERTIFICATE_DOC_KEY, NEW_AGENCY_LINKS, alreadyListed, certificateProblem, phoneKey, readNewAgency, samePhone, websiteOf,
 } from '../../src/agency/agency-from-visit.rules';
 import { ROLE_IMPLIES } from '../../src/auth/guards';
 
@@ -188,14 +188,11 @@ describe('the route and the rules it keeps', () => {
 
 describe('the New Agency visit is saved against the agency it brought in', () => {
   const ov = readFileSync(join(__dirname, '..', '..', 'src', 'office-visit', 'office-visit.service.ts'), 'utf8');
-  it('only that visit, only while the agency is new; every other visit still needs the full profile', () => {
-    expect(introducesNewAgency('new_agency', { isNewAgency: true })).toBe(true);
-    expect(introducesNewAgency('new_agency', { isNewAgency: false })).toBe(false);
-    expect(introducesNewAgency('agency_visit', { isNewAgency: true })).toBe(false);
-    expect(introducesNewAgency(undefined, { isNewAgency: true })).toBe(false);
-    expect(introducesNewAgency('new_agency', null)).toBe(false);
-    expect(ov).toContain('if (missing.length && !introducesNewAgency(dto.visitType, ag)) {');
-    expect(ov).toContain("code: 'AGENCY_PROFILE_INCOMPLETE', agencyId: dto.agencyId, missing,");
+  it('it is saved like every other visit: since 2027-01-02 no visit waits for the agency\'s profile', () => {
+    // until then only this visit was let through (owner, 2026-12-29); the owner then removed the
+    // rule for every visit (test/agency/activities-without-agency-profile.spec.ts)
+    expect(ov).not.toContain('AGENCY_PROFILE_INCOMPLETE');
+    expect(ov).not.toContain('introducesNewAgency');
   });
 });
 

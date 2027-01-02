@@ -18,7 +18,6 @@ import CameraCapture from '../components/CameraCapture';
 import CallOrTextChoice from '../components/CallOrTextChoice';
 import { CALL_TEXT_TEMPLATE, CallOrText } from '../utils/callOrText';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
-import AddAgencyDialog from '../components/AddAgencyDialog';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -867,7 +866,7 @@ function CellDialog({
   // JSX/vars still compile without churning the whole shared dialog used by the other 7 types.
   const needsPreCheck = false;
   const nav = useNavigate();
-  // A brand-new Plan or Call/Text (C) cell (agency profile valid) → choose a workflow template, then
+  // A brand-new Plan or Call/Text (C) cell → choose a workflow template, then
   // enter its Plan stage. #call-text-redesign — the empty C cell now opens template selection too
   // (the old direct/quick Call recording dialog is no longer the Call/Text entry). The category does
   // NOT filter the template list — Sales explicitly picks the template.
@@ -888,42 +887,17 @@ function CellDialog({
   }, [isNewPlan]);
   useEffect(() => { loadTemplates(); }, [loadTemplates]);
   /**
-   * Recording a completed activity needs the agency's details; PLANNING one does not.
-   *
-   * #5 widened this gate from plan-only to every activity type. Planning is how somebody arranges
-   * to go and collect those very details - "Agency Photos", "Number of Sales Agents", "Existing
-   * Project / Relationship" are things you learn by visiting - so gating the plan on them is a
-   * loop with no way out, and it stopped Sales scheduling anything for an agency whose record was
-   * thin (reported 2026-10-26, two agencies, 7 and 8 fields missing).
-   *
-   * The same argument was already accepted once here: coordinates were dropped from the required
-   * list on 2026-09-28 because requiring them blocked planning for ~250 agencies.
-   *
-   * So: a plan goes through. Every other type still states the agency must be complete first.
+   * No activity waits for the agency's details any more (owner, 2027-01-02: "I can't save this
+   * visit ... I have no that information, that agency didn't sale for us. Please fix it remove the
+   * restrictions of those questions"). Plans went through from 2026-10-26 for the same reason:
+   * "Agency Photos", "Number of Sales Agents", "Existing Project / Relationship" are learned by
+   * visiting, and "Last Sale Date" has no answer for an agency that has not sold yet. The details
+   * are still asked in the agency's profile and its onboarding; the details icon above opens them.
    */
-  const needsProfile = !existing && !locked && cell.type !== 'plan';
   const [step, setStep] = useState<'precheck' | 'form'>(needsPreCheck ? 'precheck' : 'form');
   const [pre, setPre] = useState<PreState>(EMPTY_PRE);
 
-  // ต้องมีข้อมูล agency หัวข้อ 3-6 ครบก่อน ถึงจะวางแผนได้
-  const [profile, setProfile] = useState<{ complete: boolean; missing: string[] } | null>(null);
-  const [fixAgency, setFixAgency] = useState<any | null>(null);
   const [agencyInfo, setAgencyInfo] = useState<string | null>(null);
-  const loadProfile = useCallback(() => {
-    if (!needsProfile) return;
-    api.get<{ complete: boolean; missing: string[] }>(`/agencies/${cell.agency.id}/profile-status`)
-      .then((r) => setProfile(r.data))
-      .catch(() => setProfile({ complete: true, missing: [] })); // อ่านไม่ได้ = ไม่บล็อกหน้างาน
-  }, [needsProfile, cell.agency.id]);
-  useEffect(() => { loadProfile(); }, [loadProfile]);
-  const profileBlocked = needsProfile && !!profile && !profile.complete;
-
-  const openFixAgency = async () => {
-    try {
-      const { data } = await api.get(`/agencies/${cell.agency.id}`);
-      setFixAgency(data);
-    } catch (e) { setErr(errMsg(e)); }
-  };
   const setAds = (patch: Partial<PreState['ads']>) => setPre((p) => ({ ...p, ads: { ...p.ads, ...patch } }));
   const setPromo = (patch: Partial<PreState['promotion']>) => setPre((p) => ({ ...p, promotion: { ...p.promotion, ...patch } }));
   const setOpen = (patch: Partial<PreState['openClose']>) => setPre((p) => ({ ...p, openClose: { ...p.openClose, ...patch } }));
@@ -1068,29 +1042,7 @@ function CellDialog({
               {cell.day.date} is past midnight — a day can only be edited on the day itself. Ask your manager if it still needs a change.
             </Alert>
           )}
-          {profileBlocked ? (
-            /* ข้อมูล agency ยังไม่ครบ — เติมให้ครบก่อนถึงจะวางแผนได้ */
-            <Box>
-              <Alert severity="warning" sx={{ mb: 1.5 }}>
-                Please complete Agency Information before creating activities.
-                Add the missing details below to continue.
-              </Alert>
-              <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.5 }}>
-                Still missing ({profile?.missing.length})
-              </Typography>
-              <Stack spacing={0.5} sx={{ mb: 2 }}>
-                {profile?.missing.map((m) => (
-                  <Stack key={m} direction="row" spacing={1} alignItems="center">
-                    <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'warning.main', flexShrink: 0 }} />
-                    <Typography variant="body2">{m}</Typography>
-                  </Stack>
-                ))}
-              </Stack>
-              <Button fullWidth variant="contained" onClick={openFixAgency}>
-                Add the missing information
-              </Button>
-            </Box>
-          ) : isNewPlan ? (
+          {isNewPlan ? (
             /* #visit-agency-redesign — Template selection. The Matrix category does NOT filter the
                list; Sales explicitly picks the workflow. Picking one creates the plan and enters
                that template's Plan stage (/visits/:id). */
@@ -1379,15 +1331,15 @@ function CellDialog({
           {/* #visit-agency-redesign — no silent Delete for Plan/Visit cells: a planned Visit Agency
               must be cancelled (with a reason, preserving the record) via the workflow's Cancel Plan,
               not erased here. Other activity types keep the existing Delete. */}
-          {!profileBlocked && !isNewPlan && step === 'form' && existing && cell.type !== 'plan' && cell.type !== 'visit' && (!locked || isManagement)
+          {!isNewPlan && step === 'form' && existing && cell.type !== 'plan' && cell.type !== 'visit' && (!locked || isManagement)
             ? <Button color="error" startIcon={<Delete />} onClick={del} disabled={saving}>Delete</Button>
             : <span />}
           <Box>
-            {!profileBlocked && !isNewPlan && step === 'form' && needsPreCheck && (
+            {!isNewPlan && step === 'form' && needsPreCheck && (
               <Button onClick={() => setStep('precheck')} disabled={saving}>Back</Button>
             )}
             <Button onClick={guard(onClose)} disabled={saving}>{locked ? 'Close' : 'Cancel'}</Button>
-            {profileBlocked ? null : isNewPlan ? (
+            {isNewPlan ? (
               <Button variant="contained" onClick={createPlanWithTemplate} disabled={saving || !selectedTemplate || (needsCallOrText && !callOrText)} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Proceed</Button>
             ) : step === 'precheck' ? (
               <Button variant="contained" onClick={() => setStep('form')} disabled={!preComplete}>Next</Button>
@@ -1400,15 +1352,7 @@ function CellDialog({
 
       <CameraCapture open={camOpen} onClose={() => setCamOpen(false)} onCapture={(b) => setPhotoBlob(b)} />
 
-      <AgencyInfoDialog agencyId={agencyInfo} onClose={() => setAgencyInfo(null)} onSaved={loadProfile} />
-
-      {/* เติมข้อมูล agency ที่ขาด — ใช้ฟอร์มเดียวกับหน้า /agencies */}
-      <AddAgencyDialog
-        open={!!fixAgency}
-        editFor={fixAgency}
-        onClose={() => setFixAgency(null)}
-        onSaved={() => { setFixAgency(null); loadProfile(); }}
-      />
+      <AgencyInfoDialog agencyId={agencyInfo} onClose={() => setAgencyInfo(null)} />
 
       {subOpen && (
         <SubstituteDialog
