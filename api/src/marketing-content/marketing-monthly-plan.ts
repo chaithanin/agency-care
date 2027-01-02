@@ -14,9 +14,16 @@
  *    and it moves when the person changes;
  *  - Marketing's jobs only: group shares and Marketplace are Online sales' (no plans here); for the agency
  *    promotion and the price list, Marketing's part is making them (Agency Support sends them);
- *  - one card per task per day ("Stories – project pages · 11"), its person pasting the links when done.
+ *  - one card per task per day ("Google My Business · 13"), its person pasting the links when done.
  *
- * Nothing is written from start-up: a manager or the Marketing manager presses "Load the monthly plan".
+ * 2027-01-02, the owner again: "make it as standard plan with option to fix the amount of the post
+ * increase or decrease according to plan we can adjust and add more plans but story make it every
+ * projects 1 story per day". Their choices (buttons):
+ *  - Stories on the project pages: one card per project a day, each with its project, so the Project
+ *    filter and the calendar show every project's story on its own ("Story – The Cloud");
+ *  - the standard plan is loaded by the server once, at the deploy (approver left empty, from the first of
+ *    next month); "Load the monthly plan" stays, for a plan that is missing;
+ *  - the amount of a plan is the "· N" of its title, set with − / +: no new column.
  */
 import { WORKING_WEEKDAYS, type Channel, type CleanPlan, type Section } from './marketing-content.rules';
 import { FIRST_POSITIONS, ROLE_SECTIONS, positionOf, roleOfSection, routeFor, type Holders, type Position, type RoleSlot } from './marketing-team.rules';
@@ -104,6 +111,8 @@ export interface PlanTemplate {
   time: string;
   channels: Channel[];
   approach: 'organic' | 'paid';
+  /** The project its cards are for (the Project filter), when it is one project's. */
+  project: string | null;
   /** What to make, in the plan's guideline box (the copy box stays for the copy itself). */
   brief: string;
   copyLeadDays: number;
@@ -125,17 +134,41 @@ export const countOfTitle = (title: string): number => {
   return m ? Number(m[1]) : 1;
 };
 
-const PLAN_LIST: readonly Omit<PlanTemplate, 'count'>[] = [
+/** The most pieces one card of a plan can be. */
+export const MAX_PLAN_COUNT = 50;
+
+/** A title without its "· N": "Google My Business · 13" → "Google My Business". */
+export const baseTitle = (title: string): string => title.trim().replace(/\s*·\s*\d+\s*$/, '');
+
+/** The title for an amount (owner, 2027-01-02: "increase or decrease"): "· N" from 2, none for one piece. */
+export function titleWithCount(title: string, count: number): string {
+  const n = Math.min(MAX_PLAN_COUNT, Math.max(1, Math.round(count)));
+  const base = baseTitle(title);
+  return n > 1 ? `${base} · ${n}` : base;
+}
+
+/** An amount as sent: a whole number from 1 to MAX_PLAN_COUNT, else null. */
+export function cleanCount(v: unknown): number | null {
+  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_PLAN_COUNT ? n : null;
+}
+
+/** "LOVE IT Wongamat Beach" → "love_it_wongamat_beach": the key of its Story plan is "story_" and this. */
+export const projectSlug = (project: string): string => project.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+
+/** "Story – The Cloud": one card a day for each project page (owner, 2027-01-02). */
+const PROJECT_STORIES: Omit<PlanTemplate, 'count'>[] = PROJECTS.map((project) => ({
+  key: `story_${projectSlug(project)}`, title: `Story – ${project}`, category: 'stories', section: 'post', writer: 'marketing_manager', designer: null,
+  repeat: 'weekly', weekdays: EVERY_DAY, monthDay: null, time: '10:00', channels: ['facebook', 'instagram'], approach: 'organic', project, ...AHEAD,
+  brief: `1 Story today on the ${project} page.\n${LINKS}`,
+}));
+
+const PLAN_LIST: readonly Omit<PlanTemplate, 'count' | 'project'>[] = [
   // ── Marketing manager ──
   {
     key: 'stories_main', title: 'Stories – main pages · 6', category: 'stories', section: 'post', writer: 'marketing_manager', designer: null,
     repeat: 'weekly', weekdays: EVERY_DAY, monthDay: null, time: '09:00', channels: ['facebook', 'instagram'], approach: 'organic', ...AHEAD,
     brief: `6 Stories today: 3 on each main page (${MAIN_PAGES.join(', ')}).\n${LINKS}`,
-  },
-  {
-    key: 'stories_projects', title: 'Stories – project pages · 11', category: 'stories', section: 'post', writer: 'marketing_manager', designer: null,
-    repeat: 'weekly', weekdays: EVERY_DAY, monthDay: null, time: '10:00', channels: ['facebook', 'instagram'], approach: 'organic', ...AHEAD,
-    brief: `11 Stories today: 1 on each project page (${PROJECTS.join(', ')}).\n${LINKS}`,
   },
   {
     key: 'posts_main', title: 'Posts – main pages · 2', category: 'posts', section: 'post', writer: 'marketing_manager', designer: 'graphic_designer',
@@ -212,18 +245,25 @@ const PLAN_LIST: readonly Omit<PlanTemplate, 'count'>[] = [
   },
 ];
 
-/** The GTG plan's repeating tasks, each with its count of pieces. */
-export const MONTHLY_PLAN: readonly PlanTemplate[] = PLAN_LIST.map((t) => ({ ...t, count: countOfTitle(t.title) }));
+/**
+ * The GTG plan's repeating tasks, each with its count of pieces: the main pages' Stories, then one Story
+ * plan per project, then the rest.
+ */
+export const MONTHLY_PLAN: readonly PlanTemplate[] = [PLAN_LIST[0], ...PROJECT_STORIES, ...PLAN_LIST.slice(1)]
+  .map((t) => ({ project: null, ...t, count: countOfTitle(t.title) }));
 
 /**
  * The template a plan, or a card made from one, comes from, by its title (a plan keeps no template
- * key): a card's title is its plan's title and " · 5 Jan", which is taken off first. Null: not one of
- * the GTG plan's (renamed, or made by hand).
+ * key): a card's title is its plan's title and " · 5 Jan", which is taken off first, and then its
+ * amount (" · 8"), which the team may change. Null: not one of the GTG plan's (renamed, or made by hand).
  */
 export function templateOfTitle(title: string): PlanTemplate | null {
-  const t = title.trim().replace(/\s·\s\d{1,2} [A-Z][a-z]{2,3}$/, '').toLowerCase();
-  return MONTHLY_PLAN.find((p) => p.title.toLowerCase() === t) ?? null;
+  const t = baseTitle(title.trim().replace(/\s·\s\d{1,2} [A-Z][a-z]{2,3}$/, '')).toLowerCase();
+  return MONTHLY_PLAN.find((p) => baseTitle(p.title).toLowerCase() === t) ?? null;
 }
+
+/** The mark of the standard plan's load at the deploy, in the audit log: one, ever. */
+export const STANDARD_PLAN_MARK = { entity: 'marketing_standard_plan', entityId: 'gtg-online-marketing-plan-2026' } as const;
 
 // ── the plans for today's role holders ─────────────────────────────────────────────────────────
 
@@ -246,7 +286,11 @@ export interface PlannedTemplate {
  * (the role slots' rule), or - nobody in either - the person loading it, who hands it on later. The
  * approver chosen for the month goes on every plan but the ones they write themselves.
  */
-export function plansFor(holders: Holders, opts: { startsOn: string; approverId: string | null; loaderId: string }, positions: readonly Position[] = FIRST_POSITIONS): PlannedTemplate[] {
+export function plansFor(
+  holders: Holders,
+  opts: { startsOn: string; approverId: string | null; loaderId: string; counts?: Readonly<Record<string, number>> },
+  positions: readonly Position[] = FIRST_POSITIONS,
+): PlannedTemplate[] {
   const place = (role: string): Placed => {
     const r = routeFor(role, holders);
     return r.userId ? { userId: r.userId, via: r.via } : { userId: opts.loaderId, via: 'you' };
@@ -261,13 +305,16 @@ export function plansFor(holders: Holders, opts: { startsOn: string; approverId:
     const writer = place(writerRole);
     const designer = designerRole ? place(designerRole) : null;
     const approverId = opts.approverId && opts.approverId !== writer.userId ? opts.approverId : null;
+    // the amount the team chose: the title says it, and the brief says it is not the plan's own
+    const count = cleanCount(opts.counts?.[t.key]) ?? t.count;
+    const brief = count === t.count ? t.brief : `How many: ${count} (the plan's standard is ${t.count}).\n${t.brief}`;
     const plan: CleanPlan | null = writer.userId ? {
-      title: t.title, category: t.category, approach: t.approach, channels: t.channels, project: null, section: t.section,
+      title: count === t.count ? t.title : titleWithCount(t.title, count), category: t.category, approach: t.approach, channels: t.channels, project: t.project, section: t.section,
       ownerId: writer.userId,
       // the designer place is kept even when it is the writer's: it is how the pictures move to the
       // Graphic Designer (or the video to Video Creation) once that position is filled
       designerId: designer?.userId ?? null,
-      approverId, copyText: '', visualGuide: t.brief, budgetSatang: null,
+      approverId, copyText: '', visualGuide: brief, budgetSatang: null,
       repeat: t.repeat, weekdays: t.weekdays, monthDay: t.monthDay, time: t.time,
       copyLeadDays: t.copyLeadDays, designLeadDays: t.designLeadDays,
       startsOn: opts.startsOn, endsOn: null, active: true,

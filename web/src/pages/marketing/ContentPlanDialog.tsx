@@ -7,7 +7,8 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { api, errMsg } from '../../api/client';
 import { toast } from '../../components/toast';
 import { PersonPick, Section } from './ContentItemDialog';
-import { GUIDE_HINT, WEEKDAYS, todayBkk, type Plan, type PlannerMeta } from './contentPlanner';
+import { GUIDE_HINT, WEEKDAYS, countOfTitle, titleWithCount, todayBkk, type Plan, type PlannerMeta } from './contentPlanner';
+import PlanCount from './PlanCount';
 
 export interface Form {
   title: string; category: string; approach: string; channels: string[]; project: string; section: string;
@@ -76,6 +77,10 @@ export default function ContentPlanDialog({ plan, meta, meId, onClose, onSaved, 
         </Typography>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
         <TextField fullWidth label="Title" value={f.title} onChange={(e) => set('title', e.target.value)} required placeholder="e.g. Weekly project spotlight" inputProps={{ maxLength: 160 }} />
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
+          <PlanCount label="How many each time" value={countOfTitle(f.title)} onChange={(n) => set('title', titleWithCount(f.title, n))} disabled={busy || !f.title.trim()} what={f.title || 'this plan'} />
+          <Typography variant="caption" color="text.secondary">Shown as &quot;· N&quot; in the title, so each card says how many to make. Cards already made keep theirs.</Typography>
+        </Stack>
 
         <Section title="How often">
           <ToggleButtonGroup exclusive fullWidth size="small" value={f.repeat} onChange={(_, v: Form['repeat'] | null) => v && set('repeat', v)} aria-label="How often">
