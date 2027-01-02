@@ -21,6 +21,28 @@
 const DEFAULT_BASE = 'https://chaithanin.mangoanywhere.com/production.re';
 const MAX_REDIRECTS = 5;
 
+/**
+ * What a failed connection to Mango was, in words (2027-01-02). Node's fetch says only "fetch
+ * failed" and keeps the reason in `cause`; for two days the log said just that, while Mango was
+ * refusing this server's shared Google Cloud addresses (every try ended at the 10 s connect timeout).
+ */
+export function mangoNetworkWords(e: unknown, url: string): string {
+  const err = (e ?? {}) as { message?: string; cause?: { code?: string; message?: string } };
+  const code = String(err.cause?.code ?? '');
+  let host = url;
+  try { host = new URL(url).host; } catch { /* keep the text as it is */ }
+  const why = code === 'UND_ERR_CONNECT_TIMEOUT' ? 'no answer within the 10 s connect timeout'
+    : code === 'ECONNREFUSED' ? 'the connection was refused'
+      : code === 'ENOTFOUND' || code === 'EAI_AGAIN' ? 'its name could not be looked up'
+        : code === 'ECONNRESET' || code === 'UND_ERR_SOCKET' ? 'the connection was cut'
+          : /CERT|SSL|TLS|VERIFY|ISSUER|SIGNATURE/i.test(code) ? 'its certificate was not accepted'
+            : err.cause?.message || err.message || 'no reason given';
+  const blocked = code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ECONNREFUSED'
+    ? ' If Mango blocks this server, it must allow the fixed outgoing address agency-care-egress (Cloud NAT).'
+    : '';
+  return `Mango: could not reach ${host} - ${why}${code ? ` [${code}]` : ''}.${blocked}`;
+}
+
 class CookieJar {
   private cookies = new Map<string, string>();
 
@@ -64,7 +86,12 @@ export class MangoClient {
     let method = opts.method ?? 'GET';
     let body = opts.body;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const res = await fetch(url, { method, body, headers: this.headers(opts.headers), redirect: 'manual' });
+      let res: Response;
+      try {
+        res = await fetch(url, { method, body, headers: this.headers(opts.headers), redirect: 'manual' });
+      } catch (e) {
+        throw new Error(mangoNetworkWords(e, url));
+      }
       this.jar.collect(res);
       if (![301, 302, 303, 307, 308].includes(res.status)) return res;
       const loc = res.headers.get('location');

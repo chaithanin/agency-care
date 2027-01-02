@@ -459,6 +459,14 @@ Write-Host "==> deploying $SERVICE to Cloud Run ($REGION) as a 0% canary ..." -F
 # jobs at night, when nobody is using the app. The cost: the instance is billed for its CPU all the
 # time, not only during requests. Moving traffic back to a revision made before this flag brings
 # the throttling back with it.
+#
+# A fixed outgoing address since 2027-01-02 (owner: "Fixed address + Mango allows it"). From 31 Dec
+# 2026, 06:08-10:00 Bangkok, Mango stopped accepting connections from Google Cloud's shared
+# addresses: every sync ended "fetch failed" after the 10 s connect timeout, while the office
+# reached Mango in 0.2 s. All the service's outgoing traffic now leaves through Cloud NAT
+# agency-care-nat (router agency-care-router, asia-east2) on the reserved address
+# agency-care-egress = 34.92.151.157, which Mango is asked to allow. Without these three flags a
+# deploy goes back to the shared addresses and Mango stops again.
 $eapDeploy = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 gcloud run deploy $SERVICE `
@@ -470,6 +478,9 @@ gcloud run deploy $SERVICE `
   --cpu 1 `
   --no-cpu-throttling `
   --min-instances 1 `
+  --network default `
+  --subnet default `
+  --vpc-egress all-traffic `
   --add-cloudsql-instances $SQL_CONN `
   --no-traffic `
   --tag $TAG `
