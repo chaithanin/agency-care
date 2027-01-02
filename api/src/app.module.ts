@@ -94,6 +94,7 @@ import { ViewingJourneyModule } from './viewing-journey/viewing-journey.module';
 import { UnitHoldModule } from './deals/unit-hold.module';
 import { Crm360Module } from './crm360/crm360.module';
 import { ManagerReportModule } from './manager-report/manager-report.module';
+import { SalesHoldingModule } from './sales-holding/sales-holding.module';
 import { WorkLedgerModule } from './work-ledger/work-ledger.module';
 import { IntelligenceModule } from './intelligence/intelligence.module';
 import { AcquisitionModule } from './acquisition/acquisition.module';
@@ -264,6 +265,7 @@ import { PageVisitsModule } from './page-visits/page-visits.module';
     ViewingJourneyModule, // after-viewing journey + per-seller / per-agency pipeline (owner, 2026-12-15, #32)
     Crm360Module,
     ManagerReportModule,
+    SalesHoldingModule, // Reports › Sales › Sales & Holding (owner, 2027-01-02)
     WorkLedgerModule,
     IntelligenceModule, // Management Dashboard (owner, 2026-12-24)
     AcquisitionModule,

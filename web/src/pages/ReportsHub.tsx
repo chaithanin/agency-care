@@ -8,6 +8,8 @@ import SellerReportPage from './SellerReportPage';
 import MarketingReportPage from './MarketingReportPage';
 import IncompleteDealsPage from './IncompleteDealsPage';
 import ManagerReportPage from './ManagerReportPage';
+import SalesHoldingPage from './SalesHoldingPage';
+import { seesSalesHolding } from '../utils/salesHolding';
 import { featureOn, useAuth } from '../auth/AuthContext';
 
 // Combines Reports + KPI + CRM 360° into one page
@@ -36,6 +38,12 @@ export default function ReportsHub() {
   // visits, calls, online leads, ads, deals, tasks, meetings, photos and each seller against the
   // month's targets - every figure opening its records. First for the roles its API allows
   // (manager-report.controller.ts); everyone else would only meet a refusal there.
+  // Sales & Holding (owner, 2027-01-02): Mango's Agency and sales report and the Holding unit report,
+  // for any period. After Sale Status; for the roles and positions its API lets in (sales-holding.service.ts).
+  if (seesSalesHolding(user)) {
+    const at = tabs.findIndex((t) => t.key === 'sale-status');
+    tabs.splice(at + 1, 0, { key: 'sales-holding', label: 'Sales & Holding', render: () => <SalesHoldingPage /> });
+  }
   if (user && ['super_admin', 'admin', 'manager', 'closer'].includes(user.role)) {
     tabs.unshift({ key: 'manager', label: 'Manager Report', render: () => <ManagerReportPage role={user.role} /> });
   }

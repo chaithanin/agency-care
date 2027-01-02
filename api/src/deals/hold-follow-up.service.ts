@@ -16,12 +16,12 @@ const dayOut = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10)
 export const HOLD_SUMMARY_MAX = 300;
 
 type DealRow = {
-  id: string; expireDate: Date | null; holdNote: string | null; holdNoteAt: Date | null; holdNoteById: string | null;
+  id: string; expireDate: Date | null; holdNote: string | null; holdNoteAt: Date | null; holdNoteById: string | null; holdRefund?: string | null;
   leadId: string | null; agencyId: string | null; saleId: string | null; closerId: string | null;
   stageChangedAt: Date | null; createdAt: Date; projectId?: string | null; unitIds?: string[] | null; unitId?: string | null;
 };
 const DEAL_SELECT = {
-  id: true, expireDate: true, holdNote: true, holdNoteAt: true, holdNoteById: true, leadId: true, agencyId: true,
+  id: true, expireDate: true, holdNote: true, holdNoteAt: true, holdNoteById: true, holdRefund: true, leadId: true, agencyId: true,
   saleId: true, closerId: true, stageChangedAt: true, createdAt: true,
 } as const;
 
@@ -99,18 +99,22 @@ export class HoldFollowUpService {
   }
 
   /** Why it is still on hold, and its deadline. Written to the deal's history. */
-  async updateHold(user: RequestUser, dealId: string, dto: { holdNote?: unknown; expireDate?: unknown }) {
+  async updateHold(user: RequestUser, dealId: string, dto: { holdNote?: unknown; expireDate?: unknown; holdRefund?: unknown }) {
     await assertCanSeeDeal(this.prisma, user, dealId);
     const change = parseHoldChange(dto);
-    const before = await this.prisma.booking.findUnique({ where: { id: dealId }, select: { holdNote: true, expireDate: true } });
+    const before = await this.prisma.booking.findUnique({ where: { id: dealId }, select: { holdNote: true, expireDate: true, holdRefund: true } });
     if (!before) throw new NotFoundException('That deal no longer exists.');
     await this.prisma.booking.update({
       where: { id: dealId },
       data: { ...change, ...(change.holdNote !== undefined ? { holdNoteAt: new Date(), holdNoteById: user.id } : {}) },
     });
     const diff = auditChanges(
-      { holdNote: before.holdNote, expireDate: dayOut(before.expireDate) },
-      { ...(change.holdNote !== undefined ? { holdNote: change.holdNote } : {}), ...(change.expireDate !== undefined ? { expireDate: dayOut(change.expireDate) } : {}) },
+      { holdNote: before.holdNote, expireDate: dayOut(before.expireDate), holdRefund: before.holdRefund ?? null },
+      {
+        ...(change.holdNote !== undefined ? { holdNote: change.holdNote } : {}),
+        ...(change.expireDate !== undefined ? { expireDate: dayOut(change.expireDate) } : {}),
+        ...(change.holdRefund !== undefined ? { holdRefund: change.holdRefund } : {}),
+      },
     );
     if (diff.changes.length) auditQuietly(() => this.audit.log(user.id, 'update', 'deal', dealId, { action: 'hold', ...diff }));
     return this.detail(user, dealId);
@@ -198,7 +202,7 @@ export class HoldFollowUpService {
         since: since.toISOString(),
         deadline,
         ...deadlineState(deadline, today),
-        holdNote: d.holdNote, holdNoteAt: d.holdNoteAt, holdNoteBy: face(d.holdNoteById),
+        holdNote: d.holdNote, holdNoteAt: d.holdNoteAt, holdNoteBy: face(d.holdNoteById), holdRefund: d.holdRefund ?? null,
         followUps: countFollowUps(logged.filter((l) => l.bookingId === d.id), calls, { leadId: d.leadId, agencyId: d.agencyId, since }),
         comments: comments.filter((c) => c.feedId === `bk-${d.id}`).length,
         sale: face(d.saleId), closer: face(d.closerId),

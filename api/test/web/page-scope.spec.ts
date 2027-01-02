@@ -156,6 +156,7 @@ const PLACES: { file: string; dates: string; seller?: string }[] = [
   { file: 'pages/AppointmentPage.tsx', dates: 'setFilterFrom(d.from); setFilterTo(d.to);', seller: 'setFilterSellers(id ? [id] : [])' },
   { file: 'pages/PlansPage.tsx', dates: 'setDateFrom(d.from); setDateTo(d.to);', seller: 'setFilterEmployees(id ? [id] : [])' },
   { file: 'pages/AgencyScorePage.tsx', dates: "setPeriod({ kind: 'range', from: d.from, to: d.to })" },
+  { file: 'pages/SalesHoldingPage.tsx', dates: 'setRange({ from: d.from, to: d.to })' },
 ];
 
 /** What makes a page connected: the hook, called before any early return of the component it is in. */
