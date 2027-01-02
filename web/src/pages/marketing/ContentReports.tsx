@@ -239,7 +239,7 @@ export default function ReportsView({ meta, onOpen }: { meta: PlannerMeta; onOpe
                     <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.3 }}>{s.name}</Typography>
                     {s.roleName && (owner
                       ? <StaffName name={owner.name} userId={owner.id} photoUrl={owner.photoUrl} size={22} sub={s.roleName} />
-                      : <Typography variant="caption" sx={{ color: 'warning.dark', fontWeight: 700 }}>{s.roleName}: open{s.routesToId ? ` · with ${name(s.routesToId)} for now` : ''}</Typography>)}
+                      : <Typography variant="caption" sx={{ color: 'warning.dark', fontWeight: 700 }}>{s.roleName}: open{s.routesToId ? ` · ${name(s.routesToId)} approves` : ''}</Typography>)}
                     {s.owners.length > 1 && <Typography variant="caption" color="text.secondary" display="block">In this time: {s.owners.map((o) => name(o.userId)).join(' → ')}</Typography>}
                   </Box>
                   {s.steps > 0 && <Chip size="small" label={`${Math.round(((s.steps - s.stepsLate) / s.steps) * 100)}% on time`} color={s.stepsLate ? 'warning' : 'success'} sx={{ fontWeight: 700 }} />}

@@ -26,7 +26,7 @@ import type { Form as ItemForm } from './ContentItemDialog';
 import type { Form as PlanForm } from './ContentPlanDialog';
 import {
   categoryLook, monthRange, repeatWords, sectionSeed, shortDay,
-  type Plan, type PersonRef, type PlannerMeta, type Status, type TeamLine, type TeamResult,
+  type Duty, type Plan, type PersonRef, type PlannerMeta, type Status, type TeamLine, type TeamResult,
 } from './contentPlanner';
 
 /**
@@ -35,7 +35,17 @@ import {
  * Creation" · "the position for the marketing role person can be changed but the role will stay".
  * The five role slots first, each with its person (or where its work goes while it is open), then
  * anyone else with work. Managers change any slot, the Marketing manager the other four.
+ *
+ * An open position's work is its own (owner, 2027-01-02: "Show it under their place. But yes she need to
+ * approve it"): its card has its figures and list like a person's, and says the Marketing manager
+ * approves it; her own card counts her own work, with what waits for her decision apart.
  */
+
+/** Which of a card's duties a figure opens. */
+type Which = 'today' | 'late' | 'approve' | 'all';
+const WHICH_LABEL: Record<Which, string> = { today: 'Today', late: 'Late', approve: 'To approve', all: 'Open duties' };
+const dutiesIn = (duties: Duty[], which: Which) =>
+  duties.filter((d) => (which === 'today' ? d.today : which === 'late' ? d.overdue : which === 'approve' ? d.kind === 'approve' : true));
 
 const MONTH_LABEL = (ym: string) => {
   const [y, m] = ym.split('-').map(Number);
@@ -52,16 +62,32 @@ function Stat({ n, label, color, onClick }: { n: number; label: string; color?: 
   );
 }
 
-function PersonWork({ l, onOpen, onDuties, onBoard }: { l: TeamLine; onOpen: (id: string) => void; onDuties: (id: string) => void; onBoard: (personId: string, status: Status | '') => void }) {
+/**
+ * A card's figures and first duties. `onDuties` opens their duties (a person's My duties; an open
+ * position's list, which has no page of its own). `approvals`: the Marketing manager's card, whose Open
+ * is her own work and whose decisions to make are a figure of their own (2027-01-02).
+ */
+function PersonWork({ l, onOpen, onDuties, onBoard, approvals }: {
+  l: TeamLine; onOpen: (id: string) => void; onDuties: (id: string, which?: Which) => void; onBoard: (personId: string, status: Status | '') => void;
+  approvals?: boolean;
+}) {
+  const toApprove = approvals ? l.toApprove ?? 0 : 0;
   return (
     <>
       <Stack direction="row" spacing={0.5} sx={{ mt: 1.25, py: 1, borderRadius: 1.5, bgcolor: 'action.hover' }}>
-        <Stat n={l.today} label="Today" color="primary.main" onClick={() => onDuties(l.person.id)} />
-        <Stat n={l.overdue} label="Late" color="error.main" onClick={() => onDuties(l.person.id)} />
-        <Stat n={l.open} label="Open" onClick={() => onBoard(l.person.id, '')} />
+        <Stat n={l.today} label="Today" color="primary.main" onClick={() => onDuties(l.person.id, 'today')} />
+        <Stat n={l.overdue} label="Late" color="error.main" onClick={() => onDuties(l.person.id, 'late')} />
+        <Stat n={l.open - toApprove} label="Open" onClick={() => onBoard(l.person.id, '')} />
         <Stat n={l.published} label="Published" color="success.main" onClick={() => onBoard(l.person.id, 'published')} />
         <Stat n={l.onTime} label="On time" color="success.main" onClick={() => onBoard(l.person.id, 'published')} />
       </Stack>
+      {approvals && (
+        <ButtonBase onClick={() => onDuties(l.person.id, 'approve')} aria-label={`To approve: ${toApprove}`}
+          sx={{ mt: 0.75, width: '100%', justifyContent: 'space-between', px: 1, py: 0.5, borderRadius: 1.5, bgcolor: 'action.hover', minHeight: 36 }}>
+          <Typography variant="body2" sx={{ fontWeight: 700 }}>To approve</Typography>
+          <Typography variant="body2" sx={{ fontWeight: 800, color: toApprove ? 'warning.dark' : 'text.secondary' }}>{toApprove}</Typography>
+        </ButtonBase>
+      )}
       <Stack spacing={0.5} sx={{ mt: 1 }}>
         {l.duties.slice(0, 3).map((d) => (
           <Stack key={`${d.itemId}:${d.kind}`} direction="row" spacing={1} alignItems="center" role="button" tabIndex={0} onClick={() => onOpen(d.itemId)}
@@ -71,7 +97,7 @@ function PersonWork({ l, onOpen, onDuties, onBoard }: { l: TeamLine; onOpen: (id
             {d.due && <Typography variant="caption" sx={{ flexShrink: 0, color: d.overdue ? 'error.main' : 'text.secondary', fontWeight: d.overdue || d.today ? 700 : 400 }}>{d.today ? 'Today' : shortDay(d.due)}</Typography>}
           </Stack>
         ))}
-        {l.duties.length > 3 && <ButtonBase onClick={() => onDuties(l.person.id)} sx={{ alignSelf: 'flex-start', borderRadius: 1 }}><Typography variant="caption" color="primary" sx={{ fontWeight: 700 }}>+{l.duties.length - 3} more</Typography></ButtonBase>}
+        {l.duties.length > 3 && <ButtonBase onClick={() => onDuties(l.person.id, 'all')} sx={{ alignSelf: 'flex-start', borderRadius: 1 }}><Typography variant="caption" color="primary" sx={{ fontWeight: 700 }}>+{l.duties.length - 3} more</Typography></ButtonBase>}
         {!l.duties.length && <Typography variant="caption" color="text.secondary">No open duties</Typography>}
       </Stack>
     </>
@@ -113,6 +139,29 @@ function RoleHistory({ role, label, onClose }: { role: string; label: string; on
   );
 }
 
+/** An open position's duties (or the Marketing manager's decisions to make): a list, each opening its item. */
+function DutyList({ title, duties, onOpen, onClose }: { title: string; duties: Duty[]; onOpen: (id: string) => void; onClose: () => void }) {
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs" aria-labelledby="team-duties-title">
+      <DialogTitle id="team-duties-title" sx={{ pr: 6 }}>{title}</DialogTitle>
+      <IconButton aria-label="Close" onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+      <DialogContent dividers>
+        {!duties.length && <Typography variant="body2" color="text.secondary">Nothing here.</Typography>}
+        <Stack spacing={0.5}>
+          {duties.map((d) => (
+            <ButtonBase key={`${d.itemId}:${d.kind}`} onClick={() => onOpen(d.itemId)}
+              sx={{ justifyContent: 'flex-start', textAlign: 'left', gap: 1, px: 0.5, py: 0.75, borderRadius: 1, minHeight: 40, '&:hover': { bgcolor: 'action.hover' } }}>
+              <Box sx={{ color: d.overdue ? 'error.main' : 'text.secondary', display: 'flex', '& svg': { fontSize: 18 } }}>{DUTY_ICON[d.kind]}</Box>
+              <Typography variant="body2" sx={{ flex: 1, minWidth: 0 }}><b>{d.label}</b> · {d.title}</Typography>
+              {d.due && <Typography variant="caption" sx={{ flexShrink: 0, color: d.overdue ? 'error.main' : 'text.secondary', fontWeight: d.overdue || d.today ? 700 : 400 }}>{d.today ? 'Today' : shortDay(d.due)}</Typography>}
+            </ButtonBase>
+          ))}
+        </Stack>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, onBoard, onChanged, onNewItem, onNewPlan, onOpenPlan, onAdd }: {
   meta: PlannerMeta; meId: string; month: string; tick: number; onOpen: (id: string) => void; onDuties: (id: string) => void;
   onBoard: (personId: string, status: Status | '') => void; onChanged: () => void;
@@ -126,6 +175,8 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
   const range = useMemo(() => monthRange(month), [month]);
   // the history box is read, and a step: Back closes it
   const [history, setHistory] = usePageState<{ role: string; label: string } | null>('content.roleHistory', null, { step: true });
+  // the duties a figure opens where there is no My duties page for them: an open position's, or her decisions to make
+  const [dutyList, setDutyList] = usePageState<{ id: string; which: Which } | null>('content.teamDuties', null, { step: true });
   // changing the person: a form, so plain state
   const [assignRole, setAssignRole] = useState<{ role: string; label: string; userId: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -151,7 +202,11 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
     return () => { live = false; };
   }, [range, tick]);
 
-  const lineOf = useMemo(() => new Map((data?.lines ?? []).map((l) => [l.person.id, l])), [data]);
+  const lineOf = useMemo(() => new Map([
+    ...(data?.lines ?? []).map((l) => [l.person.id, l] as const),
+    // an open position's own line (2027-01-02): its figures open its list here, its items on the Board
+    ...(data?.roles ?? []).flatMap((r) => (r.openLine ? [[r.openLine.person.id, r.openLine] as const] : [])),
+  ]), [data]);
   const personOf = (id: string | null) => (id ? lineOf.get(id)?.person ?? meta.people.find((p) => p.id === id) ?? null : null);
   const staff = meta.people;
 
@@ -173,6 +228,13 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
   const roles = data.roles ?? [];
   const others = (data.others ?? []).map((id) => lineOf.get(id)).filter(Boolean) as TeamLine[];
   const can = new Set(data.canChangeRoles ?? []);
+  const managerId = roles.find((x) => x.role === 'marketing_manager')?.holderId ?? null;
+  // an open position's duties, and her decisions to make, open here; anyone else's open My duties
+  const dutiesOf = (id: string, which: Which = 'all') => {
+    const isOpen = roles.some((x) => x.openLine?.person.id === id);
+    if (isOpen || (which === 'approve' && id === managerId)) setDutyList({ id, which });
+    else onDuties(id);
+  };
 
   return (
     <Stack spacing={1.5}>
@@ -195,8 +257,9 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
       <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}>
         {roles.map((r) => {
           const holder = personOf(r.holderId);
-          const routes = personOf(r.routesToId);
-          const l = r.holderId ? lineOf.get(r.holderId) : undefined;
+          // who approves its work while it is open: the Marketing manager (an older server says where its work goes)
+          const approver = personOf(r.approverId ?? r.routesToId);
+          const l = r.holderId ? lineOf.get(r.holderId) : r.openLine ?? undefined;
           return (
             <Paper key={r.role} variant="outlined"
               // a press on the card itself, not on its buttons or figures (they do what they say)
@@ -210,7 +273,7 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
                   ) : (
                     <Stack spacing={0.25}>
                       <Typography variant="body2" sx={{ fontWeight: 800, color: 'warning.dark' }}>Open: nobody in this role</Typography>
-                      <Typography variant="caption" color="text.secondary">{routes ? `Its work goes to ${routes.name} (Marketing manager) for now` : 'Its work waits for a Marketing manager'}</Typography>
+                      <Typography variant="caption" color="text.secondary">{approver ? `Its work stays here · ${approver.name} approves` : 'Its work waits for a Marketing manager'}</Typography>
                     </Stack>
                   )}
                 </Box>
@@ -228,7 +291,7 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
               <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
                 {r.sections.map((s) => <Chip key={s.code} size="small" variant="outlined" label={s.name} sx={{ height: 22, fontSize: 11 }} />)}
               </Stack>
-              {l ? <PersonWork l={l} onOpen={onOpen} onDuties={onDuties} onBoard={onBoard} /> : holder ? null : null}
+              {l ? <PersonWork l={l} onOpen={onOpen} onDuties={dutiesOf} onBoard={onBoard} approvals={r.role === 'marketing_manager' && !!holder} /> : null}
             </Paper>
           );
         })}
@@ -244,7 +307,7 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
                   <Box sx={{ flex: 1, minWidth: 0 }}><StaffName name={l.person.name} userId={l.person.id} photoUrl={l.person.photoUrl} size={36} bold sub={l.team ? 'Marketing' : 'On items'} /></Box>
                   <Button size="small" onClick={() => onDuties(l.person.id)} sx={{ textTransform: 'none', fontWeight: 700 }}>Duties</Button>
                 </Stack>
-                <PersonWork l={l} onOpen={onOpen} onDuties={onDuties} onBoard={onBoard} />
+                <PersonWork l={l} onOpen={onOpen} onDuties={dutiesOf} onBoard={onBoard} />
               </Paper>
             ))}
           </Box>
@@ -256,7 +319,7 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
         const r = roles.find((x) => x.role === roleMenu.role);
         if (!r) return null;
         const holder = personOf(r.holderId);
-        const routes = personOf(r.routesToId);
+        const approver = personOf(r.approverId ?? r.routesToId);
         const codes = r.sections.map((x) => x.code);
         const first = codes[0];
         // its own active plans: of its types of work, and those it makes the pictures of (not the work that only
@@ -265,7 +328,7 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
         const mine = (plans ?? []).filter((p) => p.active && !!p.section && (codes.includes(p.section) || (designsOn.includes(p.section) && !!p.designerId)));
         return (
           <AddWorkMenu open anchorEl={roleMenu.el} onClose={() => setRoleMenu(null)} title={r.label}
-            subtitle={holder ? `${holder.name} holds it` : routes ? `Open: its work goes to ${routes.name} for now` : 'Open: its work waits for a Marketing manager'}
+            subtitle={holder ? `${holder.name} holds it` : approver ? `Open: its work stays here, ${approver.name} approves it` : 'Open: its work waits for a Marketing manager'}
             actions={[
               { key: 'item', label: 'New content for this position', icon: <PostAddRoundedIcon />, onClick: () => onNewItem(first ? sectionSeed(meta, first) : {}) },
               { key: 'plan', label: 'New repeat plan for this position', icon: <RepeatRoundedIcon />, onClick: () => onNewPlan(first ? { ...sectionSeed(meta, first), ownerId: sectionSeed(meta, first).ownerId ?? meId } : {}) },
@@ -311,6 +374,11 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
         );
       })()}
       {history && <RoleHistory role={history.role} label={history.label} onClose={() => setHistory(null)} />}
+      {dutyList && (() => {
+        const l = lineOf.get(dutyList.id);
+        if (!l) return null;
+        return <DutyList title={`${l.person.name} · ${WHICH_LABEL[dutyList.which]}`} duties={dutiesIn(l.duties, dutyList.which)} onOpen={onOpen} onClose={() => setDutyList(null)} />;
+      })()}
       {assignRole && (
         <Dialog open onClose={() => !busy && setAssignRole(null)} fullWidth maxWidth="xs" aria-labelledby="role-assign-title">
           <DialogTitle id="role-assign-title">{assignRole.label}</DialogTitle>
@@ -322,7 +390,9 @@ export default function TeamView({ meta, meId, month, tick, onOpen, onDuties, on
               {staff.map((p) => <MenuItem key={p.id} value={p.id}><StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={24} sub={p.team ? 'Marketing' : 'Manager'} /></MenuItem>)}
             </TextField>
             <Alert severity="info" sx={{ mt: 1.5 }}>
-              The role's open items and repeat plans move to {assignRole.userId ? personOf(assignRole.userId)?.name ?? 'them' : 'the Marketing manager'}. Finished work, done steps and reports stay with whoever did them.
+              {assignRole.userId || assignRole.role === 'marketing_manager'
+                ? `The role's open items and repeat plans move to ${assignRole.userId ? personOf(assignRole.userId)?.name ?? 'them' : 'the Marketing manager'}.`
+                : `Its open items and repeat plans stay under ${assignRole.label} (open), and the Marketing manager approves them.`} Finished work, done steps and reports stay with whoever did them.
             </Alert>
           </DialogContent>
           <DialogActions>
