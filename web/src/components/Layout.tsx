@@ -83,6 +83,7 @@ import NotificationToaster from './NotificationToaster';
 import FollowUpRing from './FollowUpRing';
 import SalesSupportRing from './SalesSupportRing';
 import ChatDock from './ChatDock';
+import MarketingChatDock from './marketing-chat/MarketingChatDock';
 import NotificationCenter from './NotificationCenter';
 import ActivityHistoryButton from './ActivityHistoryDrawer';
 import { ToMeButton } from './ToMe';
@@ -1164,6 +1165,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       {/* Popped-out employee chats (owner, 2026-11-18). Mounted once, here, so they stay open
           across pages; it renders nothing below `md` - computers only. */}
       <ChatDock />
+      {/* The Marketing AI chat's button on every Marketing page (owner, 2027-01-02); it asks the server who may chat. */}
+      <MarketingChatDock />
 
       <Snackbar
         open={!!loginMsg}

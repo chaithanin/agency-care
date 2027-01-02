@@ -553,8 +553,10 @@ describe('every uploaded file on the card (owner, 2026-12-31: "every file we upl
       expect(rows).toContain('fileSize(f.size)');
       expect(rows).toContain('<span>·</span><StaffName inline name={f.by.name} userId={f.by.id}');
       expect(page).toContain('<CoverThumb it={it} size={32} />');
-      // the day's sheet, in place of the list under the calendar (owner, 2027-01-02)
-      expect(page).toContain('cover: <CoverThumb it={it} size={32} />,');
+      // the day's list, in place of the list under the calendar (owner, 2027-01-02): each line's files as pictures
+      const daySheet = WEB('src', 'pages', 'marketing', 'DayPlanSheet.tsx');
+      expect(page).toContain('<DayPlanSheet day={sheet.day}');
+      expect(daySheet).toContain('<Picture id={x.id} alt={x.name} />');
       expect(menu).toContain('{w.cover && <Box sx={{ mr: 1, display: \'flex\' }}>{w.cover}</Box>}');
       expect(page).toContain('avatar: cover');
     });

@@ -11,5 +11,7 @@ import { MarketingContentService } from './marketing-content.service';
   imports: [NotificationModule],
   controllers: [MarketingContentController],
   providers: [MarketingContentService],
+  // the Marketing chat reads and makes items as the planner does (2027-01-02)
+  exports: [MarketingContentService],
 })
 export class MarketingContentModule {}

@@ -34,5 +34,7 @@ export function seoRankingProviders(sample = isSampleSource()): Provider[] {
 @Module({
   controllers: [SeoRankingController],
   providers: [SeoRankingService, ...seoRankingProviders()],
+  // the Marketing chat reads the latest week (2027-01-02)
+  exports: [SeoRankingService],
 })
 export class SeoRankingModule {}

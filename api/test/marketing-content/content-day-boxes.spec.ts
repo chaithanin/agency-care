@@ -156,11 +156,14 @@ describe('a Calendar colour bar opens what it counts', () => {
 
   it('makes every bar a button that opens its own pieces, one piece straight away', () => {
     const page = readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'pages', 'marketing', 'ContentPlannerPage.tsx'), 'utf8');
-    expect(page).toContain('onBar={(category, el) => openBar(day, category, el)}');
+    const daySheet = readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'pages', 'marketing', 'DayPlanSheet.tsx'), 'utf8');
+    expect(page).toContain('onBar={(category) => openBar(day, category)}');
     expect(page).toMatch(/cards\.length \+ plans\.length === 1\) \{ if \(cards\.length\) onOpen\(cards\[0\]\.id\); else onPlan\(plans\[0\]\.planId\)/);
+    // several: the day's list, on that colour (owner, 2027-01-02: "click individually")
+    expect(page).toContain('setSheet({ day, only: category });');
     // the bar's press does not also open the whole day under it
     expect(page).toContain('e.stopPropagation(); onBar(b.category, e.currentTarget);');
-    expect(page).toContain('Upload files for all');
+    expect(daySheet).toContain('Upload files for all {upload.open}');
   });
 });
 

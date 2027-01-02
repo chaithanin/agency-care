@@ -19,6 +19,7 @@ import { NotificationModule } from '../notification/notification.module';
   imports: [PrismaModule, NotificationModule, MetaModule, MarketingCenterModule],
   controllers: [SocialCenterController],
   providers: [SocialAccountsService, SocialPostsService, SocialWorkspaceService, SocialPlanService, SocialOfficialService],
-  exports: [SocialAccountsService],
+  // posts: the Marketing chat sends an approved Content item here for approval (2027-01-02)
+  exports: [SocialAccountsService, SocialPostsService],
 })
 export class SocialCenterModule {}
