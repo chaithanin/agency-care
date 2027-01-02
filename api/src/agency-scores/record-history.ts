@@ -2,7 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { RequestUser } from '../common/current-user.decorator';
 import { seenBy } from '../task/task-private.rules';
-import { activityContext, activityCut, activityEntries, activityReads, readActivityRows, type ActivityRows, type DealRow } from '../deals/deal-activity';
+import { activityContext, activityCut, activityEntries, activityReads, readActivityRows, readWritten, type ActivityRows, type DealRow } from '../deals/deal-activity';
 import { foldBareEdits, type ActivityEntry } from '../deals/deal-activity.rules';
 import { historyPeople, withRoles, type WorkRoles } from './record-history.rules';
 
@@ -52,7 +52,9 @@ export async function loadRecordHistory(prisma: PrismaService, user: RequestUser
 
   const { tally, read } = activityReads();
   const seenTasks = await seenBy(prisma, user?.id);
-  const rows = await readActivityRows(prisma, read, { dealIds: deals.map((d) => d.id), leadIds: lead ? [lead.id] : [], take: READ_MAX });
+  const scope = { dealIds: deals.map((d) => d.id), leadIds: lead ? [lead.id] : [], take: READ_MAX };
+  // the seller reports the activity rows do not hold: the deal's note, task reports, meeting reports (2026-12-30)
+  const [rows, written] = await Promise.all([readActivityRows(prisma, read, scope), readWritten(prisma, read, scope, seenTasks)]);
   const ctx = await activityContext(prisma, read, rows, deals, seenTasks);
 
   // ── each deal's part, then the customer's own, so nothing is told twice ──
@@ -77,10 +79,11 @@ export async function loadRecordHistory(prisma: PrismaService, user: RequestUser
       }, ctx),
     },
   ];
-  const entries = parts
+  const entries = [
     // 'hold-note' is the one id a deal's history does not make unique by itself: two deals can each have one
-    .flatMap((p) => foldBareEdits(p.entries).map((e) => ({ ...e, id: e.id === 'hold-note' ? `hold-note-${p.dealId}` : e.id, dealId: p.dealId })))
-    .sort((a, b) => b.at.getTime() - a.at.getTime() || a.id.localeCompare(b.id));
+    ...parts.flatMap((p) => foldBareEdits(p.entries).map((e) => ({ ...e, id: e.id === 'hold-note' ? `hold-note-${p.dealId}` : e.id, dealId: p.dealId }))),
+    ...written.entries,
+  ].sort((a, b) => b.at.getTime() - a.at.getTime() || a.id.localeCompare(b.id));
 
   // ── who the sellers and the closers are ──
   const empIds = uniq([...(lead?.ownerIds ?? []), ...(lead?.closerIds ?? [])]);
@@ -117,7 +120,7 @@ export async function loadRecordHistory(prisma: PrismaService, user: RequestUser
     })),
     people: historyPeople(told, roles),
     entries: told,
-    cut: activityCut(rows, READ_MAX) || (!asked && deals.length >= DEALS_MAX),
+    cut: activityCut(rows, READ_MAX) || written.cut || (!asked && deals.length >= DEALS_MAX),
     missing: tally.missing,
   };
 }

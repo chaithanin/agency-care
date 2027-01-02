@@ -607,6 +607,41 @@ describe('the latest report a salesperson keyed in, on every list that names a c
     expect(tasks.rows.find((x) => x.leadId === 'l1')?.report?.total).toBe(2);
   });
 
+  it('a won deal with no customer, project, unit or price says what was never entered and shows what was written on it (owner, 2026-12-30)', async () => {
+    const before = await reported().svc.records(manager, { ...PERIOD, figure: 'sales' });
+    const s = reported();
+    const p = s.prisma as unknown as Models;
+    const bare = deal({
+      id: 'd3', bookingNo: 'BK-3', leadId: null, customerName: 'Mr. Lee', customerPhone: '0899990000', projectName: null, building: null, floor: null,
+      unit: null, roomType: null, sellingPrice: null, stageChangedAt: at('2026-12-15'), note: 'Paid the deposit in cash', holdNote: null, holdNoteAt: null,
+      holdNoteById: null, deletedAt: null,
+    });
+    p.booking.findMany = jest.fn(async (a?: { where?: Where }) => {
+      const w = flat(a?.where);
+      const all = [WON, HOLD, bare];
+      if (w.leadId) return [WON];
+      // the deals on the rooms Mango sold, and the deals with no customer whose notes are read
+      if (w.id) return all.filter((d) => ((w.id as { in?: string[] }).in ?? []).includes(d.id) && (w.leadId !== null || !d.leadId));
+      const st = (w.status as { in?: string[] } | undefined)?.in ?? [];
+      return all.filter((d) => st.includes(d.status));
+    });
+    p.dealFollowUp = { findMany: jest.fn(async () => [{ bookingId: 'd3', channel: 'Phone', note: 'Keys handed over', byId: 'u-anna', createdAt: at('2026-12-18') }]) };
+    const r = await s.svc.records(manager, { ...PERIOD, figure: 'sales' });
+    const row = r.rows.find((x) => x.dealId === 'd3')!;
+    expect(row.cells).toMatchObject({
+      customer: 'Mr. Lee', phone: '0899990000', project: 'Not entered on the deal', unit: 'Not entered on the deal', building: 'Not entered on the deal',
+      type: 'Not entered on the deal', value: null, source: 'Deal board only', agency: 'Siam Homes', seller: 'ANNA',
+    });
+    expect(row.report).toMatchObject({ how: 'Follow-up, Phone', by: 'Anna', text: 'Keys handed over', total: 2 });
+    expect(row.cells.lastReport).toBe('18 Dec 2026 · Anna · Follow-up, Phone: Keys handed over');
+    // the deal still counts as the unit it is, and adds nothing to the value
+    expect(r.total).toBe(before.total + 1);
+    expect(r.totals.value).toBe(before.totals.value);
+    expect(r.totals.units).toBe(before.totals.units + 1);
+    // the buyer's row keeps the buyer's report
+    expect(r.rows.find((x) => x.leadId === 'l1')?.report?.text).toBe('Saw the show unit\nSending the price list');
+  });
+
   it('lists about agencies have no such column, and read no reports', async () => {
     const { svc, prisma } = reported();
     const r = await svc.records(manager, { ...PERIOD, figure: 'communications' });

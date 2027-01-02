@@ -741,7 +741,8 @@ describe('the history behind a record, by seller and closer', () => {
     id, deletedAt: null, bookingId: null, leadId: null, visitNo: null, visitAt: t(1), note: null, result: null, feedback: null, problemHelp: null, nextAction: null,
     nextVisitDate: null, discussionTopics: [], createdById: null, saleId: null, photos: null, ...over,
   });
-  const history = () => fakeDb({
+  // `more` adds rows to the tables, for the tests that need them
+  const history = (more: Record<string, Row[]> = {}) => fakeDb(Object.entries(more).reduce((all, [k, rows]) => ({ ...all, [k]: [...(all[k] ?? []), ...rows] }), {
     dealStage: [{ key: 'negotiation', label: 'Negotiation' }, { key: 'booking', label: 'Booking' }],
     agency: [{ id: 'ag1', name: 'Bayside' }],
     project: [{ id: 'pj-sky', name: 'Sky Tower' }],
@@ -769,8 +770,9 @@ describe('the history behind a record, by seller and closer', () => {
     ],
     dealFollowUp: [{ id: 'f1', bookingId: 'd2', withWhom: 'customer', channel: 'call', note: 'Asked for the price list', byId: 'u-e-nok', createdAt: t(5) }],
     conversationLog: [{ id: 'talk1', customerLeadId: 'c1', topic: 'Price', details: 'Too high', customerNeeds: null, result: null, nextAction: null, authorId: 'u-e-nok', createdAt: t(4) }],
-  });
-  const load = async (of: Row) => JSON.parse(JSON.stringify(await new AgencyScoresService(history() as never, {} as never).history(MGR, of))) as RecordHistory;
+  } as Record<string, Row[]>));
+  const load = async (of: Row, more: Record<string, Row[]> = {}) =>
+    JSON.parse(JSON.stringify(await new AgencyScoresService(history(more) as never, {} as never).history(MGR, of))) as RecordHistory;
 
   it('a customer: every deal of theirs and what is kept on the customer, told once, newest first', async () => {
     const h = await load({ customerId: 'c1' });
@@ -823,6 +825,34 @@ describe('the history behind a record, by seller and closer', () => {
     // the roles guard keeps a seller out; if it were ever opened to one, this still holds
     await expect(ctl.history(SELLER, 'c2')).rejects.toThrow(ForbiddenException);
     await expect(ctl.history(SELLER, undefined, 'd-nobody')).rejects.toThrow(ForbiddenException);
+  });
+
+  it('a unit sold with no customer shows what its seller wrote: the deal\'s note and its task reports (owner, 2026-12-30)', async () => {
+    const sold = { ...deal('d-sold', 'ag1'), leadId: null, saleId: 'u-e-nok', closerId: null, status: 'booking', unitIds: [], holdNote: null, holdNoteAt: null,
+      holdNoteById: null, note: 'Irina paid the deposit in cash; she chooses the unit with the agent next week', createdAt: t(10), createdById: 'u-e-nok' };
+    const task = (id: string, over: Row): Row => ({
+      id, title: 'Send the contract', dealId: 'd-sold', customerLeadId: null, privateOwnerId: null, assignedToId: 'e-nok', assigneeIds: [], createdById: 'u-e-nok',
+      submittedAt: t(12), doneAt: t(13), updatedAt: t(13), assignedTo: { userId: 'u-e-nok', name: 'Nok' }, ...over,
+    });
+    const h = await load({ dealId: 'd-sold' }, {
+      booking: [sold],
+      task: [
+        task('tk1', { report: { completion: { text: 'Contract signed', at: t(13).toISOString(), byUserId: 'u-e-nok', byName: 'Nok' }, photos: [{ url: 'https://x.test/c.jpg' }] } }),
+        // NEGATIVE: another seller's private task on the same deal
+        task('tk-private', { privateOwnerId: 'e-someone', report: { completion: { text: 'Private words', at: t(14).toISOString(), byUserId: 'u-old', byName: 'Old Seller' } } }),
+      ],
+    });
+    expect(h.entries.map((e) => [e.id, e.title, e.dealId])).toEqual([
+      ['task-done-tk1', 'Task done: Send the contract', 'd-sold'],
+      ['task-report-tk1', 'Task report: Send the contract: photos', 'd-sold'],
+      ['deal-note-d-sold', 'Note on the deal', 'd-sold'],
+    ]);
+    expect(h.entries.find((e) => e.id === 'task-report-tk1')?.photos).toEqual(['https://x.test/c.jpg']);
+    expect(h.entries.every((e) => !/Private words/.test(String(e.text)))).toBe(true);
+    // the seller is no longer "nothing recorded"
+    expect(h.people.map((p) => [p.name, p.roles, p.count])).toEqual([['Nok', ['seller'], 3]]);
+    expect(h.entries.map((e) => e.roles)).toEqual([['seller'], ['seller'], ['seller']]);
+    expect(h.missing).toEqual([]);
   });
 
   it('reads only', async () => {

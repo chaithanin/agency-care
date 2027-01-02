@@ -399,7 +399,8 @@ describe('the latest report a salesperson keyed in, on every list that names a c
 
   it('the records table shows it in its own cell, with the way to every report', () => {
     expect(records).toContain("{c.kind === 'report' ? <ReportCell row={r} onOpen={openReports} /> : <Cell v={r.cells[c.key]} c={c} />}");
-    expect(reports).toContain("{r.total > 1 ? `All ${num(r.total)} reports` : 'Open the report'}");
+    // on a deal that names no customer, what was written on the deal opens the deal (2026-12-30)
+    expect(reports).toContain("{row.leadId ? (r.total > 1 ? `All ${num(r.total)} reports` : 'Open the report') : r.total > 1 ? `All ${num(r.total)} notes on the deal` : 'Open the deal'}");
     // pressing it opens the reports, not the row's own page
     expect(reports).toContain('onClick={(e) => { e.stopPropagation(); onOpen(row); }}');
     expect(reports).toContain('Nothing written yet');

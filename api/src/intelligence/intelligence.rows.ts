@@ -122,12 +122,18 @@ export interface SaleFact extends Fact {
   number: string | null;
   bookingNo: string | null;
   project: string | null;
+  floor: string | null;
   roomType: string | null;
   size: string | null;
   units: number;
   value: number;
   rentalValue: number;
   rental: boolean;
+  /**
+   * A won deal nobody put a price on (no selling price for a sale, no monthly rent for a rental): its
+   * value cell is left empty, not ฿0. It still adds 0 to every total, as before.
+   */
+  priceMissing?: boolean;
   agencyName: string | null;
   /** The agency's own salesperson, when a record names them. */
   agentName: string | null;
@@ -144,6 +150,8 @@ export interface MangoFact extends Fact {
   id: string;
   date: string;
   project: string | null;
+  /** From our deal on the room: Mango keeps no floor. */
+  floor: string | null;
   roomType: string | null;
   size: number | null;
   value: number;
@@ -215,16 +223,22 @@ export const COLUMNS = {
     c('customer', 'Customer'), c(REPORT_COLUMN, 'Latest report', 'report'), c('reservationDate', 'Reservation date', 'date'), c('holdingDate', 'Holding date', 'date'),
     c('status', 'Status', 'status'), c('expiry', 'Hold until', 'date'), c('daysLeft', 'Days left', 'number', false),
   ],
+  // who bought what, for how much, through whom, and what was said first; the details after
+  // (owner, 2026-12-30: "Need to see information of the customers report until price others")
   sale: [
-    c('date', 'Sale date', 'date'), c('dateBasis', 'Dated by'), c('source', 'Recorded in', 'status'), c('project', 'Project'), c('building', 'Building'),
-    c('unit', 'Unit'), c('type', 'Type'), c('size', 'Size'), c('units', 'Units', 'number'), c('value', 'Sales value', 'money'),
-    c('rentalValue', 'Rental value', 'money'), c('agency', 'Agency'), c('agent', 'Agent'), c('agencyFrom', 'Agency from'), c('seller', 'Salesperson', 'person'),
-    c('closer', 'Closer', 'person'), c('customer', 'Customer'), c(REPORT_COLUMN, 'Latest report', 'report'), c('number', 'Contract / book no.'), c('stage', 'Stage'),
+    c('date', 'Sale date', 'date'), c('customer', 'Customer'), c('phone', 'Phone'), c('project', 'Project'), c('unit', 'Unit'),
+    c('value', 'Sales value', 'money'), c('agency', 'Agency'), c('agent', 'Agent'), c('seller', 'Salesperson', 'person'),
+    c(REPORT_COLUMN, 'Latest report', 'report'),
+    c('building', 'Building'), c('floor', 'Floor'), c('type', 'Type'), c('size', 'Size'), c('units', 'Units', 'number'),
+    c('rentalValue', 'Rental value', 'money'), c('closer', 'Closer', 'person'), c('number', 'Contract / book no.'), c('stage', 'Stage'),
+    c('dateBasis', 'Dated by'), c('source', 'Recorded in', 'status'), c('agencyFrom', 'Agency from'),
   ],
   mango: [
-    c('date', 'Book date', 'date'), c('project', 'Project'), c('room', 'Room'), c('type', 'Type'), c('size', 'Size (sq.m.)', 'number', false),
-    c('value', 'Net price', 'money'), c('units', 'Rooms', 'number'), c('seller', 'Salesperson', 'person'), c('agency', 'Agency'), c('agent', 'Agent'),
-    c('agencyFrom', 'Agency from'), c('customer', 'Customer'), c(REPORT_COLUMN, 'Latest report', 'report'), c('number', 'Contract / book no.'),
+    c('date', 'Book date', 'date'), c('customer', 'Customer'), c('phone', 'Phone'), c('project', 'Project'), c('room', 'Room'),
+    c('value', 'Net price', 'money'), c('agency', 'Agency'), c('agent', 'Agent'), c('seller', 'Salesperson', 'person'),
+    c(REPORT_COLUMN, 'Latest report', 'report'),
+    c('floor', 'Floor'), c('type', 'Type'), c('size', 'Size (sq.m.)', 'number', false), c('units', 'Rooms', 'number'),
+    c('number', 'Contract / book no.'), c('agencyFrom', 'Agency from'),
   ],
   task: [
     c('due', 'Due', 'date'), c('time', 'Time'), c('title', 'Task'), c('state', 'Status', 'status'), c('assignee', 'Assigned to', 'person'),
@@ -370,18 +384,31 @@ const BASIS_WORDS: Record<string, string> = { sold: 'Sold Deal done', contract: 
 const SOLD_ROOMS = '/bookings/sold';
 const fromWords = (f: AgencyFrom | null) => (f ? AGENCY_FROM_LABEL[f] : null);
 
+/**
+ * What a "Deal board only" row says in a detail of the room nobody keyed into the deal (owner,
+ * 2026-12-30: the row was a line of dashes, which read as data lost). Only text cells say it: a money
+ * or number cell stays a number or empty, so the Total row adds up the same.
+ */
+export const NOT_ENTERED = 'Not entered on the deal';
+const entered = (v: string | null | undefined, onDeal: boolean): string | null => (v != null && String(v).trim() !== '' ? v : onDeal ? NOT_ENTERED : null);
+
 export function saleRow(f: SaleFact): IntelRow {
+  const onDeal = f.source === 'deal';
+  const noPrice = onDeal && !!f.priceMissing;
   return row(f.id, f.dealId ? 'deal' : 'mango', {
-    date: f.date, dateBasis: BASIS_WORDS[f.basis] ?? f.basis, source: SOLD_SOURCE_LABEL[f.source], project: f.project, building: f.building, unit: f.unit,
-    type: f.roomType, size: f.size, units: f.units, value: f.value, rentalValue: f.rentalValue, agency: f.agencyName, agent: f.agentName,
-    agencyFrom: fromWords(f.agencyFrom), seller: f.sellerName, closer: f.closerName, customer: f.customerName, number: f.number, stage: f.stage,
+    date: f.date, customer: f.customerName, phone: f.phone, project: entered(f.project, onDeal), unit: entered(f.unit, onDeal),
+    value: noPrice && !f.rental ? null : f.value, agency: f.agencyName, agent: f.agentName, seller: f.sellerName,
+    building: entered(f.building, onDeal), floor: entered(f.floor, onDeal), type: entered(f.roomType, onDeal), size: entered(f.size, onDeal),
+    units: f.units, rentalValue: noPrice && f.rental ? null : f.rentalValue, closer: f.closerName, number: f.number, stage: f.stage,
+    dateBasis: BASIS_WORDS[f.basis] ?? f.basis, source: SOLD_SOURCE_LABEL[f.source], agencyFrom: fromWords(f.agencyFrom),
   }, f.dealId ? dealLink(f.dealId) : SOLD_ROOMS, { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.sellerId, leadId: f.leadId, dealId: f.dealId });
 }
 
 export function mangoRow(f: MangoFact): IntelRow {
   return row(f.id, 'mango', {
-    date: f.date, project: f.project, room: f.unit, type: f.roomType, size: f.size, value: f.value, units: 1, seller: f.sellerName,
-    agency: f.agencyName, agent: f.agentName, agencyFrom: fromWords(f.agencyFrom), customer: f.customer, number: f.number,
+    date: f.date, customer: f.customer, phone: f.phone, project: f.project, room: f.unit, value: f.value, agency: f.agencyName,
+    agent: f.agentName, seller: f.sellerName, floor: f.floor, type: f.roomType, size: f.size, units: 1, number: f.number,
+    agencyFrom: fromWords(f.agencyFrom),
   }, f.bookingId ? dealLink(f.bookingId) : SOLD_ROOMS, { agencyId: f.agencyId, agencyName: f.agencyName, sellerId: f.people[0] ?? null, leadId: f.leadId, dealId: f.bookingId });
 }
 

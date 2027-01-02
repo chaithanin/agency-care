@@ -13,7 +13,7 @@
  *
  * Pure: the service reads the briefs, this puts them on the rows.
  */
-import type { LeadBrief } from '../common/lead-brief';
+import type { DealTalks, LeadBrief } from '../common/lead-brief';
 import { shortenReport } from '../deals/seller-report';
 import type { CustomerTalk, IntelRow, RowReport } from './intelligence.contract';
 
@@ -40,13 +40,36 @@ export function rowReportOf(brief: LeadBrief | undefined, max = Infinity): RowRe
   return { ...newest, text: Number.isFinite(max) ? shortenReport(newest.text, max) : newest.text, total: brief!.discussedTotal };
 }
 
+/** The newest of what was written on a deal itself, and how many entries; null when nothing is. */
+export function dealReportOf(talks: DealTalks | undefined, max = Infinity): RowReport | null {
+  const newest = talks?.discussed[0];
+  if (!newest) return null;
+  return { ...newest, text: Number.isFinite(max) ? shortenReport(newest.text, max) : newest.text, total: talks!.discussedTotal };
+}
+
+/**
+ * The rows whose report may come from their deal's own notes (owner, 2026-12-30): a deal or Mango-room
+ * row that names no customer. Only the deal ids are picked here; common/lead-brief.ts `readDealTalks`
+ * then keeps the deals that have no customer at all, so a customer hidden from the reader stays hidden.
+ */
+export function dealReportIds(rows: readonly IntelRow[]): string[] {
+  return [...new Set(rows.filter((r) => !r.leadId && r.dealId && (r.entity === 'deal' || r.entity === 'mango')).map((r) => r.dealId as string))];
+}
+
 /**
  * The rows with their customer's newest report. A row naming no customer (a deal with nobody on it, a
- * Mango room we could not match) has none. `max` shortens the words on the page; the file keeps them whole.
+ * Mango room we could not match) has none, unless its deal has no customer at all and something is
+ * written on the deal itself (`dealTalks`, read by `readDealTalks` for `dealReportIds`). `max` shortens
+ * the words on the page; the file keeps them whole.
  */
-export function withReports(rows: readonly IntelRow[], briefs: ReadonlyMap<string, LeadBrief>, max = Infinity): IntelRow[] {
+export function withReports(
+  rows: readonly IntelRow[], briefs: ReadonlyMap<string, LeadBrief>, max = Infinity, dealTalks: ReadonlyMap<string, DealTalks> = new Map(),
+): IntelRow[] {
+  const fromDeal = new Set(dealReportIds(rows));
   return rows.map((r) => {
-    const report = r.leadId ? rowReportOf(briefs.get(r.leadId), max) : null;
+    const report = r.leadId
+      ? rowReportOf(briefs.get(r.leadId), max)
+      : r.dealId && fromDeal.has(r.dealId) ? dealReportOf(dealTalks.get(r.dealId), max) : null;
     return { ...r, report, cells: { ...r.cells, [REPORT_COLUMN]: report ? reportLine(report) : null } };
   });
 }
