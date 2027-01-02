@@ -130,7 +130,8 @@ export function Picture({ id, alt, fit = 'cover' }: { id: string; alt: string; f
   );
 }
 
-const KIND_ICON: Record<FileKind, ReactElement> = {
+/** Each kind of file's mark: on a chip, in the viewer's strip, on a Calendar day's line. */
+export const KIND_ICON: Record<FileKind, ReactElement> = {
   image: <PhotoLibraryRoundedIcon />,
   video: <PlayCircleOutlineRoundedIcon />,
   pdf: <PictureAsPdfRoundedIcon />,

@@ -11,6 +11,8 @@ import { MAKING, dayBars, monthPieces, monthTally, stageOf, tallyOf, type DayThi
 const web = (f: string) => readFileSync(join(__dirname, '../../../web/src', f), 'utf8');
 const page = web('pages/marketing/ContentPlannerPage.tsx');
 const calendar = web('components/MonthCalendar.tsx');
+const daySheet = web('pages/marketing/DayPlanSheet.tsx');
+const dayPlan = web('pages/marketing/dayPlan.ts');
 
 const thing = (category: string | null, over: Partial<DayThing> = {}): DayThing => ({ category, status: 'draft', planned: false, late: false, ...over });
 
@@ -86,15 +88,17 @@ describe('on the page', () => {
     expect(page).not.toContain('content-day-');
     expect(page).not.toContain("'Due days in the list below'");
     expect(page).toContain("'Due days: tap a day'");
-    expect(page).toContain('onDayClick={(day, el) => setDayMenu({ day, el })}');
+    expect(page).toContain('onDayClick={(day) => setSheet({ day })}');
   });
   it("the day's sheet has what goes out, the plans' days, and the copy and design due that day", () => {
-    const sheet = page.slice(page.indexOf('{dayMenu && (() => {'), page.indexOf('workEmpty="Nothing goes out or falls due this day'));
-    expect(sheet).toContain('items.filter((it) => it.publishDay === day)');
-    expect(sheet).toContain('planned.filter((d) => d.day === day)');
-    expect(sheet).toContain("all.filter((e) => e.date === day && (e.kind === 'copy' || e.kind === 'design'))");
-    expect(sheet).toContain('onClick: () => onOpen(e.itemId)');
-    expect(sheet).toContain(' · goes out ${shortDay(it.publishDay)}');
+    // the day's list (owner, 2027-01-02): the calendar's own due entries are what it lists as due
+    expect(page).toContain('items={items} planned={planned} due={all} categories={categories}');
+    expect(dayPlan).toContain("if (it.publishDay !== day || it.status === 'cancelled') continue;");
+    expect(dayPlan).toContain('if (d.day !== day) continue;');
+    expect(dayPlan).toContain("if (m.date !== day || (m.kind !== 'copy' && m.kind !== 'design')) continue;");
+    expect(daySheet).toContain('onClick={() => onOpen(row.item.id)}');
+    expect(daySheet).toContain("const goes = row.goesOut ? `Goes out ${longDay(row.goesOut)}` : 'No day to go out yet';");
+    expect(daySheet).toContain('name="Due this day"');
   });
   it('the shared calendar keeps its chips for every other page', () => {
     expect(calendar).toContain('renderDay?: (day: string, list: CalendarItem[]) => ReactNode;');
