@@ -193,7 +193,8 @@ describe('a day pressed', () => {
   });
 
   it("the week's days are buttons that show the day, its duties and its plan; every line in its category's colour", () => {
-    expect(page).toContain('<WeekStrip load={weekLoad} today={w.today} picked={picked} onPick={setPicked} cats={cats} />');
+    // the week's seven fixed boxes became a strip that slides (2027-01-02, duties-strip.spec.ts)
+    expect(page).toContain('<DayStrip load={stripDays} out={stripOut} today={w.today} picked={picked} onPick={setPicked} cats={cats}');
     expect(page).toContain("{w.kind === 'week' && picked ? dayView(picked, dayDuties(picked), () => setPicked(null), 'Whole week')");
     expect(page).toContain('The plan for this day · {out.length + planned.length}');
     expect(page).toContain("borderLeftColor: look?.color ?? (d.overdue ? 'error.main' : d.today ? 'primary.main' : 'divider'),");

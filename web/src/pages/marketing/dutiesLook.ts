@@ -21,15 +21,66 @@ export function stageOfDuty(d: Pick<Duty, 'status'>): StageKey | null {
 /** "none": the items with no type of work yet. */
 export const NO_TYPE = 'none';
 
-export interface DutyFilter { q: string; stage: string; type: string; project: string }
+export interface DutyFilter {
+  q: string; stage: string; type: string; project: string;
+  /** The quick chips on (Due, For approval, Approved, For design): a duty any of them keeps. */
+  quick?: readonly string[];
+}
+
+// ── the quick chips (owner, 2027-01-02, beside "Whose duties": "Option to search by filter due . For
+// approval. Approved. For design.. also add option to search there"; "Due" is due today and late) ──
+
+export const QUICK_CHIPS = [
+  { key: 'due', label: 'Due', hint: 'Due today, or late' },
+  { key: 'approval', label: 'For approval', hint: 'Waiting for approval' },
+  { key: 'approved', label: 'Approved', hint: 'Approved, not out yet' },
+  { key: 'design', label: 'For design', hint: 'Its design is what is next' },
+] as const;
+export type QuickKey = (typeof QUICK_CHIPS)[number]['key'];
+export const isQuickKey = (v: unknown): v is QuickKey => QUICK_CHIPS.some((c) => c.key === v);
+
+/** Every step, in the order work moves: a type of work with no steps of its own has them all (api flowOf). */
+export const ALL_STEPS: readonly string[] = ['write_copy', 'design', 'send_for_approval', 'approve', 'publish'];
+
+/**
+ * Whether an item waits for its design now, by its type's own steps (api nextStep): a Draft whose
+ * first step is the design, Copy ready, or Changes asked in a type with a design - it goes back to its
+ * design, the "Pending creative" stage.
+ */
+export function waitsForDesign(status: string, steps: readonly string[]): boolean {
+  if (!steps.includes('design')) return false;
+  if (status === 'draft') return steps.find((k) => ALL_STEPS.includes(k)) === 'design';
+  return status === 'copy_ready' || status === 'changes_asked';
+}
+
+/**
+ * Whether the quick chips on keep a duty: any of them (several on is an OR); none on keeps every one.
+ *   Due           due today, or late
+ *   For approval  its item waits for approval, or the step is theirs to approve
+ *   Approved      its item is approved (not out yet)
+ *   For design    the step is their design, or the item waits for its design
+ */
+export function quickMatches(d: Duty, quick: readonly string[], stepsOf: (section: string | undefined) => readonly string[] = () => ALL_STEPS): boolean {
+  if (!quick.length) return true;
+  return quick.some((k) => {
+    switch (k) {
+      case 'due': return d.overdue || d.today;
+      case 'approval': return d.status === 'waiting_approval' || d.kind === 'approve';
+      case 'approved': return d.status === 'approved';
+      case 'design': return d.kind === 'design' || waitsForDesign(d.status, stepsOf(d.section));
+      default: return false;
+    }
+  });
+}
 
 /**
  * The duties a filter keeps. Every word of the search must be found in the duty's item title, its
  * step ("Write the copy"), its project, its type of work or its stage - in any order, as every search
- * box of the system does (utils/textMatch.ts).
+ * box of the system does (utils/textMatch.ts). `stepsOf`: a type of work's steps, for For design.
  */
-export function filterDuties(list: readonly Duty[], f: DutyFilter, typeName: (code: string) => string): Duty[] {
+export function filterDuties(list: readonly Duty[], f: DutyFilter, typeName: (code: string) => string, stepsOf?: (section: string | undefined) => readonly string[]): Duty[] {
   return list.filter((d) => {
+    if (f.quick?.length && !quickMatches(d, f.quick, stepsOf)) return false;
     const stage = stageOfDuty(d);
     if (f.stage && stage !== f.stage) return false;
     if (f.type === NO_TYPE ? !!d.section : f.type && d.section !== f.type) return false;
@@ -39,7 +90,7 @@ export function filterDuties(list: readonly Duty[], f: DutyFilter, typeName: (co
   });
 }
 
-export const filterOn = (f: DutyFilter) => Number(!!f.q.trim()) + Number(!!f.stage) + Number(!!f.type) + Number(!!f.project);
+export const filterOn = (f: DutyFilter) => Number(!!f.q.trim()) + Number(!!f.stage) + Number(!!f.type) + Number(!!f.project) + Number(!!f.quick?.length);
 
 // ── the calendar ─────────────────────────────────────────────────────────────────────────────────
 
@@ -109,11 +160,12 @@ export interface PlanItem {
 
 /**
  * The plan of a day: what goes out that day, earliest first (cancelled work is not in the plan), each
- * marked when it is this person's (they write, design, approve or are tagged on it); then the repeat
- * plans' days whose cards are not made yet.
+ * marked when it is this person's (they write, design, approve or are tagged on it) - for a group,
+ * anyone's in it; then the repeat plans' days whose cards are not made yet.
  */
-export function planOfDay<I extends PlanItem, P extends { day: string; time: string }>(items: readonly I[], planned: readonly P[], day: string, personId: string) {
-  const mine = (it: I) => [it.owner?.id, it.designer?.id, it.approver?.id, ...(it.tagged ?? []).map((t) => t.id)].includes(personId);
+export function planOfDay<I extends PlanItem, P extends { day: string; time: string }>(items: readonly I[], planned: readonly P[], day: string, personId: string | readonly string[]) {
+  const ids = typeof personId === 'string' ? [personId] : personId;
+  const mine = (it: I) => [it.owner?.id, it.designer?.id, it.approver?.id, ...(it.tagged ?? []).map((t) => t.id)].some((x) => !!x && ids.includes(x));
   const out = items.filter((it) => it.publishDay === day && it.status !== 'cancelled')
     .sort((a, b) => (a.publishTime ?? '99:99').localeCompare(b.publishTime ?? '99:99') || a.title.localeCompare(b.title))
     .map((it) => ({ item: it, mine: mine(it) }));
