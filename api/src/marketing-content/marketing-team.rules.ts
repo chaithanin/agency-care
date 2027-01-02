@@ -21,8 +21,8 @@
  */
 import { bangkok } from '../social-center/social-plan.rules';
 import {
-  OPEN, addDays, dayOf, dutiesOf, isLead, publishDay, weekStart, SECTION_LABEL,
-  type Actor, type Duty, type DutyItem, type DutyKind, type Section,
+  OPEN, addDays, dayOf, dutiesOf, isLead, positionRef, publishDay, weekStart, SECTION_LABEL,
+  type Actor, type Duty, type DutyItem, type DutyKind, type OpenPlaces, type Section,
 } from './marketing-content.rules';
 
 // ── the role slots ───────────────────────────────────────────────────────────────────────────────
@@ -76,6 +76,12 @@ export const activePositions = (positions: readonly Position[]): Position[] =>
 
 export const positionOf = (positions: readonly Position[], id: string | null | undefined): Position | null =>
   (id && positions.find((p) => p.id === id)) || null;
+
+/** The positions as marketing_positions rows give them; no rows (a database before the table): the five role slots. */
+export function positionsOf(rows: readonly { id: string; name: string; sections: string[]; does: string; sortOrder: number; active: boolean }[]): Position[] {
+  if (!rows.length) return FIRST_POSITIONS.map((p) => ({ ...p, sections: [...p.sections] }));
+  return rows.map((r) => ({ id: r.id, name: r.name, sections: r.sections, does: r.does === 'design' ? 'design' : 'write', order: r.sortOrder, active: r.active }));
+}
 
 /** The name of a position, retired ones too; an id the list does not have reads as itself. */
 export const positionName = (positions: readonly Position[], id: string): string => positionOf(positions, id)?.name ?? id;
@@ -255,6 +261,178 @@ export function handOver(it: HandItem, from: string, to: string, toMayApprove: b
   return { patch };
 }
 
+// ── an open position's work is the position's (owner, 2027-01-02) ───────────────────────────────
+//
+//   "dont put all the task under freya put it under the responsibility role that need to provide the
+//    work contents or report or anything. Relate his name to the Relate topic like all plan for video to
+//    video. Show it under their place. But yes she need to approve it."
+//
+// Their choices: "The position's, Freya approves", then "Read it as the position's": nothing in the
+// database changes. An open position's work is still stored on the Marketing manager's id, as routeFor
+// sends it; the app READS those places as the position's, with the rule below, everywhere: the Team tab,
+// the duties, the reminders and rings, the reports, To me and the item window. "Managers + Marketing
+// manager" may still do its steps (marketing-content.rules.ts mayAct); they count under the position.
+
+/** The holders now and the positions: all the rule needs besides the item. */
+export interface OpenContext { holders: Holders; positions: readonly Position[] }
+
+/**
+ * The position that makes a type of work's design: its own position when that one designs (Design,
+ * Video), else the one that makes its pictures (the Graphic Designer: posts and ads); none for the rest.
+ */
+export function designerRoleOf(section: string | null | undefined, positions: readonly Position[] = FIRST_POSITIONS): string | null {
+  if (!section) return null;
+  const own = roleOfSection(section, positions);
+  if (own && positionOf(positions, own)?.does === 'design') return own;
+  return activePositions(positions).find((p) => (designsOnOf(p.id) as readonly string[]).includes(section))?.id ?? null;
+}
+
+/** The open positions a type of work's two places belong to now. The Marketing manager's own never counts: it is hers. */
+export interface OpenRoles { write: string | null; writeDoes: 'write' | 'design' | null; design: string | null }
+export function openRolesOf(section: string | null | undefined, holders: Holders, positions: readonly Position[] = FIRST_POSITIONS): OpenRoles {
+  const open = (role: string | null) => (role && role !== MANAGER_SLOT && !holders[role] ? role : null);
+  const write = open(roleOfSection(section, positions));
+  return { write, writeDoes: write ? positionOf(positions, write)?.does ?? 'write' : null, design: open(designerRoleOf(section, positions)) };
+}
+
+/**
+ * THE RULE, on one item or repeat plan, given its type's open positions and the Marketing manager now:
+ *  - its writer's place is position P's when P (the position that looks after its type) has nobody and
+ *    the writer is the Marketing manager;
+ *  - its designer's place is position D's when D (the position that designs on its type) has nobody and
+ *    the designer is the Marketing manager;
+ *  - an empty designer still means "the writer designs it": the design follows the writer's place
+ *    (Stories, which have no designer, stay hers);
+ *  - a position that designs (Video, Design) holds the writing only together with its design, so a
+ *    brief she writes for a designer stays hers;
+ *  - her own position's types of work, and anything whose position has a holder, stay as they are.
+ */
+export function placesOf(it: { ownerId: string; designerId: string | null }, roles: OpenRoles, managerId: string | null | undefined): OpenPlaces {
+  if (!managerId) return { write: null, design: null, managerId: null };
+  if (it.designerId == null) {
+    const write = it.ownerId === managerId ? roles.write : null;
+    return { write, design: write, managerId };
+  }
+  const design = it.designerId === managerId ? roles.design : null;
+  const write = it.ownerId === managerId && roles.write && (roles.writeDoes !== 'design' || design === roles.write) ? roles.write : null;
+  return { write, design, managerId };
+}
+
+/** The places of an item an open position holds now (the rule above, with today's holders and positions). */
+export function openPlaces(it: { section?: string | null; ownerId: string; designerId: string | null }, holders: Holders, positions: readonly Position[] = FIRST_POSITIONS): OpenPlaces {
+  return placesOf(it, openRolesOf(it.section, holders, positions), holders[MANAGER_SLOT]);
+}
+
+export const isHeld = (p: OpenPlaces) => !!(p.write || p.design);
+
+/**
+ * Who approves an item: the approver picked on it; with none, the Marketing manager for an open
+ * position's work she does not write herself ("But yes she need to approve it"); else nobody, and any
+ * manager decides it as before (she never approves her own copy).
+ */
+export function approverOf(it: { ownerId: string; approverId: string | null }, p: OpenPlaces): string | null {
+  if (it.approverId) return it.approverId;
+  if (!p.managerId || !isHeld(p)) return null;
+  return p.write || it.ownerId !== p.managerId ? p.managerId : null;
+}
+
+/**
+ * An item (or plan) as the duties, the reminders, the Team tab and the reports read it: each place an
+ * open position holds has the position in it (positionRef), and its approver is whoever approves it
+ * (approverOf). Nothing else changes, and it is never written back.
+ */
+export function asHeld<T extends { section?: string | null; ownerId: string; designerId: string | null; approverId: string | null }>(
+  it: T, holders: Holders, positions: readonly Position[] = FIRST_POSITIONS,
+): T {
+  const p = openPlaces(it, holders, positions);
+  if (!isHeld(p)) return it;
+  return {
+    ...it,
+    ownerId: p.write ? positionRef(p.write) : it.ownerId,
+    // an empty designer stays empty: the design follows the writer's place
+    designerId: it.designerId != null && p.design ? positionRef(p.design) : it.designerId,
+    approverId: approverOf(it, p),
+  };
+}
+
+export const heldItems = <T extends { section?: string | null; ownerId: string; designerId: string | null; approverId: string | null }>(
+  items: readonly T[], holders: Holders, positions: readonly Position[] = FIRST_POSITIONS,
+): T[] => items.map((it) => asHeld(it, holders, positions));
+
+/**
+ * What filling an open position moves on one open item (or plan): exactly the places the rule reads as
+ * that position's, from the Marketing manager to its new person; an empty designer follows its writer,
+ * so it stays empty. `holders`: before the change, with the position still open. Like handOver, an item
+ * whose writer would then approve their own copy is listed back instead.
+ */
+export function fillPatch(it: HandItem & { section?: string | null }, role: string, to: string, holders: Holders, positions: readonly Position[] = FIRST_POSITIONS):
+  { patch: HandPatch } | { conflict: string } | null {
+  if (!(OPEN as readonly string[]).includes(it.status)) return null;
+  const p = openPlaces(it, holders, positions);
+  const patch: HandPatch = {};
+  if (p.write === role) patch.ownerId = to;
+  if (p.design === role && it.designerId != null) patch.designerId = to;
+  if (!Object.keys(patch).length) return null;
+  if (it.approverId && it.approverId === (patch.ownerId ?? it.ownerId)) return { conflict: 'Its writer would approve their own copy' };
+  return { patch };
+}
+
+/**
+ * A new Marketing manager: the places she held on paper for open positions go to the new one, so they
+ * are still read as the positions' (and her approval of them, when the new one may approve). `holders`:
+ * before the change. Null: nothing of it is an open position's.
+ */
+export function managerPatch(it: HandItem & { section?: string | null }, to: string, holders: Holders, positions: readonly Position[], toMayApprove: boolean):
+  { patch: HandPatch } | { conflict: string } | null {
+  if (!(OPEN as readonly string[]).includes(it.status)) return null;
+  const p = openPlaces(it, holders, positions);
+  if (!isHeld(p) || !p.managerId || p.managerId === to) return null;
+  const patch: HandPatch = {};
+  if (p.write) patch.ownerId = to;
+  if (p.design && it.designerId != null) patch.designerId = to;
+  if (it.approverId === p.managerId && toMayApprove) patch.approverId = to;
+  if (!Object.keys(patch).length) return null;
+  const approver = patch.approverId ?? it.approverId;
+  if (approver && approver === (patch.ownerId ?? it.ownerId)) return { conflict: 'Its writer would approve their own copy' };
+  return { patch };
+}
+
+/** Who held each position at one moment, from its history (a row still open holds it to now). */
+export function holdersAt(rows: readonly { role: string; userId: string; fromAt: Date; toAt: Date | null }[], at: Date): Holders {
+  const out: Holders = {};
+  for (const r of rows) if (r.fromAt.getTime() <= at.getTime() && (!r.toAt || r.toAt.getTime() > at.getTime())) out[r.role] = r.userId;
+  return out;
+}
+
+/**
+ * Whose a finished step counts as in the reports ("those steps are still counted under the position"):
+ * the position's when the Marketing manager did it then in a place an open position held then; else
+ * whose step it was. Decisions are always the approver's. `it`: the item now (its places may have moved
+ * to the position's new person since, who then counts as having held the design with it).
+ */
+export function stepCountsAs(
+  s: { step: string; userId: string; doneAt: Date }, it: { section?: string | null; ownerId: string; designerId: string | null },
+  history: readonly { role: string; userId: string; fromAt: Date; toAt: Date | null }[], positions: readonly Position[] = FIRST_POSITIONS,
+): string {
+  if (s.step === 'approve') return s.userId;
+  const then = holdersAt(history, s.doneAt);
+  const manager = then[MANAGER_SLOT];
+  if (!manager || s.userId !== manager) return s.userId;
+  const roles = openRolesOf(it.section, then, positions);
+  if (s.step === 'design') {
+    // no designer: the writer made it, in the writer's place
+    const role = it.designerId == null ? roles.write : roles.design;
+    return role ? positionRef(role) : s.userId;
+  }
+  if (!roles.write) return s.userId;
+  if (roles.writeDoes === 'design') {
+    const d = it.designerId;
+    const withDesign = d == null || d === manager || history.some((h) => h.role === roles.write && h.userId === d);
+    if (!withDesign) return s.userId;
+  }
+  return positionRef(roles.write);
+}
+
 // ── each person's time: today, this week, this plan ─────────────────────────────────────────────
 
 export const TIME_WINDOWS = ['today', 'week', 'plan'] as const;
@@ -316,7 +494,10 @@ export function teamGroups(holders: Holders, people: { id: string }[], hasWork: 
         role, label: p.name, does: p.does,
         sections: p.sections.map((s) => ({ code: s, name: SECTION_LABEL[s as Section] ?? s })),
         holderId: holders[role] ?? null,
+        // where its new work is stored while it is open (the Marketing manager's id, as routeFor sends it)
         routesToId: route.via === 'manager' ? route.userId : null,
+        // while it is open its work is the position's own, and the Marketing manager approves it (owner, 2027-01-02)
+        approverId: role !== MANAGER_SLOT && !holders[role] ? holders[MANAGER_SLOT] ?? null : null,
       };
     }),
     others: people.filter((p) => !inSlots.has(p.id) && hasWork.has(p.id)).map((p) => p.id),

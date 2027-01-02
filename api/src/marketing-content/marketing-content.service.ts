@@ -13,15 +13,15 @@ import {
   APPROACHES, APPROACH_LABEL, APPROVER_ROLES, CATEGORY_MASTER, CHANNELS, CHANNEL_LABEL, CONTENT_ROLES, DEFAULT_CATEGORIES,
   MARKETING_DEPARTMENT, OPEN, REMINDER_TEXT, SECTIONS, SECTION_LABEL, STATUSES, STATUS_LABEL, addDays, afterAction, available, canvaLink, cardFilesOf, cleanItem, cleanPlan,
   dateColumn, dayOf, decide, decideMove, delayProblem, dutiesOf, editEffect, flowHas, flowOf, isAction, isLead, isSection, isStatus, itemOfPlan, latestUpdate,
-  isDay, mayWorkOnContent, moveOptions, movePath, personLine, planDays, planWindow, publishDay, rangeOf, remindersFor, stepDone, stepsOfMove,
-  type Actor, type CleanItem, type CleanPlan, type FileKind, type ItemValues, type KindedFile, type LatestLine, type Section, type Status,
+  codeOfRef, isDay, isPositionRef, mayWorkOnContent, moveOptions, movePath, personLine, planDays, planWindow, positionRef, publishDay, rangeOf, remindersFor, stepDone, stepsOfMove,
+  type Actor, type CleanItem, type CleanPlan, type FileKind, type ItemValues, type KindedFile, type LatestLine, type OpenPlaces, type Section, type Status,
 } from './marketing-content.rules';
 import { reportLineOf } from './report-line.rules';
 import {
-  FIRST_POSITIONS, MANAGER_SLOT, activePositions, applyMoves, cleanPosition, designsOnOf, handOver, holdersDuring, isTimeWindow, mayAddPosition,
-  mayChangeRole, mayEditPosition, newPositionId, openWorkOf, personFigures, positionName, positionOf, retireRefusal, roleOfSection,
-  rolesChangeableBy, routeSection, sectionFigures, teamGroups, timeView, windowOf,
-  type Holders, type Position, type SectionMove, type StepRow,
+  MANAGER_SLOT, activePositions, applyMoves, approverOf, asHeld, cleanPosition, designsOnOf, fillPatch, handOver, heldItems, holdersDuring, isHeld, isTimeWindow,
+  managerPatch, mayAddPosition, mayChangeRole, mayEditPosition, newPositionId, openPlaces, openRolesOf, openWorkOf, personFigures, positionName, positionOf,
+  positionsOf, retireRefusal, roleOfSection, rolesChangeableBy, routeSection, sectionFigures, stepCountsAs, teamGroups, timeView, windowOf,
+  type Holders, type OpenContext, type Position, type SectionMove, type StepRow,
 } from './marketing-team.rules';
 import {
   MAX_PLAN_COUNT, PLAN_CATEGORIES, STANDARD_PLAN_MARK, STANDARD_PLAN_MOVE, STANDARD_PLAN_MOVE_MARK, categoryColor, cleanCount, inkOn, plansFor,
@@ -147,13 +147,23 @@ export class MarketingContentService implements OnApplicationBootstrap {
    */
   async positions(): Promise<Position[]> {
     try {
-      const rows = await this.prisma.marketingPosition.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
-      if (rows.length) return rows.map((r) => ({ id: r.id, name: r.name, sections: r.sections, does: r.does === 'design' ? 'design' : 'write', order: r.sortOrder, active: r.active }));
+      return positionsOf(await this.prisma.marketingPosition.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }));
     } catch (e) {
       // a database error (no table yet) is worth a line in the log; a test's stand-in with no table is not
       if ((e as { code?: string }).code) this.logger.warn(`marketing positions not read, using the first five: ${(e as Error).message}`);
     }
-    return FIRST_POSITIONS.map((p) => ({ ...p, sections: [...p.sections] }));
+    return positionsOf([]);
+  }
+
+  /** The holders and positions now: what the open-position rule reads an item with (marketing-team.rules.ts openPlaces). */
+  async openContext(): Promise<OpenContext> {
+    const [holders, positions] = await Promise.all([this.holders(), this.positions()]);
+    return { holders, positions };
+  }
+
+  /** A position in a person's place, as the pages show it: "Video Creation (open)". */
+  private refPerson(positions: readonly Position[], ref: string) {
+    return { id: ref, name: `${positionName(positions, codeOfRef(ref))} (open)`, photoUrl: null as string | null };
   }
 
   private async mayApprove(userId: string): Promise<boolean> {
@@ -240,7 +250,13 @@ export class MarketingContentService implements OnApplicationBootstrap {
       sections: SECTIONS.map((code) => {
         const f = flowOf(code);
         const route = routeSection(code, holders, positions);
-        return { code, name: SECTION_LABEL[code], steps: f.steps.map((k) => ({ kind: k, label: f.labels[k] })), needsCategory: f.needsCategory, role: roleOfSection(code, positions), routeTo: route ? { userId: route.userId, as: route.as } : null };
+        return {
+          code, name: SECTION_LABEL[code], steps: f.steps.map((k) => ({ kind: k, label: f.labels[k] })), needsCategory: f.needsCategory, role: roleOfSection(code, positions),
+          routeTo: route ? { userId: route.userId, as: route.as } : null,
+          // the open positions its writer's and designer's places belong to now: the page reads a form with
+          // the same rule as the server (web/.../contentPlanner.ts heldPlaces, marketing-team.rules.ts placesOf)
+          open: openRolesOf(code, holders, positions),
+        };
       }),
       // designsOn: the other types of work whose pictures it makes (the Graphic Designer: posts and ads)
       roles: activePositions(positions).map((p) => ({ code: p.id, name: p.name, sections: p.sections, does: p.does, designsOn: designsOnOf(p.id), holderId: holders[p.id] ?? null })),
@@ -306,13 +322,16 @@ export class MarketingContentService implements OnApplicationBootstrap {
   private view(
     r: Row, people: Map<string, { id: string; name: string; photoUrl: string | null }>, cats: Map<string, { name: string; color: string }>, files: number, actor: Actor, today: string,
     extra: { attachments: CardFile[]; update: LatestLine | null } = { attachments: [], update: null },
+    ctx: OpenContext = { holders: {}, positions: [] },
   ) {
     const pub = publishDay(r.publishAt);
     const copyDue = dayOf(r.copyDueOn);
     const designDue = dayOf(r.designDueOn);
+    // the places an open position holds on it (owner, 2027-01-02: "Read it as the position's")
+    const open = openPlaces(r, ctx.holders, ctx.positions);
     const state = {
       status: r.status, ownerId: r.ownerId, designerId: r.designerId, approverId: r.approverId, createdById: r.createdById, taggedIds: r.taggedIds ?? [],
-      copyText: r.copyText, canvaUrl: r.canvaUrl, channels: r.channels, title: r.title, category: r.category, section: r.section,
+      copyText: r.copyText, canvaUrl: r.canvaUrl, channels: r.channels, title: r.title, category: r.category, section: r.section, open,
     };
     const flow = flowOf(r.section);
     const person = (id: string | null) => (id ? people.get(id) ?? { id, name: 'Unknown', photoUrl: null } : null);
@@ -329,6 +348,9 @@ export class MarketingContentService implements OnApplicationBootstrap {
       status: r.status, statusLabel: STATUS_LABEL[r.status as Status] ?? r.status,
       publishAt: r.publishAt, publishDay: pub, publishTime: r.publishAt ? bangkok(r.publishAt).time : null, copyDueOn: copyDue, designDueOn: designDue,
       owner: person(r.ownerId), designer: person(r.designerId), approver: person(r.approverId), createdBy: person(r.createdById),
+      // the places an open position holds ("Video Creation (open)" where the person is stored as the
+      // Marketing manager), and who approves it when no approver is picked; null: every place is its person's
+      held: this.heldView(r, open, ctx.positions, person),
       tagged: (r.taggedIds ?? []).map((t) => person(t)!),
       copyText: r.copyText, hashtags: r.hashtags, visualGuide: r.visualGuide,
       canvaUrl: r.canvaUrl, canvaEmbed: canvaLink(r.canvaUrl).embed,
@@ -358,14 +380,26 @@ export class MarketingContentService implements OnApplicationBootstrap {
     };
   }
 
+  /** The places an open position holds on an item or plan, in words, and who approves it when nobody is picked. */
+  private heldView(
+    it: { ownerId: string; approverId: string | null }, open: OpenPlaces, positions: readonly Position[],
+    person: (id: string | null) => { id: string; name: string; photoUrl: string | null } | null,
+  ) {
+    if (!isHeld(open)) return null;
+    const pos = (code: string | null) => (code ? { code, name: positionName(positions, code) } : null);
+    return { write: pos(open.write), design: pos(open.design), approver: it.approverId ? null : person(approverOf(it, open)) };
+  }
+
   private async views(rows: Row[], me: RequestUser) {
     const ids = rows.map((r) => r.id);
-    const [cats, extras] = await Promise.all([
+    const [cats, extras, ctx] = await Promise.all([
       this.categories().then((c) => new Map(c.map((x) => [x.code, x]))),
       this.cardExtras(ids),
+      this.openContext(),
     ]);
     const updates = new Map(ids.map((id) => [id, latestUpdate(extras.chats.get(id), extras.logs.get(id))]));
     const people = await this.names([
+      ctx.holders[MANAGER_SLOT],
       ...rows.flatMap((r) => [r.ownerId, r.designerId, r.approverId, r.createdById, r.decidedById, ...(r.taggedIds ?? [])]),
       ...[...updates.values()].map((u) => u?.byId),
       ...[...extras.files.values()].flat().map((f) => f.uploadedById),
@@ -378,7 +412,7 @@ export class MarketingContentService implements OnApplicationBootstrap {
       const attachments: CardFile[] = list.map((f) => ({
         id: f.id, name: f.name || 'File', kind: f.kind, type: f.type, size: f.size ?? 0, by: person(f.uploadedById), at: f.createdAt,
       }));
-      return this.view(r, people, cats, list.length, this.actor(me), today, { attachments, update: updates.get(r.id) ?? null });
+      return this.view(r, people, cats, list.length, this.actor(me), today, { attachments, update: updates.get(r.id) ?? null }, ctx);
     });
   }
 
@@ -401,13 +435,21 @@ export class MarketingContentService implements OnApplicationBootstrap {
     else if (q.section && isSection(q.section)) and.push({ section: q.section });
     if (q.approach && (APPROACHES as readonly string[]).includes(q.approach)) and.push({ approach: q.approach });
     if (q.channel && (CHANNELS as readonly string[]).includes(q.channel)) and.push({ channels: { has: q.channel } });
-    if (q.personId) { const p = str(q.personId, 40); and.push({ OR: [{ ownerId: p }, { designerId: p }, { approverId: p }, { taggedIds: { has: p } }] }); }
+    // an open position (position:<code>) is no column: its items are found by the rule, after reading
+    const byPosition = isPositionRef(q.personId) ? str(q.personId, 80) : null;
+    if (q.personId && !byPosition) { const p = str(q.personId, 40); and.push({ OR: [{ ownerId: p }, { designerId: p }, { approverId: p }, { taggedIds: { has: p } }] }); }
     if (q.project) and.push({ project: str(q.project, 120) });
     if (q.q) and.push({ title: { contains: str(q.q, 100), mode: 'insensitive' } });
     const rows = await this.prisma.marketingContentItem.findMany({
       where: { AND: and }, orderBy: [{ publishAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }], take: 1500,
     });
-    const items = await this.views(rows, me);
+    const all = await this.views(rows, me);
+    const code = byPosition ? codeOfRef(byPosition) : null;
+    const person = q.personId && !byPosition ? str(q.personId, 40) : null;
+    const items = code ? all.filter((i) => i.held?.write?.code === code || i.held?.design?.code === code)
+      // a person: not in the places an open position holds (web/.../contentPlanner.ts isOnItem, with tags)
+      : person ? all.filter((i) => !i.held || [i.held.write ? null : i.owner?.id, i.held.design ? null : i.designer?.id, i.approver?.id, ...i.tagged.map((t) => t.id)].includes(person))
+        : all;
     const inRange = items.filter((i) => i.status !== 'cancelled' && !!i.publishDay && i.publishDay >= r.from && i.publishDay <= r.to);
     return {
       from: r.from, to: r.to, items,
@@ -457,7 +499,9 @@ export class MarketingContentService implements OnApplicationBootstrap {
     await this.assertBudget(value.marketingBudgetId);
     const row = await this.prisma.marketingContentItem.create({ data: { ...columnsOf(value), status: 'draft', createdById: me.id } });
     this.audit.log(me.id, 'create', CONTENT_ENTITY, row.id, { title: row.title, status: row.status }).catch(() => undefined);
-    await this.tellAssigned(me, row, [row.ownerId, row.designerId, row.approverId]);
+    // an open position's place is stored on the Marketing manager but is not hers to do: nobody is told of it
+    const held = asHeld(row, holdersNow, positionsNow);
+    await this.tellAssigned(me, row, [held.ownerId, held.designerId, row.approverId]);
     await this.tellTagged(me, row, row.taggedIds ?? []);
     this.changed(row.id);
     return this.one(me, row.id);
@@ -493,7 +537,12 @@ export class MarketingContentService implements OnApplicationBootstrap {
     this.audit.log(me.id, 'update', CONTENT_ENTITY, id, { title: value.title, fields: changed, ...(effect.to ? { status: { from: cur.status, to: effect.to } } : {}) }).catch(() => undefined);
     const added = [value.ownerId, value.designerId, value.approverId].filter((p) => p && ![cur.ownerId, cur.designerId, cur.approverId].includes(p));
     const after = await this.load(id);
-    await this.tellAssigned(me, after, added);
+    if (added.length) {
+      // a place now held by an open position is nobody's to be told of (owner, 2027-01-02)
+      const ctx = await this.openContext();
+      const h = asHeld(after, ctx.holders, ctx.positions);
+      await this.tellAssigned(me, after, added.filter((p) => [h.ownerId, h.designerId, after.approverId].includes(p)));
+    }
     // only the newly tagged hear of it: those tagged before were told then
     await this.tellTagged(me, after, value.taggedIds.filter((t) => !(cur.taggedIds ?? []).includes(t)));
     this.changed(id);
@@ -504,9 +553,10 @@ export class MarketingContentService implements OnApplicationBootstrap {
     if (!isAction(action)) throw new BadRequestException('Unknown action');
     const cur = await this.load(id);
     await this.assertMay(me, cur);
-    const files = (await this.fileCounts([id])).get(id) ?? 0;
+    const [files, ctx] = await Promise.all([this.fileCounts([id]).then((m) => m.get(id) ?? 0), this.openContext()]);
     const opts = { files, note: typeof body?.note === 'string' ? body.note : null, url: typeof body?.url === 'string' ? body.url : null };
-    const d = decide(action, cur, this.actor(me), opts);
+    // an open position's places: managers and the Marketing manager do its steps, and she decides it
+    const d = decide(action, { ...cur, open: openPlaces(cur, ctx.holders, ctx.positions) }, this.actor(me), opts);
     if ('refused' in d) throw new BadRequestException(d.refused);
     const now = new Date();
     // the step this finishes: a late one moves on only with the reason (owner, 2026-12-31)
@@ -534,7 +584,7 @@ export class MarketingContentService implements OnApplicationBootstrap {
       throw e;
     });
     this.audit.log(me.id, action === 'approve' ? 'approve' : 'update', CONTENT_ENTITY, id, { title: cur.title, action, status: { from: cur.status, to: d.to }, ...(opts.note ? { note: opts.note.slice(0, 300) } : {}), ...(reason ? { daysLate: done!.daysLate, delayReason: reason.slice(0, 300) } : {}) }).catch(() => undefined);
-    await this.tellAction(me, cur, action, opts.note);
+    await this.tellAction(me, cur, action, opts.note, ctx);
     this.changed(id);
     return this.one(me, id);
   }
@@ -554,9 +604,9 @@ export class MarketingContentService implements OnApplicationBootstrap {
     const path = movePath(cur.status, to, flowOf(cur.section));
     if ('refused' in path) throw new BadRequestException(path.refused);
     if (path.actions.length === 1) return this.act(me, id, path.actions[0], { note: body?.note, url: body?.url, reason: body?.reason });
-    const files = (await this.fileCounts([id])).get(id) ?? 0;
+    const [files, ctx] = await Promise.all([this.fileCounts([id]).then((m) => m.get(id) ?? 0), this.openContext()]);
     const opts = { files, note: typeof body?.note === 'string' ? body.note : null, url: typeof body?.url === 'string' ? body.url : null };
-    const d = decideMove(cur, to, this.actor(me), opts);
+    const d = decideMove({ ...cur, open: openPlaces(cur, ctx.holders, ctx.positions) }, to, this.actor(me), opts);
     if ('refused' in d) throw new BadRequestException(d.refused);
     const now = new Date();
     const steps = stepsOfMove(d.actions, d.froms, cur, bangkok(now.getTime()).day);
@@ -574,7 +624,7 @@ export class MarketingContentService implements OnApplicationBootstrap {
       }
     });
     this.audit.log(me.id, 'update', CONTENT_ENTITY, id, { title: cur.title, steps: d.actions, status: { from: cur.status, to: d.to }, ...(reason ? { daysLate: steps.latest!.daysLate, delayReason: reason.slice(0, 300) } : {}) }).catch(() => undefined);
-    for (const a of d.actions) await this.tellAction(me, cur, a, null);
+    for (const a of d.actions) await this.tellAction(me, cur, a, null, ctx);
     this.changed(id);
     return this.one(me, id);
   }
@@ -588,6 +638,7 @@ export class MarketingContentService implements OnApplicationBootstrap {
   private async tell(key: string, to: (string | null | undefined)[], me: RequestUser | null, title: string, body: string, link: string) {
     for (const uid of new Set(to.filter(Boolean) as string[])) {
       if (me && uid === me.id) continue;
+      if (isPositionRef(uid)) continue; // an open position's place: nobody to tell, nothing rings
       await this.notif.createInAppFor(key, uid, title, body, 'marketing', link).catch((e) => this.logger.warn(`${key} to ${uid}: ${(e as Error).message}`));
     }
   }
@@ -610,17 +661,31 @@ export class MarketingContentService implements OnApplicationBootstrap {
     }
   }
 
-  /** `row` is the item as it was before the action: its status is where it came from. */
-  private async tellAction(me: RequestUser, row: Row, action: string, note: string | null) {
+  /**
+   * `row` is the item as it was before the action: its status is where it came from. An open position's
+   * places are read as the position's (nobody is told in them), and its approval goes to whoever
+   * approves it: the Marketing manager when no approver is picked (owner, 2027-01-02).
+   */
+  private async tellAction(me: RequestUser, row: Row, action: string, note: string | null, ctx?: OpenContext) {
     const who = me.name || 'Somebody';
-    if (action === 'to_draft' && row.status === 'approved') await this.tell(APPROVAL_KEY, [row.approverId], me, `Back to Draft: ${row.title}`, `${who} took it back to Draft. Your approval no longer counts: it comes to you again`, linkOf(row.id));
-    if (action === 'to_draft' && row.status === 'waiting_approval') await this.tell(APPROVAL_KEY, [row.approverId], me, `No longer waiting for you: ${row.title}`, `${who} took it back to Draft before you decided`, linkOf(row.id));
-    if (action === 'submit') await this.tell(APPROVAL_KEY, [row.approverId], me, `${who} needs your approval`, row.title, linkOf(row.id));
-    if (action === 'approve') await this.tell(DECIDED_KEY, [row.ownerId, row.designerId], me, `Approved: ${row.title}`, `${who} approved it${note?.trim() ? `: ${note.trim().slice(0, 200)}` : ''}`, linkOf(row.id));
-    if (action === 'ask_changes') await this.tell(DECIDED_KEY, [row.ownerId, row.designerId], me, `Changes asked: ${row.title}`, `${who}: ${(note ?? '').trim().slice(0, 200)}`, linkOf(row.id));
+    const h = ctx ? asHeld(row, ctx.holders, ctx.positions) : row;
+    if (action === 'to_draft' && row.status === 'approved') await this.tell(APPROVAL_KEY, [h.approverId], me, `Back to Draft: ${row.title}`, `${who} took it back to Draft. Your approval no longer counts: it comes to you again`, linkOf(row.id));
+    if (action === 'to_draft' && row.status === 'waiting_approval') await this.tell(APPROVAL_KEY, [h.approverId], me, `No longer waiting for you: ${row.title}`, `${who} took it back to Draft before you decided`, linkOf(row.id));
+    if (action === 'submit') await this.tell(APPROVAL_KEY, [h.approverId], me, `${who} needs your approval`, row.title, linkOf(row.id));
+    if (action === 'approve') await this.tell(DECIDED_KEY, [h.ownerId, h.designerId], me, `Approved: ${row.title}`, `${who} approved it${note?.trim() ? `: ${note.trim().slice(0, 200)}` : ''}`, linkOf(row.id));
+    if (action === 'ask_changes') await this.tell(DECIDED_KEY, [h.ownerId, h.designerId], me, `Changes asked: ${row.title}`, `${who}: ${(note ?? '').trim().slice(0, 200)}`, linkOf(row.id));
   }
 
   // ── duties and the team report ───────────────────────────────────────────────────────────────
+
+  /**
+   * Items as the duties read them (owner, 2027-01-02): an open position's places are the position's, not
+   * the Marketing manager's, and she approves that work (marketing-team.rules.ts asHeld).
+   */
+  private async heldRows<T extends { section?: string | null; ownerId: string; designerId: string | null; approverId: string | null }>(rows: T[]): Promise<T[]> {
+    const ctx = await this.openContext();
+    return heldItems(rows, ctx.holders, ctx.positions);
+  }
 
   async duties(me: RequestUser, userId?: string, window?: string) {
     const uid = str(userId, 40) || me.id;
@@ -629,7 +694,7 @@ export class MarketingContentService implements OnApplicationBootstrap {
     });
     const today = bangkok(Date.now()).day;
     // My duties lists the items they are tagged on too (owner, 2026-12-31)
-    const all = dutiesOf(uid, rows, today, { tagged: true });
+    const all = dutiesOf(uid, await this.heldRows(rows), today, { tagged: true });
     const person = (await this.names([uid])).get(uid) ?? null;
     const w = windowOf(isTimeWindow(window) ? window : 'today', Date.now());
     const holders = await this.holders();
@@ -650,35 +715,42 @@ export class MarketingContentService implements OnApplicationBootstrap {
   async team(me: RequestUser, q: Record<string, string>) {
     const r = rangeOf(q.from, q.to);
     const today = bangkok(Date.now()).day;
-    const [people, rows] = await Promise.all([
+    const [people, rows, holders, positions, plans] = await Promise.all([
       this.people(),
       this.prisma.marketingContentItem.findMany({
         where: { OR: [{ status: { in: [...OPEN] } }, { publishedAt: { gte: r.start, lte: r.end } }, { decidedAt: { gte: r.start, lte: r.end } }] }, take: 3000,
       }),
+      this.holders(), this.positions(),
+      this.prisma.marketingContentPlan.findMany({ where: { active: true }, select: { active: true, section: true, designerId: true }, take: 3000 }),
     ]);
-    const onItems = new Set(rows.flatMap((x) => [x.ownerId, x.designerId, x.approverId, x.decidedById]).filter(Boolean) as string[]);
+    // the items as the Team tab reads them (owner, 2027-01-02): an open position's places are the
+    // position's, and the Marketing manager approves that work
+    const held = heldItems(rows, holders, positions);
+    const onItems = new Set(held.flatMap((x) => [x.ownerId, x.designerId, x.approverId, x.decidedById]).filter((id): id is string => !!id && !isPositionRef(id)));
     const extra = await this.names([...onItems].filter((id) => !people.some((p) => p.id === id)));
     const members = [
       ...people.filter((p) => p.team || onItems.has(p.id)),
       ...[...extra.values()].map((p) => ({ ...p, role: '', team: false, approver: false })),
     ];
-    const [holders, positions, plans] = await Promise.all([
-      this.holders(), this.positions(),
-      this.prisma.marketingContentPlan.findMany({ where: { active: true }, select: { active: true, section: true, designerId: true }, take: 3000 }),
-    ]);
     const inSlots = new Set(Object.values(holders).filter(Boolean) as string[]);
     // a role holder is on the team whatever their profile says; their name comes with them
     const holderNames = await this.names([...inSlots].filter((id) => !members.some((m) => m.id === id)));
     const everyone = [...members, ...[...holderNames.values()].map((p) => ({ ...p, role: '', team: true, approver: false }))];
-    const lines = everyone.map((p) => ({ person: { id: p.id, name: p.name, photoUrl: p.photoUrl }, team: p.team || inSlots.has(p.id), ...personLine(p.id, rows, today, r.from, r.to) }))
+    const lines = everyone.map((p) => ({ person: { id: p.id, name: p.name, photoUrl: p.photoUrl }, team: p.team || inSlots.has(p.id), ...personLine(p.id, held, today, r.from, r.to) }))
       .sort((a, b) => b.overdue - a.overdue || b.today - a.today || a.person.name.localeCompare(b.person.name));
     const hasWork = new Set(lines.filter((l) => l.open || l.published || l.decided).map((l) => l.person.id));
     const groups = teamGroups(holders, lines.map((l) => l.person), hasWork, positions);
     return {
       from: r.from, to: r.to, today, lines, viewerLeads: isLead(this.actor(me)),
       // the positions first (owner, 2026-12-31), then whoever else has work; each with its open work,
-      // which must be none before it is retired (owner, 2027-01-01)
-      roles: groups.roles.map((g) => ({ ...g, openWork: openWorkOf({ id: g.role, sections: g.sections.map((x) => x.code) }, g.holderId, rows, plans) })),
+      // which must be none before it is retired (owner, 2027-01-01). An open position's card has its own
+      // figures and list, like a person's ("Same figures + its list", owner, 2027-01-02)
+      roles: groups.roles.map((g) => ({
+        ...g, openWork: openWorkOf({ id: g.role, sections: g.sections.map((x) => x.code) }, g.holderId, rows, plans),
+        openLine: !g.holderId && g.role !== MANAGER_SLOT
+          ? (() => { const ref = positionRef(g.role); return { person: this.refPerson(positions, ref), team: true, ...personLine(ref, held, today, r.from, r.to) }; })()
+          : null,
+      })),
       others: groups.others,
       canChangeRoles: rolesChangeableBy(this.actor(me), holders, positions),
       canAddPositions: !mayAddPosition(this.actor(me), holders),
@@ -722,9 +794,8 @@ export class MarketingContentService implements OnApplicationBootstrap {
     const now = new Date();
     const manager = role !== MANAGER_SLOT ? holders[MANAGER_SLOT] ?? null : null;
     const to = userId ?? manager;
-    // an open role's work was with the Marketing manager, in the one place the role does
+    // an open role's work was stored on the Marketing manager (and read as the position's)
     const from = was ?? manager;
-    const only = was ? undefined : pos.does;
     const toMayApprove = to ? await this.mayApprove(to) : false;
     const sections = [...pos.sections];
     const left: { id: string; title: string; why: string; plan?: boolean }[] = [];
@@ -737,10 +808,33 @@ export class MarketingContentService implements OnApplicationBootstrap {
       }
       if (userId) await tx.marketingRoleHolder.create({ data: { role, userId, fromAt: now, setById: me.id } });
       if (!from || !to || from === to) return;
-      const onIt = only === 'design' ? [{ designerId: from }] : only === 'write' ? [{ ownerId: from }] : [{ ownerId: from }, { designerId: from }, { approverId: from }];
+      const also = [...designsOnOf(role)] as string[];
+      if (!was) {
+        // filling an open position: exactly the places the rule read as its own move to its new person
+        // (owner, 2027-01-02: "When someone is Set in the position, the open work moves to them")
+        const theirs = { section: { in: [...sections, ...also] }, OR: [{ ownerId: from }, { designerId: from }] };
+        const items = await tx.marketingContentItem.findMany({ where: { status: { in: [...OPEN] }, ...theirs }, take: 2000 });
+        for (const it of items) {
+          const h = fillPatch(it, role, to, holders, positions);
+          if (!h) continue;
+          if ('conflict' in h) { left.push({ id: it.id, title: it.title, why: h.conflict }); continue; }
+          const w = await tx.marketingContentItem.updateMany({ where: { id: it.id, status: it.status, version: it.version }, data: h.patch });
+          if (w.count) movedIds.push(it.id);
+        }
+        const ps = await tx.marketingContentPlan.findMany({ where: { active: true, ...theirs }, take: 300 });
+        for (const pl of ps) {
+          const h = fillPatch({ ...pl, status: 'draft' }, role, to, holders, positions);
+          if (!h) continue;
+          if ('conflict' in h) { left.push({ id: pl.id, title: pl.title, why: h.conflict, plan: true }); continue; }
+          await tx.marketingContentPlan.update({ where: { id: pl.id }, data: h.patch });
+          plans += 1;
+        }
+        return;
+      }
+      const onIt = [{ ownerId: from }, { designerId: from }, { approverId: from }];
       const items = await tx.marketingContentItem.findMany({ where: { status: { in: [...OPEN] }, section: { in: sections }, OR: onIt }, take: 2000 });
       for (const it of items) {
-        const h = handOver(it, from, to, toMayApprove, only);
+        const h = handOver(it, from, to, toMayApprove);
         if (!h) continue;
         if ('conflict' in h) { left.push({ id: it.id, title: it.title, why: h.conflict }); continue; }
         const w = await tx.marketingContentItem.updateMany({ where: { id: it.id, status: it.status, version: it.version }, data: h.patch });
@@ -748,14 +842,13 @@ export class MarketingContentService implements OnApplicationBootstrap {
       }
       const ps = await tx.marketingContentPlan.findMany({ where: { active: true, section: { in: sections }, OR: onIt }, take: 300 });
       for (const pl of ps) {
-        const h = handOver({ ...pl, status: 'draft' }, from, to, toMayApprove, only);
+        const h = handOver({ ...pl, status: 'draft' }, from, to, toMayApprove);
         if (!h) continue;
         if ('conflict' in h) { left.push({ id: pl.id, title: pl.title, why: h.conflict, plan: true }); continue; }
         await tx.marketingContentPlan.update({ where: { id: pl.id }, data: h.patch });
         plans += 1;
       }
       // the pictures for posts and ads are the Graphic Designer's (owner, 2027-01-01): the designer place only
-      const also = [...designsOnOf(role)] as string[];
       if (also.length) {
         const more = await tx.marketingContentItem.findMany({ where: { status: { in: [...OPEN] }, section: { in: also }, designerId: from }, take: 2000 });
         for (const it of more) {
@@ -772,7 +865,28 @@ export class MarketingContentService implements OnApplicationBootstrap {
           plans += 1;
         }
       }
-      if (!was) return; // the Marketing manager's own untyped work is not this role's
+      if (role === MANAGER_SLOT && userId) {
+        // a new Marketing manager: the places the one before held on paper for open positions go to the
+        // new one, so they are still read as the positions', and her approval of them with them
+        const rest = { section: { notIn: sections }, OR: [{ ownerId: from }, { designerId: from }] };
+        const more = await tx.marketingContentItem.findMany({ where: { status: { in: [...OPEN] }, ...rest }, take: 3000 });
+        for (const it of more) {
+          const h = managerPatch(it, to, holders, positions, toMayApprove);
+          if (!h) continue;
+          if ('conflict' in h) { left.push({ id: it.id, title: it.title, why: h.conflict }); continue; }
+          const w = await tx.marketingContentItem.updateMany({ where: { id: it.id, status: it.status, version: it.version }, data: h.patch });
+          if (w.count) movedIds.push(it.id);
+        }
+        const morePlans = await tx.marketingContentPlan.findMany({ where: { active: true, ...rest }, take: 300 });
+        for (const pl of morePlans) {
+          const h = managerPatch({ ...pl, status: 'draft' }, to, holders, positions, toMayApprove);
+          if (!h) continue;
+          if ('conflict' in h) { left.push({ id: pl.id, title: pl.title, why: h.conflict, plan: true }); continue; }
+          await tx.marketingContentPlan.update({ where: { id: pl.id }, data: h.patch });
+          plans += 1;
+        }
+      }
+      // the Marketing manager's own untyped work is not this role's
       const untyped = await tx.marketingContentItem.findMany({ where: { status: { in: [...OPEN] }, section: null, OR: onIt }, select: { id: true, title: true }, take: 200 });
       left.push(...untyped.map((u) => ({ id: u.id, title: u.title, why: 'It has no type yet, so it is not this role\'s to move' })));
     }).catch((e) => {
@@ -783,7 +897,8 @@ export class MarketingContentService implements OnApplicationBootstrap {
     for (const id of movedIds) this.audit.log(me.id, 'update', CONTENT_ENTITY, id, { handedOver: { role, from, to } }).catch(() => undefined);
     const who = me.name || 'Somebody';
     if (userId) await this.tell(ASSIGNED_KEY, [userId], me, `${who} made you ${pos.name}`, movedIds.length || plans ? `${movedIds.length} open item${movedIds.length === 1 ? '' : 's'} and ${plans} repeat plan${plans === 1 ? '' : 's'} are yours now` : 'Its new work comes to you', `${PAGE}?view=team`);
-    else if (to && (movedIds.length || plans)) await this.tell(ASSIGNED_KEY, [to], me, `${pos.name} is open: its work is with you`, `${movedIds.length} open item${movedIds.length === 1 ? '' : 's'} and ${plans} repeat plan${plans === 1 ? '' : 's'} moved to you until someone holds it`, `${PAGE}?view=team`);
+    // left open: its work waits under the position, and the Marketing manager approves it (owner, 2027-01-02)
+    else if (to && (movedIds.length || plans)) await this.tell(ASSIGNED_KEY, [to], me, `${pos.name} is open: you approve its work`, `${movedIds.length} open item${movedIds.length === 1 ? '' : 's'} and ${plans} repeat plan${plans === 1 ? '' : 's'} show under ${pos.name} (open) until someone holds it. You approve them`, `${PAGE}?view=team`);
     this.changed('');
     return { ...(await this.roleHistory(role)), moved: movedIds.length, plans, left };
   }
@@ -946,16 +1061,21 @@ export class MarketingContentService implements OnApplicationBootstrap {
     ]);
     // a step finished in the period on an item that went out before it still counts: read that item too
     const missing = [...new Set(stepRows.map((s) => s.itemId))].filter((id) => !rows.some((x) => x.id === id));
-    const all = missing.length ? [...rows, ...(await this.prisma.marketingContentItem.findMany({ where: { id: { in: missing } } }))] : rows;
+    const raw = missing.length ? [...rows, ...(await this.prisma.marketingContentItem.findMany({ where: { id: { in: missing } } }))] : rows;
+    // as the reports read them (owner, 2027-01-02): an open position's places count under "<Position> (open)",
+    // and so do the steps the Marketing manager did in them while it had nobody; she approves that work
+    const all = heldItems(raw, holders, positions);
+    const rawOf = new Map(raw.map((i) => [i.id, i]));
+    const counted = stepRows.map((s) => { const it = rawOf.get(s.itemId); return it ? { ...s, userId: stepCountsAs(s, it, roleRows, positions) } : s; });
     const needle = str(q.q, 100).toLowerCase();
-    const personId = str(q.personId, 40);
+    const personId = str(q.personId, 80);
     // one channel only (Email is its own since 2026-12-31); a code not on the list filters nothing
     const channel = (CHANNELS as readonly string[]).includes(q.channel) ? q.channel : '';
     const items = all.filter((i) => (!needle || `${i.title} ${i.project ?? ''}`.toLowerCase().includes(needle))
       && (!channel || i.channels.includes(channel))
-      && (!personId || [i.ownerId, i.designerId, i.approverId].includes(personId) || stepRows.some((s) => s.itemId === i.id && s.userId === personId)));
+      && (!personId || [i.ownerId, i.designerId, i.approverId].includes(personId) || counted.some((s) => s.itemId === i.id && s.userId === personId)));
     const ids = new Set(items.map((i) => i.id));
-    const steps: StepRow[] = stepRows.filter((s) => ids.has(s.itemId) && (!personId || s.userId === personId));
+    const steps: StepRow[] = counted.filter((s) => ids.has(s.itemId) && (!personId || s.userId === personId));
     const sectionOf = new Map(items.map((i) => [i.id, isSection(i.section) ? i.section : null]));
 
     const codes: (Section | null)[] = q.section === 'none' ? [null] : isSection(q.section) ? [q.section] : [...SECTIONS, null];
@@ -976,17 +1096,20 @@ export class MarketingContentService implements OnApplicationBootstrap {
     for (const { id: role } of activePositions(positions)) if (holders[role]) roleOf.set(holders[role]!, [...(roleOf.get(holders[role]!) ?? []), role]);
     const onWork = new Set([...items.flatMap((i) => [i.ownerId, i.designerId, i.approverId]), ...steps.map((s) => s.userId), ...roleOf.keys()].filter(Boolean) as string[]);
     const known = new Map(people.map((p) => [p.id, p]));
-    const extra = await this.names([...onWork].filter((id) => !known.has(id)));
+    const extra = await this.names([...onWork].filter((id) => !known.has(id) && !isPositionRef(id)));
     const sectionItems = q.section ? items.filter((i) => codes.includes(isSection(i.section) ? i.section : null)) : items;
     const lines = [...onWork].filter((id) => !personId || id === personId).map((id) => {
-      const p = known.get(id) ?? extra.get(id) ?? { id, name: 'Unknown', photoUrl: null };
+      const p = isPositionRef(id) ? this.refPerson(positions, id) : known.get(id) ?? extra.get(id) ?? { id, name: 'Unknown', photoUrl: null };
       const sectionSteps = q.section ? steps.filter((s) => codes.includes(sectionOf.get(s.itemId) ?? null)) : steps;
-      return { person: { id, name: p.name, photoUrl: p.photoUrl }, roles: (roleOf.get(id) ?? []).map((x) => ({ code: x, name: positionName(positions, x) })), ...personFigures(id, sectionItems, sectionSteps, today) };
+      // an open position's line carries its position, as a holder's line does
+      const roles = isPositionRef(id) ? [codeOfRef(id)] : roleOf.get(id) ?? [];
+      return { person: { id, name: p.name, photoUrl: p.photoUrl }, roles: roles.map((x) => ({ code: x, name: positionName(positions, x) })), ...personFigures(id, sectionItems, sectionSteps, today) };
     }).filter((l) => l.roles.length || l.steps || l.open.length)
       .sort((a, b) => b.roles.length - a.roles.length || b.late - a.late || b.lateNow.length - a.lateNow.length || a.person.name.localeCompare(b.person.name));
 
     // the items every figure opens: enough to list them and open one
-    const names = await this.names(items.flatMap((i) => [i.ownerId, i.designerId]));
+    const personNames = await this.names(items.flatMap((i) => [i.ownerId, i.designerId]).filter((id) => !isPositionRef(id)));
+    const names = { get: (id: string) => (isPositionRef(id) ? this.refPerson(positions, id) : personNames.get(id)) };
     // their files, so each line of a list shows the visual (owner, 2027-01-02: "the photo if something is
     // attached, it needs to show the visual as we are doing creative"): the first photo is the cover, as on a card
     const fileRows = items.length ? await this.prisma.attachment.findMany({
@@ -1003,10 +1126,11 @@ export class MarketingContentService implements OnApplicationBootstrap {
       // what a list line shows to guide the reader: the kind of content, where it goes, a piece of its copy, its visual
       ...reportLineOf(i, filesOf.get(i.id) ?? []),
     }]));
-    const reasonPeople = await this.names(steps.filter((s) => s.daysLate > 0).map((s) => s.userId));
+    const lateBy = [...new Set(steps.filter((s) => s.daysLate > 0).map((s) => s.userId))];
+    const reasonPeople = await this.names(lateBy.filter((id) => !isPositionRef(id)));
     return {
       from: r.from, to: r.to, today, sections, people: lines, items: index,
-      who: Object.fromEntries([...reasonPeople.entries()]),
+      who: Object.fromEntries([...reasonPeople.entries(), ...lateBy.filter(isPositionRef).map((id) => [id, this.refPerson(positions, id)] as const)]),
       recordedFrom: firstStep ? bangkok(firstStep.doneAt).day : null,
     };
   }
@@ -1025,8 +1149,9 @@ export class MarketingContentService implements OnApplicationBootstrap {
   }
 
   async plans() {
-    const rows = await this.prisma.marketingContentPlan.findMany({ orderBy: [{ active: 'desc' }, { title: 'asc' }], take: 300 });
-    const people = await this.names(rows.flatMap((p) => [p.ownerId, p.designerId, p.approverId]));
+    const [rows, ctx] = await Promise.all([this.prisma.marketingContentPlan.findMany({ orderBy: [{ active: 'desc' }, { title: 'asc' }], take: 300 }), this.openContext()]);
+    const people = await this.names([ctx.holders[MANAGER_SLOT], ...rows.flatMap((p) => [p.ownerId, p.designerId, p.approverId])]);
+    const person = (id: string | null) => (id ? people.get(id) ?? { id, name: 'Unknown', photoUrl: null } : null);
     const today = bangkok(Date.now()).day;
     const made = rows.length ? await this.prisma.marketingContentItem.groupBy({ by: ['planId'], where: { planId: { in: rows.map((p) => p.id) } }, _count: { _all: true } }) : [];
     return {
@@ -1035,6 +1160,8 @@ export class MarketingContentService implements OnApplicationBootstrap {
         return {
           ...v, id: p.id, budget: baht(p.budgetSatang), madeUntil: p.madeUntil,
           owner: people.get(p.ownerId) ?? null, designer: p.designerId ? people.get(p.designerId) ?? null : null, approver: p.approverId ? people.get(p.approverId) ?? null : null,
+          // the places an open position holds on the cards it makes (owner, 2027-01-02), as on an item
+          held: this.heldView(p, openPlaces(p, ctx.holders, ctx.positions), ctx.positions, person),
           next: planDays({ repeat: p.repeat, weekdays: p.weekdays, monthDay: p.monthDay, startsOn: v.startsOn!, endsOn: v.endsOn ?? null, active: p.active }, today, addDays(today, 62)).slice(0, 4),
           items: made.find((m) => m.planId === p.id)?._count._all ?? 0,
         };
@@ -1070,6 +1197,8 @@ export class MarketingContentService implements OnApplicationBootstrap {
     const ids = only === undefined ? null : typeof only === 'string' ? [only] : [...only];
     if (ids && !ids.length) return { plans: 0, made: 0 };
     const plans = await this.prisma.marketingContentPlan.findMany({ where: { active: true, ...(ids ? { id: ids.length === 1 ? ids[0] : { in: ids } } : {}) } });
+    // an open position's places on a plan are nobody's to be told of (owner, 2027-01-02)
+    const ctx = plans.length ? await this.openContext() : null;
     let made = 0;
     // one note a person a run, however many plans made their cards (the monthly plan has twenty-six)
     const told = new Map<string, { count: number; titles: string[] }>();
@@ -1091,7 +1220,8 @@ export class MarketingContentService implements OnApplicationBootstrap {
         await this.prisma.marketingContentPlan.updateMany({ where: { id: p.id, OR: [{ madeUntil: null }, { madeUntil: { lt: win.to } }] }, data: { madeUntil: win.to } });
         made += res.count;
         if (res.count) {
-          for (const uid of new Set([p.ownerId, p.designerId].filter(Boolean) as string[])) {
+          const h = ctx ? asHeld(p, ctx.holders, ctx.positions) : p;
+          for (const uid of new Set([h.ownerId, h.designerId].filter((x): x is string => !!x && !isPositionRef(x)))) {
             const t = told.get(uid) ?? { count: 0, titles: [] };
             t.count += res.count; t.titles.push(p.title); told.set(uid, t);
           }
@@ -1407,10 +1537,17 @@ export class MarketingContentService implements OnApplicationBootstrap {
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async morning(now = Date.now()) {
-    const rows = await this.prisma.marketingContentItem.findMany({ where: { status: { in: [...OPEN] } }, take: 5000 });
+    const [raw, ctx] = await Promise.all([this.prisma.marketingContentItem.findMany({ where: { status: { in: [...OPEN] } }, take: 5000 }), this.openContext()]);
+    // as the duties read them (owner, 2027-01-02): nobody is reminded of an open position's copy or design,
+    // and its approval reminder goes to the Marketing manager, who approves it
+    const rows = heldItems(raw, ctx.holders, ctx.positions);
     let sent = 0;
-    for (const it of rows) {
-      for (const r of remindersFor(it, now)) {
+    for (const [i, it] of rows.entries()) {
+      const due = remindersFor(it, now);
+      // the day an open position's approved work goes out, the Marketing manager still hears of it: it is
+      // neither writing nor design, and nobody else would (stored on her, so the item as stored says so)
+      if (isPositionRef(it.ownerId)) due.push(...remindersFor(raw[i], now).filter((r) => r.kind === 'publish_today'));
+      for (const r of due) {
         // claimed first: two runs, or a retry, never send the same reminder twice
         const claimed = await this.prisma.marketingContentItem.updateMany({ where: { id: it.id, NOT: { remindersSent: { has: r.key } } }, data: { remindersSent: { push: r.key } } });
         if (!claimed.count) continue;
@@ -1420,7 +1557,7 @@ export class MarketingContentService implements OnApplicationBootstrap {
       }
     }
     const today = bangkok(now).day;
-    const people = new Set(rows.flatMap((x) => [x.ownerId, x.designerId ?? x.ownerId, x.approverId]).filter(Boolean) as string[]);
+    const people = new Set(rows.flatMap((x) => [x.ownerId, x.designerId ?? x.ownerId, x.approverId]).filter((x): x is string => !!x && !isPositionRef(x)));
     let digests = 0;
     for (const uid of people) {
       const late = dutiesOf(uid, rows, today).filter((d) => d.overdue).length;

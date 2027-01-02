@@ -46,8 +46,8 @@ import { barCards, type BoardGroup } from './boardGroups';
 import { NO_PROJECT, OUR_PROJECTS, projectMatches, projectOptions } from './contentProjects';
 import { dayBars, monthPieces, tallyOf, type DayBar, type MonthTally, type Stage } from './calendarLook';
 import {
-  BOARD, STATUS_COLOR, anyLate, baht, cardMedia, categoryLook, countOfTitle, monthRange, planSeedOfDay, plansByPosition, repeatWords, shortDay,
-  titleWithCount, todayBkk, type CategoryOption, type ContentItem, type ListResult, type Plan, type PlannedDay, type PlannerMeta, type Status,
+  BOARD, MANAGER_POSITION, POSITION_REF, STATUS_COLOR, anyLate, baht, cardMedia, categoryLook, countOfTitle, isOnItem, isPositionRef, monthRange, openName,
+  planSeedOfDay, plansByPosition, positionRef, repeatWords, shortDay, titleWithCount, todayBkk, type CategoryOption, type ContentItem, type ListResult, type Plan, type PlannedDay, type PlannerMeta, type Status,
 } from './contentPlanner';
 
 type View = 'board' | 'calendar' | 'duties' | 'team' | 'plans' | 'reports';
@@ -569,7 +569,8 @@ export default function ContentPlannerPage() {
       if (needle && !`${it.title} ${it.project ?? ''} ${it.copyText}`.toLowerCase().includes(needle)) return false;
       if (category && it.category !== category) return false;
       if (channel && !it.channels.includes(channel)) return false;
-      if (personId && ![it.owner?.id, it.designer?.id, it.approver?.id].includes(personId)) return false;
+      // an open position's places are the position's, not the Marketing manager's (2027-01-02)
+      if (personId && !isOnItem(it, personId)) return false;
       if (status ? it.status !== status : it.status === 'cancelled') return false;
       if (!projectMatches(it.project, project)) return false;
       return true;
@@ -621,10 +622,14 @@ export default function ContentPlannerPage() {
         {meta.channels.map((c) => <MenuItem key={c.code} value={c.code}>{c.name}</MenuItem>)}
       </TextField>
       <TextField select size="small" label="Person" value={personId} onChange={(e) => setPersonId(e.target.value)} sx={{ minWidth: 200 }}
-        SelectProps={{ displayEmpty: true, renderValue: (v) => { const p = meta.people.find((x) => x.id === v); return p ? <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={20} /> : 'Everyone'; } }}
+        SelectProps={{ displayEmpty: true, renderValue: (v) => { const p = meta.people.find((x) => x.id === v); return p ? <StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={20} /> : isPositionRef(v as string) ? openName(meta, (v as string).slice(POSITION_REF.length)) : 'Everyone'; } }}
         InputLabelProps={{ shrink: true }}>
         <MenuItem value="">Everyone</MenuItem>
         {meta.people.map((p) => <MenuItem key={p.id} value={p.id}><StaffName name={p.name} userId={p.id} photoUrl={p.photoUrl} size={22} /></MenuItem>)}
+        {/* an open position's work is its own (2027-01-02): its items, as the Team tab's figures open them */}
+        {(meta.roles ?? []).filter((r) => !r.holderId && r.code !== MANAGER_POSITION).map((r) => (
+          <MenuItem key={r.code} value={positionRef(r.code)}>{openName(meta, r.code)}</MenuItem>
+        ))}
       </TextField>
       <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 160 }}>
         <MenuItem value="">All but cancelled</MenuItem>

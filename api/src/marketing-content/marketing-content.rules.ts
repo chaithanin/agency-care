@@ -30,6 +30,22 @@ export interface Actor extends RoleHolder { id: string }
 
 export const isLead = (a: Actor) => can(a, LEAD_ROLES);
 
+// ── an open position in a person's place (owner, 2027-01-02) ─────────────────────────────────────
+//
+//   "dont put all the task under freya put it under the responsibility role ... Show it under their
+//    place. But yes she need to approve it." Their choice: "Read it as the position's". While a position
+//   has nobody, its work is stored on the Marketing manager's id as before; the app reads those places
+//   as the position's (marketing-team.rules.ts openPlaces). Where the rules need someone in that place,
+//   the position stands there as "position:<its code>": never written to the database, never told or rung.
+
+export const POSITION_REF = 'position:';
+export const positionRef = (code: string) => `${POSITION_REF}${code}`;
+export const isPositionRef = (id: string | null | undefined): id is string => typeof id === 'string' && id.startsWith(POSITION_REF);
+export const codeOfRef = (ref: string) => ref.slice(POSITION_REF.length);
+
+/** The places of an item an open position holds (its code, or null) and the Marketing manager now. */
+export interface OpenPlaces { write: string | null; design: string | null; managerId: string | null }
+
 /** The department whose staff are the marketing team whatever their role (auth/guards.ts DEPARTMENT_GRANTS). */
 export const MARKETING_DEPARTMENT = 'MARKETING';
 
@@ -368,6 +384,8 @@ export interface ItemState {
   title: string; category: string;
   /** Its type of work: which steps it has (flowOf). Empty: every step, as before types existed. */
   section?: string | null;
+  /** The places an open position holds on it now (marketing-team.rules.ts openPlaces); none: every place is its person's. */
+  open?: OpenPlaces | null;
 }
 
 /** Every stage before Published that a card may be taken back to Draft from (owner, 2026-12-31). */
@@ -413,24 +431,32 @@ const VERB: Record<Action, string> = {
  *   approve / ask for changes                   the item's approver only, or the super admin when they
  *                                               are away - never its writer
  *   cancel, reopen                              the writer, whoever made it, or a lead
+ *
+ * An open position's work (owner, 2027-01-02: "Managers + Marketing manager"): managers and the
+ * Marketing manager do its steps while nobody holds it, and she decides it. She is its writer on paper
+ * only, so "never its writer" does not stop her; with an approver picked, that approver decides.
  */
 export function mayAct(action: Action, item: ItemState, actor: Actor): string | null {
   const tagged = (item.taggedIds ?? []).includes(actor.id);
   const onIt = tagged || [item.ownerId, item.designerId, item.createdById].includes(actor.id);
+  const held = item.open && (item.open.write || item.open.design) ? item.open : null;
+  const isManagerHere = !!held?.managerId && actor.id === held.managerId;
+  const forPosition = !!held && (isLead(actor) || isManagerHere);
   switch (action) {
     case 'approve':
     case 'ask_changes':
-      if (actor.id === item.ownerId) return 'The person who writes it cannot decide it';
-      // with no approver chosen, any manager decides it (owner, 2027-01-02: "Any manager approves it")
-      if (!item.approverId) return isLead(actor) ? null : 'No approver is chosen for it: a manager decides it';
+      if (actor.id === item.ownerId && !held?.write) return 'The person who writes it cannot decide it';
+      // with no approver chosen, any manager decides it (owner, 2027-01-02: "Any manager approves it"),
+      // and the Marketing manager decides an open position's work
+      if (!item.approverId) return isLead(actor) || isManagerHere ? null : 'No approver is chosen for it: a manager decides it';
       return actor.id === item.approverId || isSuperAdmin(actor) ? null : 'Only the approver picked for this item can decide it';
     case 'cancel':
     case 'reopen':
-      return [item.ownerId, item.createdById].includes(actor.id) || isLead(actor) ? null : 'Only its writer, whoever made it, or a manager can do that';
+      return [item.ownerId, item.createdById].includes(actor.id) || isLead(actor) || forPosition ? null : 'Only its writer, whoever made it, or a manager can do that';
     case 'to_draft':
-      return onIt || actor.id === item.approverId || isLead(actor) ? null : 'Only the people on this item, or a manager, can take it back to Draft';
+      return onIt || actor.id === item.approverId || isLead(actor) || forPosition ? null : 'Only the people on this item, or a manager, can take it back to Draft';
     default:
-      return onIt || isLead(actor) ? null : 'Only the people on this item, or a manager, can move it';
+      return onIt || isLead(actor) || forPosition ? null : 'Only the people on this item, or a manager, can move it';
   }
 }
 
@@ -980,6 +1006,8 @@ export function personLine(userId: string, items: ReportItem[], today: string, f
     today: duties.filter((d) => d.today).length,
     overdue: duties.filter((d) => d.overdue).length,
     open: duties.length,
+    // of the open ones, those waiting for their decision (the Marketing manager's card shows it apart)
+    toApprove: duties.filter((d) => d.kind === 'approve').length,
     published: published.length,
     onTime: onTime.length,
     decided: decided.length,
@@ -1004,7 +1032,8 @@ export function remindersFor(it: ReminderItem, now: number): { kind: ReminderKin
   const out: { kind: ReminderKind; userId: string; key: string }[] = [];
   const add = (kind: ReminderKind, userId: string | null) => {
     const key = `${kind}:${today}`;
-    if (userId && !it.remindersSent.includes(key)) out.push({ kind, userId, key });
+    // an open position's place (marketing-team.rules.ts asHeld) has nobody to remind
+    if (userId && !isPositionRef(userId) && !it.remindersSent.includes(key)) out.push({ kind, userId, key });
   };
   const copyDue = dayOf(it.copyDueOn);
   const designDue = dayOf(it.designDueOn);

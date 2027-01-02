@@ -56,7 +56,16 @@ export interface ContentItem {
   update: { kind: 'chat' | 'moved' | 'edited' | 'made'; text: string; at: string; by: PersonRef | null } | null;
   decisions?: { version: number; decision: 'approved' | 'rejected'; note: string | null; at: string; by: PersonRef }[];
   reapprove?: boolean;
+  /**
+   * The places an open position holds on it (owner, 2027-01-02: "Read it as the position's"): its writer
+   * or designer is stored as the Marketing manager, but it is the position's work, and she approves it.
+   * Null or absent: every place is its person's.
+   */
+  held?: HeldInfo | null;
 }
+
+/** The places an open position holds on an item or plan, and who approves it when no approver is picked. */
+export interface HeldInfo { write: { code: string; name: string } | null; design: { code: string; name: string } | null; approver: PersonRef | null }
 
 export interface PlannerMeta {
   categories: CategoryOption[]; approaches: Option[]; channels: Option[]; statuses: Option[];
@@ -72,7 +81,11 @@ export interface SectionInfo {
   code: string; name: string; steps: { kind: string; label: string }[]; needsCategory: boolean; role: string | null;
   /** where its work goes now: the role's holder, or the Marketing manager while the role is open */
   routeTo: { userId: string; as: 'design' | 'write' } | null;
+  /** The open positions its writer's and designer's places belong to now (2027-01-02); optional: an older server sends none. */
+  open?: OpenRoles;
 }
+/** The open positions a type of work's two places belong to (the server's marketing-team.rules.ts openRolesOf). */
+export interface OpenRoles { write: string | null; writeDoes: 'write' | 'design' | null; design: string | null }
 export interface RoleInfo {
   code: string; name: string; sections: string[]; holderId: string | null;
   /** What it does on its items (positions, 2027-01-01). */
@@ -107,11 +120,19 @@ export interface DutiesResult {
   };
   canPick?: boolean;
 }
-export interface TeamLine { person: PersonRef; team: boolean; today: number; overdue: number; open: number; published: number; onTime: number; decided: number; duties: Duty[] }
+export interface TeamLine {
+  person: PersonRef; team: boolean; today: number; overdue: number; open: number; published: number; onTime: number; decided: number; duties: Duty[];
+  /** Of the open ones, how many wait for their decision (2027-01-02); optional: an older server sends none. */
+  toApprove?: number;
+}
 export interface TeamResult {
   from: string; to: string; today: string; lines: TeamLine[]; viewerLeads: boolean;
   /** the five role slots in order (owner, 2026-12-31), then whoever else has work */
-  roles?: { role: string; label: string; sections: Option[]; holderId: string | null; routesToId: string | null; does?: 'write' | 'design'; openWork?: number }[];
+  roles?: {
+    role: string; label: string; sections: Option[]; holderId: string | null; routesToId: string | null; does?: 'write' | 'design'; openWork?: number;
+    /** While it is open (2027-01-02): its own figures and list, and the Marketing manager, who approves its work. */
+    openLine?: TeamLine | null; approverId?: string | null;
+  }[];
   others?: string[]; canChangeRoles?: string[];
   /** Who may add a position or a team member, and who may change or retire a position (2027-01-01). */
   canAddPositions?: boolean; canEditPositions?: boolean;
@@ -123,6 +144,8 @@ export interface Plan {
   budget: number | null; repeat: 'weekly' | 'monthly'; weekdays: number[]; monthDay: number | null; time: string;
   copyLeadDays: number; designLeadDays: number; startsOn: string; endsOn: string | null; active: boolean; madeUntil: string | null;
   owner: PersonRef | null; designer: PersonRef | null; approver: PersonRef | null; next: string[]; items: number;
+  /** The places an open position holds on the cards it makes (2027-01-02), as on an item. */
+  held?: HeldInfo | null;
 }
 
 /** A plan's day that has no card yet (the calendar draws it dashed until its card is made). */
@@ -214,6 +237,72 @@ export function sectionSeed(meta: Pick<PlannerMeta, 'sections'>, section: string
   if (route?.as === 'write') return { section, ownerId: route.userId };
   if (route?.as === 'design') return { section, designerId: route.userId };
   return { section };
+}
+
+// ── an open position's places (owner, 2027-01-02) ───────────────────────────────────────────────
+
+/** An open position standing in a person's place, as the server names it ("position:video_creation"): never a person. */
+export const POSITION_REF = 'position:';
+export const isPositionRef = (id: string | null | undefined): id is string => typeof id === 'string' && id.startsWith(POSITION_REF);
+export const positionRef = (code: string) => `${POSITION_REF}${code}`;
+export const MANAGER_POSITION = 'marketing_manager';
+
+/**
+ * The places of a form an open position holds, by the server's rule (marketing-team.rules.ts placesOf,
+ * which a test runs side by side with this one): the writer's place is the open position's when its
+ * writer is the Marketing manager, the designer's likewise; an empty designer follows the writer; a
+ * position that designs holds the writing only with its design. The form keeps her id as stored.
+ */
+export function heldPlaces(
+  f: { section?: string | null; ownerId?: string | null; designerId?: string | null },
+  meta: Pick<PlannerMeta, 'sections' | 'roles'>,
+): { write: string | null; design: string | null; managerId: string | null } {
+  const managerId = meta.roles?.find((r) => r.code === MANAGER_POSITION)?.holderId ?? null;
+  const roles = f.section ? meta.sections?.find((x) => x.code === f.section)?.open : undefined;
+  if (!managerId || !roles) return { write: null, design: null, managerId };
+  const designerId = f.designerId || null;
+  if (designerId == null) {
+    const write = f.ownerId === managerId ? roles.write : null;
+    return { write, design: write, managerId };
+  }
+  const design = designerId === managerId ? roles.design : null;
+  const write = f.ownerId === managerId && roles.write && (roles.writeDoes !== 'design' || design === roles.write) ? roles.write : null;
+  return { write, design, managerId };
+}
+
+/** The name an open position shows in a person's place: "Video Creation (open)". */
+export function openName(meta: Pick<PlannerMeta, 'roles'>, code: string): string {
+  return `${meta.roles?.find((r) => r.code === code)?.name ?? code} (open)`;
+}
+
+/**
+ * A card's writer, designer and approver as they are read (2027-01-02): an open position in the places
+ * it holds ("Video Creation (open)"), and the Marketing manager as its approver when nobody is picked.
+ */
+export function cardPeople(it: Pick<ContentItem, 'owner' | 'designer' | 'approver' | 'held'>): { owner: PersonRef | null; designer: PersonRef | null; approver: PersonRef | null } {
+  const h = it.held;
+  const pos = (x: { code: string; name: string }) => ({ id: positionRef(x.code), name: `${x.name} (open)`, photoUrl: null });
+  return {
+    owner: h?.write ? pos(h.write) : it.owner,
+    designer: h?.design && it.designer ? pos(h.design) : it.designer,
+    approver: it.approver ?? h?.approver ?? null,
+  };
+}
+
+/**
+ * Whether a card is a person's (the Board's person filter), as the server reads it: an open position's
+ * place is the position's (position:<code>), not the Marketing manager's. Her approving that work is
+ * not a place on it (it would list all of it under her again); the Team tab counts it as "To approve".
+ */
+export function isOnItem(it: Pick<ContentItem, 'owner' | 'designer' | 'approver' | 'held'>, personId: string): boolean {
+  const h = it.held;
+  if (isPositionRef(personId)) {
+    const code = personId.slice(POSITION_REF.length);
+    return !!h && (h.write?.code === code || h.design?.code === code);
+  }
+  const owner = h?.write ? null : it.owner?.id;
+  const designer = h?.design ? null : it.designer?.id;
+  return [owner, designer, it.approver?.id].includes(personId);
 }
 
 /**
