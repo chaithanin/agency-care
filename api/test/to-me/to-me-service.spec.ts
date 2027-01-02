@@ -47,6 +47,7 @@ describe('a linked task as a waiting item', () => {
     expect(linkedItem(task(), me, names)).toEqual({
       id: 'task:t1', kind: 'approval', from: 'Approval request', title: 'Approve: new laptop', body: null,
       who: { name: 'Asker Name', userId: 'u-asker' }, at: '2027-01-02T01:00:00.000Z', link: '/approvals?request=ar1', pending: true,
+      day: null, // an approval request has no day of its own (to-me.days.ts)
     });
   });
 

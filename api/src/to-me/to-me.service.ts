@@ -63,16 +63,23 @@ export class ToMeService {
     if (!fresh && kept && Date.now() - kept.at < WAITING_TTL_MS) return kept.items;
     const items: ToMeItem[] = [];
     // one after another, not all at once: the database pool is small (3), and the bell asks often
-    for (const source of WAITING_SOURCES) items.push(...(await this.from(source, user)));
+    for (const source of WAITING_SOURCES) items.push(...(await this.from(source, user, fresh)));
     const sorted = newestFirst(items);
     this.kept.set(user.id, { at: Date.now(), items: sorted });
     if (this.kept.size > 500) this.kept.delete(this.kept.keys().next().value as string);
     return sorted;
   }
 
-  private async from(source: WaitingSource, user: RequestUser): Promise<ToMeItem[]> {
+  /** One source's rows; for the list (`fresh`) with their own days, which the bell's count does not need. */
+  private async from(source: WaitingSource, user: RequestUser, fresh: boolean): Promise<ToMeItem[]> {
     try {
-      return await source.read(this.prisma, user);
+      const rows = await source.read(this.prisma, user);
+      if (!fresh || !source.days || !rows.length) return rows;
+      // a day that cannot be read leaves the rows on the day they came in, never out of the list
+      return await source.days(this.prisma, rows).catch((e: Error) => {
+        this.logger.warn(`To me: the days of ${source.name} could not be read for ${user.id}: ${e.message}`);
+        return rows;
+      });
     } catch (e) {
       this.logger.warn(`To me: ${source.name} could not be read for ${user.id}: ${(e as Error).message}`);
       return [];

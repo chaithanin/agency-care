@@ -12,6 +12,7 @@
 import type { PrismaService } from '../prisma/prisma.service';
 import type { RequestUser } from '../common/current-user.decorator';
 import { can } from '../common/role-access';
+import { contentDays, dateDay, leaveStarts, linkedDay, unitDay } from './to-me.days';
 import { APPROVAL_TASK_SOURCE } from '../approvals/approval-task-link.rules';
 import { LEAVE_TASK_SOURCE } from '../leave/leave-task-link.rules';
 import { PR_TASK_SOURCE } from '../pr/pr-task-link.rules';
@@ -60,6 +61,8 @@ async function openPositionApprovals(db: PrismaService, user: RequestUser): Prom
 export interface WaitingSource {
   name: string;
   read(db: PrismaService, user: RequestUser): Promise<ToMeItem[]>;
+  /** The rows' own days, when `read` does not give them: read after it, for the list only (to-me.days.ts). */
+  days?(db: PrismaService, rows: ToMeItem[]): Promise<ToMeItem[]>;
 }
 
 /** The most one source lists. A longer queue is still on its own page. */
@@ -90,9 +93,10 @@ export const LINKED: Record<string, { kind: ToMeKind; from: string; link: (sourc
  * everyone on it; nothing you asked of yourself.
  */
 export function linkedItem(
-  t: { id: string; title: string; sourceType: string | null; sourceId: string | null; helpRequestId: string | null; assignedToId: string; createdById: string | null; createdAt: Date },
+  t: { id: string; title: string; sourceType: string | null; sourceId: string | null; helpRequestId: string | null; assignedToId: string; createdById: string | null; createdAt: Date; dueDate?: Date | null },
   me: { userId: string; employeeId: string },
   names: Map<string, string>,
+  starts: ReadonlyMap<string, string> = new Map(),
 ): ToMeItem | null {
   if (t.createdById === me.userId) return null;
   const help = !!t.helpRequestId;
@@ -103,7 +107,7 @@ export function linkedItem(
   return {
     id: `task:${t.id}`, kind: what.kind, from: what.from, title: t.title, body: null,
     who: who ? { name: who, userId: t.createdById } : null,
-    at: iso(t.createdAt), link: what.link(t.sourceId ?? '', t.id), pending: true,
+    at: iso(t.createdAt), link: what.link(t.sourceId ?? '', t.id), pending: true, day: linkedDay(t, starts),
   };
 }
 
@@ -151,10 +155,11 @@ export const WAITING_SOURCES: WaitingSource[] = [
         },
         orderBy: { createdAt: 'desc' },
         take: WAITING_LIMIT,
-        select: { id: true, title: true, sourceType: true, sourceId: true, helpRequestId: true, assignedToId: true, createdById: true, createdAt: true },
+        select: { id: true, title: true, sourceType: true, sourceId: true, helpRequestId: true, assignedToId: true, createdById: true, createdAt: true, dueDate: true },
       });
       const names = await namesOf(db, tasks.map((t) => t.createdById));
-      return tasks.map((t) => linkedItem(t, { userId: user.id, employeeId }, names)).filter((x): x is ToMeItem => !!x);
+      const starts = await leaveStarts(db, tasks);
+      return tasks.map((t) => linkedItem(t, { userId: user.id, employeeId }, names, starts)).filter((x): x is ToMeItem => !!x);
     },
   },
   {
@@ -173,12 +178,12 @@ export const WAITING_SOURCES: WaitingSource[] = [
         },
         orderBy: { submittedAt: 'desc' },
         take: WAITING_LIMIT,
-        select: { id: true, title: true, submittedAt: true, createdAt: true, assignedTo: { select: { id: true, name: true } } },
+        select: { id: true, title: true, submittedAt: true, createdAt: true, dueDate: true, assignedTo: { select: { id: true, name: true } } },
       });
       return tasks.map((t): ToMeItem => ({
         id: `task:${t.id}`, kind: 'approval', from: 'Task', title: t.title, body: 'Handed in for approval',
         who: t.assignedTo?.name ? { name: t.assignedTo.name, employeeId: t.assignedTo.id } : null,
-        at: iso(t.submittedAt ?? t.createdAt), link: managementTask(t.id), pending: true,
+        at: iso(t.submittedAt ?? t.createdAt), link: managementTask(t.id), pending: true, day: dateDay(t.dueDate),
       }));
     },
   },
@@ -186,6 +191,7 @@ export const WAITING_SOURCES: WaitingSource[] = [
     // a Content Planner item waiting for approval: its approver, or any manager when none is chosen
     // (owner, 2027-01-02), never the person who writes it (marketing-content.rules.ts mayAct)
     name: 'content items for approval',
+    days: contentDays,
     async read(db, user) {
       const lead = can(user, LEAD_ROLES);
       const items = await db.marketingContentItem.findMany({
@@ -223,7 +229,7 @@ export const WAITING_SOURCES: WaitingSource[] = [
         where: { closerId: user.id, status: 'closer_review' },
         orderBy: { createdAt: 'desc' },
         take: WAITING_LIMIT,
-        select: { id: true, project: true, room: true, customerName: true, agencyName: true, requestedById: true, createdAt: true },
+        select: { id: true, project: true, room: true, customerName: true, agencyName: true, requestedById: true, createdAt: true, appointmentAt: true, followUpAt: true },
       });
       const names = await namesOf(db, rows.map((r) => r.requestedById));
       return rows.map((r): ToMeItem => {
@@ -233,7 +239,7 @@ export const WAITING_SOURCES: WaitingSource[] = [
           title: [r.project, r.room].filter(Boolean).join(' ') || 'A unit request',
           body: [r.customerName, r.agencyName].filter(Boolean).join(' · ') || null,
           who: who ? { name: who, userId: r.requestedById } : null,
-          at: iso(r.createdAt), link: '/price-list?tab=requests', pending: true,
+          at: iso(r.createdAt), link: '/price-list?tab=requests', pending: true, day: unitDay(r),
         };
       });
     },
