@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Alert, Autocomplete, Badge, Box, Button, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Grid, InputAdornment, LinearProgress, MenuItem, Paper,
-  Stack, TextField, Typography,
+  Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
+import ViewAgendaRoundedIcon from '@mui/icons-material/ViewAgendaRounded';
+import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
+import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import SearchIcon from '@mui/icons-material/Search';
 import RocketLaunchIcon from '@mui/icons-material/RocketLaunch';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
@@ -20,11 +23,20 @@ import { formatDateTime } from '../../utils/format';
 import EmptyState from '../EmptyState';
 import LoadError from '../LoadError';
 import { CardSkeleton } from '../Skeletons';
+import NewAgencyPipeline from './NewAgencyPipeline';
+import OnboardingCalendarView from './OnboardingCalendarView';
+import { ONB_VIEWS, ONB_VIEW_LABEL, filterParams, rememberView, storedView, type OnbView } from './onboardingViews';
 import {
   ONB_STATUSES, OnbListItem, OnbListResponse, daysSince, statusBarColor, statusTextColor,
 } from './types';
 
 interface Startable { id: string; code: string; name: string; province: string | null }
+
+const VIEW_ICON: Record<OnbView, JSX.Element> = {
+  cards: <ViewAgendaRoundedIcon fontSize="small" />,
+  pipeline: <ViewKanbanRoundedIcon fontSize="small" />,
+  calendar: <CalendarMonthRoundedIcon fontSize="small" />,
+};
 
 const STAT_CARDS: { key: string; label: string; color: string }[] = [
   { key: 'total', label: 'Total', color: 'text.primary' },
@@ -48,6 +60,15 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
    */
   const [from, setFrom] = usePageState('onboarding.from', '');
   const [to, setTo] = usePageState('onboarding.to', '');
+  /**
+   * Cards, Pipeline or Calendar (owner, 2026-12-31: "Please add option to see as Callander view or
+   * pipline view"). The page's state, so Back from an onboarding opened in a view returns to that
+   * view, and in the address (`?view=pipeline`) for a link; a new visit opens the one this device
+   * picked last (onboardingViews.ts).
+   */
+  const [view, setView] = usePageState<OnbView>('onboarding.view', () => storedView(), { url: 'view' });
+  useEffect(() => { rememberView(view); }, [view]);
+  const viewParams = useMemo(() => filterParams({ q, status, phase, from, to }), [q, status, phase, from, to]);
 
   const [startOpen, setStartOpen] = useState(false);
   const [topicsOpen, setTopicsOpen] = useState(false);
@@ -106,6 +127,20 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
             Track every agency from first meeting to full partnership
           </Typography>
         </Box>
+        {/* the views, where the owner drew them: left of Checklist topics (2026-12-31) */}
+        <ToggleButtonGroup size="small" exclusive color="primary" value={view} onChange={(_, v) => v && setView(v)}
+          aria-label="View the onboardings as" translate="no"
+          sx={{
+            '& .MuiToggleButton-root': { px: 1.5, textTransform: 'none', gap: 0.75, fontWeight: 600 },
+            '& .MuiToggleButtonGroup-firstButton': { borderTopLeftRadius: 999, borderBottomLeftRadius: 999 },
+            '& .MuiToggleButtonGroup-lastButton': { borderTopRightRadius: 999, borderBottomRightRadius: 999 },
+          }}>
+          {ONB_VIEWS.map((v) => (
+            <ToggleButton key={v} value={v} aria-label={`${ONB_VIEW_LABEL[v]} view`} translate="no">
+              {VIEW_ICON[v]}{ONB_VIEW_LABEL[v]}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
         {/* managers keep the checklist topics (owner, 2026-12-15, #44) */}
         {data?.can.editChecklist && (
           <Button variant="outlined" startIcon={<TuneRoundedIcon />} onClick={() => setTopicsOpen(true)} sx={{ borderRadius: 999 }}>
@@ -167,7 +202,11 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
         )}
       </Paper>
 
-      {loading ? (
+      {view === 'pipeline' ? (
+        <NewAgencyPipeline embed={{ params: viewParams, onOpen }} />
+      ) : view === 'calendar' ? (
+        <OnboardingCalendarView params={viewParams} onOpen={onOpen} />
+      ) : loading ? (
         <CardSkeleton count={4} height={220} />
       ) : loadError ? (
         <LoadError what="onboarding records" error={loadError} onRetry={load} />
